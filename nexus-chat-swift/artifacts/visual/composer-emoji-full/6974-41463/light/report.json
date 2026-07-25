@@ -1,0 +1,21 @@
+{
+  "actual_source" : "artifacts/visual/composer-emoji-full/6974-41463/light/actual.png",
+  "comparison_size" : {
+    "height" : 2622,
+    "width" : 1206
+  },
+  "difference_threshold" : 12,
+  "differing_pixel_ratio" : 0.9830829326542978,
+  "masked_regions" : [
+
+  ],
+  "mean_absolute_error" : 46.608516131943048,
+  "perceptual_similarity" : 0.72756510949992048,
+  "reference_original_size" : {
+    "height" : 1274,
+    "width" : 582
+  },
+  "reference_source" : "artifacts/visual/composer-emoji-full/6974-41463/light/reference.png",
+  "root_mean_square_error" : 69.470897077520263,
+  "schema_version" : 1
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "figma_node": "6842:11109",
+  "state": "Channel default info",
+  "implementation_file": "Sources/NexusCommunities/NexusCommunitiesView.swift",
+  "reference_source": "reference.png",
+  "actual_source": null,
+  "diff_source": null,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "notes": "Reference preserved from the structured 2026-07-19 handoff. Missing server-backed tabs render explicit unavailable states; visual recapture and diff remain pending."
+}

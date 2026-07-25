@@ -1,0 +1,15 @@
+{
+  "event": "operation_ack",
+  "operation": "message",
+  "operation_id": "ios-outbox-018f-example",
+  "idempotency_key": "ios-outbox-018f-example",
+  "status": "accepted",
+  "retryable": false,
+  "server_ts": "2026-07-17T09:02:00Z",
+  "trace_id": "example-trace-id",
+  "result": {
+    "message_id": "33333333-3333-4333-8333-333333333333",
+    "client_temp_id": "ios-outbox-018f-example"
+  },
+  "server_event_cursor": 1300
+}

@@ -1,0 +1,958 @@
+import NexusDesignSystem
+import Observation
+import SwiftUI
+
+#if canImport(PhotosUI)
+import PhotosUI
+import UniformTypeIdentifiers
+#endif
+
+#if canImport(AVKit)
+import AVKit
+#endif
+
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+public struct NexusStoryStrip: View {
+    @Environment(\.nexusTopChromeSlotPresentation) private var presentation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Bindable private var store: NexusStoriesStore
+    private let currentUser: StoryOwnerSummary?
+    private let composerRequest: Int
+
+    @State private var selection: StorySelection?
+    @State private var showsComposer = false
+    @Namespace private var storyTransition
+
+    public init(
+        store: NexusStoriesStore,
+        currentUser: StoryOwnerSummary? = nil,
+        composerRequest: Int = 0
+    ) {
+        self.store = store
+        self.currentUser = currentUser
+        self.composerRequest = composerRequest
+    }
+
+    public var body: some View {
+        viewerPresentation(
+            presentationContent
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(
+                NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+                value: store.phase
+            )
+            .animation(
+                NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+                value: presentationMotionKey
+            )
+            .task {
+                if store.phase == .idle { await store.load() }
+            }
+            .sheet(isPresented: $showsComposer) {
+                NexusStoryComposer(store: store)
+            }
+            .onChange(of: composerRequest) { oldValue, newValue in
+                guard newValue > oldValue else { return }
+                showsComposer = true
+            }
+        )
+    }
+
+    private var presentationMotionKey: String {
+        switch presentation {
+        case .expanded: "expanded"
+        case .compact: "compact"
+        }
+    }
+
+    @ViewBuilder
+    private var presentationContent: some View {
+        switch presentation {
+        case .expanded:
+            switch store.phase {
+            case .idle where store.groups.isEmpty,
+                 .loading where store.groups.isEmpty:
+                loadingStrip
+                    .transition(stripTransition)
+            case let .failed(message) where store.groups.isEmpty:
+                failureStrip(message)
+                    .transition(stripTransition)
+            default:
+                storyRail
+                    .transition(stripTransition)
+            }
+        case .compact:
+            compactStoryStack
+                .transition(stripTransition)
+        }
+    }
+
+    private var stripTransition: AnyTransition {
+        NexusMotion.presentationTransition(reduceMotion: reduceMotion)
+    }
+
+    /// The collapsed Figma toolbar exposes a 60×32 slot containing three
+    /// overlapping 32 pt story avatars (`I6806:19050;6794:12953`). These are
+    /// projections of the same server-backed groups used by the expanded rail;
+    /// an empty account shows only the real "add my story" affordance.
+    @ViewBuilder
+    private var compactStoryStack: some View {
+        let groups = Array(store.groups.prefix(3))
+        if groups.isEmpty {
+            Button {
+                showsComposer = true
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    compactAvatar(
+                        url: currentUser?.avatarURL,
+                        title: currentUser?.displayName ?? "Nexus",
+                        viewed: []
+                    )
+                    Image(systemName: "plus")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 11, height: 11)
+                        .background(NexusColor.electricBlue, in: Circle())
+                        .overlay(Circle().stroke(.background, lineWidth: 1))
+                }
+                .frame(width: 32, height: 32)
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .frame(width: 60, height: 32, alignment: .leading)
+            .accessibilityLabel("Добавить мою историю")
+        } else {
+            ZStack(alignment: .leading) {
+                ForEach(Array(groups.enumerated()), id: \.element.id) {
+                    index, group in
+                    Button {
+                        selection = StorySelection(id: group.id)
+                    } label: {
+                        compactAvatar(
+                            url: group.displayAvatarURL,
+                            title: group.displayTitle,
+                            viewed: group.stories.map(\.viewedByMe)
+                        )
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .offset(x: CGFloat(index) * 14)
+                    .zIndex(Double(groups.count - index))
+                    .accessibilityLabel(compactAccessibilityLabel(group))
+                }
+            }
+            .frame(width: 60, height: 32, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Истории Nexus")
+        }
+    }
+
+    private func compactAvatar(
+        url: URL?,
+        title: String,
+        viewed: [Bool]
+    ) -> some View {
+        ZStack {
+            if viewed.isEmpty {
+                Circle()
+                    .stroke(Color.secondary.opacity(0.32), lineWidth: 1.5)
+            } else {
+                NexusSegmentedRing(
+                    viewed: viewed,
+                    lineWidth: 1.75,
+                    gapDegrees: 5,
+                    activeColor: NexusColor.electricBlue
+                )
+            }
+            StoryAvatar(url: url, title: title, size: 25)
+        }
+        .frame(width: 32, height: 32)
+        .background(.background, in: Circle())
+        .contentShape(Circle())
+    }
+
+    private func compactAccessibilityLabel(_ group: StoryGroup) -> String {
+        let state = group.hasUnviewed ? ", есть непросмотренные" : ""
+        return "\(group.displayTitle), историй: \(group.stories.count)\(state)"
+    }
+
+    private var storyRail: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 9) {
+                ownTile
+                    .transition(stripTransition)
+                ForEach(peerGroups) { group in
+                    StoryRailTile(
+                        title: group.displayTitle,
+                        avatarURL: group.displayAvatarURL,
+                        hasStory: true,
+                        hasUnviewed: group.hasUnviewed,
+                        viewedSegments: group.stories.map(\.viewedByMe),
+                        showsAddBadge: false,
+                        transitionID: group.id,
+                        transitionNamespace: storyTransition
+                    ) {
+                        selection = StorySelection(id: group.id)
+                    }
+                    .transition(stripTransition)
+                }
+            }
+            .padding(.horizontal, NexusSpacing.md)
+            .padding(.vertical, 5)
+        }
+        .scrollIndicators(.hidden)
+        .frame(height: 84)
+        .animation(
+            NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+            value: store.groups.map(\.id)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Истории Nexus")
+    }
+
+    private var ownTile: some View {
+        let group = store.ownGroup
+        return StoryRailTile(
+            title: "Моя история",
+            avatarURL: currentUser?.avatarURL ?? group?.displayAvatarURL,
+            hasStory: group != nil,
+            hasUnviewed: false,
+            viewedSegments: group?.stories.map { _ in true } ?? [],
+            showsAddBadge: true,
+            transitionID: group?.id ?? "nexus-story-new",
+            transitionNamespace: storyTransition,
+            action: {
+                if let group {
+                    selection = StorySelection(id: group.id)
+                } else {
+                    showsComposer = true
+                }
+            },
+            addAction: { showsComposer = true }
+        )
+    }
+
+    private var peerGroups: [StoryGroup] {
+        store.groups.filter { group in
+            group.isChannel || group.owner?.id != store.currentUserID
+        }
+    }
+
+    private var loadingStrip: some View {
+        HStack(spacing: NexusSpacing.sm) {
+            ProgressView()
+            Text("Загружаем истории")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, NexusSpacing.md)
+        .frame(height: 76)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func failureStrip(_ message: String) -> some View {
+        HStack(spacing: NexusSpacing.sm) {
+            Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                .foregroundStyle(NexusColor.warning)
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 0)
+            Button("Повторить") {
+                Task { await store.load() }
+            }
+            .font(.caption.bold())
+            .buttonStyle(NexusLiquidPressStyle())
+        }
+        .padding(.horizontal, NexusSpacing.md)
+        .frame(minHeight: 76)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func viewerPresentation<Content: View>(
+        _ content: Content
+    ) -> some View {
+        #if os(iOS)
+        content.fullScreenCover(item: $selection) { value in
+            NexusStoryViewer(store: store, groupID: value.id)
+                .storyViewerTransition(
+                    sourceID: value.id,
+                    namespace: storyTransition
+                )
+        }
+        #else
+        content.sheet(item: $selection) { value in
+            NexusStoryViewer(store: store, groupID: value.id)
+        }
+        #endif
+    }
+}
+
+private struct StorySelection: Identifiable {
+    let id: String
+}
+
+private struct StoryRailTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let title: String
+    let avatarURL: URL?
+    let hasStory: Bool
+    let hasUnviewed: Bool
+    let viewedSegments: [Bool]
+    let showsAddBadge: Bool
+    let transitionID: String
+    let transitionNamespace: Namespace.ID
+    let action: () -> Void
+    let addAction: (() -> Void)?
+
+    init(
+        title: String,
+        avatarURL: URL?,
+        hasStory: Bool,
+        hasUnviewed: Bool,
+        viewedSegments: [Bool],
+        showsAddBadge: Bool,
+        transitionID: String,
+        transitionNamespace: Namespace.ID,
+        action: @escaping () -> Void,
+        addAction: (() -> Void)? = nil
+    ) {
+        self.title = title
+        self.avatarURL = avatarURL
+        self.hasStory = hasStory
+        self.hasUnviewed = hasUnviewed
+        self.viewedSegments = viewedSegments
+        self.showsAddBadge = showsAddBadge
+        self.transitionID = transitionID
+        self.transitionNamespace = transitionNamespace
+        self.action = action
+        self.addAction = addAction
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ZStack(alignment: .bottomTrailing) {
+                Button(action: action) {
+                    ZStack {
+                        if hasStory {
+                            NexusSegmentedRing(
+                                viewed: viewedSegments,
+                                activeColor: hasUnviewed
+                                    ? NexusColor.electricBlue : Color.secondary.opacity(0.48)
+                            )
+                        } else {
+                            Circle()
+                                .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                        }
+                        StoryAvatar(url: avatarURL, title: title, size: 52)
+                    }
+                    .frame(width: 60, height: 60)
+                    .storyTransitionSource(
+                        id: transitionID,
+                        namespace: transitionNamespace
+                    )
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+
+                if showsAddBadge {
+                    Button(action: { addAction?() }) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 19, height: 19)
+                            .background(NexusColor.electricBlue, in: Circle())
+                            .overlay(Circle().stroke(.background, lineWidth: 2))
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .accessibilityLabel("Добавить историю")
+                }
+            }
+
+            Text(title)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .frame(width: 64)
+        }
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: hasUnviewed
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAction(named: "Открыть") { action() }
+    }
+
+    private var accessibilityLabel: String {
+        guard hasStory else { return "\(title), добавить историю" }
+        let unseen = hasUnviewed ? ", есть непросмотренные" : ""
+        return "\(title), историй: \(viewedSegments.count)\(unseen)"
+    }
+}
+
+struct StoryAvatar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let url: URL?
+    let title: String
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let url {
+                NexusRemoteImage(
+                    url: url,
+                    transaction: .init(
+                        animation: reduceMotion ? nil : .easeOut(duration: 0.2)
+                    )
+                ) {
+                    switch $0 {
+                    case let .success(image): image.resizable().scaledToFill()
+                    case .empty: ProgressView().controlSize(.small)
+                    case .failure: initials
+                    @unknown default: initials
+                    }
+                }
+            } else {
+                initials
+            }
+        }
+        .frame(width: size, height: size)
+        .background(NexusColor.inkElevated)
+        .clipShape(Circle())
+    }
+
+    private var initials: some View {
+        Text(
+            title.split(separator: " ").prefix(2)
+                .compactMap(\.first).map(String.init).joined().uppercased()
+        )
+        .font(.headline.bold())
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            LinearGradient(
+                colors: [NexusColor.electricBlue, NexusColor.violet],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+    }
+}
+
+enum StoryComposerMode: String, Identifiable, CaseIterable {
+    case media
+    case text
+
+    var id: String { rawValue }
+    var title: String { self == .media ? "Фото и видео" : "Текст" }
+}
+
+extension StoryPublishingCapabilities {
+    var availableComposerModes: [StoryComposerMode] {
+        allowsTextStories ? [.media, .text] : [.media]
+    }
+}
+
+private struct NexusStoryComposer: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Bindable var store: NexusStoriesStore
+
+    @State private var mode: StoryComposerMode = .media
+    @State private var text = ""
+    @State private var color = "#166FD9"
+    @State private var caption = ""
+    @State private var audience: StoryAudience = .contacts
+    @State private var localMessage: String?
+    @State private var preparedMedia: PreparedStoryMedia?
+
+    #if canImport(PhotosUI)
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var isPreparingMedia = false
+    #endif
+
+    private let colors = ["#166FD9", "#0D9488", "#7C3AED", "#E11D48", "#EA580C"]
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if mode == .text {
+                    textComposer
+                } else {
+                    mediaComposer
+                }
+            }
+            .id(mode)
+            .transition(
+                NexusMotion.presentationTransition(reduceMotion: reduceMotion)
+            )
+            .animation(
+                NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+                value: mode
+            )
+            .safeAreaInset(edge: .bottom) { publishingFooter }
+            .navigationTitle("Новая история")
+            .storyInlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Отмена") { dismiss() }
+                        .disabled(store.isPublishing)
+                }
+            }
+        }
+        .interactiveDismissDisabled(store.isPublishing)
+        .onChange(of: store.message) { _, value in
+            guard store.messageIsError else { return }
+            localMessage = value
+        }
+        .onDisappear { preparedMedia?.removeTemporaryFile() }
+    }
+
+    @ViewBuilder
+    private var modePicker: some View {
+        if store.publishingCapabilities.availableComposerModes.count > 1 {
+            Picker("Тип истории", selection: $mode) {
+                ForEach(store.publishingCapabilities.availableComposerModes) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, NexusSpacing.md)
+            .padding(.top, NexusSpacing.sm)
+            .accessibilityLabel("Тип истории")
+        }
+    }
+
+    private var textComposer: some View {
+        ZStack {
+            Color(hex: color).ignoresSafeArea()
+            VStack(spacing: NexusSpacing.md) {
+                modePicker
+                TextEditor(text: $text)
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .scrollContentBackground(.hidden)
+                    .padding(NexusSpacing.md)
+                    .frame(maxWidth: 620, minHeight: 250)
+                    .overlay {
+                        if text.isEmpty {
+                            Text("Что нового?")
+                                .font(.system(size: 28, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .onChange(of: text) { _, value in
+                        if value.count > 512 { text = String(value.prefix(512)) }
+                    }
+
+                HStack(spacing: NexusSpacing.sm) {
+                    ForEach(colors, id: \.self) { value in
+                        Button {
+                            withAnimation(
+                                NexusMotion.resolved(
+                                    .quick,
+                                    reduceMotion: reduceMotion
+                                )
+                            ) {
+                                color = value
+                            }
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: value))
+                                .frame(width: 32, height: 32)
+                                .scaleEffect(color == value ? 1.08 : 1)
+                                .overlay(
+                                    Circle().stroke(.white, lineWidth: color == value ? 3 : 1)
+                                )
+                        }
+                        .buttonStyle(NexusLiquidPressStyle())
+                        .accessibilityLabel("Цвет фона")
+                        .accessibilityValue(color == value ? "Выбран" : "")
+                    }
+                }
+                Spacer(minLength: 72)
+            }
+        }
+    }
+
+    private var mediaComposer: some View {
+        VStack(spacing: 0) {
+            modePicker
+            Group {
+                #if canImport(PhotosUI)
+                if isPreparingMedia {
+                    ProgressView("Подготавливаем медиа")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
+                } else if let preparedMedia {
+                    mediaPreview(preparedMedia)
+                        .transition(
+                            NexusMotion.presentationTransition(
+                                reduceMotion: reduceMotion
+                            )
+                        )
+                } else {
+                    PhotosPicker(
+                        selection: $pickerItem,
+                        matching: .any(of: [.images, .videos]),
+                        photoLibrary: .shared()
+                    ) {
+                        VStack(spacing: NexusSpacing.md) {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.system(size: 48, weight: .light))
+                                .foregroundStyle(NexusColor.electricBlue)
+                            Text("Выбрать фото или видео")
+                                .font(.headline)
+                            Text("Будет опубликован только выбранный файл")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .onChange(of: pickerItem) { _, item in
+                        guard let item else { return }
+                        prepare(item)
+                    }
+                }
+                #else
+                ContentUnavailableView(
+                    "Медиатека недоступна",
+                    systemImage: "photo.badge.exclamationmark",
+                    description: Text("На этом устройстве нельзя выбрать медиа")
+                )
+                #endif
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color.black.opacity(0.94))
+    }
+
+    @ViewBuilder
+    private func mediaPreview(_ media: PreparedStoryMedia) -> some View {
+        ZStack(alignment: .topTrailing) {
+            if media.kind == .image, let image = platformImage(at: media.fileURL) {
+                image
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                #if canImport(AVKit)
+                LocalStoryVideoPreview(url: media.fileURL)
+                #else
+                Label("Видео готово", systemImage: "play.rectangle.fill")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                #endif
+            }
+
+            Button {
+                media.removeTemporaryFile()
+                withAnimation(
+                    NexusMotion.resolved(.standard, reduceMotion: reduceMotion)
+                ) {
+                    preparedMedia = nil
+                    #if canImport(PhotosUI)
+                    pickerItem = nil
+                    #endif
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.black.opacity(0.55), in: Circle())
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .padding(NexusSpacing.md)
+            .accessibilityLabel("Выбрать другое медиа")
+        }
+        .safeAreaInset(edge: .bottom) {
+            TextField("Добавить подпись", text: $caption, axis: .vertical)
+                .lineLimit(1...3)
+                .padding(.horizontal, NexusSpacing.md)
+                .frame(minHeight: 48)
+                .background(.ultraThinMaterial, in: .rect(cornerRadius: 22))
+                .padding(.horizontal, NexusSpacing.md)
+                .padding(.bottom, NexusSpacing.xs)
+                .onChange(of: caption) { _, value in
+                    if value.count > 512 { caption = String(value.prefix(512)) }
+                }
+        }
+    }
+
+    private var publishingFooter: some View {
+        VStack(spacing: NexusSpacing.sm) {
+            if let message = localMessage {
+                Text(message)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.updatesFrequently)
+                    .transition(
+                        reduceMotion
+                            ? .identity
+                            : .opacity.combined(with: .move(edge: .bottom))
+                    )
+            }
+
+            HStack(spacing: NexusSpacing.sm) {
+                Picker("Кто увидит", selection: $audience) {
+                    Text("Контакты").tag(StoryAudience.contacts)
+                    Text("Все").tag(StoryAudience.everyone)
+                }
+                .pickerStyle(.menu)
+                .tint(.primary)
+
+                Spacer(minLength: 0)
+
+                Button(action: publish) {
+                    HStack(spacing: 7) {
+                        if store.isPublishing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "paperplane.fill")
+                        }
+                        Text(store.isPublishing ? "Публикуем" : "Опубликовать")
+                            .font(.subheadline.bold())
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, NexusSpacing.md)
+                    .frame(minHeight: 42)
+                    .background(NexusColor.electricBlue, in: Capsule())
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .disabled(!canPublish || store.isPublishing)
+                .opacity(canPublish ? 1 : 0.45)
+            }
+        }
+        .padding(.horizontal, NexusSpacing.md)
+        .padding(.vertical, NexusSpacing.sm)
+        .background(.ultraThinMaterial)
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: localMessage
+        )
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: store.isPublishing
+        )
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: canPublish
+        )
+    }
+
+    private var canPublish: Bool {
+        if mode == .text {
+            return store.publishingCapabilities.allowsTextStories
+                && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return preparedMedia != nil
+    }
+
+    private func publish() {
+        localMessage = nil
+        Task {
+            do {
+                let draftAudience = try StoryAudienceDraft(audience: audience)
+                let result: StoryItem?
+                if mode == .text {
+                    guard store.publishingCapabilities.allowsTextStories else {
+                        localMessage = "Публикация текстовых историй не включена сервером"
+                        return
+                    }
+                    let draft = try StoryCreateDraft.text(
+                        text,
+                        backgroundColor: color,
+                        audience: draftAudience
+                    )
+                    result = await store.publish(draft)
+                } else {
+                    guard let media = preparedMedia else { return }
+                    result = await store.uploadAndPublish(
+                        fileURL: media.fileURL,
+                        mimeType: media.mimeType,
+                        mediaKind: media.kind,
+                        caption: caption,
+                        audience: draftAudience
+                    )
+                }
+                if result != nil {
+                    preparedMedia?.removeTemporaryFile()
+                    dismiss()
+                } else if store.messageIsError {
+                    localMessage = store.message
+                }
+            } catch {
+                localMessage = (error as? LocalizedError)?.errorDescription
+                    ?? "Не удалось подготовить историю"
+            }
+        }
+    }
+
+    #if canImport(PhotosUI)
+    private func prepare(_ item: PhotosPickerItem) {
+        withAnimation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
+        ) {
+            isPreparingMedia = true
+        }
+        localMessage = nil
+        Task {
+            do {
+                preparedMedia?.removeTemporaryFile()
+                preparedMedia = try await PreparedStoryMedia(item: item)
+            } catch {
+                localMessage = (error as? LocalizedError)?.errorDescription
+                    ?? "Не удалось открыть выбранный файл"
+                pickerItem = nil
+            }
+            withAnimation(
+                NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
+            ) {
+                isPreparingMedia = false
+            }
+        }
+    }
+    #endif
+}
+
+private struct PreparedStoryMedia {
+    let fileURL: URL
+    let mimeType: String
+    let kind: StoryMediaKind
+
+    #if canImport(PhotosUI)
+    init(item: PhotosPickerItem) async throws {
+        let types = item.supportedContentTypes
+        let isVideo = types.contains(where: { $0.conforms(to: .movie) })
+        let type = types.first(where: {
+            isVideo ? $0.conforms(to: .movie) : $0.conforms(to: .image)
+        })
+        guard let type, let data = try await item.loadTransferable(type: Data.self),
+              !data.isEmpty
+        else { throw StoriesContractError.unsupportedMedia }
+        guard data.count <= LiveNexusStoriesAPI.maximumUploadBytes else {
+            throw StoriesContractError.fileTooLarge(
+                maxBytes: LiveNexusStoriesAPI.maximumUploadBytes
+            )
+        }
+
+        let kind: StoryMediaKind = isVideo ? .video : .image
+        let mimeType = type.preferredMIMEType
+            ?? (isVideo ? "video/mp4" : "image/jpeg")
+        let extensionValue = type.preferredFilenameExtension
+            ?? (isVideo ? "mp4" : "jpg")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nexus-story-\(UUID().uuidString)")
+            .appendingPathExtension(extensionValue)
+        try data.write(to: url, options: [.atomic])
+        self.fileURL = url
+        self.mimeType = mimeType
+        self.kind = kind
+    }
+    #endif
+
+    func removeTemporaryFile() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}
+
+#if canImport(AVKit)
+private struct LocalStoryVideoPreview: View {
+    @State private var player: AVPlayer
+
+    init(url: URL) {
+        let player = AVPlayer(url: url)
+        player.isMuted = true
+        _player = State(initialValue: player)
+    }
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .onAppear { player.play() }
+            .onDisappear { player.pause() }
+            .accessibilityLabel("Предпросмотр выбранного видео")
+    }
+}
+#endif
+
+private func platformImage(at url: URL) -> Image? {
+    #if canImport(UIKit)
+    if let image = UIImage(contentsOfFile: url.path) {
+        return Image(uiImage: image)
+    }
+    #elseif canImport(AppKit)
+    if let image = NSImage(contentsOf: url) {
+        return Image(nsImage: image)
+    }
+    #endif
+    return nil
+}
+
+private extension Color {
+    init(hex: String) {
+        let clean = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let number = UInt64(clean, radix: 16) ?? 0x166FD9
+        self.init(
+            red: Double((number >> 16) & 0xFF) / 255,
+            green: Double((number >> 8) & 0xFF) / 255,
+            blue: Double(number & 0xFF) / 255
+        )
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func storyInlineNavigationTitle() -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func storyTransitionSource(
+        id: String,
+        namespace: Namespace.ID
+    ) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func storyViewerTransition(
+        sourceID: String,
+        namespace: Namespace.ID
+    ) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            navigationTransition(.zoom(sourceID: sourceID, in: namespace))
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}

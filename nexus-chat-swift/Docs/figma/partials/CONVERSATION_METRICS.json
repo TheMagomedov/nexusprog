@@ -1,0 +1,683 @@
+{
+  "schemaVersion": "1.0.0",
+  "scope": "VS-01 conversation metrics",
+  "source": {
+    "figmaFileKey": "E5yMyGPxRxBSmCxSZ672kU",
+    "rawFile": "/Users/amirmagomedov/Desktop/NexusFigmaHandoff/raw/file.json",
+    "rawFileSHA256": "821048f49db45f02316a44e4d506b70695586b597c88e65204a8273ff66da159",
+    "nodeIndex": "/Users/amirmagomedov/Desktop/NexusFigmaHandoff/index/nodes.json",
+    "nodeIndexSHA256": "aa0e1ac52f6559847ad0782cc732f8f67a5c830ebdf937d5b19e4c82c8b484f3",
+    "childrenIndex": "/Users/amirmagomedov/Desktop/NexusFigmaHandoff/index/children-by-parent.json",
+    "childrenIndexSHA256": "db471acc8c4231d80d7143f4fbbb04798c86695ed0f1089522c7a71de3d55102",
+    "extractionMode": "Structured raw Figma JSON; indexes used only for ancestry and compact validation",
+    "units": "Figma points",
+    "coordinateSpace": "absoluteBoundingBox values are file-canvas coordinates; local positions are derived by subtracting the owning root origin",
+    "nullRule": "A property absent from raw JSON is omitted; no values were inferred"
+  },
+  "requestedNodes": [
+    "6802:19987",
+    "6064:8769",
+    "6802:20320",
+    "6036:2594",
+    "6802:20291",
+    "6771:7156",
+    "6026:2360"
+  ],
+  "screen": {
+    "id": "6802:19987",
+    "name": "Chats - Personal",
+    "type": "FRAME",
+    "page": {
+      "id": "6016:11367",
+      "name": "􀇶 General"
+    },
+    "absoluteBoundingBox": { "x": -15.0, "y": 1414.0, "width": 402.0, "height": 874.0 },
+    "absoluteRenderBounds": { "x": -39.0, "y": 1391.0, "width": 450.0, "height": 920.0 },
+    "clipsContent": false,
+    "cornerRadius": 44.0,
+    "cornerSmoothing": 0.6000000238418579,
+    "fills": [
+      { "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } }
+    ],
+    "strokes": [],
+    "effects": [],
+    "descendantAudit": {
+      "nodeCountIncludingRoot": 1010,
+      "descendantCount": 1009
+    },
+    "hierarchy": [
+      {
+        "id": "6802:19988",
+        "name": "Screen",
+        "type": "FRAME",
+        "absoluteBoundingBox": { "x": -15.0, "y": 1414.0, "width": 402.0, "height": 874.0 },
+        "localBoundingBox": { "x": 0.0, "y": 0.0, "width": 402.0, "height": 874.0 },
+        "layout": {
+          "mode": "VERTICAL",
+          "sizingHorizontal": "FIXED",
+          "sizingVertical": "FIXED",
+          "itemSpacing": 10.0,
+          "paddingTop": 116.0,
+          "paddingBottom": 74.0
+        },
+        "clipsContent": true,
+        "cornerRadius": 44.0,
+        "fills": [
+          {
+            "type": "SOLID",
+            "blendMode": "NORMAL",
+            "color": { "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 },
+            "variableId": "VariableID:6023:1903"
+          }
+        ]
+      },
+      {
+        "id": "6802:19989",
+        "name": "Content Area",
+        "type": "FRAME",
+        "absoluteBoundingBox": { "x": -15.0, "y": 1530.0, "width": 402.0, "height": 684.0 },
+        "localBoundingBox": { "x": 0.0, "y": 116.0, "width": 402.0, "height": 684.0 },
+        "absoluteRenderBounds": { "x": -15.0, "y": 1433.0, "width": 402.0, "height": 781.0 },
+        "layout": {
+          "mode": "VERTICAL",
+          "sizingHorizontal": "FILL",
+          "sizingVertical": "FILL",
+          "primaryAxisAlignItems": "MAX",
+          "itemSpacing": 4.0,
+          "paddingLeft": 4.0,
+          "paddingRight": 4.0,
+          "paddingTop": 8.0,
+          "paddingBottom": 8.0
+        },
+        "overflowDirection": "VERTICAL_SCROLLING",
+        "clipsContent": false,
+        "fills": [],
+        "strokes": [],
+        "effects": []
+      },
+      {
+        "id": "6802:19998",
+        "name": "Scroll Edge Effect - Soft",
+        "type": "INSTANCE",
+        "componentId": "6022:909",
+        "locked": true,
+        "absoluteBoundingBox": { "x": -15.0, "y": 1414.0, "width": 402.0, "height": 116.0 },
+        "localBoundingBox": { "x": 0.0, "y": 0.0, "width": 402.0, "height": 116.0 },
+        "constraints": { "vertical": "TOP", "horizontal": "SCALE" },
+        "componentProperties": { "Edge": "Top" },
+        "effects": [
+          {
+            "type": "BACKGROUND_BLUR",
+            "visible": true,
+            "blurType": "PROGRESSIVE",
+            "startRadius": 0.0,
+            "startOffset": { "x": 0.5, "y": 1.0 },
+            "endOffset": { "x": 0.5, "y": 0.0 },
+            "radius": 10.0,
+            "radiusVariableId": "VariableID:6022:916"
+          }
+        ]
+      },
+      {
+        "id": "6802:19999",
+        "name": "Scroll Edge Effect - Soft",
+        "type": "INSTANCE",
+        "componentId": "6022:909",
+        "locked": true,
+        "absoluteBoundingBox": { "x": -15.0, "y": 2214.0, "width": 402.0, "height": 74.0 },
+        "localBoundingBox": { "x": 0.0, "y": 800.0, "width": 402.0, "height": 74.0 },
+        "constraints": { "vertical": "BOTTOM", "horizontal": "SCALE" },
+        "componentProperties": { "Edge": "Top" },
+        "effects": [
+          {
+            "type": "BACKGROUND_BLUR",
+            "visible": true,
+            "blurType": "PROGRESSIVE",
+            "startRadius": 0.0,
+            "startOffset": { "x": 0.5, "y": 1.0 },
+            "endOffset": { "x": 0.5, "y": 0.0 },
+            "radius": 10.0,
+            "radiusVariableId": "VariableID:6022:916"
+          }
+        ]
+      },
+      {
+        "id": "6802:20002",
+        "name": "Home Indicator",
+        "type": "INSTANCE",
+        "componentId": "6022:1948",
+        "visible": false,
+        "locked": true,
+        "absoluteBoundingBox": { "x": -15.0, "y": 2254.0, "width": 402.0, "height": 34.0 },
+        "localBoundingBox": { "x": 0.0, "y": 840.0, "width": 402.0, "height": 34.0 },
+        "componentProperties": { "Show Home Indicator#5707:0": true, "Orientation": "Portrait" }
+      },
+      {
+        "id": "6802:20003",
+        "name": "Status bar",
+        "type": "INSTANCE",
+        "componentId": "6022:1933",
+        "locked": true,
+        "absoluteBoundingBox": { "x": -15.0, "y": 1414.0, "width": 402.0, "height": 62.0 },
+        "localBoundingBox": { "x": 0.0, "y": 0.0, "width": 402.0, "height": 62.0 },
+        "layout": {
+          "mode": "HORIZONTAL",
+          "primaryAxisAlignItems": "CENTER",
+          "counterAxisAlignItems": "CENTER",
+          "itemSpacing": 154.0,
+          "paddingLeft": 16.0,
+          "paddingRight": 16.0,
+          "paddingTop": 21.0,
+          "paddingBottom": 19.0
+        },
+        "componentProperties": { "Time#5466:2": "9:41", "Size": "iPhone 16 Pro and 16 Max" }
+      },
+      {
+        "id": "6802:20004",
+        "name": "Bezels",
+        "type": "INSTANCE",
+        "componentId": "790:2670",
+        "locked": true,
+        "absoluteBoundingBox": { "x": -15.0, "y": 1414.0, "width": 402.0, "height": 874.0 },
+        "absoluteRenderBounds": { "x": -39.0, "y": 1391.0, "width": 450.0, "height": 920.0 },
+        "cornerRadius": 5.0,
+        "strokeWeight": 18.0,
+        "strokeAlign": "OUTSIDE",
+        "componentProperties": { "Show Screen#2757:0": false, "Style": "Iphone 17 pro" },
+        "fills": [
+          { "visible": false, "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 1.0, "g": 0.0, "b": 0.0, "a": 1.0 } }
+        ]
+      }
+    ],
+    "background": {
+      "id": "6802:20408",
+      "name": "Backgrounds",
+      "type": "INSTANCE",
+      "componentId": "1919:222",
+      "locked": true,
+      "layoutPositioning": "ABSOLUTE",
+      "constraints": { "vertical": "TOP_BOTTOM", "horizontal": "LEFT_RIGHT" },
+      "absoluteBoundingBox": { "x": -15.0, "y": 1414.0, "width": 402.0, "height": 874.0 },
+      "localBoundingBox": { "x": 0.0, "y": 0.0, "width": 402.0, "height": 874.0 },
+      "clipsContent": true,
+      "componentProperties": {
+        "Theme": "Light",
+        "Type": "Default",
+        "Show Overlay#7015:5": false,
+        "Show Blur#7015:0": false
+      },
+      "fillStyleId": "1985:11059",
+      "fills": [
+        {
+          "type": "SOLID",
+          "blendMode": "NORMAL",
+          "color": { "r": 0.572549045085907, "g": 0.7176470756530762, "b": 0.5333333611488342, "a": 1.0 }
+        },
+        {
+          "type": "GRADIENT_RADIAL",
+          "blendMode": "LIGHTEN",
+          "gradientHandlePositions": [
+            { "x": 0.0, "y": 0.0 },
+            { "x": 0.1306666712111323, "y": 0.6465517310929287 },
+            { "x": -0.641252783846053, "y": 0.02764020663004607 }
+          ],
+          "gradientStops": [
+            { "position": 0.0, "color": { "r": 0.8392156958580017, "g": 0.8470588326454163, "b": 0.5882353186607361, "a": 1.0 } },
+            { "position": 1.0, "color": { "r": 0.8392156958580017, "g": 0.8470588326454163, "b": 0.5882353186607361, "a": 0.0 } }
+          ]
+        },
+        {
+          "type": "GRADIENT_RADIAL",
+          "blendMode": "NORMAL",
+          "gradientHandlePositions": [
+            { "x": 0.9999998666320562, "y": 0.9999998738543866 },
+            { "x": 0.9999999531076993, "y": 0.351600942939426 },
+            { "x": 1.5774577327480872, "y": 0.9999998902800268 }
+          ],
+          "gradientStops": [
+            { "position": 0.0, "color": { "r": 0.8588235378265381, "g": 0.8666666746139526, "b": 0.7450980544090271, "a": 1.0 } },
+            { "position": 1.0, "color": { "r": 0.8588235378265381, "g": 0.8666666746139526, "b": 0.7450980544090271, "a": 0.0 } }
+          ]
+        },
+        {
+          "type": "GRADIENT_RADIAL",
+          "blendMode": "NORMAL",
+          "gradientHandlePositions": [
+            { "x": 1.4338531750812678e-7, "y": 0.9999999541026934 },
+            { "x": 0.49866668321489327, "y": 0.47290640847647947 },
+            { "x": 0.46942459786825863, "y": 1.094719309209236 }
+          ],
+          "gradientStops": [
+            { "position": 0.0, "color": { "r": 0.47058823704719543, "g": 0.6392157077789307, "b": 0.5372549295425415, "a": 1.0 } },
+            { "position": 1.0, "color": { "r": 0.47058823704719543, "g": 0.6392157077789307, "b": 0.5372549295425415, "a": 0.0 } }
+          ]
+        }
+      ],
+      "strokes": [],
+      "effects": [],
+      "pattern": {
+        "id": "I6802:20408;6020:6762",
+        "componentId": "1917:9813",
+        "componentProperties": { "Background": "Toys" },
+        "absoluteBoundingBox": { "x": -68.0, "y": 1414.0, "width": 507.0, "height": 873.0 }
+      }
+    },
+    "dateSeparator": {
+      "presentInScreen": false,
+      "audit": {
+        "screenRoot": "6802:19987",
+        "screenDescendantsScanned": 1009,
+        "nodesNamedDate": [],
+        "instancesOfComponent6133:11652": []
+      },
+      "canonicalReusableComponent": {
+        "id": "6133:11652",
+        "name": "Date",
+        "type": "COMPONENT",
+        "absoluteBoundingBox": { "x": 1700.0, "y": 5140.0, "width": 47.0, "height": 24.0 },
+        "layout": {
+          "mode": "HORIZONTAL",
+          "sizingHorizontal": "HUG",
+          "sizingVertical": "HUG",
+          "primaryAxisAlignItems": "CENTER",
+          "counterAxisAlignItems": "CENTER",
+          "itemSpacing": 10.0,
+          "paddingLeft": 6.0,
+          "paddingRight": 6.0,
+          "paddingTop": 3.0,
+          "paddingBottom": 3.0
+        },
+        "clipsContent": true,
+        "cornerRadius": 1000.0,
+        "background": {
+          "id": "6784:4555",
+          "componentId": "6782:13299",
+          "componentProperties": { "Mode": "Light" },
+          "fills": [
+            { "type": "SOLID", "blendMode": "OVERLAY", "opacity": 0.30000001192092896, "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } }
+          ],
+          "effects": [
+            { "type": "BACKGROUND_BLUR", "visible": true, "radius": 150.0 }
+          ]
+        },
+        "label": {
+          "id": "6133:11648",
+          "absoluteBoundingBox": { "x": 1706.0, "y": 5143.0, "width": 35.0, "height": 18.0 },
+          "characters": "Label",
+          "textStyleId": "6016:23464",
+          "typography": {
+            "fontFamily": "SF Pro",
+            "fontPostScriptName": "SFPro-Semibold",
+            "fontStyle": "Semibold",
+            "fontWeight": 590,
+            "fontSize": 13.0,
+            "letterSpacing": -0.07999999821186066,
+            "lineHeightPx": 18.0,
+            "lineHeightUnit": "PIXELS"
+          },
+          "fills": [
+            { "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 }, "variableId": "VariableID:6022:2237" }
+          ]
+        },
+        "exposedExampleInstance": {
+          "id": "6133:11908",
+          "componentId": "6133:11652",
+          "absoluteBoundingBox": { "x": 197.5, "y": 80.0, "width": 47.0, "height": 24.0 }
+        }
+      },
+      "nonDateSeparatorsInHiddenToolbarBranch": [
+        "I6802:20320;6342:8639;6795:6494;6342:6635",
+        "I6802:20320;6342:8639;6795:6561;6342:6638",
+        "I6802:20320;6342:8639;6795:6604;6342:6641"
+      ]
+    },
+    "contentRows": [
+      { "outerId": "6802:22026", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 1433.0, "width": 394.0, "height": 207.0 }, "innerId": "I6802:22026;6780:15575", "innerComponentId": "6772:32977", "sender": false, "messageType": "Map", "text": "I hope you like it 🫣" },
+      { "outerId": "6808:4557", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 1644.0, "width": 394.0, "height": 46.0 }, "innerId": "I6808:4557;6780:15575", "innerComponentId": "6786:8283", "sender": true, "messageType": "Text", "text": "Send a dice emoji to roll a die!" },
+      { "outerId": "6807:21050", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 1694.0, "width": 394.0, "height": 112.0 }, "innerId": "I6807:21050;6780:15575", "innerComponentId": "6773:5197", "sender": false, "messageType": "Sticker - Emoji", "text": "Advance to Illinois Ave. If you pass Go, collect coffee" },
+      { "outerId": "6808:4158", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 1810.0, "width": 394.0, "height": 64.0 }, "innerId": "I6808:4158;6780:15575", "innerComponentId": "6786:8283", "sender": true, "messageType": "Text", "text": "Advance to Illinois Ave. If you pass Go, collect coffee" },
+      { "outerId": "6802:21897", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 1878.0, "width": 394.0, "height": 32.0 }, "innerId": "I6802:21897;6780:15575", "innerComponentId": "6771:7157", "sender": false, "messageType": "Text", "text": "Passed! " },
+      { "outerId": "6802:20926", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 1914.0, "width": 394.0, "height": 220.0 }, "innerId": "I6802:20926;6780:15575", "innerComponentId": "6773:2836", "sender": false, "messageType": "Video" },
+      { "outerId": "6802:21289", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 2138.0, "width": 394.0, "height": 32.0 }, "innerId": "I6802:21289;6780:15575", "innerComponentId": "6786:8283", "sender": true, "messageType": "Text", "text": "Okay" },
+      { "outerId": "6807:20630", "outerComponentId": "6133:11715", "outerBoundingBox": { "x": -11.0, "y": 2174.0, "width": 394.0, "height": 32.0 }, "innerId": "I6807:20630;6780:15575", "innerComponentId": "6786:8283", "sender": true, "messageType": "Text", "text": "Wait for me there." }
+    ]
+  },
+  "toolbar": {
+    "componentSet": {
+      "id": "6064:8770",
+      "name": "Toobar - Top - Profile",
+      "spellingNote": "Toobar is the exact Figma name",
+      "absoluteBoundingBox": { "x": 5240.0, "y": -2.0, "width": 442.0, "height": 1519.0 },
+      "layout": { "mode": "GRID", "columns": 1, "rows": 6, "columnGap": 20.0, "rowGap": 20.0, "padding": 20.0 },
+      "variantAxis": { "name": "Type", "default": "Edit", "values": ["Default", "In Chat", "Expanded", "Scroll", "Edit", "Profile Color"] }
+    },
+    "component": {
+      "id": "6064:8769",
+      "name": "Type=In Chat",
+      "type": "COMPONENT",
+      "absoluteBoundingBox": { "x": 5260.0, "y": 92.0, "width": 402.0, "height": 54.0 },
+      "absoluteRenderBounds": { "x": 5240.0, "y": 60.0, "width": 442.0, "height": 124.0 },
+      "layout": { "mode": "VERTICAL", "sizingHorizontal": "FIXED", "sizingVertical": "HUG", "counterAxisAlignItems": "CENTER", "itemSpacing": 10.0, "paddingLeft": 16.0, "paddingRight": 16.0, "paddingBottom": 10.0 },
+      "fills": [],
+      "strokes": [],
+      "effects": [],
+      "children": [
+        { "id": "6342:7930", "name": "Title and Controls", "absoluteBoundingBox": { "x": 5276.0, "y": 92.0, "width": 370.0, "height": 44.0 }, "layoutMode": "HORIZONTAL" },
+        { "id": "6342:8639", "name": "Under ToolBar", "componentId": "6342:8596", "visible": false, "absoluteBoundingBox": { "x": 5276.0, "y": 146.0, "width": 370.0, "height": 131.0 }, "layoutMode": "VERTICAL", "cornerRadius": 22.0 }
+      ]
+    },
+    "instance": {
+      "id": "6802:20320",
+      "name": "Toobar",
+      "type": "INSTANCE",
+      "componentId": "6064:8769",
+      "absoluteBoundingBox": { "x": -15.0, "y": 1476.0, "width": 402.0, "height": 54.0 },
+      "localBoundingBox": { "x": 0.0, "y": 62.0, "width": 402.0, "height": 54.0 },
+      "absoluteRenderBounds": { "x": -39.0, "y": 1444.0, "width": 450.0, "height": 124.0 },
+      "layout": { "mode": "VERTICAL", "sizingHorizontal": "FIXED", "sizingVertical": "HUG", "counterAxisAlignItems": "CENTER", "itemSpacing": 10.0, "paddingLeft": 16.0, "paddingRight": 16.0, "paddingBottom": 10.0 },
+      "componentProperties": {
+        "Type": "In Chat",
+        "Show Pinned Music#6064:29": true,
+        "Show Trailing Button#6066:12": true,
+        "Show Major Badge#6066:18": false,
+        "Show Profile Symbols#6066:0": true,
+        "Show Secret Chat#6806:0": false,
+        "Show Rating#6130:56": false,
+        "Show Premium Status#6064:24": true,
+        "Show Under ToolBar#6342:12": false,
+        "Show Verifed Badge#6122:0": false,
+        "Pinned Music Song Name#6064:39": "Name",
+        "Pinned Music Song Artist#6064:44": "Artist",
+        "Profile Symbol#6800:5": "6614:21737"
+      },
+      "visibleGeometry": [
+        { "id": "I6802:20320;6342:7930", "name": "Title and Controls", "absoluteBoundingBox": { "x": 1.0, "y": 1476.0, "width": 370.0, "height": 44.0 } },
+        { "id": "I6802:20320;6064:8003", "name": "Leading", "absoluteBoundingBox": { "x": 1.0, "y": 1476.0, "width": 147.0, "height": 44.0 } },
+        { "id": "I6802:20320;6064:8004", "name": "Button Group", "componentId": "6036:3519", "absoluteBoundingBox": { "x": 1.0, "y": 1476.0, "width": 44.0, "height": 44.0 } },
+        { "id": "I6802:20320;6078:6438", "name": "Title and Subtitle", "absoluteBoundingBox": { "x": 145.0, "y": 1476.0, "width": 82.0, "height": 44.0 } },
+        { "id": "I6802:20320;6064:8008", "name": "Trailing", "absoluteBoundingBox": { "x": 224.0, "y": 1476.0, "width": 147.0, "height": 44.0 } },
+        { "id": "I6802:20320;6144:6880", "name": "Trailing", "absoluteBoundingBox": { "x": 327.0, "y": 1476.0, "width": 44.0, "height": 44.0 } },
+        { "id": "I6802:20320;6256:7818", "name": "Avatar", "componentId": "6256:9574", "absoluteBoundingBox": { "x": 330.0, "y": 1479.0, "width": 38.0, "height": 38.0 }, "imageRef": "73d8570d87befbc1e34fcadf5da5626206c64a7e", "componentProperties": { "Story": false, "Size": "38px" } }
+      ],
+      "typography": [
+        {
+          "id": "I6802:20320;6064:8004;6036:3672;6036:3339",
+          "role": "backGlyph",
+          "characters": "􀯶",
+          "absoluteBoundingBox": { "x": 14.5, "y": 1488.0, "width": 17.0, "height": 20.0 },
+          "style": { "fontFamily": "SF Pro", "fontPostScriptName": "SFPro-Medium", "fontWeight": 510, "fontSize": 17.0, "letterSpacing": 0.0, "lineHeightPx": 20.287109375, "lineHeightUnit": "INTRINSIC_%", "opentypeFlags": { "SS16": 1 } },
+          "fills": [{ "type": "SOLID", "blendMode": "LINEAR_BURN", "color": { "r": 0.10196078568696976, "g": 0.10196078568696976, "b": 0.10196078568696976, "a": 1.0 }, "variableId": "VariableID:6787:34946" }]
+        },
+        {
+          "id": "I6802:20320;6798:16969;6794:12750",
+          "role": "title",
+          "characters": "Cat",
+          "absoluteBoundingBox": { "x": 161.0, "y": 1482.0, "width": 26.0, "height": 18.0 },
+          "style": { "fontFamily": "SF Pro", "fontPostScriptName": "SFPro-Semibold", "fontWeight": 590, "fontSize": 15.0, "letterSpacing": -0.23000000417232513, "lineHeightPx": 18.0, "lineHeightUnit": "PIXELS" },
+          "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.20000000298023224, "g": 0.20000000298023224, "b": 0.20000000298023224, "a": 1.0 }, "variableId": "VariableID:6022:9349" }]
+        },
+        {
+          "id": "I6802:20320;6798:17049;6794:12760",
+          "role": "subtitle",
+          "characters": "last seen just now",
+          "absoluteBoundingBox": { "x": 163.0, "y": 1500.0, "width": 104.0, "height": 14.0 },
+          "style": { "fontFamily": "SF Pro", "fontPostScriptName": "SFPro-Medium", "fontWeight": 510, "fontSize": 12.0, "letterSpacing": 0.0, "lineHeightPx": 14.0, "lineHeightUnit": "PIXELS" },
+          "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.6000000238418579, "g": 0.6000000238418579, "b": 0.6000000238418579, "a": 1.0 }, "variableId": "VariableID:6022:9346" }]
+        }
+      ],
+      "hiddenUnderToolbar": {
+        "id": "I6802:20320;6342:8639",
+        "visible": false,
+        "absoluteBoundingBox": { "x": 1.0, "y": 1530.0, "width": 370.0, "height": 131.0 },
+        "componentProperties": { "Show Pinned Messages#6342:30": true, "Show Live Location#6342:27": false, "Show Music#6342:24": false }
+      }
+    }
+  },
+  "writeBar": {
+    "componentSet": {
+      "id": "6035:2423",
+      "name": "Write Bar",
+      "absoluteBoundingBox": { "x": 1361.0, "y": 0.0, "width": 440.0, "height": 648.0 },
+      "layout": { "mode": "VERTICAL", "sizingHorizontal": "FIXED", "sizingVertical": "HUG", "itemSpacing": 20.0, "padding": 20.0 },
+      "properties": {
+        "Bot Button#6130:45": { "type": "BOOLEAN", "defaultValue": false },
+        "Type": { "type": "VARIANT", "defaultValue": "Idle", "values": ["Idle", "Typing", "Video Message", "Voice Message", "Channels", "Button"] }
+      },
+      "variants": [
+        { "id": "6036:2594", "type": "Idle", "absoluteBoundingBox": { "x": 1381.0, "y": 20.0, "width": 402.0, "height": 74.0 } },
+        { "id": "6036:2606", "type": "Typing", "absoluteBoundingBox": { "x": 1381.0, "y": 114.0, "width": 402.0, "height": 74.0 } },
+        { "id": "6036:2618", "type": "Voice Message", "absoluteBoundingBox": { "x": 1381.0, "y": 208.0, "width": 402.0, "height": 74.0 } },
+        { "id": "6036:2631", "type": "Video Message", "absoluteBoundingBox": { "x": 1381.0, "y": 302.0, "width": 402.0, "height": 128.0 } },
+        { "id": "6130:15123", "type": "Channels", "absoluteBoundingBox": { "x": 1381.0, "y": 450.0, "width": 402.0, "height": 74.0 } },
+        { "id": "6258:6002", "type": "Button", "absoluteBoundingBox": { "x": 1381.0, "y": 544.0, "width": 402.0, "height": 84.0 } }
+      ]
+    },
+    "component": {
+      "id": "6036:2594",
+      "name": "Type=Idle",
+      "type": "COMPONENT",
+      "absoluteBoundingBox": { "x": 1381.0, "y": 20.0, "width": 402.0, "height": 74.0 },
+      "absoluteRenderBounds": { "x": 1369.0, "y": 0.0, "width": 426.0, "height": 114.0 },
+      "layout": { "mode": "HORIZONTAL", "sizingHorizontal": "FIXED", "sizingVertical": "HUG", "counterAxisAlignItems": "MAX", "itemSpacing": 6.0, "paddingLeft": 28.0, "paddingRight": 28.0, "paddingTop": 4.0, "paddingBottom": 28.0 },
+      "fills": [],
+      "strokes": [],
+      "effects": [],
+      "children": [
+        { "id": "6479:14397", "name": "Bot Button", "componentId": "6479:13941", "visible": false, "absoluteBoundingBox": { "x": 1409.0, "y": 24.0, "width": 82.0, "height": 42.0 }, "cornerRadius": 296.0 },
+        { "id": "6036:2596", "name": "Leading Button", "componentId": "6033:6466", "absoluteBoundingBox": { "x": 1409.0, "y": 24.0, "width": 42.0, "height": 42.0 }, "cornerRadius": 296.0 },
+        { "id": "6793:20629", "name": "_Write Bar", "componentId": "6793:20438", "absoluteBoundingBox": { "x": 1457.0, "y": 24.0, "width": 250.0, "height": 42.0 }, "cornerRadius": 21.0 },
+        { "id": "6036:2605", "name": "Trailing Button", "componentId": "6033:6466", "absoluteBoundingBox": { "x": 1713.0, "y": 24.0, "width": 42.0, "height": 42.0 }, "cornerRadius": 296.0 }
+      ]
+    },
+    "instance": {
+      "id": "6802:20291",
+      "name": "Write Bar",
+      "type": "INSTANCE",
+      "componentId": "6036:2594",
+      "absoluteBoundingBox": { "x": -15.0, "y": 2214.0, "width": 402.0, "height": 74.0 },
+      "localBoundingBox": { "x": 0.0, "y": 800.0, "width": 402.0, "height": 74.0 },
+      "componentProperties": { "Type": "Idle", "Bot Button#6130:45": false },
+      "visibleGeometry": [
+        { "id": "I6802:20291;6036:2596", "name": "Leading Button", "absoluteBoundingBox": { "x": 13.0, "y": 2218.0, "width": 42.0, "height": 42.0 }, "cornerRadius": 296.0 },
+        { "id": "I6802:20291;6793:20629", "name": "_Write Bar", "absoluteBoundingBox": { "x": 61.0, "y": 2218.0, "width": 250.0, "height": 42.0 }, "cornerRadius": 21.0 },
+        { "id": "I6802:20291;6036:2605", "name": "Trailing Button", "absoluteBoundingBox": { "x": 317.0, "y": 2218.0, "width": 42.0, "height": 42.0 }, "cornerRadius": 296.0 }
+      ],
+      "innerWriteBarProperties": {
+        "Mode": "Light",
+        "Message#6793:27": "Message",
+        "Show Reply#6793:21": false,
+        "Show Avatar#6793:19": false,
+        "Show Symbol 2#6793:23": false,
+        "Show Send Button#6793:25": false,
+        "Show Left-destruct Timer#6967:3": false,
+        "left-destruct timer#6967:0": "1m"
+      },
+      "placeholder": {
+        "id": "I6802:20291;6793:20629;6793:20440",
+        "characters": "Message",
+        "absoluteBoundingBox": { "x": 70.0, "y": 2227.0, "width": 202.0, "height": 22.0 },
+        "textStyleId": "6016:23451",
+        "style": { "fontFamily": "SF Pro", "fontPostScriptName": "SFPro-Regular", "fontWeight": 400, "fontSize": 17.0, "letterSpacing": -0.4300000071525574, "lineHeightPx": 22.0, "lineHeightUnit": "PIXELS" },
+        "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.6000000238418579, "g": 0.6000000238418579, "b": 0.6000000238418579, "a": 1.0 }, "variableId": "VariableID:6022:9346" }],
+        "blendMode": "LINEAR_BURN"
+      },
+      "symbols": [
+        { "id": "I6802:20291;6036:2596;6033:6468;6033:3287", "role": "leading", "characters": "", "absoluteBoundingBox": { "x": 16.0, "y": 2221.0, "width": 36.0, "height": 36.0 }, "style": { "fontFamily": "iostgico", "fontPostScriptName": "iostgico", "fontWeight": 400, "fontSize": 30.0, "lineHeightPx": 30.0 }, "fillVariableId": "VariableID:6787:34946", "fillBlendMode": "LINEAR_BURN" },
+        { "id": "I6802:20291;6036:2605;6033:6468;6033:3287", "role": "trailing", "characters": "", "absoluteBoundingBox": { "x": 320.0, "y": 2221.0, "width": 36.0, "height": 36.0 }, "style": { "fontFamily": "iostgico", "fontPostScriptName": "iostgico", "fontWeight": 400, "fontSize": 30.0, "lineHeightPx": 30.0 }, "fillVariableId": "VariableID:6787:34946", "fillBlendMode": "LINEAR_BURN" }
+      ]
+    }
+  },
+  "sharedGlassSurface": {
+    "componentId": "6022:1596",
+    "appliesTo": ["toolbar leading 44x44", "toolbar center 82x44", "toolbar trailing 44x44", "write bar leading 42x42", "write bar center 250x42", "write bar trailing 42x42"],
+    "fillAndShadow": {
+      "cornerSmoothing": 0.6000000238418579,
+      "fills": [
+        { "type": "SOLID", "blendMode": "NORMAL", "opacity": 0.6499999761581421, "color": { "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 } },
+        { "type": "SOLID", "blendMode": "COLOR_BURN", "color": { "r": 0.8666666746139526, "g": 0.8666666746139526, "b": 0.8666666746139526, "a": 1.0 } },
+        { "type": "SOLID", "blendMode": "DARKEN", "color": { "r": 0.969970703125, "g": 0.969970703125, "b": 0.969970703125, "a": 1.0 } }
+      ],
+      "strokes": [],
+      "effects": [
+        { "type": "DROP_SHADOW", "visible": true, "blendMode": "NORMAL", "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 0.11999999731779099 }, "offset": { "x": 0.0, "y": 8.0 }, "radius": 40.0, "showShadowBehindNode": false }
+      ]
+    },
+    "glassEffect": {
+      "cornerSmoothing": 0.6000000238418579,
+      "fills": [
+        { "type": "SOLID", "blendMode": "NORMAL", "opacity": 0.004000000189989805, "color": { "r": 0.0, "g": 0.0, "b": 0.0, "a": 1.0 } }
+      ],
+      "strokes": [],
+      "effects": [{ "type": "GLASS", "visible": true }]
+    },
+    "radiiBySurface": {
+      "toolbarControls": 296.0,
+      "writeBarRoundButtons": 296.0,
+      "writeBarCenterFillAndShadow": 24.0,
+      "writeBarCenterInstance": 21.0
+    }
+  },
+  "messageComponentSet": {
+    "id": "6771:7156",
+    "name": "Message",
+    "type": "COMPONENT_SET",
+    "absoluteBoundingBox": { "x": 0.0, "y": 826.0, "width": 864.0, "height": 2301.0 },
+    "layout": { "mode": "GRID", "columns": 2, "rows": 12, "columnGap": 20.0, "rowGap": 20.0, "paddingLeft": 20.0, "paddingRight": 20.0, "paddingTop": 20.0, "paddingBottom": 20.0 },
+    "clipsContent": true,
+    "cornerRadius": 18.0,
+    "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "opacity": 0.10000000149011612, "color": { "r": 0.41826921701431274, "g": 0.41826921701431274, "b": 0.41826921701431274, "a": 1.0 }, "variableId": "VariableID:6022:613" }],
+    "strokes": [{ "type": "SOLID", "blendMode": "NORMAL", "opacity": 0.25, "color": { "r": 0.08487425744533539, "g": 0.34927886724472046, "b": 0.6538461446762085, "a": 1.0 }, "variableId": "VariableID:6022:614" }],
+    "strokeWeight": 1.0,
+    "strokeAlign": "INSIDE",
+    "strokeDashes": [10.0, 5.0],
+    "effects": [],
+    "properties": {
+      "booleans": {
+        "Show Avatar#6771:11": false,
+        "Show Name#6771:12": false,
+        "Show Reply#6771:13": false,
+        "Show Reactions#6771:14": false,
+        "Show Buttons#6771:15": false,
+        "Show Bottom Button#6771:16": true,
+        "Show Top Button#6771:17": true,
+        "Show Comments#6771:18": false,
+        "Show Actions#6771:19": false
+      },
+      "text": { "Message#6771:21": "Text Message", "Call Status Symbol#6973:18": "", "Call Status#6973:43": "Canceled Call" },
+      "slots": ["Media Message#6772:27", "Reactions#6774:0"],
+      "variantAxes": {
+        "Sender": ["False", "True"],
+        "Message Type": ["Voice", "Text", "File", "Contact", "Media", "Message + Caption Above", "Message + Caption Bottom", "Map", "Video", "Sticker - Emoji", "Poll", "Call"]
+      }
+    },
+    "variantGeometryRule": {
+      "width": 402.0,
+      "itemSpacing": 6.0,
+      "incoming": { "x": 20.0, "paddingLeft": 8.0, "paddingRight": 24.0, "counterAxisAlignItems": "MAX" },
+      "outgoing": { "x": 442.0, "paddingLeft": 24.0, "paddingRight": 8.0, "primaryAxisAlignItems": "MAX", "counterAxisAlignItems": "MAX" },
+      "rootFills": [],
+      "rootStrokes": [],
+      "rootEffects": []
+    },
+    "variants": [
+      { "id": "6771:7157", "sender": false, "messageType": "Text", "absoluteBoundingBox": { "x": 20.0, "y": 846.0, "width": 402.0, "height": 32.0 } },
+      { "id": "6786:8283", "sender": true, "messageType": "Text", "absoluteBoundingBox": { "x": 442.0, "y": 846.0, "width": 402.0, "height": 32.0 } },
+      { "id": "6973:31766", "sender": false, "messageType": "Call", "absoluteBoundingBox": { "x": 20.0, "y": 898.0, "width": 402.0, "height": 56.0 } },
+      { "id": "6973:31794", "sender": true, "messageType": "Call", "absoluteBoundingBox": { "x": 442.0, "y": 898.0, "width": 402.0, "height": 56.0 } },
+      { "id": "6770:4993", "sender": false, "messageType": "Voice", "absoluteBoundingBox": { "x": 20.0, "y": 974.0, "width": 402.0, "height": 63.0 } },
+      { "id": "6786:8310", "sender": true, "messageType": "Voice", "absoluteBoundingBox": { "x": 442.0, "y": 974.0, "width": 402.0, "height": 63.0 } },
+      { "id": "6772:11600", "sender": false, "messageType": "File", "absoluteBoundingBox": { "x": 20.0, "y": 1057.0, "width": 402.0, "height": 63.0 } },
+      { "id": "6786:8334", "sender": true, "messageType": "File", "absoluteBoundingBox": { "x": 442.0, "y": 1057.0, "width": 402.0, "height": 63.0 } },
+      { "id": "6772:30825", "sender": false, "messageType": "Contact", "absoluteBoundingBox": { "x": 20.0, "y": 1140.0, "width": 402.0, "height": 125.0 } },
+      { "id": "6786:8358", "sender": true, "messageType": "Contact", "absoluteBoundingBox": { "x": 442.0, "y": 1140.0, "width": 402.0, "height": 125.0 } },
+      { "id": "6772:31435", "sender": false, "messageType": "Media", "absoluteBoundingBox": { "x": 20.0, "y": 1285.0, "width": 402.0, "height": 259.0 } },
+      { "id": "6786:8382", "sender": true, "messageType": "Media", "absoluteBoundingBox": { "x": 442.0, "y": 1285.0, "width": 402.0, "height": 259.0 } },
+      { "id": "6772:32529", "sender": false, "messageType": "Message + Caption Above", "absoluteBoundingBox": { "x": 20.0, "y": 1564.0, "width": 402.0, "height": 297.0 } },
+      { "id": "6786:8409", "sender": true, "messageType": "Message + Caption Above", "absoluteBoundingBox": { "x": 442.0, "y": 1564.0, "width": 402.0, "height": 297.0 } },
+      { "id": "6772:32666", "sender": false, "messageType": "Message + Caption Bottom", "absoluteBoundingBox": { "x": 20.0, "y": 1881.0, "width": 402.0, "height": 297.0 } },
+      { "id": "6786:8438", "sender": true, "messageType": "Message + Caption Bottom", "absoluteBoundingBox": { "x": 442.0, "y": 1881.0, "width": 402.0, "height": 297.0 } },
+      { "id": "6772:32977", "sender": false, "messageType": "Map", "absoluteBoundingBox": { "x": 20.0, "y": 2198.0, "width": 402.0, "height": 154.0 } },
+      { "id": "6786:8469", "sender": true, "messageType": "Map", "absoluteBoundingBox": { "x": 442.0, "y": 2198.0, "width": 402.0, "height": 154.0 } },
+      { "id": "6775:16309", "sender": false, "messageType": "Poll", "absoluteBoundingBox": { "x": 20.0, "y": 2372.0, "width": 402.0, "height": 283.0 } },
+      { "id": "6786:8492", "sender": true, "messageType": "Poll", "absoluteBoundingBox": { "x": 442.0, "y": 2372.0, "width": 402.0, "height": 283.0 } },
+      { "id": "6773:2836", "sender": false, "messageType": "Video", "absoluteBoundingBox": { "x": 20.0, "y": 2675.0, "width": 402.0, "height": 220.0 } },
+      { "id": "6786:8516", "sender": true, "messageType": "Video", "absoluteBoundingBox": { "x": 442.0, "y": 2675.0, "width": 402.0, "height": 220.0 } },
+      { "id": "6773:5197", "sender": false, "messageType": "Sticker - Emoji", "absoluteBoundingBox": { "x": 20.0, "y": 2915.0, "width": 402.0, "height": 192.0 } },
+      { "id": "6786:8546", "sender": true, "messageType": "Sticker - Emoji", "absoluteBoundingBox": { "x": 442.0, "y": 2915.0, "width": 402.0, "height": 192.0 } }
+    ],
+    "textVariantMetrics": {
+      "incoming": {
+        "rootId": "6771:7157",
+        "messageFrame": { "id": "6771:7159", "absoluteBoundingBox": { "x": 28.0, "y": 846.0, "width": 161.0, "height": 32.0 }, "layoutMode": "VERTICAL", "itemSpacing": 2.0 },
+        "bubble": { "id": "6771:7160", "absoluteBoundingBox": { "x": 28.0, "y": 846.0, "width": 161.0, "height": 32.0 }, "padding": 1.0 },
+        "background": { "id": "6771:7161", "componentId": "6414:9664", "absoluteBoundingBox": { "x": 28.0, "y": 846.0, "width": 161.0, "height": 32.0 }, "cornerRadius": 18.0, "componentProperties": { "Mode": "Light", "Type": "Single", "Sender": "False" }, "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0 }, "variableId": "VariableID:6022:2237" }] },
+        "content": { "id": "6771:7162", "absoluteBoundingBox": { "x": 29.0, "y": 847.0, "width": 159.0, "height": 30.0 }, "layoutMode": "VERTICAL", "itemSpacing": 4.0, "paddingLeft": 8.0, "paddingRight": 8.0, "paddingTop": 4.0, "paddingBottom": 4.0, "cornerRadius": 17.0, "cornerSmoothing": 0.6000000238418579 },
+        "text": { "id": "6851:11973", "characters": "Text Message", "absoluteBoundingBox": { "x": 37.0, "y": 851.0, "width": 106.0, "height": 22.0 } }
+      },
+      "outgoing": {
+        "rootId": "6786:8283",
+        "messageFrame": { "id": "6786:8285", "absoluteBoundingBox": { "x": 660.0, "y": 846.0, "width": 176.0, "height": 32.0 }, "layoutMode": "VERTICAL", "itemSpacing": 2.0 },
+        "bubble": { "id": "6786:8286", "absoluteBoundingBox": { "x": 660.0, "y": 846.0, "width": 176.0, "height": 32.0 }, "padding": 1.0 },
+        "background": { "id": "6786:8287", "componentId": "6414:6453", "absoluteBoundingBox": { "x": 660.0, "y": 846.0, "width": 176.0, "height": 32.0 }, "cornerRadius": 18.0, "componentProperties": { "Mode": "Light", "Type": "Single", "Sender": "True" }, "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.9372549057006836, "g": 0.9960784316062927, "b": 0.8666666746139526, "a": 1.0 }, "variableId": "VariableID:6784:4613" }] },
+        "content": { "id": "6786:8288", "absoluteBoundingBox": { "x": 661.0, "y": 847.0, "width": 174.0, "height": 30.0 }, "layoutMode": "VERTICAL", "itemSpacing": 4.0, "paddingLeft": 8.0, "paddingRight": 8.0, "paddingTop": 4.0, "paddingBottom": 4.0, "cornerRadius": 17.0, "cornerSmoothing": 0.6000000238418579 },
+        "text": { "id": "6786:8293", "characters": "Text Message", "absoluteBoundingBox": { "x": 669.0, "y": 851.0, "width": 106.0, "height": 22.0 } },
+        "paddingTime": { "id": "6786:8296", "componentId": "6414:6403", "absoluteBoundingBox": { "x": 789.0, "y": 861.0, "width": 38.0, "height": 12.0 }, "itemSpacing": 3.0, "componentProperties": { "Time#6414:2": "9:41", "Show Status#6772:24": true, "Media": "False" } }
+      },
+      "messageTypography": { "fontFamily": "SF Pro", "fontPostScriptName": "SFPro-Regular", "fontWeight": 400, "fontSize": 17.0, "letterSpacing": -0.4300000071525574, "lineHeightPx": 22.0, "lineHeightUnit": "PIXELS", "textStyleId": "6016:23451", "fillStyleId": "5:405" },
+      "timeTypography": { "fontFamily": "SF Pro", "fontPostScriptName": "SFPro-Regular", "fontWeight": 400, "fontSize": 11.0, "letterSpacing": 0.0, "lineHeightPx": 12.0, "lineHeightUnit": "PIXELS", "nodeOpacity": 0.5, "fillStyleId": "6784:3182" },
+      "deliveryTypography": { "fontFamily": "iostgico", "fontPostScriptName": "iostgico", "fontWeight": 400, "fontSize": 16.0, "lineHeightPx": 16.0, "lineHeightUnit": "PIXELS", "fillStyleId": "6784:3182", "textStyleId": "6342:6473" }
+    }
+  },
+  "chatPreviewComponentSet": {
+    "id": "6026:2360",
+    "name": "_Message",
+    "type": "COMPONENT_SET",
+    "absoluteBoundingBox": { "x": 758.0, "y": 1200.0, "width": 264.0, "height": 300.0 },
+    "layout": { "mode": "VERTICAL", "sizingHorizontal": "FIXED", "sizingVertical": "HUG", "itemSpacing": 20.0, "paddingLeft": 20.0, "paddingRight": 20.0, "paddingTop": 20.0, "paddingBottom": 20.0 },
+    "clipsContent": true,
+    "cornerRadius": 18.0,
+    "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "opacity": 0.10000000149011612, "color": { "r": 0.41826921701431274, "g": 0.41826921701431274, "b": 0.41826921701431274, "a": 1.0 }, "variableId": "VariableID:6022:613" }],
+    "strokes": [{ "type": "SOLID", "blendMode": "NORMAL", "color": { "r": 0.3333333432674408, "g": 0.6431372761726379, "b": 1.0, "a": 1.0 }, "variableId": "VariableID:6022:1944" }],
+    "strokeWeight": 1.0,
+    "strokeAlign": "INSIDE",
+    "strokeDashes": [10.0, 5.0],
+    "effects": [],
+    "properties": {
+      "Text#6027:0": { "type": "TEXT", "defaultValue": "This is text message" },
+      "Media#6027:3": { "type": "BOOLEAN", "defaultValue": false },
+      "Replied?#6064:0": { "type": "BOOLEAN", "defaultValue": false },
+      "Type": { "type": "VARIANT", "defaultValue": "Default", "values": ["Default", "Video Message", "Photo", "Album", "Voice Message", "Video", "Sticker"] }
+    },
+    "variants": [
+      { "id": "6026:2339", "type": "Default", "absoluteBoundingBox": { "x": 778.0, "y": 1220.0, "width": 200.0, "height": 20.0 }, "itemSpacing": 6.0 },
+      { "id": "6027:122", "type": "Photo", "absoluteBoundingBox": { "x": 778.0, "y": 1260.0, "width": 200.0, "height": 20.0 }, "itemSpacing": -100.0 },
+      { "id": "6027:130", "type": "Video", "absoluteBoundingBox": { "x": 778.0, "y": 1300.0, "width": 200.0, "height": 20.0 }, "itemSpacing": -100.0 },
+      { "id": "6027:136", "type": "Album", "absoluteBoundingBox": { "x": 778.0, "y": 1340.0, "width": 200.0, "height": 20.0 }, "itemSpacing": -100.0 },
+      { "id": "6026:2361", "type": "Video Message", "absoluteBoundingBox": { "x": 778.0, "y": 1380.0, "width": 200.0, "height": 20.0 }, "itemSpacing": 6.0 },
+      { "id": "6027:152", "type": "Voice Message", "absoluteBoundingBox": { "x": 778.0, "y": 1420.0, "width": 200.0, "height": 20.0 }, "itemSpacing": 6.0 },
+      { "id": "6045:5933", "type": "Sticker", "absoluteBoundingBox": { "x": 778.0, "y": 1460.0, "width": 200.0, "height": 20.0 }, "itemSpacing": 6.0 }
+    ],
+    "text": {
+      "sampleNodeId": "6026:2337",
+      "characters": "This is text message",
+      "absoluteBoundingBox": { "x": 778.0, "y": 1220.0, "width": 200.0, "height": 20.0 },
+      "style": { "fontFamily": "SF Pro", "fontPostScriptName": "SFPro-Regular", "fontWeight": 400, "fontSize": 15.0, "paragraphSpacing": 2.0, "textAutoResize": "TRUNCATE", "textTruncation": "ENDING", "letterSpacing": -0.23000000417232513, "lineHeightPx": 20.0, "lineHeightUnit": "PIXELS" },
+      "fills": [{ "type": "SOLID", "blendMode": "NORMAL", "opacity": 0.6000000238418579, "color": { "r": 0.23529411852359772, "g": 0.23529411852359772, "b": 0.26274511218070984, "a": 1.0 }, "variableId": "VariableID:6023:1913" }]
+    },
+    "mediaMetrics": {
+      "photoThumbnail": { "id": "6027:123", "width": 18.0, "height": 18.0, "cornerRadius": 4.0, "fillType": "IMAGE", "scaleMode": "FILL", "imageRef": "7f12ea1300756f144a0fb5daaf68dbfc01103a46" },
+      "videoThumbnail": { "id": "6027:131", "width": 18.0, "height": 18.0, "cornerRadius": 4.0, "fillType": "IMAGE", "scaleMode": "FILL", "imageRef": "7f12ea1300756f144a0fb5daaf68dbfc01103a46" },
+      "album": { "id": "6027:142", "width": 58.0, "height": 18.0, "layoutMode": "HORIZONTAL", "itemSpacing": 2.0, "thumbnailCount": 3, "thumbnailWidth": 18.0, "thumbnailHeight": 18.0 },
+      "videoMessage": { "id": "6026:2371", "width": 18.0, "height": 18.0, "cornerRadius": 1000.0, "fillType": "IMAGE", "scaleMode": "FILL", "imageRef": "7f12ea1300756f144a0fb5daaf68dbfc01103a46" },
+      "replyShape": { "id": "6064:4644", "width": 13.0, "height": 11.0, "fillVariableId": "VariableID:6023:1913", "fillOpacity": 0.6000000238418579 }
+    }
+  },
+  "implementationGuardrails": [
+    "Do not render component-set annotation fills or dashed borders in production UI.",
+    "Do not render the toolbar Under ToolBar branch while Show Under ToolBar#6342:12 is false.",
+    "Do not add a date separator to screen 6802:19987 and claim Figma parity; the node is absent from this frame.",
+    "Do not flatten the four background paints into a single approximate color.",
+    "Do not replace the GLASS effect with an unmeasured generic blur; preserve the fallback geometry separately if the runtime lacks native glass.",
+    "Preserve component and instance IDs in snapshot fixture metadata so visual diffs remain traceable."
+  ]
+}

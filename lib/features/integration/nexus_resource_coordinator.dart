@@ -1,0 +1,4 @@
+enum NexusResourceActivity { idle,chatListScrolling,chatPeek,forwarding,downloading,videoPlayback,audioPlayback,documentViewing,browserViewing }
+class NexusResourcePermit { const NexusResourcePermit(this.activity); final NexusResourceActivity activity; }
+class NexusNetworkBudget { const NexusNetworkBudget({this.maxForegroundDownloads=3,this.maxBackgroundDownloads=1,this.maxThumbnailRequests=2,this.reserveBandwidthForPlayback=true}); final int maxForegroundDownloads,maxBackgroundDownloads,maxThumbnailRequests; final bool reserveBandwidthForPlayback; }
+class NexusResourceCoordinator { final _active=<NexusResourceActivity>{}; Future<NexusResourcePermit> request(NexusResourceActivity a)async{_active.add(a);return NexusResourcePermit(a);} Future<void> release(NexusResourceActivity a)async{_active.remove(a);} bool isActive(NexusResourceActivity a)=>_active.contains(a); }

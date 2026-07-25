@@ -1,0 +1,20 @@
+{
+  "actual_source" : "actual.png",
+  "channel_threshold" : 8,
+  "differing_pixel_ratio" : 0.63490999999999997,
+  "differing_pixels" : 2007670,
+  "masked_regions" : [
+
+  ],
+  "figma_node" : "6802:19987",
+  "implementation_file" : "Sources/NexusMessaging/NexusConversationView.swift",
+  "mean_absolute_error" : 45.931955000000002,
+  "normalized_height" : 2622,
+  "normalized_width" : 1206,
+  "parity_status" : "VISUAL_REVIEW_REQUIRED",
+  "perceptual_similarity_proxy" : 0.72009100000000004,
+  "reference_normalization" : "Figma export effects cropped to the nominal 402x874 frame bounds, then resampled from 2x to the Simulator 3x raster",
+  "reference_source" : "../../../../DesignReference/Figma/TelegramIOSUIKit/screens/png/General__Chats - Personal__6802-19987.png",
+  "root_mean_square_error" : 71.376884000000004,
+  "schema_version" : 1
+}

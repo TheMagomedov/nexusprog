@@ -1,0 +1,618 @@
+import Foundation
+import NexusCore
+import NexusDomain
+import Observation
+
+private enum RemoteSearchFetch<Value: Sendable>: Sendable {
+    case success(Value)
+    case failure(String)
+    case unavailable
+    case cancelled
+}
+
+@MainActor
+@Observable
+public final class ChatListStore {
+    public let accountID: AccountID
+    public let mutationPolicy: ChatListMutationPolicy
+    public let managementStore: ChatManagementStore?
+
+    public private(set) var scope: ChatListScope
+    public var searchQuery = "" {
+        didSet {
+            guard searchQuery != oldValue else { return }
+            scheduleGlobalSearch()
+        }
+    }
+    public var filter: ChatListFilter = .all
+    public private(set) var chats: [ChatSummary] = []
+    public private(set) var phase: ChatListPhase = .idle
+    public private(set) var dataOrigin: ChatListDataOrigin = .none
+    public private(set) var isRefreshing = false
+    public private(set) var isShowingCachedFallback = false
+    public private(set) var lastErrorMessage: String?
+    public private(set) var lastSuccessfulRefreshAt: Date?
+    public private(set) var globalSearchResults = GlobalSearchResults.empty
+    public private(set) var isGlobalSearchLoading = false
+    public private(set) var isShowingCachedSearchFallback = false
+    public private(set) var globalSearchErrorMessage: String?
+    /// A bounded projection used only to decide whether the real archive row
+    /// exists and to render real avatar/title context. It intentionally is not
+    /// exposed as a total: the verified endpoint has no dedicated archive
+    /// count contract, so the client must not invent one.
+    public private(set) var archivedChatsPreview: [ChatSummary] = []
+
+    @ObservationIgnored private let repository: any ChatListRepository
+    @ObservationIgnored private let globalSearch: (any GlobalSearchRemoteSource)?
+    @ObservationIgnored private let globalUserSearch:
+        (any GlobalUserSearchRemoteSource)?
+    @ObservationIgnored private let clock: any NexusClock
+    @ObservationIgnored private let pageLimit: Int
+    @ObservationIgnored private let globalSearchLimit: Int
+    @ObservationIgnored private let globalUserSearchLimit: Int
+    @ObservationIgnored private let globalSearchDebounce: Duration
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var globalSearchTask: Task<Void, Never>?
+    @ObservationIgnored private var mutationTasks: [ChatID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var globalSearchGeneration = UUID()
+    @ObservationIgnored private var globalSearchCache: [String: GlobalSearchResults] = [:]
+    @ObservationIgnored private var globalSearchCacheOrder: [String] = []
+
+    public init(
+        accountID: AccountID,
+        repository: any ChatListRepository,
+        globalSearch: (any GlobalSearchRemoteSource)? = nil,
+        globalUserSearch: (any GlobalUserSearchRemoteSource)? = nil,
+        scope: ChatListScope = .inbox,
+        pageLimit: Int = 500,
+        globalSearchLimit: Int = 10,
+        globalUserSearchLimit: Int = 12,
+        globalSearchDebounce: Duration = .milliseconds(280),
+        mutationPolicy: ChatListMutationPolicy = .verifiedLegacyContracts,
+        managementStore: ChatManagementStore? = nil,
+        clock: any NexusClock = SystemNexusClock()
+    ) {
+        self.accountID = accountID
+        self.repository = repository
+        self.globalSearch = globalSearch
+        self.globalUserSearch = globalUserSearch
+        self.scope = scope
+        self.pageLimit = max(1, min(pageLimit, 1_000))
+        self.globalSearchLimit = max(
+            1,
+            min(globalSearchLimit, LiveGlobalSearchRemoteSource.maximumLimit)
+        )
+        self.globalUserSearchLimit = max(
+            1,
+            min(
+                globalUserSearchLimit,
+                LiveGlobalUserSearchRemoteSource.maximumLimit
+            )
+        )
+        self.globalSearchDebounce = max(.zero, globalSearchDebounce)
+        self.mutationPolicy = mutationPolicy
+        self.managementStore = managementStore
+        self.clock = clock
+    }
+
+    deinit {
+        loadTask?.cancel()
+        globalSearchTask?.cancel()
+        for task in mutationTasks.values { task.cancel() }
+    }
+
+    public var visibleChats: [ChatSummary] {
+        ChatListOrdering.filtered(chats, query: searchQuery)
+            .filter(filter.includes)
+    }
+
+    public var unreadTotal: Int {
+        chats.reduce(into: 0) { total, chat in
+            total += chat.unreadCount
+        }
+    }
+
+    public var pinnedCount: Int {
+        chats.lazy.filter(\.isPinned).count
+    }
+
+    public var hasSearchResults: Bool {
+        !visibleChats.isEmpty
+    }
+
+    public var isGlobalSearchEligible: Bool {
+        (globalSearch != nil || globalUserSearch != nil)
+            && GlobalSearchInput.isEligible(searchQuery)
+    }
+
+    public func mutationAvailability(
+        _ mutation: ChatListMutation,
+        for chat: ChatSummary
+    ) -> ChatListMutationAvailability {
+        if mutationTasks[chat.chatID] != nil { return .inProgress }
+        return mutationPolicy.availability(for: mutation, chat: chat)
+    }
+
+    public func apply(_ mutation: ChatListMutation, to chat: ChatSummary) {
+        guard mutationTasks[chat.chatID] == nil,
+              case .enabled = mutationPolicy.availability(
+                  for: mutation,
+                  chat: chat
+              )
+        else { return }
+
+        let original = chat
+        applyOptimistic(mutation, to: chat)
+        let task = Task { [weak self, repository] in
+            do {
+                let updated = try await repository.apply(mutation, to: original)
+                guard !Task.isCancelled, let self else { return }
+                self.commit(updated, mutation: mutation)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.restore(original)
+                self.lastErrorMessage = Self.message(for: error)
+            }
+            self?.mutationTasks[original.chatID] = nil
+        }
+        mutationTasks[chat.chatID] = task
+    }
+
+    /// Starts one cache-then-network load. Repeated view appearances do not
+    /// create duplicate work; an explicit refresh remains available.
+    public func start() {
+        guard loadTask == nil, phase == .idle else { return }
+        scheduleLoad()
+    }
+
+    public func refresh() {
+        scheduleLoad()
+    }
+
+    public func retryGlobalSearch() {
+        guard isGlobalSearchEligible else { return }
+        scheduleGlobalSearch()
+    }
+
+    public func selectScope(_ next: ChatListScope) {
+        guard next != scope else { return }
+        cancel()
+        scope = next
+        searchQuery = ""
+        filter = .all
+        chats = []
+        phase = .idle
+        dataOrigin = .none
+        lastErrorMessage = nil
+        isShowingCachedFallback = false
+        scheduleLoad()
+    }
+
+    /// Used by account/session teardown. Cancellation never clears already
+    /// rendered content; the owning coordinator decides when the store dies.
+    public func cancel() {
+        generation = UUID()
+        globalSearchGeneration = UUID()
+        loadTask?.cancel()
+        loadTask = nil
+        globalSearchTask?.cancel()
+        globalSearchTask = nil
+        for task in mutationTasks.values { task.cancel() }
+        mutationTasks.removeAll()
+        managementStore?.cancel()
+        isRefreshing = false
+        isGlobalSearchLoading = false
+        if phase == .loading {
+            phase = chats.isEmpty ? .idle : .content
+        }
+    }
+
+    /// Allows `.refreshable` and focused tests to await the task that remains
+    /// owned and cancellable by this store.
+    public func waitForCurrentLoad() async {
+        let task = loadTask
+        await task?.value
+    }
+
+    public func waitForCurrentGlobalSearch() async {
+        let task = globalSearchTask
+        await task?.value
+    }
+
+    public func waitForMutation(_ chatID: ChatID) async {
+        let task = mutationTasks[chatID]
+        await task?.value
+    }
+
+    private func scheduleLoad() {
+        loadTask?.cancel()
+        let nextGeneration = UUID()
+        generation = nextGeneration
+        let scope = scope
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.performLoad(scope: scope, generation: nextGeneration)
+        }
+    }
+
+    private func scheduleGlobalSearch() {
+        globalSearchTask?.cancel()
+        let nextGeneration = UUID()
+        globalSearchGeneration = nextGeneration
+        globalSearchErrorMessage = nil
+        isShowingCachedSearchFallback = false
+
+        guard globalSearch != nil || globalUserSearch != nil,
+              let query = try? GlobalSearchInput.validated(searchQuery)
+        else {
+            globalSearchResults = .empty
+            isGlobalSearchLoading = false
+            globalSearchTask = nil
+            return
+        }
+
+        if let cached = globalSearchCache[query] {
+            globalSearchResults = cached
+        } else {
+            globalSearchResults = .empty
+        }
+        isGlobalSearchLoading = true
+
+        let accountID = accountID
+        let globalLimit = globalSearchLimit
+        let userLimit = globalUserSearchLimit
+        let debounce = globalSearchDebounce
+        let globalUserSearch = globalUserSearch
+        globalSearchTask = Task {
+            [weak self, globalSearch, globalUserSearch] in
+            do {
+                if debounce > .zero { try await Task.sleep(for: debounce) }
+            } catch {
+                return
+            }
+
+            async let globalAttempt = Self.fetchGlobalResults(
+                from: globalSearch,
+                query: query,
+                accountID: accountID,
+                limit: globalLimit
+            )
+            async let userAttempt = Self.fetchUserResults(
+                from: globalUserSearch,
+                query: query,
+                accountID: accountID,
+                currentUserID: accountID.rawValue,
+                limit: userLimit
+            )
+            let (globalFetch, userFetch) = await (globalAttempt, userAttempt)
+            guard let self, self.isCurrentGlobalSearch(nextGeneration)
+            else { return }
+
+            let cached = self.globalSearchCache[query] ?? .empty
+            var messages = cached.messages
+            var groups = cached.groups
+            var channels = cached.channels
+            var globalUsers: [GlobalSearchUserResult] = []
+            var dedicatedUsers: [GlobalSearchUserResult]?
+            var errors: [String] = []
+            var receivedFreshData = false
+
+            switch globalFetch {
+            case let .success(results):
+                messages = results.messages
+                groups = results.groups
+                channels = results.channels
+                globalUsers = results.users
+                receivedFreshData = true
+            case let .failure(message):
+                errors.append(message)
+            case .unavailable, .cancelled:
+                break
+            }
+
+            switch userFetch {
+            case let .success(users):
+                dedicatedUsers = users
+                receivedFreshData = true
+            case let .failure(message):
+                errors.append(message)
+            case .unavailable, .cancelled:
+                break
+            }
+
+            let users = Self.mergeUsers(
+                primary: dedicatedUsers ?? [],
+                secondary: globalUsers + (dedicatedUsers == nil ? cached.users : []),
+                excluding: accountID.rawValue,
+                limit: userLimit
+            )
+            let results = GlobalSearchResults(
+                messages: messages,
+                groups: groups,
+                channels: channels,
+                users: users
+            )
+            self.globalSearchResults = results
+            if receivedFreshData { self.remember(results, for: query) }
+            self.isGlobalSearchLoading = false
+            self.isShowingCachedSearchFallback =
+                !errors.isEmpty && !cached.isEmpty
+            self.globalSearchErrorMessage = errors.isEmpty
+                ? nil
+                : errors.count == 1
+                    ? errors[0]
+                    : "Часть результатов поиска временно недоступна"
+            self.globalSearchTask = nil
+        }
+    }
+
+    private nonisolated static func fetchGlobalResults(
+        from source: (any GlobalSearchRemoteSource)?,
+        query: String,
+        accountID: AccountID,
+        limit: Int
+    ) async -> RemoteSearchFetch<GlobalSearchResults> {
+        guard let source else { return .unavailable }
+        do {
+            return .success(try await source.search(
+                    query: query,
+                    accountID: accountID,
+                    limit: limit
+                ))
+        } catch {
+            if isCancellation(error) { return .cancelled }
+            return .failure(globalSearchMessage(for: error))
+        }
+    }
+
+    private nonisolated static func fetchUserResults(
+        from source: (any GlobalUserSearchRemoteSource)?,
+        query: String,
+        accountID: AccountID,
+        currentUserID: String,
+        limit: Int
+    ) async -> RemoteSearchFetch<[GlobalSearchUserResult]> {
+        guard let source else { return .unavailable }
+        do {
+            return .success(try await source.searchUsers(
+                query: query,
+                accountID: accountID,
+                currentUserID: currentUserID,
+                limit: limit
+            ))
+        } catch {
+            if isCancellation(error) { return .cancelled }
+            return .failure(globalSearchMessage(for: error))
+        }
+    }
+
+    private nonisolated static func mergeUsers(
+        primary: [GlobalSearchUserResult],
+        secondary: [GlobalSearchUserResult],
+        excluding currentUserID: String,
+        limit: Int
+    ) -> [GlobalSearchUserResult] {
+        var seen = Set<String>()
+        return (primary + secondary).filter {
+            $0.userID != currentUserID && seen.insert($0.userID).inserted
+        }.prefix(limit).map { $0 }
+    }
+
+    private func isCurrentGlobalSearch(_ expectedGeneration: UUID) -> Bool {
+        !Task.isCancelled && globalSearchGeneration == expectedGeneration
+    }
+
+    private func remember(_ results: GlobalSearchResults, for query: String) {
+        globalSearchCache[query] = results
+        globalSearchCacheOrder.removeAll { $0 == query }
+        globalSearchCacheOrder.append(query)
+        while globalSearchCacheOrder.count > 12 {
+            let removed = globalSearchCacheOrder.removeFirst()
+            globalSearchCache[removed] = nil
+        }
+    }
+
+    private func performLoad(
+        scope: ChatListScope,
+        generation expectedGeneration: UUID
+    ) async {
+        if chats.isEmpty { phase = .loading }
+        isRefreshing = !chats.isEmpty
+        lastErrorMessage = nil
+        isShowingCachedFallback = false
+
+        var cacheFailure: String?
+        if scope == .inbox {
+            await loadArchivedPreview(generation: expectedGeneration)
+        }
+        do {
+            let cached = try await repository.cachedChats(
+                accountID: accountID,
+                scope: scope,
+                limit: pageLimit
+            )
+            guard isCurrent(expectedGeneration) else { return }
+            if !cached.isEmpty {
+                chats = ChatListOrdering.canonicalized(
+                    cached,
+                    accountID: accountID,
+                    scope: scope,
+                    limit: pageLimit
+                )
+                dataOrigin = .cache
+                phase = .content
+            }
+        } catch {
+            guard !Self.isCancellation(error), isCurrent(expectedGeneration)
+            else { return }
+            cacheFailure = Self.message(for: error)
+        }
+
+        guard isCurrent(expectedGeneration) else { return }
+        isRefreshing = true
+
+        do {
+            let fresh = try await repository.refreshChats(
+                accountID: accountID,
+                scope: scope,
+                limit: pageLimit
+            )
+            guard isCurrent(expectedGeneration) else { return }
+            chats = ChatListOrdering.canonicalized(
+                fresh,
+                accountID: accountID,
+                scope: scope,
+                limit: pageLimit
+            )
+            dataOrigin = .remote
+            phase = chats.isEmpty ? .empty : .content
+            lastSuccessfulRefreshAt = clock.now
+            lastErrorMessage = nil
+            isShowingCachedFallback = false
+            if scope == .inbox {
+                // `OfflineFirstChatListRepository.refreshChats` has just
+                // committed the complete account snapshot. Read the archive
+                // projection from that same server-backed cache without a
+                // duplicate `/chats/` request.
+                await loadArchivedPreview(generation: expectedGeneration)
+            }
+        } catch {
+            guard !Self.isCancellation(error), isCurrent(expectedGeneration)
+            else { return }
+            let remoteFailure = Self.message(for: error)
+            if chats.isEmpty {
+                phase = .failed
+                dataOrigin = .none
+                lastErrorMessage = cacheFailure.map {
+                    "\($0). \(remoteFailure)"
+                } ?? remoteFailure
+            } else {
+                phase = .content
+                dataOrigin = .cache
+                isShowingCachedFallback = true
+                lastErrorMessage = "Показаны сохранённые чаты. \(remoteFailure)"
+            }
+        }
+
+        guard isCurrent(expectedGeneration) else { return }
+        isRefreshing = false
+        loadTask = nil
+    }
+
+    private func loadArchivedPreview(generation expectedGeneration: UUID) async {
+        do {
+            let archived = try await repository.cachedChats(
+                accountID: accountID,
+                scope: .archive,
+                limit: 3
+            )
+            guard isCurrent(expectedGeneration), scope == .inbox else { return }
+            archivedChatsPreview = ChatListOrdering.canonicalized(
+                archived,
+                accountID: accountID,
+                scope: .archive,
+                limit: 3
+            )
+        } catch {
+            // Archive discovery is supplemental. A cache failure must neither
+            // hide inbox rows nor fabricate an archive affordance.
+        }
+    }
+
+    private func isCurrent(_ expectedGeneration: UUID) -> Bool {
+        !Task.isCancelled && generation == expectedGeneration
+    }
+
+    private func applyOptimistic(
+        _ mutation: ChatListMutation,
+        to chat: ChatSummary
+    ) {
+        var updated = chat
+        switch mutation {
+        case .archive:
+            updated.isArchived.toggle()
+        case .pin:
+            updated.isPinned.toggle()
+        case .mute:
+            updated.isMuted.toggle()
+        case .unread:
+            updated.unreadCount = chat.unreadCount > 0 ? 0 : 1
+        }
+        commit(updated, mutation: mutation)
+    }
+
+    private func commit(
+        _ updated: ChatSummary,
+        mutation: ChatListMutation
+    ) {
+        if mutation == .archive {
+            updateArchivedPreview(with: updated)
+        }
+        if updated.isArchived != scope.isArchived {
+            chats.removeAll { $0.chatID == updated.chatID }
+        } else if let index = chats.firstIndex(where: {
+            $0.chatID == updated.chatID
+        }) {
+            chats[index] = updated
+        } else {
+            chats.append(updated)
+        }
+        chats = ChatListOrdering.sorted(chats)
+        phase = chats.isEmpty ? .empty : .content
+        lastErrorMessage = nil
+        _ = mutation
+    }
+
+    private func restore(_ original: ChatSummary) {
+        updateArchivedPreview(with: original)
+        if original.isArchived != scope.isArchived {
+            chats.removeAll { $0.chatID == original.chatID }
+        } else if let index = chats.firstIndex(where: {
+            $0.chatID == original.chatID
+        }) {
+            chats[index] = original
+        } else {
+            chats.append(original)
+        }
+        chats = ChatListOrdering.sorted(chats)
+        phase = .content
+    }
+
+    private func updateArchivedPreview(with chat: ChatSummary) {
+        archivedChatsPreview.removeAll { $0.chatID == chat.chatID }
+        if chat.isArchived {
+            archivedChatsPreview.append(chat)
+            archivedChatsPreview = Array(
+                ChatListOrdering.sorted(archivedChatsPreview).prefix(3)
+            )
+        }
+    }
+
+    private nonisolated static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        return (error as? NexusError) == .cancelled
+    }
+
+    private static func message(for error: Error) -> String {
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription,
+           !description.isEmpty
+        {
+            return description
+        }
+        return "Не удалось обновить список чатов"
+    }
+
+    private nonisolated static func globalSearchMessage(
+        for error: Error
+    ) -> String {
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription,
+           !description.isEmpty
+        {
+            return description
+        }
+        return "Глобальный поиск недоступен. Локальные чаты сохранены."
+    }
+}

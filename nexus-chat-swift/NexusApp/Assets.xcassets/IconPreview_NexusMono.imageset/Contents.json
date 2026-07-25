@@ -1,0 +1,23 @@
+{
+  "images": [
+    {
+      "filename": "IconPreview_NexusMono@1x.png",
+      "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "filename": "IconPreview_NexusMono@2x.png",
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "IconPreview_NexusMono@3x.png",
+      "idiom": "universal",
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

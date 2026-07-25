@@ -1,0 +1,31 @@
+[
+  {
+    "event": "gif_library_changed",
+    "library": "gifs",
+    "revision": 13,
+    "event_id": "gif-library-event-13",
+    "server_ts": "2026-07-17T09:03:00Z",
+    "trace_id": "example-trace-id",
+    "cursor": 1301,
+    "sequence": 1301
+  },
+  {
+    "event": "sticker_library_changed",
+    "library": "stickers",
+    "revision": 21,
+    "event_id": "sticker-library-event-21",
+    "server_ts": "2026-07-17T09:03:01Z",
+    "trace_id": "example-trace-id",
+    "cursor": 1302,
+    "sequence": 1302,
+    "replayed": true
+  },
+  {
+    "event": "replay_complete",
+    "from_cursor": 1300,
+    "next_cursor": 1302,
+    "latest_cursor": 1302,
+    "has_more": false,
+    "reset_required": false
+  }
+]

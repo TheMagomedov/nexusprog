@@ -1,0 +1,8 @@
+import 'dart:convert';
+enum ForwardAttributionRequest { showSender, hideSender }
+enum EffectiveForwardAttribution { linkedProfile, nameSnapshot, hidden, sourceChannel }
+enum ForwardCaptionMode { show, hide }
+enum ForwardGroupingMode { preserve, separate }
+class ForwardSourceReference { const ForwardSourceReference({required this.id,required this.sourceChatId,required this.sourceMessageId,required this.contentType,this.authorName,this.caption,this.protectedContent=false,this.captionMode=ForwardCaptionMode.show}); final String id,sourceChatId,sourceMessageId,contentType; final String? authorName,caption; final bool protectedContent; final ForwardCaptionMode captionMode; Map<String,Object?> toJson()=>{'id':id,'chatId':sourceChatId,'messageId':sourceMessageId,'contentType':contentType,'authorName':authorName,'caption':captionMode==ForwardCaptionMode.show?caption:null}; }
+class ForwardDestination { const ForwardDestination({required this.accountId,required this.chatId,required this.title}); final String accountId,chatId,title; }
+class ForwardDraft { ForwardDraft({required this.id,required this.accountId,List<ForwardSourceReference> sources=const [],List<ForwardDestination> destinations=const [],this.comment,this.sendSilently=false,this.scheduledAt}); final String id,accountId; final List<ForwardSourceReference> sources; final List<ForwardDestination> destinations; final String? comment; final bool sendSilently; final DateTime? scheduledAt; List<ForwardSourceReference> get sendableSources=>sources.where((s)=>!s.protectedContent).toList(); String encode()=>jsonEncode({'id':id,'accountId':accountId,'sources':sendableSources.map((e)=>e.toJson()).toList(),'comment':comment,'silent':sendSilently,'scheduledAt':scheduledAt?.toIso8601String()}); }

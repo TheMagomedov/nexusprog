@@ -1,0 +1,623 @@
+#if DEBUG
+import Foundation
+import NexusChatList
+import NexusCalls
+import NexusCommunities
+import NexusDomain
+import NexusMessaging
+import NexusPersistence
+
+actor DevelopmentPreviewCallHistoryService: CallHistoryServing {
+    func history(limit _: Int) async throws -> [CallHistoryRecord] { [] }
+    func clearHistory() async throws {}
+}
+
+actor DevelopmentPreviewMessagePersistence: MessageCache, ComposerDraftStore {
+    private var messagesByConversation: [String: [Message]] = [:]
+    private var draftsByConversation: [String: String] = [:]
+
+    func upsert(_ messages: [Message]) async throws {
+        for message in messages {
+            let key = conversationKey(
+                accountID: message.accountID,
+                chatID: message.chatID
+            )
+            var values = messagesByConversation[key] ?? []
+            if let index = values.firstIndex(where: {
+                $0.clientMessageID == message.clientMessageID
+            }) {
+                values[index] = message
+            } else {
+                values.append(message)
+            }
+            messagesByConversation[key] = values
+        }
+    }
+
+    func messages(
+        accountID: AccountID,
+        chatID: ChatID,
+        beforeSequence: Int64?,
+        limit: Int
+    ) async throws -> [Message] {
+        let values = messagesByConversation[
+            conversationKey(accountID: accountID, chatID: chatID)
+        ] ?? []
+        return Array(values
+            .filter { message in
+                guard let beforeSequence else { return true }
+                guard let sequence = message.sequence else { return true }
+                return sequence < beforeSequence
+            }
+            .sorted { lhs, rhs in
+                if lhs.sequence != rhs.sequence {
+                    return (lhs.sequence ?? .min) < (rhs.sequence ?? .min)
+                }
+                return lhs.createdAt < rhs.createdAt
+            }
+            .suffix(max(0, limit)))
+    }
+
+    func acknowledge(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientMessageID: ClientMessageID,
+        serverMessageID: MessageID,
+        sequence: Int64,
+        version: Int64
+    ) async throws {
+        let key = conversationKey(accountID: accountID, chatID: chatID)
+        guard var values = messagesByConversation[key],
+              let index = values.firstIndex(where: {
+                  $0.clientMessageID == clientMessageID
+              })
+        else { return }
+        values[index].messageID = serverMessageID
+        values[index].sequence = sequence
+        values[index].version = max(values[index].version, version)
+        values[index].deliveryState = .accepted
+        messagesByConversation[key] = values
+    }
+
+    func tombstone(
+        accountID: AccountID,
+        chatID: ChatID,
+        messageID: MessageID,
+        version: Int64
+    ) async throws {
+        let key = conversationKey(accountID: accountID, chatID: chatID)
+        guard var values = messagesByConversation[key],
+              let index = values.firstIndex(where: {
+                  $0.messageID == messageID
+              })
+        else { return }
+        values[index].content = .deleted
+        values[index].version = max(values[index].version, version)
+        messagesByConversation[key] = values
+    }
+
+    func draft(accountID: AccountID, chatID: ChatID) async throws -> String? {
+        draftsByConversation[conversationKey(
+            accountID: accountID,
+            chatID: chatID
+        )]
+    }
+
+    func saveDraft(
+        _ value: String?,
+        accountID: AccountID,
+        chatID: ChatID
+    ) async throws {
+        let key = conversationKey(accountID: accountID, chatID: chatID)
+        let normalized = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let normalized, !normalized.isEmpty {
+            draftsByConversation[key] = value
+        } else {
+            draftsByConversation.removeValue(forKey: key)
+        }
+    }
+
+    private func conversationKey(
+        accountID: AccountID,
+        chatID: ChatID
+    ) -> String {
+        "\(accountID.rawValue)\u{001F}\(chatID.rawValue)"
+    }
+}
+
+actor DevelopmentPreviewChatSource: ChatListRemoteSource {
+    func fetchChats(
+        accountID: AccountID,
+        limit: Int
+    ) async throws -> [ChatSummary] {
+        let now = Date()
+        return Array([
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-alexandra"),
+                kind: .personal,
+                title: "Александра",
+                subtitle: "Макеты Liquid Glass выглядят отлично ✨",
+                lastMessageAt: now.addingTimeInterval(-90),
+                unreadCount: 2,
+                isPinned: true,
+                isOnline: true,
+                version: 4
+            ),
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-nexus-team"),
+                kind: .group,
+                title: "Команда Nexus",
+                subtitle: "Release-сборка прошла проверку",
+                lastMessageAt: now.addingTimeInterval(-820),
+                mentionCount: 1,
+                version: 8
+            ),
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-design-lab"),
+                kind: .channel,
+                title: "Design Lab",
+                subtitle: "Новая система стеклянных поверхностей",
+                lastMessageAt: now.addingTimeInterval(-3_900),
+                isMuted: true,
+                role: .owner,
+                version: 6
+            ),
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-secret"),
+                kind: .secret,
+                title: "Защищённый диалог",
+                subtitle: "E2EE включается только после release gates",
+                lastMessageAt: now.addingTimeInterval(-7_200),
+                version: 2
+            ),
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-product-team"),
+                kind: .group,
+                title: "Product Team",
+                subtitle: "Марина: готовим следующий релиз",
+                lastMessageAt: now.addingTimeInterval(-10_800),
+                unreadCount: 1,
+                version: 7
+            ),
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-irina"),
+                kind: .personal,
+                title: "Ирина",
+                subtitle: "Встречаемся в 18:00",
+                lastMessageAt: now.addingTimeInterval(-13_200),
+                version: 4
+            ),
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-nexus-wallet"),
+                kind: .personal,
+                title: "Nexus Wallet",
+                subtitle: "Операция защищена",
+                lastMessageAt: now.addingTimeInterval(-15_600),
+                unreadCount: 1,
+                isMuted: true,
+                version: 5
+            ),
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("preview-saved"),
+                kind: .saved,
+                title: "Сохранённые сообщения",
+                subtitle: "Идеи, ссылки и важные заметки",
+                lastMessageAt: now.addingTimeInterval(-18_000),
+                version: 3
+            ),
+        ].prefix(max(1, min(limit, 1_000))))
+    }
+
+    func apply(
+        _ mutation: ChatListMutation,
+        to chat: ChatSummary
+    ) async throws -> ChatSummary {
+        var updated = chat
+        switch mutation {
+        case .archive: updated.isArchived.toggle()
+        case .pin: updated.isPinned.toggle()
+        case .mute: updated.isMuted.toggle()
+        case .unread: updated.unreadCount = chat.unreadCount > 0 ? 0 : 1
+        }
+        return updated
+    }
+}
+
+actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
+    private var sequence: Int64 = 100
+
+    func fetchMessages(
+        context: MessagingContext,
+        before: PageCursor?,
+        limit: Int
+    ) async throws -> Page<Message> {
+        _ = before
+        _ = limit
+        let now = Date()
+        let isGroup = context.chatKind == .group
+        let peer = UserID(isGroup ? "preview-dolphin" : "preview-peer")
+        let peerName = isGroup ? "Dolphin" : "Александра"
+        return Page(
+            items: [
+                Message(
+                    accountID: context.accountID,
+                    chatID: context.chatID,
+                    messageID: MessageID("preview-message-1"),
+                    clientMessageID: ClientMessageID("preview-message-1"),
+                    senderID: peer,
+                    senderDisplayName: peerName,
+                    content: .text("Привет! Нативная версия Nexus уже ощущается совсем по‑новому."),
+                    createdAt: now.addingTimeInterval(-320),
+                    sequence: 1,
+                    version: 1,
+                    deliveryState: .read,
+                    isOutgoing: false
+                ),
+                Message(
+                    accountID: context.accountID,
+                    chatID: context.chatID,
+                    messageID: MessageID("preview-message-2"),
+                    clientMessageID: ClientMessageID("preview-message-2"),
+                    senderID: context.currentUserID,
+                    content: .text("Да — SwiftUI, плавные переходы и безопасная архитектура 🚀"),
+                    createdAt: now.addingTimeInterval(-250),
+                    sequence: 2,
+                    version: 1,
+                    deliveryState: .read,
+                    isOutgoing: true
+                ),
+                Message(
+                    accountID: context.accountID,
+                    chatID: context.chatID,
+                    messageID: MessageID("preview-message-3"),
+                    clientMessageID: ClientMessageID("preview-message-3"),
+                    senderID: peer,
+                    senderDisplayName: peerName,
+                    content: .text("Особенно нравится аккуратный Liquid Glass и новый экран звонков."),
+                    createdAt: now.addingTimeInterval(-110),
+                    sequence: 3,
+                    version: 1,
+                    deliveryState: .delivered,
+                    isOutgoing: false
+                ),
+            ],
+            next: nil
+        )
+    }
+
+    func sendText(
+        context: MessagingContext,
+        text: String,
+        clientMessageID: ClientMessageID
+    ) async throws -> Message {
+        sequence += 1
+        return Message(
+            accountID: context.accountID,
+            chatID: context.chatID,
+            messageID: MessageID("preview-server-\(sequence)"),
+            clientMessageID: clientMessageID,
+            senderID: context.currentUserID,
+            content: .text(text),
+            createdAt: Date(),
+            sequence: sequence,
+            version: 1,
+            deliveryState: .accepted,
+            isOutgoing: true
+        )
+    }
+}
+
+/// Deterministic read-only data for visual evidence. It is compiled only in
+/// Debug and every mutation fails explicitly, so a preview action can never be
+/// mistaken for successful production backend work.
+actor DevelopmentPreviewCommunitiesAPI: NexusCommunitiesAPI {
+    static let communityID = "preview-nexus-team"
+
+    private let currentUserID: String
+
+    init(currentUserID: String) {
+        self.currentUserID = currentUserID
+    }
+
+    func fetchContacts() async throws -> [CommunityUser] {
+        [
+            CommunityUser(
+                id: "preview-penguin",
+                username: "penguin",
+                displayName: "Penguin 🐢",
+                isOnline: true
+            ),
+            CommunityUser(
+                id: "preview-dolphin",
+                username: "dolphin",
+                displayName: "Dolphin 🌙",
+                isOnline: true
+            ),
+            CommunityUser(
+                id: "preview-dog",
+                username: "dog",
+                displayName: "Dog",
+                lastSeen: "был(а) 3 минуты назад"
+            ),
+            CommunityUser(
+                id: "preview-cat",
+                username: "cat",
+                displayName: "Cat",
+                lastSeen: "был(а) 4 минуты назад"
+            ),
+            CommunityUser(
+                id: "preview-elephant",
+                username: "elephant",
+                displayName: "Elephant",
+                lastSeen: "был(а) 15 минут назад"
+            ),
+            CommunityUser(
+                id: "preview-pepe",
+                username: "pepe",
+                displayName: "Pepe ⭐️",
+                lastSeen: "был(а) 37 минут назад"
+            ),
+            CommunityUser(
+                id: "preview-giraffe",
+                username: "giraffe",
+                displayName: "Giraffe",
+                lastSeen: "был(а) 2 часа назад"
+            ),
+        ]
+    }
+
+    func searchUsers(query: String, limit: Int) async throws -> [CommunityUser] {
+        _ = query
+        _ = limit
+        return []
+    }
+
+    func fetchUser(id: String) async throws -> CommunityUser {
+        _ = id
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func fetchProfilePhotos(userID: String) async throws
+        -> [CommunityProfilePhoto]
+    {
+        _ = userID
+        return []
+    }
+
+    func addContact(userID: String) async throws -> CommunityUser {
+        _ = userID
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func renameContact(userID: String, localName: String) async throws
+        -> CommunityUser?
+    {
+        _ = userID
+        _ = localName
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func removeContact(userID: String) async throws {
+        _ = userID
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func blockUser(_ userID: String) async throws {
+        _ = userID
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func unblockUser(_ userID: String) async throws {
+        _ = userID
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func reportUser(_ userID: String, reason: String) async throws {
+        _ = userID
+        _ = reason
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func fetchCommunities() async throws -> [Community] {
+        [community]
+    }
+
+    func fetchCommunity(id: String) async throws -> Community {
+        guard id == Self.communityID else {
+            throw CommunityContractError.invalidIdentifier
+        }
+        return community
+    }
+
+    func fetchMembers(communityID: String) async throws -> [CommunityMember] {
+        guard communityID == Self.communityID else {
+            throw CommunityContractError.invalidIdentifier
+        }
+        return members
+    }
+
+    func searchCommunities(
+        kind: CommunityKind,
+        query: String,
+        limit: Int
+    ) async throws -> [CommunitySearchResult] {
+        guard kind == .group, limit > 0,
+              community.title.localizedCaseInsensitiveContains(query)
+        else { return [] }
+        return [CommunitySearchResult(
+            id: community.id,
+            kind: community.kind,
+            title: community.title,
+            avatarURL: community.avatarURL,
+            memberCount: community.memberCount ?? 0,
+            membership: community.membership,
+            requiresApproval: community.requiresApproval
+        )]
+    }
+
+    func createCommunity(_ draft: CommunityCreationDraft) async throws
+        -> Community
+    {
+        _ = draft
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func updateCommunity(
+        id: String,
+        draft: CommunityEditDraft
+    ) async throws {
+        _ = id
+        _ = draft
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func removeCommunity(id: String, forEveryone: Bool) async throws {
+        _ = id
+        _ = forEveryone
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func joinCommunity(id: String) async throws -> CommunityJoinResult {
+        _ = id
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func joinByInvite(_ value: String) async throws -> CommunityJoinResult {
+        _ = value
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func fetchInvites(communityID: String) async throws -> [CommunityInvite] {
+        _ = communityID
+        return []
+    }
+
+    func createInvite(
+        communityID: String,
+        expiresHours: Int,
+        maximumUses: Int
+    ) async throws -> CommunityInvite {
+        _ = communityID
+        _ = expiresHours
+        _ = maximumUses
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func revokeInvite(communityID: String, code: String) async throws {
+        _ = communityID
+        _ = code
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func fetchJoinRequests(communityID: String) async throws
+        -> [CommunityJoinRequest]
+    {
+        _ = communityID
+        return []
+    }
+
+    func decideJoinRequest(
+        communityID: String,
+        userID: String,
+        approve: Bool
+    ) async throws {
+        _ = communityID
+        _ = userID
+        _ = approve
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func addMember(communityID: String, userID: String) async throws {
+        _ = communityID
+        _ = userID
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func updateMember(
+        communityID: String,
+        userID: String,
+        role: CommunityRole,
+        customTitle: String?,
+        permissions: [String: Bool]?
+    ) async throws {
+        _ = communityID
+        _ = userID
+        _ = role
+        _ = customTitle
+        _ = permissions
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    func removeMember(communityID: String, userID: String) async throws {
+        _ = communityID
+        _ = userID
+        throw CommunityContractError.actionNotAllowed
+    }
+
+    private var community: Community {
+        Community(
+            id: Self.communityID,
+            kind: .group,
+            title: "Digital Nomads",
+            description: "A Nexus community for people working and travelling around the world.",
+            isPublic: true,
+            requiresApproval: false,
+            participantIDs: members.map(\.userID),
+            memberCount: 2_503,
+            membership: .member(role: .member),
+            myPermissions: [:]
+        )
+    }
+
+    private var members: [CommunityMember] {
+        [
+            CommunityMember(
+                userID: currentUserID,
+                username: "nexus",
+                displayName: "Penguin",
+                isOnline: true,
+                role: .member
+            ),
+            CommunityMember(
+                userID: "preview-dolphin",
+                username: "dolphin",
+                displayName: "Dolphin",
+                isOnline: true
+            ),
+            CommunityMember(
+                userID: "preview-dog",
+                username: "dog",
+                displayName: "Dog"
+            ),
+            CommunityMember(
+                userID: "preview-cat",
+                username: "cat",
+                displayName: "Cat"
+            ),
+            CommunityMember(
+                userID: "preview-elephant",
+                username: "elephant",
+                displayName: "Elephant"
+            ),
+            CommunityMember(
+                userID: "preview-pepe",
+                username: "pepe",
+                displayName: "Pepe"
+            ),
+            CommunityMember(
+                userID: "preview-giraffe",
+                username: "giraffe",
+                displayName: "Giraffe"
+            ),
+        ]
+    }
+}
+#endif

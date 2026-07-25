@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-07-19",
+  "sourceMatrix": "docs/figma/FIGMA_SCREEN_MATRIX_2026-07-19.json",
+  "summary": {
+    "referenceScreensWithoutDedicatedImplementation": 0,
+    "referenceScreensWithPartialImplementation": 8,
+    "implementedProductSurfaceGroupsWithoutDedicatedReference": 16,
+    "ambiguousReferenceGroups": 5
+  },
+  "referenceScreensWithoutDedicatedImplementation": [],
+  "referenceScreensWithPartialImplementation": [
+    {"nodeId": "6865:14622", "name": "Chats - Bot", "reason": "Typed native UI exists; production bot identity/start contract is missing."},
+    {"nodeId": "6865:14645", "name": "Chats - Bot - Info", "reason": "Typed native UI exists; production bot identity/verification/actions contract is missing."},
+    {"nodeId": "6967:27162", "name": "Bots - Greeting", "reason": "Typed native UI exists; production Start lifecycle contract is missing."},
+    {"nodeId": "6967:27243", "name": "Bots - Actions", "reason": "Typed native UI exists; production bot action payload contract is missing."},
+    {"nodeId": "6967:28977", "name": "Bots - Action Bar", "reason": "Typed native UI exists; production persistent action-bar contract is missing."},
+    {"nodeId": "6971:30793", "name": "Bots - Web", "reason": "Secure native host exists; trusted production web-app launch/session contract is missing."},
+    {"nodeId": "6972:31055", "name": "Bots - Mini App", "reason": "Secure native host exists; production Mini App identity/launch contract is missing."},
+    {"nodeId": "6967:28396", "name": "Bots - Menu", "reason": "Typed native UI exists; production bot command/menu contract is missing."}
+  ],
+  "implementedProductSurfacesWithoutDedicatedReference": [
+    {"surface": "Email auth, registration and verification-code flow", "module": "NexusAuth", "primaryFile": "Sources/NexusAuth/NexusAuthView.swift"},
+    {"surface": "Call history", "module": "NexusCalls", "primaryFile": "Sources/NexusCalls/CallHistoryView.swift"},
+    {"surface": "Active audio/video call", "module": "NexusCalls", "primaryFile": "Sources/NexusCalls/NexusActiveCallView.swift"},
+    {"surface": "Incoming system call presentation", "module": "NexusCalls", "primaryFile": "Sources/NexusCalls/CallKitAdapter.swift"},
+    {"surface": "Story viewer and story composer", "module": "NexusStories", "primaryFile": "Sources/NexusStories/NexusStoryViewer.swift"},
+    {"surface": "Community creation/edit/invite/member management", "module": "NexusCommunities", "primaryFile": "Sources/NexusCommunities/NexusCommunitiesView.swift"},
+    {"surface": "Profile editor", "module": "NexusProfile", "primaryFile": "Sources/NexusProfile/ProfileSettingsViews.swift"},
+    {"surface": "Notification settings", "module": "NexusSettings", "primaryFile": "Sources/NexusSettings/NotificationSettingsView.swift"},
+    {"surface": "Privacy and visibility settings", "module": "NexusProfile", "primaryFile": "Sources/NexusProfile/ProfileSettingsViews.swift"},
+    {"surface": "Devices and active sessions", "module": "NexusProfile", "primaryFile": "Sources/NexusProfile/ProfileSettingsViews.swift"},
+    {"surface": "Appearance, language and data settings", "module": "NexusProfile", "primaryFile": "Sources/NexusProfile/ProfileSettingsViews.swift"},
+    {"surface": "QR profile", "module": "NexusProfile", "primaryFile": "Sources/NexusProfile/ProfileSettingsViews.swift"},
+    {"surface": "Subscriptions and billing", "module": "NexusProfile", "primaryFile": "Sources/NexusProfile/ProfileSettingsViews.swift"},
+    {"surface": "App lock and blocked users", "module": "NexusProfile", "primaryFile": "Sources/NexusProfile/ProfileSettingsViews.swift"},
+    {"surface": "Two-step account deletion", "module": "NexusSettings", "primaryFile": "Sources/NexusSettings/AccountDeletionView.swift"},
+    {"surface": "App-lock startup gate and privacy shield", "module": "NexusAppFeature", "primaryFile": "Sources/NexusAppFeature/NexusAppLockGateView.swift"}
+  ],
+  "ambiguousReferenceGroups": [
+    {"name": "Chats - Stories", "nodeIds": ["6801:17401", "6806:19022"], "unknown": "The duplicated display name does not encode the product-state distinction; node IDs and screenshots must remain separate."},
+    {"name": "Chats - Personal", "nodeIds": ["6802:19987", "6842:10336", "6865:17384"], "unknown": "Fixture/content differences are visible, but no semantic state labels are present in the top-level names."},
+    {"name": "Chats - Personal - Info", "nodeIds": ["6802:22938", "6842:11109"], "unknown": "The top-level names do not identify the media/profile variant axis."},
+    {"name": "Gifts", "nodeIds": ["6974:42603", "6975:43555", "6975:43813", "6975:44522", "6975:45744", "6975:46653", "6975:47293"], "unknown": "Nexus product naming, ownership rules, economy and backend semantics are not defined."},
+    {"name": "Component/prototype coverage", "nodeIds": [], "unknown": "The 49-screen list covers only four pages; component-library pages and prototype interactions require a separate component-to-code pass."}
+  ]
+}

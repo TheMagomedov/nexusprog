@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "checkpoint_at_utc": "2026-07-18T16:05:32Z",
+  "handoff_root": "/Users/amirmagomedov/Desktop/NexusFigmaHandoff",
+  "status": "STRUCTURAL_JSON_VALID_WITH_WARNINGS",
+  "full_handoff_complete": false,
+  "validation_scope": [
+    "raw/file.json",
+    "raw/components.json",
+    "raw/componentSets.json",
+    "raw/styles.json",
+    "index/pages.json",
+    "index/nodes.json",
+    "index/children-by-parent.json",
+    "index/export-groups.json"
+  ],
+  "json_files": [
+    {
+      "path": "raw/file.json",
+      "bytes": 388675618,
+      "valid": true,
+      "validation_mode": "jq_stream_to_eof"
+    },
+    {
+      "path": "raw/components.json",
+      "bytes": 421321,
+      "valid": true,
+      "validation_mode": "jq_parse"
+    },
+    {
+      "path": "raw/componentSets.json",
+      "bytes": 64873,
+      "valid": true,
+      "validation_mode": "jq_parse"
+    },
+    {
+      "path": "raw/styles.json",
+      "bytes": 44095,
+      "valid": true,
+      "validation_mode": "jq_parse"
+    },
+    {
+      "path": "index/pages.json",
+      "bytes": 2675,
+      "valid": true,
+      "validation_mode": "jq_parse"
+    },
+    {
+      "path": "index/nodes.json",
+      "bytes": 24704830,
+      "valid": true,
+      "validation_mode": "jq_parse"
+    },
+    {
+      "path": "index/children-by-parent.json",
+      "bytes": 2751322,
+      "valid": true,
+      "validation_mode": "jq_parse"
+    },
+    {
+      "path": "index/export-groups.json",
+      "bytes": 1418512,
+      "valid": true,
+      "validation_mode": "jq_parse"
+    }
+  ],
+  "raw_file": {
+    "schema_version": 0,
+    "root_keys": [
+      "componentSets",
+      "components",
+      "document",
+      "editorType",
+      "lastModified",
+      "linkAccess",
+      "name",
+      "role",
+      "schemaVersion",
+      "styles",
+      "thumbnailUrl",
+      "version"
+    ]
+  },
+  "counts": {
+    "pages": 33,
+    "nodes": 49770,
+    "edges": 49769,
+    "parent_entries": 23417,
+    "screen_candidates": 246,
+    "production_screens": null,
+    "local_component_nodes": 2008,
+    "component_metadata": 2067,
+    "remote_component_metadata": 56,
+    "component_metadata_only_non_remote": 3,
+    "local_component_set_nodes": 362,
+    "component_set_metadata": 398,
+    "remote_component_set_metadata": 33,
+    "component_set_metadata_only_non_remote": 3,
+    "section_nodes": 5,
+    "exported_sections": 0,
+    "style_metadata": 236,
+    "unique_style_references": 100,
+    "instance_component_references": 15369,
+    "page_top_level_children": 259
+  },
+  "node_type_counts": {
+    "DOCUMENT": 1,
+    "CANVAS": 33,
+    "FRAME": 12310,
+    "TEXT": 10207,
+    "INSTANCE": 15369,
+    "VECTOR": 5019,
+    "RECTANGLE": 3133,
+    "SLOT": 317,
+    "BOOLEAN_OPERATION": 533,
+    "ELLIPSE": 410,
+    "GROUP": 63,
+    "COMPONENT_SET": 362,
+    "COMPONENT": 2008,
+    "SECTION": 5
+  },
+  "style_type_counts": {
+    "FILL": 188,
+    "TEXT": 46,
+    "GRID": 2
+  },
+  "screen_candidate_depth_counts": {
+    "2": 59,
+    "3": 57,
+    "4": 70,
+    "5": 48,
+    "6": 7,
+    "7": 5
+  },
+  "schemas": {
+    "pages_row_keys": [
+      "childCount",
+      "id",
+      "name"
+    ],
+    "nodes_row_keys": [
+      "absolute_bounds",
+      "component_id",
+      "depth",
+      "export_settings",
+      "height",
+      "id",
+      "is_screen_candidate",
+      "name",
+      "page_id",
+      "page_name",
+      "parent_id",
+      "type",
+      "visible",
+      "width"
+    ],
+    "children_by_parent": {
+      "type": "object",
+      "key": "parent_node_id",
+      "value": "array_of_child_node_ids"
+    },
+    "export_group_keys": [
+      "screens",
+      "components",
+      "component_sets",
+      "sections"
+    ],
+    "component_value_key_sets": [
+      [
+        "description",
+        "documentationLinks",
+        "key",
+        "name",
+        "remote"
+      ],
+      [
+        "componentSetId",
+        "description",
+        "documentationLinks",
+        "key",
+        "name",
+        "remote"
+      ]
+    ],
+    "component_set_value_key_sets": [
+      [
+        "description",
+        "documentationLinks",
+        "key",
+        "name"
+      ],
+      [
+        "description",
+        "key",
+        "name",
+        "remote"
+      ]
+    ],
+    "style_value_keys": [
+      "description",
+      "key",
+      "name",
+      "remote",
+      "styleType"
+    ]
+  },
+  "cover": {
+    "id": "2:4",
+    "name_without_symbol": "Cover",
+    "type": "CANVAS",
+    "parent_id": "0:0",
+    "declared_child_count": 3,
+    "indexed_child_count": 3,
+    "is_screen_candidate": false,
+    "nested_screen_candidate_count": 24
+  },
+  "integrity": {
+    "raw_node_count_matches_index": true,
+    "raw_page_count_matches_index": true,
+    "raw_component_metadata_matches_extract": true,
+    "raw_component_set_metadata_matches_extract": true,
+    "raw_style_metadata_matches_extract": true,
+    "page_rows_missing_canvas": 0,
+    "canvas_nodes_missing_page_row": 0,
+    "missing_page_references": 0,
+    "page_name_mismatches": 0,
+    "missing_parent_references": 0,
+    "self_parent_references": 0,
+    "missing_parent_keys": 0,
+    "missing_child_references": 0,
+    "duplicate_child_within_parent": 0,
+    "children_with_multiple_parents": 0,
+    "child_parent_mismatches": 0,
+    "unmapped_non_root_nodes": 0,
+    "depth_mismatches": 0,
+    "page_boundary_mismatches": 0,
+    "page_child_count_mismatches": 0,
+    "local_components_missing_metadata": 0,
+    "local_component_sets_missing_metadata": 0,
+    "missing_component_set_link_targets": 0,
+    "missing_instance_component_metadata": 0,
+    "missing_style_references": 0,
+    "screen_export_group_missing": 0,
+    "screen_export_group_extra": 0,
+    "component_export_group_missing": 0,
+    "component_export_group_extra": 0,
+    "component_set_export_group_missing": 0,
+    "component_set_export_group_extra": 0,
+    "section_export_group_missing": 5,
+    "section_export_group_extra": 0
+  },
+  "duplicate_id_groups": {
+    "raw_document_nodes": 0,
+    "node_index": 0,
+    "page_index": 0,
+    "component_metadata": 0,
+    "component_set_metadata": 0,
+    "style_metadata": 0
+  },
+  "metadata_only_non_remote": {
+    "components": [
+      {
+        "id": "6798:13933",
+        "name": "Mode=Light"
+      },
+      {
+        "id": "6022:1609",
+        "name": "State=Default"
+      },
+      {
+        "id": "1852:9500",
+        "name": "Gradient=Custom"
+      }
+    ],
+    "component_sets": [
+      {
+        "id": "6798:13934",
+        "name": "FIjndknsa dsa"
+      },
+      {
+        "id": "6022:1602",
+        "name": "Liquid Glass - Small (BG Context = Dim)"
+      },
+      {
+        "id": "1695:40140",
+        "name": "BG Gradients"
+      }
+    ]
+  },
+  "warnings": [
+    {
+      "id": "HOFF-W001",
+      "kind": "INCOMPLETE_EXPORT_GROUP",
+      "detail": "Five SECTION nodes exist but export-groups.sections is empty."
+    },
+    {
+      "id": "HOFF-W002",
+      "kind": "HEURISTIC_SCREEN_COUNT",
+      "detail": "The 246 screen candidates include nested frames at depths 2 through 7 and are not a curated production-screen inventory."
+    },
+    {
+      "id": "HOFF-W003",
+      "kind": "METADATA_ONLY_NON_REMOTE",
+      "detail": "Three component and three component-set metadata records have no local node and no explicit remote=true flag."
+    },
+    {
+      "id": "HOFF-W004",
+      "kind": "EXPORT_INCOMPLETE_AT_CHECKPOINT",
+      "detail": "Only eight screen PNGs existed; other screen formats, components, assets and manifests were empty."
+    }
+  ],
+  "export_checkpoint": {
+    "new_artifacts_observed_during_validation": true,
+    "structural_json_stable_over_sample": true,
+    "sample_seconds": 3,
+    "process_status": "UNKNOWN_SANDBOX_DENIED_PS",
+    "files": {
+      "screens_png": 8,
+      "screens_svg": 0,
+      "screens_pdf": 0,
+      "components_all_formats": 0,
+      "assets": 0,
+      "manifests": 0
+    }
+  },
+  "consumer_decision": {
+    "structural_index": "USABLE_WITH_WARNINGS",
+    "production_screen_inventory": "UNCLASSIFIED",
+    "binary_assets": "WAIT_FOR_COMPLETION",
+    "full_handoff": "INCOMPLETE"
+  }
+}

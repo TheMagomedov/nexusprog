@@ -1,0 +1,2322 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import NexusDesignSystem
+import NexusDomain
+import Observation
+import SwiftUI
+
+#if canImport(PhotosUI)
+  import PhotosUI
+  import UniformTypeIdentifiers
+#endif
+
+enum ProfileEditorMetrics {
+  static let horizontalInset: CGFloat = 16
+  static let navigationButtonMinWidth: CGFloat = 88
+  static let avatarSize: CGFloat = 116
+  static let groupRadius: CGFloat = 26
+  static let rowMinHeight: CGFloat = 58
+}
+
+public struct ProfileEditorView: View {
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Bindable private var store: ProfileStore
+  private let dismiss: () -> Void
+
+  #if canImport(PhotosUI)
+    @State private var avatarSelection: PhotosPickerItem?
+  #endif
+
+  public init(store: ProfileStore, dismiss: @escaping () -> Void = {}) {
+    self.store = store
+    self.dismiss = dismiss
+  }
+
+  public var body: some View {
+    ZStack {
+      editorBackground.ignoresSafeArea()
+      VStack(spacing: 0) {
+        editorNavigationBar
+        ScrollView {
+          VStack(spacing: 24) {
+            editorMessage
+            avatarEditor
+            nameAndBioGroup
+            accountGroup
+            statusGroup
+          }
+          .frame(maxWidth: 620)
+          .frame(maxWidth: .infinity)
+          .padding(.horizontal, ProfileEditorMetrics.horizontalInset)
+          .padding(.top, 18)
+          .padding(.bottom, 36)
+        }
+        .scrollDismissesKeyboard(.interactively)
+      }
+    }
+    .modifier(ProfileEditorNavigationBarVisibility())
+    .interactiveDismissDisabled(
+      hasDraftChanges || store.isProfileMutationRunning
+    )
+  }
+
+  private var editorNavigationBar: some View {
+    ZStack {
+      HStack(spacing: 12) {
+        editorNavigationButton("Отмена", action: cancel)
+        Spacer(minLength: 84)
+        editorNavigationButton("Готово", action: saveAndDismiss)
+          .disabled(!draftsAreValid || store.isProfileMutationRunning)
+          .opacity(
+            !draftsAreValid || store.isProfileMutationRunning ? 0.48 : 1
+          )
+      }
+
+      Text("Изменить профиль")
+        .font(.headline)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+        .minimumScaleFactor(0.72)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 106)
+        .allowsHitTesting(false)
+        .accessibilityAddTraits(.isHeader)
+    }
+    .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 68 : 56)
+    .padding(.horizontal, ProfileEditorMetrics.horizontalInset)
+    .padding(.vertical, 6)
+  }
+
+  private func editorNavigationButton(
+    _ title: String,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      NexusLiquidCapsule {
+        Text(title)
+          .font(.body.weight(.medium))
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+          .padding(.horizontal, 16)
+          .frame(
+            minWidth: ProfileEditorMetrics.navigationButtonMinWidth,
+            minHeight: NexusControlMetric.minimumTouch
+          )
+      }
+    }
+    .buttonStyle(NexusLiquidPressStyle())
+  }
+
+  @ViewBuilder
+  private var avatarEditor: some View {
+    if let profile = store.profile {
+      #if canImport(PhotosUI)
+        PhotosPicker(selection: $avatarSelection, matching: .images) {
+          VStack(spacing: 10) {
+            ProfileAvatar(
+              url: profile.avatarURL,
+              displayName: profile.displayName,
+              size: ProfileEditorMetrics.avatarSize
+            )
+            .overlay(Circle().stroke(Color.primary.opacity(0.18), lineWidth: 1))
+            .overlay(alignment: .bottomTrailing) {
+              Image(systemName: "camera.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(NexusColor.electricBlue, in: Circle())
+                .overlay(
+                  Circle().stroke(Color.primary.opacity(0.18), lineWidth: 3)
+                )
+            }
+            Text("Изменить фотографию")
+              .font(.body.weight(.medium))
+              .foregroundStyle(NexusColor.electricBlue)
+          }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .disabled(store.isProfileMutationRunning)
+        .onChange(of: avatarSelection) { _, item in
+          guard let item else { return }
+          Task { await importAvatar(item) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Изменить фотографию профиля")
+      #else
+        ProfileAvatar(
+          url: profile.avatarURL,
+          displayName: profile.displayName,
+          size: ProfileEditorMetrics.avatarSize
+        )
+      #endif
+    }
+  }
+
+  private var nameAndBioGroup: some View {
+    NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
+      VStack(spacing: 0) {
+        ProfileEditorTextRow(
+          title: "Имя",
+          systemImage: "person.fill",
+          text: $store.displayNameDraft,
+          kind: .displayName
+        )
+        .disabled(!store.capabilities.displayNameEditing.isAvailable)
+        ProfileEditorDivider()
+        ProfileEditorTextRow(
+          title: "О себе",
+          systemImage: "text.alignleft",
+          text: $store.bioDraft,
+          kind: .standard,
+          axis: .vertical
+        )
+      }
+    }
+    .overlay(alignment: .bottomLeading) {
+      if let reason = store.capabilities.displayNameEditing.unavailableReason {
+        Text(reason)
+          .font(.caption2)
+          .foregroundStyle(NexusColor.warning)
+          .padding(.horizontal, 18)
+          .offset(y: 19)
+      }
+    }
+  }
+
+  private var accountGroup: some View {
+    NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
+      VStack(spacing: 0) {
+        ProfileEditorTextRow(
+          title: "Имя пользователя",
+          systemImage: "at",
+          text: $store.usernameDraft,
+          kind: .username
+        )
+        if let email = store.profile?.email, !email.isEmpty {
+          ProfileEditorDivider()
+          ProfileEditorReadOnlyRow(
+            title: "Почта для входа",
+            value: email,
+            systemImage: "envelope.fill"
+          )
+        }
+      }
+    }
+  }
+
+  private var statusGroup: some View {
+    VStack(spacing: 8) {
+      NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
+        ProfileEditorTextRow(
+          title: "Статус",
+          systemImage: "face.smiling.fill",
+          text: $store.statusDraft,
+          kind: .standard
+        )
+      }
+      HStack {
+        Text("Пустое поле удалит статус")
+        Spacer()
+        Text("\(store.statusDraft.count)/\(ProfileInputPolicy.maximumStatusLength)")
+          .monospacedDigit()
+          .foregroundStyle(
+            store.statusDraft.count > ProfileInputPolicy.maximumStatusLength
+              ? NexusColor.danger : .secondary
+          )
+      }
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 16)
+    }
+  }
+
+  private var editorBackground: Color {
+    colorScheme == .dark
+      ? NexusColor.ink
+      : Color(red: 0.96, green: 0.97, blue: 0.99)
+  }
+
+  private func cancel() {
+    store.discardProfileDraftChanges()
+    dismiss()
+  }
+
+  private func saveAndDismiss() {
+    guard hasDraftChanges else {
+      dismiss()
+      return
+    }
+    store.saveProfileDrafts()
+    Task { @MainActor in
+      await store.waitForMutation()
+      if store.errorMessage == nil { dismiss() }
+    }
+  }
+
+  @ViewBuilder
+  private var editorMessage: some View {
+    if let error = store.errorMessage {
+      ProfileMessageBanner(
+        message: error,
+        tint: NexusColor.danger,
+        systemImage: "exclamationmark.triangle.fill",
+        dismiss: store.clearMessages
+      )
+    } else if let notice = store.noticeMessage {
+      ProfileMessageBanner(
+        message: notice,
+        tint: NexusColor.success,
+        systemImage: "checkmark.circle.fill",
+        dismiss: store.clearMessages
+      )
+    }
+  }
+
+  private var hasDraftChanges: Bool {
+    guard let profile = store.profile else { return false }
+    return store.usernameDraft != profile.username
+      || store.displayNameDraft != profile.displayName
+      || store.bioDraft != (profile.bio ?? "")
+      || store.statusDraft != (profile.status ?? "")
+  }
+
+  private var draftsAreValid: Bool {
+    guard store.profile != nil,
+      (try? ProfileInputPolicy.username(store.usernameDraft)) != nil,
+      (try? ProfileInputPolicy.displayName(store.displayNameDraft)) != nil,
+      (try? ProfileInputPolicy.bio(store.bioDraft)) != nil,
+      (try? ProfileInputPolicy.status(store.statusDraft)) != nil,
+      store.bioDraft.count <= maximumBioLength
+    else { return false }
+    let changesDisplayName = store.displayNameDraft != store.profile?.displayName
+    return !changesDisplayName
+      || store.capabilities.displayNameEditing.isAvailable
+  }
+
+  private var maximumBioLength: Int {
+    let serverLimit = store.entitlements?.maximumBioLength ?? 0
+    guard serverLimit > 0 else {
+      return ProfileInputPolicy.maximumBioLength
+    }
+    return min(
+      ProfileInputPolicy.maximumBioLength,
+      serverLimit
+    )
+  }
+
+  #if canImport(PhotosUI)
+    @MainActor
+    private func importAvatar(_ item: PhotosPickerItem) async {
+      defer { avatarSelection = nil }
+      do {
+        guard let data = try await item.loadTransferable(type: Data.self) else {
+          throw ProfileRemoteError.malformedResponse
+        }
+        let mediaType = avatarMediaType(item.supportedContentTypes)
+        store.uploadAvatar(
+          try AvatarUpload(
+            data: data,
+            fileName: "avatar.\(mediaType.preferredFileExtension)",
+            mediaType: mediaType
+          )
+        )
+      } catch {
+        store.presentLocalError(
+          (error as? LocalizedError)?.errorDescription
+            ?? "Не удалось прочитать выбранное изображение"
+        )
+      }
+    }
+
+    private func avatarMediaType(_ contentTypes: [UTType]) -> AvatarMediaType {
+      if contentTypes.contains(where: { $0.conforms(to: .png) }) { return .png }
+      if contentTypes.contains(where: { $0.conforms(to: .gif) }) { return .gif }
+      if contentTypes.contains(where: {
+        $0.identifier == "org.webmproject.webp"
+          || $0.identifier == "public.webp"
+      }) { return .webp }
+      return .jpeg
+    }
+  #endif
+}
+
+private struct ProfileEditorNavigationBarVisibility: ViewModifier {
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      content
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
+    #else
+      content
+    #endif
+  }
+}
+
+private struct ProfileEditorTextRow: View {
+  let title: String
+  let systemImage: String
+  @Binding var text: String
+  let kind: NexusInputKind
+  var axis: Axis = .horizontal
+
+  var body: some View {
+    HStack(alignment: axis == .vertical ? .top : .center, spacing: 13) {
+      Image(systemName: systemImage)
+        .font(.system(size: 17, weight: .medium))
+        .foregroundStyle(NexusColor.electricBlue)
+        .frame(width: 24)
+        .padding(.top, axis == .vertical ? 3 : 0)
+        .accessibilityHidden(true)
+      configuredField
+        .lineLimit(axis == .vertical ? 4 : 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, 18)
+    .padding(.vertical, 8)
+    .frame(minHeight: ProfileEditorMetrics.rowMinHeight)
+  }
+
+  @ViewBuilder
+  private var configuredField: some View {
+    #if os(iOS)
+      switch kind {
+      case .username:
+        field
+          .keyboardType(.asciiCapable)
+          .textContentType(.username)
+          .textInputAutocapitalization(.never)
+      case .displayName:
+        field
+          .textContentType(.name)
+          .textInputAutocapitalization(.words)
+      case .email:
+        field
+          .keyboardType(.emailAddress)
+          .textContentType(.emailAddress)
+          .textInputAutocapitalization(.never)
+      case .oneTimeCode:
+        field.keyboardType(.numberPad)
+      case .standard:
+        field
+      }
+    #else
+      field
+    #endif
+  }
+
+  private var field: some View {
+    TextField(title, text: $text, axis: axis)
+      .autocorrectionDisabled()
+  }
+}
+
+private struct ProfileEditorReadOnlyRow: View {
+  let title: String
+  let value: String
+  let systemImage: String
+
+  var body: some View {
+    HStack(spacing: 13) {
+      Image(systemName: systemImage)
+        .font(.system(size: 17, weight: .medium))
+        .foregroundStyle(NexusColor.electricBlue)
+        .frame(width: 24)
+        .accessibilityHidden(true)
+      Text(title)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Text(value)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.72)
+    }
+    .font(.body)
+    .padding(.horizontal, 18)
+    .frame(minHeight: ProfileEditorMetrics.rowMinHeight)
+    .accessibilityElement(children: .combine)
+  }
+}
+
+private struct ProfileEditorDivider: View {
+  var body: some View {
+    Divider()
+      .overlay(NexusColor.separator)
+      .padding(.leading, 55)
+      .accessibilityHidden(true)
+  }
+}
+
+public struct ActiveSessionsView: View {
+  @Bindable private var store: ProfileStore
+  @State private var confirmsRevokeOthers = false
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      localMessage
+      sessionContent
+    }
+    .profileGroupedListStyle()
+    .refreshable {
+      store.loadSessions()
+      await store.waitForSessionOperation()
+    }
+    .navigationTitle("Устройства")
+    .profileCompactNavigationTitle()
+    .task {
+      if store.sessionsPhase == .idle { store.loadSessions() }
+    }
+    .alert("Завершить другие сессии?", isPresented: $confirmsRevokeOthers) {
+      Button("Отмена", role: .cancel) {}
+      Button("Завершить", role: .destructive) {
+        store.revokeOtherSessions()
+      }
+    } message: {
+      Text("Доступ останется только у текущего устройства.")
+    }
+  }
+
+  @ViewBuilder
+  private var sessionContent: some View {
+    switch store.sessionsPhase {
+    case .idle, .loading:
+      ProfileStatusPanel(
+        title: "Проверяем сессии",
+        message: "Получаем список активных устройств",
+        systemImage: "laptopcomputer.and.iphone",
+        showsProgress: true
+      )
+    case .failed(let message):
+      ProfileStatusPanel(
+        title: "Сессии недоступны",
+        message: message,
+        systemImage: "wifi.exclamationmark",
+        retry: store.loadSessions
+      )
+    case .loaded:
+      if store.sessions.isEmpty {
+        ProfileStatusPanel(
+          title: "Активных сессий нет",
+          message: "Сервер вернул пустой список устройств",
+          systemImage: "laptopcomputer.slash"
+        )
+      } else {
+        let current = sortedSessions.filter(\.isCurrent)
+        let others = sortedSessions.filter { !$0.isCurrent }
+        if !current.isEmpty {
+          sessionGroup(title: "Это устройство", sessions: current)
+        }
+        if !others.isEmpty {
+          sessionGroup(title: "Другие сессии", sessions: others)
+          Section {
+            Button(role: .destructive) {
+              confirmsRevokeOthers = true
+            } label: {
+              HStack {
+                Spacer()
+                if store.isRevokingOtherSessions {
+                  ProgressView().controlSize(.small)
+                } else {
+                  Text("Завершить другие сессии")
+                }
+                Spacer()
+              }
+            }
+            .disabled(store.isRevokingOtherSessions)
+          }
+        }
+      }
+    }
+  }
+
+  private func sessionGroup(
+    title: String,
+    sessions: [ActiveSession]
+  ) -> some View {
+    Section(title) {
+      ForEach(sessions) { session in
+        sessionRow(session)
+      }
+    }
+  }
+
+  private func sessionRow(_ session: ActiveSession) -> some View {
+    HStack(spacing: NexusSpacing.sm) {
+      let tint = session.isCurrent ? NexusColor.success : NexusColor.cyan
+      Image(systemName: sessionIcon(session.deviceType))
+        .font(.headline.weight(.semibold))
+        .foregroundStyle(tint)
+        .frame(width: 44, height: 44)
+        .background(
+          tint.opacity(0.14),
+          in: RoundedRectangle(
+            cornerRadius: 12,
+            style: .continuous
+          )
+        )
+        .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: 3) {
+        Text(
+          session.deviceName.isEmpty
+            ? "Неизвестное устройство" : session.deviceName
+        )
+        .font(.body.weight(.semibold))
+        .lineLimit(2)
+        Text(sessionSubtitle(session))
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .lineLimit(2)
+        if !session.ipAddress.isEmpty {
+          Text(session.ipAddress)
+            .font(.caption2.monospaced())
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+        }
+      }
+      .accessibilityElement(children: .combine)
+
+      Spacer(minLength: NexusSpacing.xs)
+
+      if session.isCurrent {
+        Text("Текущая")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(NexusColor.success)
+          .padding(.horizontal, 8)
+          .frame(minHeight: 28)
+          .background(NexusColor.success.opacity(0.12), in: Capsule())
+      } else {
+        Button(role: .destructive) {
+          store.revokeSession(session)
+        } label: {
+          if store.revokingSessionIDs.contains(session.id) {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "xmark.shield.fill")
+          }
+        }
+        .buttonStyle(.bordered)
+        .frame(
+          minWidth: NexusControlMetric.minimumTouch,
+          minHeight: NexusControlMetric.minimumTouch
+        )
+        .disabled(store.revokingSessionIDs.contains(session.id))
+        .accessibilityLabel("Завершить сессию")
+        .accessibilityHint(session.deviceName)
+      }
+    }
+    .padding(.horizontal, NexusSpacing.xs)
+    .padding(.vertical, 8)
+    .frame(minHeight: 68)
+  }
+
+  private func sessionSubtitle(_ session: ActiveSession) -> String {
+    let activity = session.lastActiveAt.map(Self.dateText) ?? "активность не указана"
+    return "\(session.deviceType) • \(activity) • \(notificationTitle(session.notificationStatus))"
+  }
+
+  @ViewBuilder
+  private var localMessage: some View {
+    if let error = store.errorMessage {
+      ProfileMessageBanner(
+        message: error,
+        tint: NexusColor.danger,
+        systemImage: "exclamationmark.triangle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    } else if let notice = store.noticeMessage {
+      ProfileMessageBanner(
+        message: notice,
+        tint: NexusColor.success,
+        systemImage: "checkmark.circle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    }
+  }
+
+  private var sortedSessions: [ActiveSession] {
+    store.sessions.sorted {
+      if $0.isCurrent != $1.isCurrent { return $0.isCurrent }
+      return ($0.lastActiveAt ?? .distantPast) > ($1.lastActiveAt ?? .distantPast)
+    }
+  }
+
+  private func sessionIcon(_ type: String) -> String {
+    switch type.lowercased() {
+    case "web": "globe"
+    case "desktop", "macos", "windows", "linux": "desktopcomputer"
+    case "tablet", "ipad": "ipad"
+    default: "iphone"
+    }
+  }
+
+  private func notificationTitle(_ status: SessionNotificationStatus) -> String {
+    switch status {
+    case .enabled: "Включены"
+    case .browserNotEnabled: "Не включены в браузере"
+    case .permissionDenied: "Запрещены системой"
+    case .tokenUnavailable: "Токен недоступен"
+    case .notEnabled: "Не включены"
+    }
+  }
+
+  private static func dateText(_ date: Date) -> String {
+    date.formatted(date: .abbreviated, time: .shortened)
+  }
+}
+
+public struct PrivacySettingsView: View {
+  @Bindable private var store: ProfileStore
+  @State private var confirmsReset = false
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      localMessage
+      securityContent
+      privacyContent
+    }
+    .profileGroupedListStyle()
+    .navigationTitle("Конфиденциальность")
+    .profileCompactNavigationTitle()
+    .task {
+      if store.privacyPhase == .idle { store.loadPrivacy() }
+      if store.blockedUsersPhase == .idle { store.loadBlockedUsers() }
+      if store.appLockPhase == .idle { store.loadAppLockState() }
+    }
+    .alert("Сбросить настройки?", isPresented: $confirmsReset) {
+      Button("Отмена", role: .cancel) {}
+      Button("Сбросить", role: .destructive) {
+        store.updatePrivacy(.reset)
+      }
+    } message: {
+      Text("Все категории вернутся к значению «Все», дополнительные ограничения выключатся.")
+    }
+  }
+
+  @ViewBuilder
+  private var privacyContent: some View {
+    switch store.privacyPhase {
+    case .idle, .loading:
+      ProfileStatusPanel(
+        title: "Загружаем приватность",
+        message: "Получаем серверные настройки",
+        systemImage: "hand.raised.fill",
+        showsProgress: true
+      )
+    case .failed(let message):
+      ProfileStatusPanel(
+        title: "Настройки недоступны",
+        message: message,
+        systemImage: "lock.trianglebadge.exclamationmark",
+        retry: store.loadPrivacy
+      )
+    case .loaded:
+      if let privacy = store.privacy {
+        Group {
+          privacyCategoryGroup(
+            title: "КТО ВИДИТ МОИ ДАННЫЕ",
+            categories: [.lastSeen, .profilePhoto, .bio, .status],
+            settings: privacy
+          )
+
+          privacyCategoryGroup(
+            title: "ОБЩЕНИЕ",
+            categories: [.calls, .groups, .readReceipts],
+            settings: privacy
+          )
+
+          Section("Дополнительно") {
+            privacyToggle(
+              title: "Скрывать мой онлайн",
+              subtitle: "Не показывать текущую активность",
+              systemImage: "eye.slash.fill",
+              isOn: privacy.hideMyOnline,
+              change: PrivacyChange.hideMyOnline
+            )
+            privacyToggle(
+              title: "Блокировать неизвестных",
+              subtitle: "Ограничить обращения не из контактов",
+              systemImage: "person.crop.circle.badge.xmark",
+              isOn: privacy.blockUnknown,
+              change: PrivacyChange.blockUnknown
+            )
+          }
+
+          Section {
+            Button(role: .destructive) {
+              confirmsReset = true
+            } label: {
+              HStack {
+                Spacer()
+                Text("Сбросить настройки")
+                Spacer()
+              }
+            }
+            .disabled(store.isPrivacyMutationRunning)
+          }
+        }
+      }
+    }
+  }
+
+  private func privacyRow(
+    _ category: PrivacyCategory,
+    settings: PrivacySettings
+  ) -> some View {
+    NavigationLink {
+      PrivacyVisibilityPickerView(store: store, category: category)
+    } label: {
+      HStack(spacing: NexusSpacing.sm) {
+        Image(systemName: category.systemImage)
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(.white)
+          .frame(width: 30, height: 30)
+          .background(
+            privacyTint(category),
+            in: RoundedRectangle(
+              cornerRadius: 7,
+              style: .continuous
+            )
+          )
+          .accessibilityHidden(true)
+        Text(category.title)
+          .font(.system(size: 17, weight: .regular))
+          .foregroundStyle(.primary)
+        Spacer(minLength: NexusSpacing.sm)
+        Text(settings[category].title)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .frame(minHeight: 50)
+    .accessibilityElement(children: .combine)
+    .accessibilityHint("Изменяет видимость")
+  }
+
+  private func privacyCategoryGroup(
+    title: String,
+    categories: [PrivacyCategory],
+    settings: PrivacySettings
+  ) -> some View {
+    Section(title) {
+      ForEach(categories, id: \.self) { category in
+        privacyRow(category, settings: settings)
+      }
+    }
+  }
+
+  private func privacyTint(_ category: PrivacyCategory) -> Color {
+    switch category {
+    case .lastSeen: NexusColor.cyan
+    case .profilePhoto: NexusColor.electricBlue
+    case .bio: NexusColor.violet
+    case .status: NexusColor.success
+    case .calls: NexusColor.success
+    case .groups: NexusColor.electricBlue
+    case .readReceipts: NexusColor.cyan
+    }
+  }
+
+  private func privacyToggle(
+    title: String,
+    subtitle: String,
+    systemImage: String,
+    isOn: Bool,
+    change: @escaping (Bool) -> PrivacyChange
+  ) -> some View {
+    Toggle(
+      isOn: Binding(
+        get: { isOn },
+        set: { store.updatePrivacy(change($0)) }
+      )
+    ) {
+      Label {
+        VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+          Text(title).font(.subheadline.weight(.semibold))
+          Text(subtitle).font(.caption).foregroundStyle(.secondary)
+        }
+      } icon: {
+        Image(systemName: systemImage).foregroundStyle(NexusColor.cyan)
+      }
+    }
+    .disabled(store.isPrivacyMutationRunning)
+    .tint(NexusColor.electricBlue)
+  }
+
+  @ViewBuilder
+  private var blockedContent: some View {
+    VStack(alignment: .leading, spacing: NexusSpacing.sm) {
+      Text("ЗАБЛОКИРОВАННЫЕ")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, NexusSpacing.xs)
+      switch store.blockedUsersPhase {
+      case .idle, .loading:
+        NexusGlassSurface(cornerRadius: NexusRadius.control) {
+          HStack(spacing: NexusSpacing.sm) {
+            ProgressView().controlSize(.small)
+            Text("Загружаем список…").font(.subheadline)
+            Spacer()
+          }
+          .padding(NexusSpacing.md)
+        }
+      case .failed(let message):
+        ProfileStatusPanel(
+          title: "Список недоступен",
+          message: message,
+          systemImage: "person.crop.circle.badge.exclamationmark",
+          retry: store.loadBlockedUsers
+        )
+      case .loaded:
+        if store.blockedUsers.isEmpty {
+          ProfileInlineNotice(
+            message: "Заблокированных пользователей нет",
+            tint: NexusColor.success,
+            systemImage: "checkmark.shield.fill"
+          )
+        } else {
+          NexusGlassSurface {
+            VStack(spacing: NexusSpacing.sm) {
+              ForEach(store.blockedUsers) { user in
+                HStack(spacing: NexusSpacing.sm) {
+                  ProfileAvatar(
+                    url: user.avatarURL,
+                    displayName: user.displayName,
+                    size: 46
+                  )
+                  VStack(alignment: .leading) {
+                    Text(user.displayName).font(.headline)
+                    Text("@\(user.username)")
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                  }
+                  Spacer()
+                  Button("Разблокировать") {
+                    store.unblockUser(user)
+                  }
+                  .buttonStyle(.bordered)
+                  .disabled(
+                    store.unblockingUserIDs.contains(
+                      user.userID.rawValue
+                    )
+                  )
+                }
+                .frame(minHeight: 58)
+              }
+            }
+            .padding(NexusSpacing.md)
+          }
+        }
+      }
+    }
+  }
+
+  private var securityContent: some View {
+    Section("Безопасность") {
+      NavigationLink {
+        ProfileBlockedUsersView(store: store)
+      } label: {
+        ProfileSettingsRow(
+          title: "Чёрный список",
+          subtitle: "Кто не может связаться с вами",
+          value: blockedValue,
+          systemImage: "person.crop.circle.badge.minus",
+          tint: NexusColor.danger,
+          showsChevron: false
+        )
+      }
+      NavigationLink {
+        ProfileAppLockView(store: store)
+      } label: {
+        ProfileSettingsRow(
+          title: "Код-пароль и Face ID",
+          subtitle: "Защита доступа к приложению",
+          value: appLockValue,
+          systemImage: "lock.fill",
+          tint: NexusColor.success,
+          showsChevron: false
+        )
+      }
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var blockedValue: String {
+    switch store.blockedUsersPhase {
+    case .idle, .loading: "…"
+    case .failed: "Недоступно"
+    case .loaded: "\(store.blockedUsers.count)"
+    }
+  }
+
+  private var appLockValue: String {
+    switch store.appLockPhase {
+    case .idle, .loading: "…"
+    case .failed: "Недоступно"
+    case .loaded: store.appLockState?.isEnabled == true ? "Вкл." : "Выкл."
+    }
+  }
+
+  @ViewBuilder
+  private var localMessage: some View {
+    if let error = store.errorMessage {
+      ProfileMessageBanner(
+        message: error,
+        tint: NexusColor.danger,
+        systemImage: "exclamationmark.triangle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    } else if let notice = store.noticeMessage {
+      ProfileMessageBanner(
+        message: notice,
+        tint: NexusColor.success,
+        systemImage: "checkmark.circle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    }
+  }
+}
+
+public struct ProfileAppearanceView: View {
+  @Bindable private var store: ProfileStore
+  @AppStorage private var chatBackgroundRawValue: String
+  @State private var appIconStore: NexusAppIconStore
+
+  public init(store: ProfileStore) {
+    self.store = store
+    _appIconStore = State(initialValue: NexusAppIconStore())
+    _chatBackgroundRawValue = AppStorage(
+      wrappedValue: NexusChatBackgroundSelection.automatic.rawValue,
+      NexusChatBackgroundPreferences.selectionKey(
+        accountID: store.accountID?.rawValue
+      )
+    )
+  }
+
+  public var body: some View {
+    List {
+      Section {
+        ProfileInlineNotice(
+          message:
+            "Тема и фон сохраняются отдельно для каждого аккаунта. "
+            + "Иконка приложения меняется на этом устройстве.",
+          tint: NexusColor.electricBlue,
+          systemImage: "person.crop.circle.badge.checkmark"
+        )
+      }
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+      Section("Тема") {
+        ForEach(ProfileAppearance.allCases) { appearance in
+          selectionCard(
+            title: appearance.title,
+            subtitle: appearance == .dark
+              ? "Глубокий фон и яркое стекло"
+              : "Светлый фон и мягкие материалы",
+            systemImage: appearance.systemImage,
+            selected: store.localPreferences.appearance == appearance
+          ) {
+            store.setAppearance(appearance)
+          }
+        }
+      }
+      Section("Фон чатов") {
+        NavigationLink {
+          ProfileChatBackgroundView(accountID: store.accountID?.rawValue)
+        } label: {
+          HStack(spacing: NexusSpacing.md) {
+            NexusLiveChatBackground(accountID: store.accountID?.rawValue)
+              .frame(width: 46, height: 62)
+              .clipShape(RoundedRectangle(cornerRadius: 10))
+              .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                  .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+              }
+
+            VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+              Text("Фон чатов")
+                .font(.body.weight(.medium))
+              Text(chatBackgroundSelection.title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+          }
+          .frame(minHeight: 66)
+        }
+      }
+      #if os(iOS)
+        Section("Иконка приложения") {
+          NavigationLink {
+            ProfileAppIconView(store: appIconStore)
+          } label: {
+            HStack(spacing: NexusSpacing.md) {
+              Image(appIconStore.currentChoice.previewAssetName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 52, height: 52)
+                .clipShape(
+                  RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay {
+                  RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                .accessibilityHidden(true)
+
+              VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+                Text("Иконка приложения")
+                  .font(.body.weight(.medium))
+                Text(appIconStore.currentChoice.title)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+            }
+            .frame(minHeight: 60)
+          }
+          .accessibilityIdentifier("appearance.appIcon.open")
+        }
+      #endif
+    }
+    .profileGroupedListStyle()
+    .navigationTitle("Оформление")
+    .profileCompactNavigationTitle()
+    .preferredColorScheme(
+      store.localPreferences.appearance == .dark ? .dark : .light
+    )
+    .task { appIconStore.refresh() }
+  }
+
+  private func selectionCard(
+    title: String,
+    subtitle: String,
+    systemImage: String,
+    selected: Bool,
+    action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: NexusSpacing.md) {
+        Image(systemName: systemImage)
+          .font(.title2)
+          .foregroundStyle(NexusColor.electricBlue)
+          .frame(width: 42, height: 42)
+          .background(
+            NexusColor.electricBlue.opacity(0.13),
+            in: RoundedRectangle(cornerRadius: 10)
+          )
+        VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+          Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+          Text(subtitle).font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        if selected {
+          Image(systemName: "checkmark")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(NexusColor.electricBlue)
+        }
+      }
+      .frame(minHeight: 56)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(store.isPreferenceMutationRunning)
+  }
+
+  private var chatBackgroundSelection: NexusChatBackgroundSelection {
+    NexusChatBackgroundPreferences.decode(chatBackgroundRawValue)
+  }
+}
+
+public struct ProfileChatBackgroundView: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage private var selectionRawValue: String
+  @AppStorage private var customRevision: Int
+
+  #if canImport(PhotosUI)
+    @State private var gallerySelection: PhotosPickerItem?
+  #endif
+  @State private var customImageData: Data?
+  @State private var isImporting = false
+  @State private var importError: String?
+  private let accountID: String?
+
+  private let columns = [
+    GridItem(.flexible(), spacing: 12),
+    GridItem(.flexible(), spacing: 12),
+  ]
+
+  public init(accountID: String? = nil) {
+    self.accountID = accountID
+    _selectionRawValue = AppStorage(
+      wrappedValue: NexusChatBackgroundSelection.automatic.rawValue,
+      NexusChatBackgroundPreferences.selectionKey(accountID: accountID)
+    )
+    _customRevision = AppStorage(
+      wrappedValue: 0,
+      NexusChatBackgroundPreferences.customRevisionKey(accountID: accountID)
+    )
+  }
+
+  public var body: some View {
+    List {
+      Section {
+        NexusChatBackgroundArtwork(
+          selection: selection,
+          customImageData: customImageData
+        )
+        .frame(height: 330)
+        .clipShape(RoundedRectangle(cornerRadius: 24))
+        .overlay {
+          RoundedRectangle(cornerRadius: 24)
+            .stroke(Color.primary.opacity(0.13), lineWidth: 1)
+        }
+        .overlay(alignment: .bottomLeading) {
+          Label(selection.title, systemImage: "checkmark.circle.fill")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.black.opacity(0.42), in: Capsule())
+            .padding(12)
+        }
+      }
+      .listRowInsets(EdgeInsets(
+        top: 12,
+        leading: 16,
+        bottom: 12,
+        trailing: 16
+      ))
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+
+      if let importError {
+        Section {
+          ProfileInlineNotice(
+            message: importError,
+            tint: NexusColor.danger,
+            systemImage: "exclamationmark.triangle.fill"
+          )
+        }
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+      }
+
+      Section("Встроенные фоны") {
+        LazyVGrid(columns: columns, spacing: 12) {
+          ForEach(availableSelections) { option in
+            backgroundTile(option)
+          }
+        }
+        .padding(.vertical, 8)
+      }
+
+      Section {
+        #if canImport(PhotosUI)
+          PhotosPicker(selection: $gallerySelection, matching: .images) {
+            Label(
+              "Выбрать из галереи",
+              systemImage: "photo.on.rectangle.angled"
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+          }
+          .accessibilityLabel("Выбрать из галереи")
+          .accessibilityIdentifier("chat-background-gallery-picker")
+          .disabled(isImporting)
+          .onChange(of: gallerySelection) { _, item in
+            guard let item else { return }
+            Task { await importBackground(item) }
+          }
+
+          if isImporting {
+            HStack(spacing: 10) {
+              ProgressView()
+              Text("Импортируем изображение…")
+                .foregroundStyle(.secondary)
+            }
+          }
+        #endif
+
+        Button {
+          select(.automatic)
+        } label: {
+          Label("Менять автоматически по теме", systemImage: "circle.lefthalf.filled")
+        }
+        .disabled(selection == .automatic)
+      } footer: {
+        Text(
+          "В тёмной теме используется синий фон Nexus, "
+            + "в светлой — светлый рисунок. Фон из галереи "
+            + "хранится только на этом устройстве."
+        )
+      }
+    }
+    .profileGroupedListStyle()
+    .navigationTitle("Фон чатов")
+    .profileCompactNavigationTitle()
+    .task(id: customRevision) {
+      let loaded = await NexusChatBackgroundImageStore.shared.load(
+        accountID: accountID
+      )
+      customImageData = loaded
+      if selection == .custom, loaded == nil {
+        selectionRawValue = NexusChatBackgroundSelection.automatic.rawValue
+      }
+    }
+  }
+
+  private var selection: NexusChatBackgroundSelection {
+    NexusChatBackgroundPreferences.decode(selectionRawValue)
+  }
+
+  private var availableSelections: [NexusChatBackgroundSelection] {
+    var values: [NexusChatBackgroundSelection] =
+      [.automatic] + NexusChatBackgroundSelection.bundledChoices
+    if customImageData != nil {
+      values.append(.custom)
+    }
+    return values
+  }
+
+  private func backgroundTile(
+    _ option: NexusChatBackgroundSelection
+  ) -> some View {
+    Button {
+      select(option)
+    } label: {
+      ZStack(alignment: .bottomLeading) {
+        NexusChatBackgroundArtwork(
+          selection: option,
+          customImageData: customImageData
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: 156)
+        .clipped()
+
+        LinearGradient(
+          colors: [.clear, .black.opacity(0.62)],
+          startPoint: .center,
+          endPoint: .bottom
+        )
+
+        Text(option.title)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.white)
+          .lineLimit(1)
+          .padding(10)
+
+        if selection == option {
+          Image(systemName: "checkmark.circle.fill")
+            .font(.title2)
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, NexusColor.electricBlue)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .padding(8)
+        }
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 18))
+      .overlay {
+        RoundedRectangle(cornerRadius: 18)
+          .stroke(
+            selection == option
+              ? NexusColor.electricBlue
+              : Color.primary.opacity(0.12),
+            lineWidth: selection == option ? 2 : 1
+          )
+      }
+      .contentShape(RoundedRectangle(cornerRadius: 18))
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(option.title)
+    .accessibilityAddTraits(selection == option ? .isSelected : [])
+  }
+
+  private func select(_ value: NexusChatBackgroundSelection) {
+    importError = nil
+    withAnimation(
+      reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88)
+    ) {
+      selectionRawValue = value.rawValue
+    }
+  }
+
+  #if canImport(PhotosUI)
+    @MainActor
+    private func importBackground(_ item: PhotosPickerItem) async {
+      guard !isImporting else { return }
+      isImporting = true
+      importError = nil
+      defer {
+        isImporting = false
+        gallerySelection = nil
+      }
+
+      do {
+        guard let data = try await item.loadTransferable(type: Data.self) else {
+          throw NexusChatBackgroundImageError.empty
+        }
+        let prepared = try await NexusChatBackgroundImageStore.shared.save(
+          data,
+          accountID: accountID
+        )
+        customImageData = prepared
+        customRevision = customRevision == Int.max ? 0 : customRevision + 1
+        select(.custom)
+      } catch {
+        importError = error.localizedDescription
+      }
+    }
+  #endif
+}
+
+public struct ProfileLanguageView: View {
+  @Bindable private var store: ProfileStore
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      Section {
+        ProfileInlineNotice(
+          message:
+            "Язык сохраняется для текущего аккаунта. Хост приложения применяет локаль через callback магазина.",
+          tint: NexusColor.success,
+          systemImage: "globe.badge.chevron.backward"
+        )
+      }
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+      Section("Язык интерфейса") {
+        ForEach(ProfileLanguage.allCases) { language in
+          Button {
+            store.setLanguage(language)
+          } label: {
+            HStack {
+              Text(language.title)
+                .font(.body)
+                .foregroundStyle(.primary)
+              Spacer()
+              if store.localPreferences.language == language {
+                Image(systemName: "checkmark")
+                  .font(.body.weight(.semibold))
+                  .foregroundStyle(NexusColor.electricBlue)
+              }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(store.isPreferenceMutationRunning)
+        }
+      }
+    }
+    .profileGroupedListStyle()
+    .navigationTitle("Язык")
+    .profileCompactNavigationTitle()
+  }
+}
+
+public struct ProfileDataSettingsView: View {
+  @Bindable private var store: ProfileStore
+  @State private var confirmsClearAll = false
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      Section {
+        ProfileInlineNotice(
+          message:
+            "Nexus удаляет только данные, которые явно передал владелец хранилища. Документы пользователя не считаются кэшем автоматически.",
+          tint: NexusColor.warning,
+          systemImage: "externaldrive.badge.shield.half.filled"
+        )
+      }
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+      dataContent
+    }
+    .profileGroupedListStyle()
+    .refreshable {
+      store.loadDataSnapshot()
+      await store.waitForDataOperation()
+    }
+    .navigationTitle("Данные и память")
+    .profileCompactNavigationTitle()
+    .task {
+      if store.dataPhase == .idle { store.loadDataSnapshot() }
+    }
+    .alert("Очистить все доступные данные?", isPresented: $confirmsClearAll) {
+      Button("Отмена", role: .cancel) {}
+      Button("Очистить", role: .destructive, action: store.clearAllData)
+    } message: {
+      Text("Будут удалены только категории, помеченные владельцами как очищаемые.")
+    }
+  }
+
+  @ViewBuilder
+  private var dataContent: some View {
+    switch store.dataPhase {
+    case .idle, .loading:
+      ProfileStatusPanel(
+        title: "Считаем объём",
+        message: "Запрашиваем размеры у владельцев хранилищ",
+        systemImage: "internaldrive",
+        showsProgress: true
+      )
+    case .failed(let message):
+      ProfileStatusPanel(
+        title: "Очистка недоступна",
+        message: message,
+        systemImage: "externaldrive.badge.exclamationmark",
+        retry: store.loadDataSnapshot
+      )
+    case .loaded:
+      if let snapshot = store.dataSnapshot {
+        Group {
+          Section("Хранилище") {
+            VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+              Text("Всего занято")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+              Text(byteCount(snapshot.totalByteCount))
+                .font(.largeTitle.bold().monospacedDigit())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, NexusSpacing.xs)
+          }
+
+          Section("Категории") {
+            ForEach(snapshot.items) { item in
+              dataRow(item)
+            }
+          }
+
+          if snapshot.items.contains(where: \.canClear) {
+            Section {
+              Button(role: .destructive) {
+                confirmsClearAll = true
+              } label: {
+                HStack {
+                  Spacer()
+                  Text("Очистить всё доступное")
+                  Spacer()
+                }
+              }
+              .disabled(store.isClearingAllData)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private func dataRow(_ item: ProfileDataItem) -> some View {
+    HStack(spacing: NexusSpacing.md) {
+      Image(systemName: item.category.systemImage)
+        .foregroundStyle(NexusColor.warning)
+        .frame(width: 42, height: 42)
+        .background(NexusColor.warning.opacity(0.13), in: Circle())
+      VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+        Text(item.category.title).font(.subheadline.weight(.semibold))
+        Text(byteCount(item.byteCount))
+          .font(.caption.monospacedDigit())
+          .foregroundStyle(.secondary)
+      }
+      Spacer()
+      if item.canClear {
+        Button(role: .destructive) {
+          store.clearData(item.category)
+        } label: {
+          if store.clearingDataCategories.contains(item.category) {
+            ProgressView().controlSize(.small)
+          } else {
+            Image(systemName: "trash")
+          }
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel("Очистить \(item.category.title)")
+        .disabled(store.clearingDataCategories.contains(item.category))
+      } else {
+        Image(systemName: "lock.fill")
+          .foregroundStyle(.secondary)
+          .accessibilityLabel("Очистка недоступна")
+      }
+    }
+    .frame(minHeight: 58)
+  }
+
+  private func byteCount(_ value: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+  }
+}
+
+public struct ProfileQRCodeView: View {
+  @Bindable private var store: ProfileStore
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    ZStack {
+      NexusAmbientBackground()
+      ScrollView {
+        qrContent
+          .frame(maxWidth: 560)
+          .frame(maxWidth: .infinity)
+          .padding(NexusSpacing.md)
+      }
+      .scrollIndicators(.hidden)
+    }
+    .navigationTitle("QR-код")
+    .profileCompactNavigationTitle()
+    .task {
+      if store.qrCodePhase == .idle { store.loadQRCode() }
+    }
+    .refreshable {
+      store.loadQRCode()
+      await store.waitForQRCodeOperation()
+    }
+  }
+
+  @ViewBuilder
+  private var qrContent: some View {
+    switch store.qrCodePhase {
+    case .idle, .loading:
+      ProfileStatusPanel(
+        title: "Создаём QR-код",
+        message: "Получаем защищённую ссылку профиля с сервера",
+        systemImage: "qrcode",
+        showsProgress: true
+      )
+    case .failed(let message):
+      ProfileStatusPanel(
+        title: "QR-код недоступен",
+        message: message,
+        systemImage: "qrcode",
+        retry: store.loadQRCode
+      )
+    case .loaded:
+      if let value = store.qrCode {
+        VStack(spacing: NexusSpacing.lg) {
+          NexusGlassSurface(cornerRadius: NexusRadius.panel) {
+            VStack(spacing: NexusSpacing.md) {
+              if let profile = store.profile {
+                ProfileAvatar(
+                  url: profile.avatarURL,
+                  displayName: profile.displayName,
+                  size: 68
+                )
+              }
+              ProfileQRCodeImage(payload: value)
+                .frame(width: 250, height: 250)
+                .padding(NexusSpacing.md)
+                .background(
+                  .white,
+                  in: RoundedRectangle(
+                    cornerRadius: NexusRadius.control,
+                    style: .continuous
+                  )
+                )
+                .accessibilityLabel("QR-код профиля")
+              Text(store.profile?.displayName ?? "Nexus")
+                .font(.title2.bold())
+              if let username = store.profile?.username,
+                !username.isEmpty
+              {
+                Text("@\(username)")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(NexusColor.cyan)
+              }
+              Text("Отсканируйте код, чтобы открыть профиль в Nexus")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(NexusSpacing.lg)
+          }
+
+          ShareLink(item: value.value) {
+            Label("Поделиться профилем", systemImage: "square.and.arrow.up")
+              .frame(maxWidth: .infinity)
+              .frame(minHeight: NexusControlMetric.regularHeight)
+          }
+          .buttonStyle(.borderedProminent)
+          .tint(NexusColor.electricBlue)
+
+          Text(value.value)
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            .multilineTextAlignment(.center)
+            .accessibilityLabel("Ссылка профиля")
+        }
+      }
+    }
+  }
+}
+
+private struct ProfileQRCodeImage: View {
+  let payload: ProfileQRCode
+
+  var body: some View {
+    // Render only the locally generated code for the validated payload.
+    // An opaque server bitmap cannot prove that it contains the same URL.
+    generated
+  }
+
+  @ViewBuilder
+  private var generated: some View {
+    if let image = Self.generatedImage(value: payload.value) {
+      image.interpolation(.none).resizable().scaledToFit()
+    } else {
+      Image(systemName: "qrcode")
+        .resizable()
+        .scaledToFit()
+        .foregroundStyle(.black)
+        .padding(32)
+    }
+  }
+
+  private static func generatedImage(value: String) -> Image? {
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data(value.utf8)
+    filter.correctionLevel = "M"
+    guard
+      let output = filter.outputImage?.transformed(
+        by: CGAffineTransform(scaleX: 10, y: 10)
+      ),
+      let cgImage = CIContext(options: [.useSoftwareRenderer: false])
+        .createCGImage(output, from: output.extent)
+    else { return nil }
+    return Image(decorative: cgImage, scale: 1)
+  }
+}
+
+public struct ProfileSubscriptionsView: View {
+  @Environment(\.openURL) private var openURL
+  @Bindable private var store: ProfileStore
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      localMessage
+      subscriptionStatus
+      productContent
+    }
+    .profileGroupedListStyle()
+    .refreshable {
+      store.loadEntitlements()
+      store.loadBillingProducts()
+      await store.waitForEntitlementsOperation()
+      await store.waitForBillingOperation()
+    }
+    .navigationTitle("Подписки Nexus")
+    .profileCompactNavigationTitle()
+    .task {
+      if store.entitlementsPhase == .idle { store.loadEntitlements() }
+      if store.billingPhase == .idle { store.loadBillingProducts() }
+    }
+    .onChange(of: store.checkoutURL) { _, url in
+      guard let url else { return }
+      openURL(url) { accepted in
+        if !accepted {
+          store.presentLocalError("Не удалось открыть страницу оплаты")
+        }
+        store.consumeCheckoutURL()
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var subscriptionStatus: some View {
+    switch store.entitlementsPhase {
+    case .idle, .loading:
+      ProfileStatusPanel(
+        title: "Проверяем подписку",
+        message: "Получаем актуальные права и лимиты Nexus",
+        systemImage: "sparkles",
+        showsProgress: true
+      )
+    case .failed(let message):
+      ProfileStatusPanel(
+        title: "Статус недоступен",
+        message: message,
+        systemImage: "exclamationmark.shield.fill",
+        retry: store.loadEntitlements
+      )
+    case .loaded:
+      if let value = store.entitlements {
+        Section("Текущий план") {
+          VStack(alignment: .leading, spacing: NexusSpacing.md) {
+            Label(
+              value.plan.title,
+              systemImage: entitlementPlanIcon(value.plan)
+            )
+            .font(.title2.bold())
+            .foregroundStyle(NexusColor.electricBlue)
+            if value.maximumFileSizeBytes > 0 {
+              entitlementMetric(
+                "Максимальный файл",
+                ByteCountFormatter.string(
+                  fromByteCount: value.maximumFileSizeBytes,
+                  countStyle: .file
+                )
+              )
+            }
+            if value.maximumBioLength > 0 {
+              entitlementMetric(
+                "Описание профиля",
+                "до \(value.maximumBioLength) символов"
+              )
+            }
+            if let expiresAt = value.expiresAt {
+              entitlementMetric(
+                "Действует до",
+                expiresAt.formatted(date: .abbreviated, time: .omitted)
+              )
+            }
+            if !value.enabledCapabilities.isEmpty {
+              Divider().overlay(NexusColor.separator)
+              Text("Доступные возможности")
+                .font(.subheadline.weight(.semibold))
+              ForEach(value.enabledCapabilities.sorted(), id: \.self) {
+                capability in
+                Label(capabilityTitle(capability), systemImage: "checkmark.circle.fill")
+                  .font(.footnote)
+                  .foregroundStyle(NexusColor.success)
+              }
+            } else if value.maximumFileSizeBytes == 0,
+              value.maximumBioLength == 0
+            {
+              Text("Для этого аккаунта не указаны отдельные возможности или лимиты.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, NexusSpacing.xs)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var productContent: some View {
+    switch store.billingPhase {
+    case .idle, .loading:
+      ProfileInlineNotice(
+        message: "Загружаем доступные планы…",
+        tint: NexusColor.cyan,
+        systemImage: "cart.fill"
+      )
+    case .failed(let message):
+      ProfileInlineNotice(
+        message: "Каталог планов недоступен: \(message)",
+        tint: NexusColor.warning,
+        systemImage: "cart.badge.questionmark"
+      )
+    case .loaded:
+      if store.billingProducts.isEmpty {
+        ProfileInlineNotice(
+          message: "Сейчас нет доступных планов для покупки. Активный тариф продолжает работать.",
+          tint: NexusColor.warning,
+          systemImage: "cart.badge.questionmark"
+        )
+      } else {
+        Section("Доступные планы") {
+          ForEach(store.billingProducts) { product in
+            VStack(alignment: .leading, spacing: NexusSpacing.sm) {
+              Label(product.title, systemImage: "cart.fill")
+                .font(.headline)
+              if let details = product.details {
+                Text(details)
+                  .font(.subheadline)
+                  .foregroundStyle(.secondary)
+              }
+              if product.priceText != nil || product.billingPeriod != nil {
+                HStack(spacing: NexusSpacing.xs) {
+                  if let price = product.priceText {
+                    Text(price).fontWeight(.semibold)
+                  }
+                  if let period = product.billingPeriod {
+                    Text(period).foregroundStyle(.secondary)
+                  }
+                }
+                .font(.subheadline)
+              }
+              Text("Состав возможностей и лимиты подтверждаются сервером после активации.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+              if store.capabilities.webCheckout.isAvailable {
+                Button {
+                  store.createSubscriptionCheckout(product)
+                } label: {
+                  if store.isCreatingCheckout {
+                    ProgressView().controlSize(.small)
+                  } else {
+                    Text("Перейти к оформлению")
+                  }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isCreatingCheckout)
+              } else if let reason = store.capabilities
+                .webCheckout.unavailableReason
+              {
+                Label(reason, systemImage: "lock.fill")
+                  .font(.footnote)
+                  .foregroundStyle(.secondary)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, NexusSpacing.xs)
+          }
+        }
+      }
+    }
+  }
+
+  private func entitlementMetric(_ title: String, _ value: String) -> some View {
+    HStack(alignment: .firstTextBaseline) {
+      Text(title).foregroundStyle(.secondary)
+      Spacer()
+      Text(value).multilineTextAlignment(.trailing)
+    }
+    .font(.footnote)
+    .accessibilityElement(children: .combine)
+  }
+
+  private func entitlementPlanIcon(_ plan: ProfileSubscriptionPlan) -> String {
+    switch plan {
+    case .free: "checkmark.shield.fill"
+    case .plus, .businessCreator: "sparkles"
+    case .unverified: "questionmark.shield.fill"
+    }
+  }
+
+  private func capabilityTitle(_ value: String) -> String {
+    switch value {
+    case "animated_avatar": "Анимированный аватар"
+    case "hidden_chats": "Скрытые чаты"
+    case "individual_chat_lock": "Блокировка отдельных чатов"
+    case "public_page": "Публичная страница канала"
+    case "subscriber_stats": "Статистика подписчиков"
+    case "paid_private_channels": "Платные приватные каналы"
+    case "broadcasts": "Рассылки"
+    case "team_roles": "Командные роли"
+    case "branded_profile": "Брендированный профиль"
+    case "scheduled_posts": "Отложенные публикации"
+    case "autoposting": "Автопостинг"
+    case "custom_channel_link": "Своя ссылка канала"
+    case "advanced_analytics": "Расширенная аналитика"
+    default: value.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+  }
+
+  @ViewBuilder
+  private var localMessage: some View {
+    if let error = store.errorMessage {
+      ProfileMessageBanner(
+        message: error,
+        tint: NexusColor.danger,
+        systemImage: "exclamationmark.triangle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    } else if let notice = store.noticeMessage {
+      ProfileMessageBanner(
+        message: notice,
+        tint: NexusColor.success,
+        systemImage: "checkmark.circle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    }
+  }
+}
+
+public struct ProfileAppLockView: View {
+  @Bindable private var store: ProfileStore
+  @State private var pin = ""
+  @State private var confirmation = ""
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      localMessage
+      Section {
+        ProfileInlineNotice(
+          message:
+            "Код-пароль защищает аккаунт, а Face ID или Touch ID можно отдельно включить только на этом устройстве.",
+          tint: NexusColor.electricBlue,
+          systemImage: "faceid"
+        )
+      }
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+      lockContent
+    }
+    .profileGroupedListStyle()
+    .navigationTitle("Код-пароль")
+    .profileCompactNavigationTitle()
+    .task {
+      if store.appLockPhase == .idle { store.loadAppLockState() }
+    }
+    .onChange(of: store.appLockState) { _, _ in
+      pin = ""
+      confirmation = ""
+      if store.appLockState?.isEnabled == false,
+        let userID = store.profile?.userID.rawValue
+      {
+        ProfileAppLockLocalPolicy.setBiometricsEnabled(
+          false,
+          for: userID
+        )
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var lockContent: some View {
+    switch store.appLockPhase {
+    case .idle, .loading:
+      ProfileStatusPanel(
+        title: "Проверяем защиту",
+        message: "Получаем состояние код-пароля",
+        systemImage: "lock.shield.fill",
+        showsProgress: true
+      )
+    case .failed(let message):
+      ProfileStatusPanel(
+        title: "Защита недоступна",
+        message: message,
+        systemImage: "lock.trianglebadge.exclamationmark",
+        retry: store.loadAppLockState
+      )
+    case .loaded:
+      if let state = store.appLockState {
+        Section("Защита приложения") {
+          VStack(alignment: .leading, spacing: NexusSpacing.md) {
+            Label(
+              state.isEnabled ? "Код-пароль включён" : "Код-пароль выключен",
+              systemImage: state.isEnabled ? "lock.fill" : "lock.open.fill"
+            )
+            .font(.title3.bold())
+            .foregroundStyle(
+              state.isEnabled
+                ? NexusColor.success : .secondary)
+
+            if state.isEnabled,
+              let userID = store.profile?.userID.rawValue
+            {
+              Toggle(
+                "Face ID / Touch ID на этом устройстве",
+                isOn: Binding(
+                  get: {
+                    ProfileAppLockLocalPolicy
+                      .biometricsEnabled(for: userID)
+                  },
+                  set: { enabled in
+                    ProfileAppLockLocalPolicy
+                      .setBiometricsEnabled(
+                        enabled,
+                        for: userID
+                      )
+                  }
+                )
+              )
+              .tint(NexusColor.electricBlue)
+              .accessibilityHint(
+                "Биометрия используется только для локальной разблокировки Nexus"
+              )
+            }
+
+            pinField(
+              state.isEnabled ? "Текущий код" : "Новый код (4 или 6 цифр)",
+              text: $pin,
+              accessibilityLabel: state.isEnabled
+                ? "Текущий код-пароль" : "Новый код-пароль"
+            )
+
+            if !state.isEnabled {
+              pinField(
+                "Повторите код",
+                text: $confirmation,
+                accessibilityLabel: "Повтор нового код-пароля"
+              )
+            }
+
+            if state.isEnabled {
+              Button(role: .destructive) {
+                store.disableAppLock(pin: pin)
+              } label: {
+                Label("Отключить код-пароль", systemImage: "lock.open.fill")
+                  .frame(maxWidth: .infinity)
+                  .frame(minHeight: NexusControlMetric.minimumTouch)
+              }
+              .buttonStyle(.bordered)
+              .disabled(store.isAppLockMutationRunning || !validPIN(pin))
+            } else {
+              Button {
+                store.setAppLockPIN(pin)
+              } label: {
+                if store.isAppLockMutationRunning {
+                  ProgressView().controlSize(.small)
+                } else {
+                  Text("Включить код-пароль")
+                }
+              }
+              .buttonStyle(.borderedProminent)
+              .disabled(
+                store.isAppLockMutationRunning
+                  || !validPIN(pin)
+                  || pin != confirmation
+              )
+            }
+          }
+          .padding(.vertical, NexusSpacing.xs)
+        }
+      }
+    }
+  }
+
+  private func validPIN(_ value: String) -> Bool {
+    (try? ProfilePINPolicy.validate(value)) != nil
+  }
+
+  @ViewBuilder
+  private func pinField(
+    _ title: String,
+    text: Binding<String>,
+    accessibilityLabel: String
+  ) -> some View {
+    #if os(iOS)
+      SecureField(title, text: text)
+        .keyboardType(.numberPad)
+        .textContentType(.password)
+        .textFieldStyle(.roundedBorder)
+        .privacySensitive()
+        .accessibilityLabel(accessibilityLabel)
+    #else
+      SecureField(title, text: text)
+        .textFieldStyle(.roundedBorder)
+        .privacySensitive()
+        .accessibilityLabel(accessibilityLabel)
+    #endif
+  }
+
+  @ViewBuilder
+  private var localMessage: some View {
+    if let error = store.errorMessage {
+      ProfileMessageBanner(
+        message: error,
+        tint: NexusColor.danger,
+        systemImage: "exclamationmark.triangle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    } else if let notice = store.noticeMessage {
+      ProfileMessageBanner(
+        message: notice,
+        tint: NexusColor.success,
+        systemImage: "checkmark.circle.fill",
+        dismiss: store.clearMessages
+      )
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+    }
+  }
+}
+
+public struct PrivacyVisibilityPickerView: View {
+  @Bindable private var store: ProfileStore
+  private let category: PrivacyCategory
+
+  public init(store: ProfileStore, category: PrivacyCategory) {
+    self.store = store
+    self.category = category
+  }
+
+  public var body: some View {
+    List {
+      Section {
+        ProfileInlineNotice(
+          message: explanation,
+          tint: NexusColor.violet,
+          systemImage: category.systemImage
+        )
+      }
+      .listRowBackground(Color.clear)
+      .listRowSeparator(.hidden)
+      Section("Кто может видеть") {
+        ForEach(category.allowedValues, id: \.self) { visibility in
+          Button {
+            store.updatePrivacy(
+              .visibility(category: category, value: visibility)
+            )
+          } label: {
+            HStack {
+              Text(visibility.title)
+                .font(.body)
+                .foregroundStyle(.primary)
+              Spacer()
+              if store.privacy?[category] == visibility {
+                Image(systemName: "checkmark")
+                  .font(.body.weight(.semibold))
+                  .foregroundStyle(NexusColor.electricBlue)
+              }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(store.isPrivacyMutationRunning)
+          .disabled(
+            store.privacyPhase != .loaded
+              || store.privacy == nil
+          )
+          .accessibilityValue(
+            store.privacy?[category] == visibility
+              ? "Выбрано" : "Не выбрано"
+          )
+        }
+      }
+      if store.isPrivacyMutationRunning {
+        Section {
+          HStack(spacing: NexusSpacing.sm) {
+            ProgressView().controlSize(.small)
+            Text("Сохраняем на сервере…")
+              .font(.footnote)
+              .foregroundStyle(.secondary)
+          }
+        }
+      }
+    }
+    .profileGroupedListStyle()
+    .navigationTitle(category.title)
+    .profileCompactNavigationTitle()
+  }
+
+  private var explanation: String {
+    switch category {
+    case .lastSeen: "Кто увидит время вашей последней активности."
+    case .profilePhoto: "Кто увидит основное фото и историю фотографий профиля."
+    case .bio: "Кто увидит раздел «О себе»."
+    case .status: "Кто увидит ваш текущий статус."
+    case .calls: "Кто сможет звонить вам через Nexus."
+    case .groups: "Кто сможет добавлять вас в группы и чаты."
+    case .readReceipts: "Кто получит подтверждение прочтения сообщений."
+    }
+  }
+}
+
+public struct ProfileBlockedUsersView: View {
+  @Bindable private var store: ProfileStore
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      blockedContent
+    }
+    .profileGroupedListStyle()
+    .refreshable { store.loadBlockedUsers() }
+    .navigationTitle("Чёрный список")
+    .profileCompactNavigationTitle()
+    .task {
+      if store.blockedUsersPhase == .idle { store.loadBlockedUsers() }
+    }
+  }
+
+  @ViewBuilder
+  private var blockedContent: some View {
+    switch store.blockedUsersPhase {
+    case .idle, .loading:
+      ProfileStatusPanel(
+        title: "Загружаем список",
+        message: "Получаем заблокированных пользователей",
+        systemImage: "person.crop.circle.badge.minus",
+        showsProgress: true
+      )
+    case .failed(let message):
+      ProfileStatusPanel(
+        title: "Список недоступен",
+        message: message,
+        systemImage: "person.crop.circle.badge.exclamationmark",
+        retry: store.loadBlockedUsers
+      )
+    case .loaded:
+      if store.blockedUsers.isEmpty {
+        ProfileStatusPanel(
+          title: "Список пуст",
+          message: "Заблокированных пользователей нет",
+          systemImage: "checkmark.shield.fill"
+        )
+      } else {
+        Section {
+          ForEach(store.blockedUsers) { user in
+            HStack(spacing: NexusSpacing.sm) {
+              ProfileAvatar(
+                url: user.avatarURL,
+                displayName: user.displayName,
+                size: 46
+              )
+              VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+                Text(user.displayName).font(.body.weight(.semibold))
+                Text("@\(user.username)")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+              Spacer()
+              Button("Разблокировать") {
+                store.unblockUser(user)
+              }
+              .buttonStyle(.bordered)
+              .disabled(
+                store.unblockingUserIDs.contains(
+                  user.userID.rawValue
+                )
+              )
+            }
+            .frame(minHeight: 58)
+            .accessibilityElement(children: .contain)
+          }
+        }
+      }
+    }
+  }
+}

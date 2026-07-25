@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "figma_node": "6802:6870",
+  "state": "Settings / Scroll / Compact Header",
+  "implementation_file": "Sources/NexusProfile/NexusFigmaSettingsHome.swift",
+  "reference_source": "reference.png",
+  "actual_source": null,
+  "diff_source": null,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "notes": "Reference is preserved from the structured 2026-07-19 handoff. Compact-header behavior and thresholds are implemented and geometry-tested; a fresh deterministic simulator capture and pixel diff are still required."
+}

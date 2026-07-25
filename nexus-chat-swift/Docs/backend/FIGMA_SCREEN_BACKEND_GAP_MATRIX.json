@@ -1,0 +1,711 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-07-19",
+  "sourceScreenMatrix": "docs/figma/FIGMA_SCREEN_MATRIX_2026-07-19.json",
+  "screenCount": 49,
+  "statusSemantics": {
+    "VERIFIED": "The required server contract is present in the supplied OpenAPI/handoff and a production Swift adapter uses it.",
+    "INCOMPLETE": "The server operation exists, but its schema or production Swift integration does not cover the full Figma behavior.",
+    "UNKNOWN": "There are generic or indirect primitives, but no authoritative typed contract proves the Figma behavior.",
+    "MISSING": "No matching path, schema or event exists in the supplied backend contract.",
+    "CLIENT_ONLY": "The behavior is owned by the iOS client or Apple framework and needs no Nexus server operation."
+  },
+  "evidenceCatalog": {
+    "figmaMatrix": {
+      "path": "docs/figma/FIGMA_SCREEN_MATRIX_2026-07-19.json",
+      "detail": "Authoritative 49-screen Figma export index."
+    },
+    "openapi": {
+      "path": "../backend-contract-20260715/normalized/openapi.json",
+      "detail": "Supplied backend snapshot with 147 paths; absence claims in this matrix were checked against all path keys and component schema names."
+    },
+    "backendReadme": {
+      "path": "../backend-contract-20260715/normalized/README_RU.md",
+      "detail": "Backend handoff describing confirmed chat, media, sticker, call and E2EE behavior."
+    },
+    "endpointMatrix": {
+      "path": "docs/backend/API_ENDPOINT_MATRIX.md",
+      "detail": "Previously audited REST capability inventory."
+    },
+    "websocketCatalog": {
+      "path": "docs/backend/WEBSOCKET_EVENT_CATALOG.md",
+      "detail": "Audited main and call signaling event catalog."
+    },
+    "backendGaps": {
+      "path": "docs/backend/BACKEND_GAPS.md",
+      "detail": "Authoritative list of absent or unconfirmed server capabilities."
+    },
+    "botGap": {
+      "path": "docs/backend/gaps/bot_conversations.md",
+      "detail": "Detailed proof that bot identity, Start, commands and Mini App launch are absent from the supplied contract."
+    },
+    "mockPolicy": {
+      "path": "docs/backend/BACKEND_MOCK_PLAN.md",
+      "detail": "Production adapters must not return debug fixture success for UNKNOWN or MISSING capabilities."
+    },
+    "contactsAdapter": {
+      "path": "Sources/NexusCommunities/CommunitiesRemoteAPI.swift",
+      "detail": "Production contacts, user discovery/profile, group/channel, member, invite and join adapters."
+    },
+    "chatListAdapter": {
+      "path": "Sources/NexusChatList/ChatListRepository.swift",
+      "detail": "Production chat list, archive, pin, mute and read/unread adapter."
+    },
+    "chatManagementAdapter": {
+      "path": "Sources/NexusChatList/ChatManagement.swift",
+      "detail": "Production chat deletion/history management adapter."
+    },
+    "globalSearchAdapter": {
+      "path": "Sources/NexusChatList/GlobalSearch.swift",
+      "detail": "Production /search and /users/search adapter; /search response remains untyped in OpenAPI."
+    },
+    "storiesAdapter": {
+      "path": "Sources/NexusStories/StoriesRemoteAPI.swift",
+      "detail": "Production story feed/create/upload/view/reaction/reply/delete adapter."
+    },
+    "messagesAdapter": {
+      "path": "Sources/NexusMessaging/LiveMessagingRemoteAPI.swift",
+      "detail": "Production history, text/media send, edit, delete, reactions, search, pin and forward adapter; structured unknown types fail closed."
+    },
+    "attachmentPolicy": {
+      "path": "Sources/NexusMessaging/MessagingAttachments.swift",
+      "detail": "Typed file/voice/video-note upload is supported; location is deliberately rejected because its transport is unconfirmed."
+    },
+    "mediaService": {
+      "path": "Sources/NexusMessaging/OrdinaryMediaResourceService.swift",
+      "detail": "Signed media refresh/download/share ownership and safety implementation."
+    },
+    "messagingUI": {
+      "path": "Sources/NexusMessaging/NexusConversationView.swift",
+      "detail": "Native viewer, playback, context menus, composer and emoji UI; GIF and Sticker tabs are explicitly unavailable."
+    },
+    "e2eeAdapter": {
+      "path": "Sources/NexusE2EE/E2EEBackendAPI.swift",
+      "detail": "Production prekey/device/envelope transport."
+    },
+    "e2eeGate": {
+      "path": "Sources/NexusE2EE/E2EEGates.swift",
+      "detail": "Production E2EE remains gated pending interop readiness."
+    },
+    "profileAdapter": {
+      "path": "Sources/NexusProfile/ProfileRemoteAPI.swift",
+      "detail": "Production self-profile, QR, entitlement, billing catalog, avatar, sessions, privacy and block/report adapter."
+    },
+    "settingsUI": {
+      "path": "Sources/NexusProfile/NexusFigmaSettingsHome.swift",
+      "detail": "Figma settings root exposes honest unavailable actions for wallet, saved messages, folders, stars and gifts."
+    },
+    "localProfileServices": {
+      "path": "Sources/NexusProfile/ProfileLocalServices.swift",
+      "detail": "Appearance and language are account-scoped local preferences."
+    },
+    "notificationAdapter": {
+      "path": "Sources/NexusSettings/NotificationSettingsAPI.swift",
+      "detail": "Production notification settings adapter."
+    },
+    "callREST": {
+      "path": "Sources/NexusCalls/LiveCallRESTService.swift",
+      "detail": "Production 1:1 call REST transport."
+    },
+    "callWire": {
+      "path": "Sources/NexusCalls/CallWireContracts.swift",
+      "detail": "Typed call start, ICE servers, delivery, answer, ICE, reject, hangup and setup routes."
+    },
+    "callHistory": {
+      "path": "Sources/NexusCalls/CallHistory.swift",
+      "detail": "Production call history load/delete adapter."
+    },
+    "callRuntime": {
+      "path": "Sources/NexusCalls/NexusCallRuntime.swift",
+      "detail": "Native CallKit/WebRTC/VoIP runtime integration."
+    },
+    "chatKinds": {
+      "path": "Sources/NexusDomain/ChatModels.swift",
+      "detail": "Authoritative client chat kinds do not include bot."
+    },
+    "featureFlags": {
+      "path": "Sources/NexusCore/FeatureFlags.swift",
+      "detail": "No dedicated production bot, gift, wallet or custom emoji feature route exists."
+    }
+  },
+  "screens": [
+    {
+      "ordinal": 1,
+      "nodeId": "6801:13696",
+      "name": "Contacts",
+      "overallBackendStatus": "INCOMPLETE",
+      "capabilities": [
+        {"id": "contacts.list_crud", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter"], "finding": "Contact list and add/edit/delete use confirmed /contacts routes."},
+        {"id": "people.discovery_profile", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter"], "finding": "Search and user profile routes are wired."},
+        {"id": "contacts.device_sync", "status": "INCOMPLETE", "evidence": ["openapi", "contactsAdapter", "endpointMatrix"], "finding": "/contacts/sync exists, but no native production sync adapter is present."},
+        {"id": "contacts.presence", "status": "INCOMPLETE", "evidence": ["openapi", "contactsAdapter"], "finding": "/users/{user_id}/status exists with an empty response schema; the adapter decodes legacy aliases rather than a typed contract."},
+        {"id": "contacts.sort_and_invite", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Sorting and system share/invite presentation require no new server endpoint."}
+      ]
+    },
+    {
+      "ordinal": 2,
+      "nodeId": "6801:17401",
+      "name": "Chats - Stories",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "chat_list", "status": "VERIFIED", "evidence": ["openapi", "chatListAdapter"], "finding": "Server chat projection and account-scoped list adapter are present."},
+        {"id": "stories.feed", "status": "VERIFIED", "evidence": ["openapi", "storiesAdapter"], "finding": "Story feed/profile story routes are wired."},
+        {"id": "story_rail_layout", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Expanded rail and rings are presentation state."},
+        {"id": "bot_folder_identity", "status": "MISSING", "evidence": ["openapi", "chatKinds", "botGap"], "finding": "The visible Bots folder cannot be authoritative without a server-owned bot discriminator."}
+      ]
+    },
+    {
+      "ordinal": 3,
+      "nodeId": "6806:19022",
+      "name": "Chats - Stories",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "chat_list", "status": "VERIFIED", "evidence": ["openapi", "chatListAdapter"], "finding": "Chat list, unread, pinned and muted projections are wired."},
+        {"id": "stories.feed", "status": "VERIFIED", "evidence": ["openapi", "storiesAdapter"], "finding": "Story data is live-backed."},
+        {"id": "folders.local_projection", "status": "CLIENT_ONLY", "evidence": ["chatListAdapter"], "finding": "Current fixed folder filtering is a client projection."},
+        {"id": "bot_folder_identity", "status": "MISSING", "evidence": ["openapi", "chatKinds", "botGap"], "finding": "The Figma Bots segment has no authoritative server discriminator."}
+      ]
+    },
+    {
+      "ordinal": 4,
+      "nodeId": "6802:4522",
+      "name": "Settings",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "settings.profile_qr_avatar", "status": "VERIFIED", "evidence": ["openapi", "profileAdapter"], "finding": "Self profile, QR, avatar and photo history routes are wired."},
+        {"id": "settings.account_switching", "status": "CLIENT_ONLY", "evidence": ["settingsUI"], "finding": "Account switching is local session orchestration over the existing auth contract."},
+        {"id": "settings.custom_emoji_status", "status": "UNKNOWN", "evidence": ["openapi", "profileAdapter"], "finding": "PATCH /users/me supports only a plain status string; custom emoji identifier, expiry and catalog semantics are not defined."},
+        {"id": "settings.wallet", "status": "MISSING", "evidence": ["openapi", "settingsUI", "backendGaps"], "finding": "Billing products are not a wallet ledger; no wallet path/schema exists."},
+        {"id": "settings.saved_messages", "status": "INCOMPLETE", "evidence": ["openapi", "settingsUI"], "finding": "GET /chats/saved exists but the Settings row has no production navigation adapter."},
+        {"id": "settings.calls_devices", "status": "VERIFIED", "evidence": ["openapi", "callHistory", "profileAdapter"], "finding": "Recent calls and active sessions are wired."},
+        {"id": "settings.chat_folder_crud", "status": "MISSING", "evidence": ["openapi", "settingsUI", "backendGaps"], "finding": "No configurable folder CRUD/order/sync contract exists."},
+        {"id": "settings.notifications_privacy", "status": "VERIFIED", "evidence": ["openapi", "notificationAdapter", "profileAdapter"], "finding": "Notification and privacy settings are wired."},
+        {"id": "settings.appearance_language_power", "status": "CLIENT_ONLY", "evidence": ["localProfileServices", "settingsUI"], "finding": "Appearance, language and power-saving policy are device-side."},
+        {"id": "settings.plus_checkout", "status": "INCOMPLETE", "evidence": ["openapi", "profileAdapter", "endpointMatrix"], "finding": "Entitlements/catalog are wired; checkout/restore remains gated or lacks StoreKit integration."},
+        {"id": "settings.stars_gifts", "status": "MISSING", "evidence": ["openapi", "settingsUI", "backendGaps"], "finding": "No stars balance, gifts inventory or send contract exists."}
+      ]
+    },
+    {
+      "ordinal": 5,
+      "nodeId": "6802:6261",
+      "name": "Settings - Expanded",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "settings.expanded_profile", "status": "VERIFIED", "evidence": ["profileAdapter", "settingsUI"], "finding": "Expanded header uses the wired self profile and avatar."},
+        {"id": "settings.profile_photo_history", "status": "VERIFIED", "evidence": ["openapi", "profileAdapter"], "finding": "Avatar upload/history/current/delete routes are wired."},
+        {"id": "settings.custom_emoji_status", "status": "UNKNOWN", "evidence": ["openapi", "profileAdapter"], "finding": "Only plain status text is contractually defined."},
+        {"id": "settings.wallet_folders_gifts", "status": "MISSING", "evidence": ["openapi", "settingsUI", "backendGaps"], "finding": "Wallet, configurable folders and gift lifecycle remain absent."},
+        {"id": "settings.core_destinations", "status": "VERIFIED", "evidence": ["profileAdapter", "notificationAdapter", "callHistory"], "finding": "Profile, sessions, privacy, notifications and calls have production adapters."}
+      ]
+    },
+    {
+      "ordinal": 6,
+      "nodeId": "6802:6870",
+      "name": "Settings - Scroll",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "settings.core_destinations", "status": "VERIFIED", "evidence": ["profileAdapter", "notificationAdapter", "callHistory"], "finding": "Profile, sessions, privacy, notifications and calls are live-backed."},
+        {"id": "settings.local_preferences", "status": "CLIENT_ONLY", "evidence": ["localProfileServices"], "finding": "Appearance and language are stored locally per account."},
+        {"id": "settings.plus_checkout", "status": "INCOMPLETE", "evidence": ["openapi", "profileAdapter"], "finding": "Catalog and entitlements exist; purchase verification/checkout is not end-to-end native."},
+        {"id": "settings.wallet_folders_stars_gifts", "status": "MISSING", "evidence": ["openapi", "settingsUI", "backendGaps"], "finding": "The visible product destinations lack server contracts."}
+      ]
+    },
+    {
+      "ordinal": 7,
+      "nodeId": "6802:19987",
+      "name": "Chats - Personal",
+      "overallBackendStatus": "UNKNOWN",
+      "capabilities": [
+        {"id": "messages.text_media_video_note", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter", "attachmentPolicy"], "finding": "History, text, file media, voice and circular video-note upload/send are wired."},
+        {"id": "messages.live_location", "status": "UNKNOWN", "evidence": ["openapi", "attachmentPolicy", "messagesAdapter"], "finding": "The Figma live-location card has no typed send/receive schema; production currently fails closed."},
+        {"id": "calls.one_to_one", "status": "VERIFIED", "evidence": ["callREST", "callWire", "callRuntime"], "finding": "Audio/video 1:1 call setup and runtime are wired."},
+        {"id": "media_playback", "status": "CLIENT_ONLY", "evidence": ["messagingUI", "mediaService"], "finding": "Inline playback is client-owned once a signed media resource is available."}
+      ]
+    },
+    {
+      "ordinal": 8,
+      "nodeId": "6842:10336",
+      "name": "Chats - Personal",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "channel_style_posts_reactions", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter"], "finding": "Ordinary message/post projection and reactions use confirmed message routes."},
+        {"id": "post_views", "status": "INCOMPLETE", "evidence": ["openapi", "endpointMatrix", "messagesAdapter"], "finding": "Message view route exists, but full native view-count lifecycle is not confirmed."},
+        {"id": "gift_action", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "The visible gift affordance has no server operation."},
+        {"id": "share_sheet", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "System share presentation is client-owned."}
+      ]
+    },
+    {
+      "ordinal": 9,
+      "nodeId": "6865:17384",
+      "name": "Chats - Personal",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "ordinary_message_history", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter", "botGap"], "finding": "Generic messages exist, but compatibility and authorization for bot chats are not contractually proven."},
+        {"id": "bot_identity_verification", "status": "MISSING", "evidence": ["openapi", "chatKinds", "botGap"], "finding": "The Wallet bot identity and verified claim have no authoritative contract."},
+        {"id": "bot_action_bar_wallet", "status": "MISSING", "evidence": ["openapi", "botGap", "backendGaps"], "finding": "The persistent Wallet action and its service lifecycle are absent."}
+      ]
+    },
+    {
+      "ordinal": 10,
+      "nodeId": "6802:22938",
+      "name": "Chats - Personal - Info",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "user_profile_contact_block_report", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter"], "finding": "Profile, photo history, contact, block and report operations are wired."},
+        {"id": "profile_calls", "status": "VERIFIED", "evidence": ["callREST", "callWire"], "finding": "One-to-one audio/video actions have a confirmed transport."},
+        {"id": "shared_media_tabs", "status": "INCOMPLETE", "evidence": ["openapi", "globalSearchAdapter", "contactsAdapter"], "finding": "Search/media routes exist, but typed paged profile projections and all tab filters are not implemented."},
+        {"id": "profile_gifts", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "The Gifts tab has no gift inventory contract."}
+      ]
+    },
+    {
+      "ordinal": 11,
+      "nodeId": "6842:11109",
+      "name": "Chats - Personal - Info",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "user_profile", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter"], "finding": "User identity and profile photos are live-backed."},
+        {"id": "channel_or_profile_posts", "status": "INCOMPLETE", "evidence": ["openapi", "globalSearchAdapter"], "finding": "Post/media/link projections depend on an untyped /search response and incomplete tab integration."},
+        {"id": "profile_gifts", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "Gift tabs and ownership details have no backend model."}
+      ]
+    },
+    {
+      "ordinal": 12,
+      "nodeId": "6865:14622",
+      "name": "Chats - Bot",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "bot_identity_greeting_start", "status": "MISSING", "evidence": ["openapi", "chatKinds", "botGap"], "finding": "Bot identity, greeting, verification and idempotent Start are absent."},
+        {"id": "bot_ordinary_messages", "status": "UNKNOWN", "evidence": ["messagesAdapter", "botGap"], "finding": "Generic message transport is not proof that bot accounts are valid participants."}
+      ]
+    },
+    {
+      "ordinal": 13,
+      "nodeId": "6865:14645",
+      "name": "Chats - Bot - Info",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "bot_profile_verification", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "No bot descriptor, verification authority or capability list exists."},
+        {"id": "bot_open_app", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "No origin-bound short-lived Mini App launch session exists."},
+        {"id": "bot_media_tabs", "status": "UNKNOWN", "evidence": ["globalSearchAdapter", "botGap"], "finding": "Generic search is not proven to authorize bot-specific Preview/GIF projections."}
+      ]
+    },
+    {
+      "ordinal": 14,
+      "nodeId": "6965:20347",
+      "name": "Chats - Group",
+      "overallBackendStatus": "UNKNOWN",
+      "capabilities": [
+        {"id": "group_messages_sender_directory", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter", "contactsAdapter"], "finding": "Group history/send and member identity projection use confirmed routes."},
+        {"id": "group_role_authorization", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter", "messagesAdapter"], "finding": "Membership/roles are server-owned and ordinary send uses the confirmed message route."},
+        {"id": "poll_receive_send", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter", "attachmentPolicy", "backendGaps"], "finding": "The visible poll has no typed send or receive schema and is decoded as unsupported."},
+        {"id": "voice_playback", "status": "VERIFIED", "evidence": ["messagesAdapter", "mediaService"], "finding": "Voice attachment resource handling is wired."}
+      ]
+    },
+    {
+      "ordinal": 15,
+      "nodeId": "6965:20376",
+      "name": "Chats - Group - Info",
+      "overallBackendStatus": "INCOMPLETE",
+      "capabilities": [
+        {"id": "group_profile_members_roles", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter"], "finding": "Community profile, members and role-management routes are wired."},
+        {"id": "group_presence_aggregate", "status": "INCOMPLETE", "evidence": ["openapi", "contactsAdapter"], "finding": "Chat/member responses are untyped in OpenAPI; current online/member aggregate relies on bounded legacy aliases."},
+        {"id": "group_video_chat", "status": "INCOMPLETE", "evidence": ["openapi", "endpointMatrix", "callRuntime"], "finding": "/calls/group-room-token exists, but a native group-room flow is absent."},
+        {"id": "group_shared_media_tabs", "status": "INCOMPLETE", "evidence": ["openapi", "globalSearchAdapter"], "finding": "Media/files/music/voice tabs are not all wired as typed paged projections."}
+      ]
+    },
+    {
+      "ordinal": 16,
+      "nodeId": "6896:22425",
+      "name": "Chats - Stories and Archived Chats",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "chat_list_archive", "status": "VERIFIED", "evidence": ["openapi", "chatListAdapter"], "finding": "Archive state is read from chat records and mutated through confirmed chat routes."},
+        {"id": "stories.feed", "status": "VERIFIED", "evidence": ["storiesAdapter"], "finding": "Stories are live-backed."},
+        {"id": "bot_folder_identity", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "The Bots folder remains unauthoritative without a bot discriminator."}
+      ]
+    },
+    {
+      "ordinal": 17,
+      "nodeId": "6929:28569",
+      "name": "Chats - Edit",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "chat_multi_selection", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Selection state and batching UI are client-owned."},
+        {"id": "chat_read_archive_delete", "status": "VERIFIED", "evidence": ["chatListAdapter", "chatManagementAdapter", "openapi"], "finding": "Individual read/archive/delete operations are confirmed; bulk execution is client sequencing."},
+        {"id": "bot_rows_and_open_action", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "The Wallet bot row and Open action cannot be backed authoritatively."}
+      ]
+    },
+    {
+      "ordinal": 18,
+      "nodeId": "6916:25064",
+      "name": "Chats - With Tabs",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "chat_list", "status": "VERIFIED", "evidence": ["chatListAdapter", "openapi"], "finding": "Base chat projection is wired."},
+        {"id": "fixed_folder_filtering", "status": "CLIENT_ONLY", "evidence": ["chatListAdapter"], "finding": "All/Groups/Work-style filtering can be a local projection."},
+        {"id": "bot_folder_identity", "status": "MISSING", "evidence": ["openapi", "chatKinds", "botGap"], "finding": "The Bots tab requires a server-owned discriminator that does not exist."}
+      ]
+    },
+    {
+      "ordinal": 19,
+      "nodeId": "6929:26749",
+      "name": "Chats - Contextual Menu",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "chat_unread_pin_mute_delete", "status": "VERIFIED", "evidence": ["chatListAdapter", "chatManagementAdapter", "openapi"], "finding": "All listed server mutations except folder assignment have confirmed adapters."},
+        {"id": "chat_add_to_custom_folder", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "No configurable folder membership operation exists."},
+        {"id": "context_menu_presentation", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Lift, blur and menu placement are client-owned."}
+      ]
+    },
+    {
+      "ordinal": 20,
+      "nodeId": "6929:29043",
+      "name": "Chats - Search",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "global_search_chats_posts_media", "status": "INCOMPLETE", "evidence": ["openapi", "globalSearchAdapter"], "finding": "/search exposes filters but its response schema is empty; the adapter uses tolerant legacy decoding."},
+        {"id": "people_community_search", "status": "VERIFIED", "evidence": ["openapi", "globalSearchAdapter", "contactsAdapter"], "finding": "User, group and channel discovery routes are wired."},
+        {"id": "apps_search", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "The visible Apps category has no bot/Mini App catalog or search contract."},
+        {"id": "recent_searches", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Recent query history can remain device-local."}
+      ]
+    },
+    {
+      "ordinal": 21,
+      "nodeId": "6929:29611",
+      "name": "Chats - Archived Chats",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "archived_chat_projection", "status": "VERIFIED", "evidence": ["chatListAdapter", "openapi"], "finding": "Archive flags and restore mutation are wired."},
+        {"id": "archived_bot_open_action", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "The visible Wallet bot row and Open action lack a bot/Mini App contract."}
+      ]
+    },
+    {
+      "ordinal": 22,
+      "nodeId": "6967:17466",
+      "name": "Chats - Secret Chat",
+      "overallBackendStatus": "INCOMPLETE",
+      "capabilities": [
+        {"id": "e2ee_prekeys_envelopes", "status": "VERIFIED", "evidence": ["openapi", "e2eeAdapter"], "finding": "Device directory, prekey and encrypted envelope routes are typed."},
+        {"id": "e2ee_release_readiness", "status": "INCOMPLETE", "evidence": ["e2eeGate", "endpointMatrix"], "finding": "Production release is intentionally gated until Android/iPhone interop is complete."},
+        {"id": "secret_chat_local_chrome", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Security chrome and timer presentation are client-owned."}
+      ]
+    },
+    {
+      "ordinal": 23,
+      "nodeId": "6971:29611",
+      "name": "Chats - Media - Video",
+      "overallBackendStatus": "VERIFIED",
+      "capabilities": [
+        {"id": "signed_video_resource", "status": "VERIFIED", "evidence": ["openapi", "mediaService"], "finding": "Signed URL refresh and bounded media download are wired."},
+        {"id": "video_player_controls", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Playback, scrub, mute and viewer chrome are AVFoundation/UI responsibilities."},
+        {"id": "media_message_actions", "status": "VERIFIED", "evidence": ["messagesAdapter", "mediaService"], "finding": "Message delete/forward and safe share-copy primitives are available."}
+      ]
+    },
+    {
+      "ordinal": 24,
+      "nodeId": "6971:30148",
+      "name": "Chats - Media - Photo",
+      "overallBackendStatus": "VERIFIED",
+      "capabilities": [
+        {"id": "signed_photo_resource", "status": "VERIFIED", "evidence": ["openapi", "mediaService"], "finding": "Signed image resource resolution/refresh is wired."},
+        {"id": "photo_viewer_zoom_save", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Zoom, chrome and Photos permission are device-side."},
+        {"id": "media_message_actions", "status": "VERIFIED", "evidence": ["messagesAdapter", "mediaService"], "finding": "Delete/forward/share source handling is available."}
+      ]
+    },
+    {
+      "ordinal": 25,
+      "nodeId": "6967:23320",
+      "name": "Chats - Context Menu - Recipter",
+      "overallBackendStatus": "VERIFIED",
+      "capabilities": [
+        {"id": "message_reply_pin_forward_delete_react", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter"], "finding": "All server-affecting actions shown by the incoming menu have typed production operations."},
+        {"id": "message_copy_select_menu", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Copy, selection, reaction palette and lifted presentation are local UI behaviors."}
+      ]
+    },
+    {
+      "ordinal": 26,
+      "nodeId": "6967:23898",
+      "name": "Messages - Context Menu - Sender",
+      "overallBackendStatus": "VERIFIED",
+      "capabilities": [
+        {"id": "message_edit_reply_pin_forward_delete_react", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter"], "finding": "Sender-only edit and all other shown server mutations are wired."},
+        {"id": "message_copy_select_menu", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Local text/menu/selection behavior needs no backend."}
+      ]
+    },
+    {
+      "ordinal": 27,
+      "nodeId": "6967:21884",
+      "name": "Chats - Edit",
+      "overallBackendStatus": "UNKNOWN",
+      "capabilities": [
+        {"id": "message_multi_selection", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Selection state and action toolbar are client-owned."},
+        {"id": "message_bulk_delete_forward", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter"], "finding": "Per-message delete and forward operations are confirmed; bulk execution is client sequencing."},
+        {"id": "sticker_message_projection", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter", "backendReadme"], "finding": "Sticker catalog routes exist, but typed sticker-in-message send/receive fields are not defined and the current decoder does not map sticker attachments."}
+      ]
+    },
+    {
+      "ordinal": 28,
+      "nodeId": "6967:27162",
+      "name": "Bots - Greeting",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "bot_greeting_start", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "Server-owned greeting, activation state and Start operation are absent."}
+      ]
+    },
+    {
+      "ordinal": 29,
+      "nodeId": "6967:27243",
+      "name": "Bots - Actions",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "bot_reply_action_buttons", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "No typed action-button payload, callback authorization or result event is defined."}
+      ]
+    },
+    {
+      "ordinal": 30,
+      "nodeId": "6967:28977",
+      "name": "Bots - Action Bar",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "bot_persistent_action_bar", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "No server capability/label/action descriptor exists for the persistent bot bar."}
+      ]
+    },
+    {
+      "ordinal": 31,
+      "nodeId": "6971:30793",
+      "name": "Bots - Web",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "bot_web_app_launch", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "No origin allowlist, short-lived launch credential or bridge contract exists."},
+        {"id": "web_view_host", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "WKWebView presentation is client-owned after a safe server launch contract exists."}
+      ]
+    },
+    {
+      "ordinal": 32,
+      "nodeId": "6972:31055",
+      "name": "Bots - Mini App",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "mini_app_manifest_session", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "Manifest, ownership, origin binding, permissions and launch-session contracts are absent."}
+      ]
+    },
+    {
+      "ordinal": 33,
+      "nodeId": "6967:28396",
+      "name": "Bots - Menu",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "bot_command_menu", "status": "MISSING", "evidence": ["openapi", "botGap"], "finding": "No command catalog, capabilities or command invocation contract exists."}
+      ]
+    },
+    {
+      "ordinal": 34,
+      "nodeId": "6972:31153",
+      "name": "Channel - Join",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "channel_preview_join", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter"], "finding": "Channel discovery/profile and join operations are wired."},
+        {"id": "channel_posts_reactions", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter"], "finding": "Posts and reactions use confirmed message routes."},
+        {"id": "channel_comments", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter"], "finding": "The comments/thread projection has no explicit typed thread contract."},
+        {"id": "channel_gift_action", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "The visible gift affordance has no operation."}
+      ]
+    },
+    {
+      "ordinal": 35,
+      "nodeId": "6972:31561",
+      "name": "Channel - Default",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "channel_membership_mute", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter", "chatListAdapter"], "finding": "Joined state and per-chat mute are wired."},
+        {"id": "channel_posts_reactions", "status": "VERIFIED", "evidence": ["messagesAdapter"], "finding": "Post history and reactions are wired."},
+        {"id": "channel_comments", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter"], "finding": "No explicit comment-thread schema is confirmed."},
+        {"id": "channel_gift_action", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "The gift button is not backed."}
+      ]
+    },
+    {
+      "ordinal": 36,
+      "nodeId": "6973:36421",
+      "name": "Write Bar - Idle",
+      "overallBackendStatus": "VERIFIED",
+      "capabilities": [
+        {"id": "composer_draft_toggle", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Draft, mic/camera toggle and idle morph are local state."},
+        {"id": "text_and_file_send", "status": "VERIFIED", "evidence": ["messagesAdapter", "attachmentPolicy", "openapi"], "finding": "Text and supported file-media send paths are wired."}
+      ]
+    },
+    {
+      "ordinal": 37,
+      "nodeId": "7016:16003",
+      "name": "Write Bar - Attach ",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "attachment_gallery_camera_file", "status": "VERIFIED", "evidence": ["openapi", "attachmentPolicy", "messagesAdapter"], "finding": "Apple pickers feed the confirmed generic upload and message send pipeline."},
+        {"id": "attachment_gift_wallet", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "The visible Gift and Wallet tabs have no contracts."},
+        {"id": "attachment_location_poll_checklist_contact", "status": "UNKNOWN", "evidence": ["openapi", "attachmentPolicy", "backendGaps"], "finding": "No typed send schema is confirmed; location is explicitly rejected in production."},
+        {"id": "attachment_sheet_selection", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Picker, permissions and selection state are client-owned."}
+      ]
+    },
+    {
+      "ordinal": 38,
+      "nodeId": "7016:16345",
+      "name": "Write Bar - Attach - Stacked",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "attachment_gallery_file", "status": "VERIFIED", "evidence": ["messagesAdapter", "attachmentPolicy"], "finding": "Supported file/media upload remains wired in the stacked state."},
+        {"id": "attachment_gift_wallet", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "Gift and Wallet remain absent."},
+        {"id": "attachment_structured_types", "status": "UNKNOWN", "evidence": ["attachmentPolicy", "backendGaps"], "finding": "Location/poll/checklist/contact transport is unconfirmed."},
+        {"id": "stacked_sheet_state", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Sheet detents and underlying-chat preservation are local UI state."}
+      ]
+    },
+    {
+      "ordinal": 39,
+      "nodeId": "6974:40673",
+      "name": "Write Bar - Emoji",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "unicode_emoji_picker", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Standard Unicode emoji insertion is local and implemented."},
+        {"id": "sticker_catalog", "status": "INCOMPLETE", "evidence": ["openapi", "backendReadme", "messagingUI"], "finding": "GET /stickers/packs and /stickers/pack/{pack_id} exist, but no production Swift sticker service is wired."},
+        {"id": "sticker_send", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter"], "finding": "The generic attachment object does not define authoritative sticker send/receive fields."},
+        {"id": "gif_catalog_send", "status": "MISSING", "evidence": ["openapi", "messagingUI", "backendGaps"], "finding": "No GIF search/catalog contract exists."},
+        {"id": "custom_animated_emoji", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "No custom emoji catalog/asset/entitlement contract exists."}
+      ]
+    },
+    {
+      "ordinal": 40,
+      "nodeId": "6974:41463",
+      "name": "Write Bar - Emoji - Full",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "unicode_emoji_picker", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Expanded Unicode emoji layout is client-owned."},
+        {"id": "sticker_catalog", "status": "INCOMPLETE", "evidence": ["openapi", "backendReadme", "messagingUI"], "finding": "Backend catalog exists but the production client has no adapter."},
+        {"id": "sticker_send", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter"], "finding": "Typed sticker message transport is unconfirmed."},
+        {"id": "gif_catalog_send", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "GIF discovery/send is absent."},
+        {"id": "custom_animated_emoji", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "Animated/custom emoji assets and entitlement semantics are absent."}
+      ]
+    },
+    {
+      "ordinal": 41,
+      "nodeId": "6974:40077",
+      "name": "Write Bar - Video Message",
+      "overallBackendStatus": "VERIFIED",
+      "capabilities": [
+        {"id": "video_note_recording", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Camera preview, lock, cancel, flash and progress are AVFoundation/UI state."},
+        {"id": "video_note_upload_send", "status": "VERIFIED", "evidence": ["openapi", "attachmentPolicy", "messagesAdapter"], "finding": "video_circle attachment upload and message send are wired."}
+      ]
+    },
+    {
+      "ordinal": 42,
+      "nodeId": "6974:37155",
+      "name": "Write Bar - Typing",
+      "overallBackendStatus": "VERIFIED",
+      "capabilities": [
+        {"id": "composer_text_keyboard", "status": "CLIENT_ONLY", "evidence": ["messagingUI"], "finding": "Text editing, keyboard layout and send-button morph are local."},
+        {"id": "text_send", "status": "VERIFIED", "evidence": ["openapi", "messagesAdapter"], "finding": "POST /messages/ with stable client_temp_id is wired."}
+      ]
+    },
+    {
+      "ordinal": 43,
+      "nodeId": "6974:42603",
+      "name": "Gifts - Strangers - Profile",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "other_user_profile", "status": "VERIFIED", "evidence": ["openapi", "contactsAdapter"], "finding": "The profile identity itself is live-backed."},
+        {"id": "gift_catalog_other_inventory_send", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "Gift catalog, recipient inventory, availability, price and Send Gift operation are absent."}
+      ]
+    },
+    {
+      "ordinal": 44,
+      "nodeId": "6975:43555",
+      "name": "Gifts - Strangers - Profile - Default",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "gift_details_ownership_provenance", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "No gift ID, owner, sender, serial/supply, price or provenance schema exists."},
+        {"id": "gift_details_sheet", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Sheet presentation is local once authoritative data exists."}
+      ]
+    },
+    {
+      "ordinal": 45,
+      "nodeId": "6975:43813",
+      "name": "Gifts - Strangers - Profile- Other",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "gift_alternate_details", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "Alternate availability/limited-supply/resale state has no server schema."}
+      ]
+    },
+    {
+      "ordinal": 46,
+      "nodeId": "6975:44522",
+      "name": "Gifts - Your - Profile",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "owned_gift_inventory", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "No current-user gift inventory, category or pagination contract exists."},
+        {"id": "self_profile", "status": "VERIFIED", "evidence": ["openapi", "profileAdapter"], "finding": "Self-profile identity is wired independently from gifts."}
+      ]
+    },
+    {
+      "ordinal": 47,
+      "nodeId": "6975:45744",
+      "name": "Gifts - Your - Profile - Gift Info",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "owned_gift_management", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "No hide/show, transfer, convert, sell or ownership mutation contract exists."}
+      ]
+    },
+    {
+      "ordinal": 48,
+      "nodeId": "6975:46653",
+      "name": "Gifts - Your - Profile - Gift Info - Craft",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "gift_crafting_quote_commit", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "No craft recipe, eligibility, quote, idempotent commit or atomic inventory mutation contract exists."},
+        {"id": "craft_sheet", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Sheet presentation is local; the transaction must remain disabled without server authority."}
+      ]
+    },
+    {
+      "ordinal": 49,
+      "nodeId": "6975:47293",
+      "name": "Gifts - Your - Profile - Gift Info - Craft Select",
+      "overallBackendStatus": "MISSING",
+      "capabilities": [
+        {"id": "craft_candidate_inventory", "status": "MISSING", "evidence": ["openapi", "backendGaps"], "finding": "No compatible-item query, lock/reservation, selection validation or craft result schema exists."},
+        {"id": "craft_local_selection", "status": "CLIENT_ONLY", "evidence": ["figmaMatrix"], "finding": "Temporary selection is local, but availability and commit must be server-authoritative."}
+      ]
+    }
+  ],
+  "crossCuttingAudits": {
+    "calls": [
+      {"capability": "1:1 audio/video, CallKit, SDP/ICE, terminal recovery", "status": "VERIFIED", "evidence": ["callREST", "callWire", "callRuntime", "websocketCatalog"]},
+      {"capability": "Call history", "status": "VERIFIED", "evidence": ["callHistory", "openapi"]},
+      {"capability": "Group calls", "status": "INCOMPLETE", "evidence": ["openapi", "endpointMatrix", "callRuntime"]}
+    ],
+    "settings": [
+      {"capability": "Profile, QR, avatar, sessions, privacy, notifications", "status": "VERIFIED", "evidence": ["profileAdapter", "notificationAdapter"]},
+      {"capability": "Saved Messages settings entry", "status": "INCOMPLETE", "evidence": ["openapi", "settingsUI"]},
+      {"capability": "Wallet, configurable folders, stars and gifts", "status": "MISSING", "evidence": ["openapi", "settingsUI", "backendGaps"]},
+      {"capability": "Appearance, language and power policy", "status": "CLIENT_ONLY", "evidence": ["localProfileServices", "settingsUI"]}
+    ],
+    "mediaViewers": [
+      {"capability": "Signed ordinary media resolution/refresh/download", "status": "VERIFIED", "evidence": ["openapi", "mediaService"]},
+      {"capability": "Background durable resumable transfer", "status": "INCOMPLETE", "evidence": ["endpointMatrix", "backendGaps"]},
+      {"capability": "Photo/video viewer UI", "status": "CLIENT_ONLY", "evidence": ["messagingUI"]}
+    ],
+    "botsAndMiniApps": [
+      {"capability": "Identity, verification, Start, commands, actions, launch session", "status": "MISSING", "evidence": ["openapi", "chatKinds", "botGap"]}
+    ],
+    "emojiStickersGIF": [
+      {"capability": "Unicode emoji", "status": "CLIENT_ONLY", "evidence": ["messagingUI"]},
+      {"capability": "Sticker pack catalog", "status": "INCOMPLETE", "evidence": ["openapi", "backendReadme", "messagingUI"]},
+      {"capability": "Sticker message transport", "status": "UNKNOWN", "evidence": ["openapi", "messagesAdapter"]},
+      {"capability": "GIF catalog/send and custom animated emoji", "status": "MISSING", "evidence": ["openapi", "backendGaps"]}
+    ],
+    "gifts": [
+      {"capability": "Catalog, inventories, send, ownership management and crafting", "status": "MISSING", "evidence": ["openapi", "backendGaps"]}
+    ]
+  },
+  "screenStatusCounts": {
+    "VERIFIED": 7,
+    "INCOMPLETE": 3,
+    "UNKNOWN": 3,
+    "MISSING": 36,
+    "CLIENT_ONLY": 0
+  }
+}

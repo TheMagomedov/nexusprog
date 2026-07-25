@@ -1,0 +1,2058 @@
+import Foundation
+import NexusCore
+import NexusDomain
+import Observation
+
+public enum MessagingLoadPhase: Equatable, Sendable {
+    case idle
+    case loading
+    case ready
+    case empty
+    case failed(String)
+}
+
+public enum MessagingConnectivity: Equatable, Sendable {
+    case checking
+    case online
+    case offline
+}
+
+public enum OrdinaryMediaPreparationPhase: Equatable, Sendable {
+    case idle
+    case loading
+    case ready(URL)
+    case failed(String)
+}
+
+/// Snapshot of every field that can affect ordinary-media resolution,
+/// playback, document preparation, or export. `assetID` remains the lookup
+/// key, while equality here detects signed-URL and document-revision changes.
+private struct OrdinaryMediaAttachmentSignature: Equatable {
+    let value: MediaAttachment
+
+    init(_ value: MediaAttachment) { self.value = value }
+}
+
+@MainActor
+@Observable
+public final class MessagingStore {
+    public private(set) var phase: MessagingLoadPhase = .idle
+    public private(set) var connectivity: MessagingConnectivity = .checking
+    public private(set) var messages: [Message] = []
+    public private(set) var hasMore = false
+    public private(set) var isRefreshing = false
+    public private(set) var isLoadingEarlier = false
+    public private(set) var isPreparingSend = false
+    public private(set) var isFlushingOutbox = false
+    public private(set) var errorMessage: String?
+    public private(set) var messageActions:
+        [MessageID: MessageActionMetadata] = [:]
+    public private(set) var replyTarget: Message?
+    public private(set) var searchResults: [Message] = []
+    public private(set) var isSearching = false
+    public private(set) var searchQuery = ""
+    public private(set) var pendingActionMessageIDs: Set<MessageID> = []
+    public private(set) var forwardingMessage: Message?
+    public private(set) var forwardTargets: [MessagingForwardTarget] = []
+    public private(set) var isLoadingForwardTargets = false
+    public private(set) var isForwarding = false
+    public private(set) var operationMessage: String?
+    /// Once the server-authoritative chat context changes, this store must
+    /// never become usable again. A SwiftUI destination or another caller can
+    /// retain the old reference after the coordinator has installed its
+    /// replacement, so cancellation alone is not a sufficient policy boundary.
+    public private(set) var isRevoked = false
+    /// Set only by retrying a specific expired GIF bubble. The next picker
+    /// selection is then bound to that exact logical outbox row.
+    public private(set) var pendingExpiredGIFRecoveryID: ClientMessageID?
+    public private(set) var mediaResourcePhases:
+        [AssetID: OrdinaryMediaPreparationPhase] = [:]
+    public private(set) var posterResourcePhases:
+        [AssetID: OrdinaryMediaPreparationPhase] = [:]
+    public private(set) var documentResourcePhases:
+        [AssetID: OrdinaryMediaPreparationPhase] = [:]
+    public private(set) var shareResourcePhases:
+        [AssetID: OrdinaryMediaPreparationPhase] = [:]
+    public private(set) var senderPresentations:
+        [UserID: MessageSenderPresentation] = [:]
+    public var forwardSearchQuery = ""
+    public let sendPolicy: MessagingSendPolicy
+    public let displaysSenderIdentity: Bool
+    public let specialMedia: SpecialMediaStore?
+
+    public var draft = "" {
+        didSet {
+            guard !isRevoked, draftHydrated, draft != oldValue else { return }
+            scheduleDraftSave()
+        }
+    }
+
+    public var canSend: Bool {
+        !isRevoked
+            && !isPreparingSend
+            && sendPolicy.allowsPlaintext
+            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !isDraftOverLimit
+    }
+
+    public var draftUnicodeScalarCount: Int { draft.unicodeScalars.count }
+
+    public var isDraftOverLimit: Bool {
+        draftUnicodeScalarCount > MessagingLimits.maximumTextUnicodeScalars
+    }
+
+    public var outbox: MessagingOutboxState {
+        var queued = 0
+        var submitting = 0
+        var failed = 0
+        for message in messages where message.isOutgoing {
+            switch message.deliveryState {
+            case .preparing, .queued: queued += 1
+            case .submitting: submitting += 1
+            case .failed: failed += 1
+            default: break
+            }
+        }
+        return MessagingOutboxState(
+            queued: queued,
+            submitting: submitting,
+            failed: failed
+        )
+    }
+
+    @ObservationIgnored private let repository: any MessagingRepositoryProtocol
+    @ObservationIgnored private let senderDirectory:
+        (any MessageSenderDirectory)?
+    @ObservationIgnored private let pageSize: Int
+    @ObservationIgnored private let draftDebounce: Duration
+    @ObservationIgnored private var nextCursor: PageCursor?
+    @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var draftHydrated = false
+    @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var earlierTask: Task<Void, Never>?
+    @ObservationIgnored private var enqueueTask: Task<Void, Never>?
+    @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var outboxTask: Task<Void, Never>?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored private var forwardTargetsTask: Task<Void, Never>?
+    @ObservationIgnored private var forwardTask: Task<Void, Never>?
+    @ObservationIgnored private var actionTasks:
+        [MessageID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var mediaTasks:
+        [AssetID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var mediaRequestIDs: [AssetID: UUID] = [:]
+    @ObservationIgnored private var automaticMediaRefreshes: Set<AssetID> = []
+    @ObservationIgnored private var posterTasks:
+        [AssetID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var posterRequestIDs: [AssetID: UUID] = [:]
+    @ObservationIgnored private var automaticPosterRefreshes: Set<AssetID> = []
+    @ObservationIgnored private var documentTasks:
+        [AssetID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var documentRequestIDs: [AssetID: UUID] = [:]
+    @ObservationIgnored private var shareTasks:
+        [AssetID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var shareRequestIDs: [AssetID: UUID] = [:]
+    @ObservationIgnored private var senderDirectoryTask: Task<Void, Never>?
+    @ObservationIgnored private var lastMarkedReadMessageID: MessageID?
+    @ObservationIgnored private var lastMarkedReadSequence: Int64?
+    @ObservationIgnored private var pendingReadTarget: Message?
+    @ObservationIgnored private var submissionQueue: [ClientMessageID] = []
+    @ObservationIgnored private var activeSubmissionID: ClientMessageID?
+    @ObservationIgnored private var attachmentDrafts:
+        [ClientMessageID: MessagingAttachmentDraft] = [:]
+
+    public init(
+        repository: any MessagingRepositoryProtocol,
+        senderDirectory: (any MessageSenderDirectory)? = nil,
+        specialMedia: SpecialMediaStore? = nil,
+        sendPolicy: MessagingSendPolicy = .allowed,
+        pageSize: Int = 100,
+        draftDebounce: Duration = .milliseconds(350)
+    ) {
+        self.repository = repository
+        self.senderDirectory = senderDirectory
+        self.specialMedia = specialMedia
+        self.displaysSenderIdentity = senderDirectory != nil
+        self.sendPolicy = sendPolicy
+        self.pageSize = max(1, min(pageSize, 200))
+        self.draftDebounce = draftDebounce
+    }
+
+    deinit {
+        bootstrapTask?.cancel()
+        refreshTask?.cancel()
+        earlierTask?.cancel()
+        enqueueTask?.cancel()
+        draftSaveTask?.cancel()
+        outboxTask?.cancel()
+        searchTask?.cancel()
+        readTask?.cancel()
+        forwardTargetsTask?.cancel()
+        forwardTask?.cancel()
+        for task in actionTasks.values { task.cancel() }
+        for task in mediaTasks.values { task.cancel() }
+        for task in posterTasks.values { task.cancel() }
+        for task in documentTasks.values { task.cancel() }
+        for task in shareTasks.values { task.cancel() }
+        senderDirectoryTask?.cancel()
+        for draft in attachmentDrafts.values {
+            Self.removeOwnedTemporaryFile(for: draft)
+        }
+    }
+
+    public func start() {
+        guard !isRevoked, !hasStarted else { return }
+        hasStarted = true
+        specialMedia?.start()
+        phase = .loading
+        connectivity = .checking
+        loadSenderDirectoryIfNeeded()
+        let repository = repository
+        let limit = pageSize
+        bootstrapTask = Task { [weak self] in
+            do {
+                let value = try await repository.bootstrap(limit: limit)
+                guard !Task.isCancelled, let self else { return }
+                let transient = self.transientAttachmentMessages()
+                self.installMessages(value.messages + transient)
+                self.applyRemoteActions(value.actions, replacing: true)
+                self.draftHydrated = false
+                self.draft = value.draft
+                self.draftHydrated = true
+                self.updateContentPhase()
+                self.bootstrapTask = nil
+                self.enqueueDurableOutbox()
+                self.refresh(retrySenderDirectory: false)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                let message = Self.copy(for: error)
+                self.errorMessage = message
+                self.phase = .failed(message)
+                self.bootstrapTask = nil
+            }
+        }
+    }
+
+    public func senderPresentation(
+        for message: Message
+    ) -> MessageSenderPresentation? {
+        if let current = senderPresentations[message.senderID] {
+            return current
+        }
+        guard message.senderDisplayName != nil
+                || message.senderAvatarURL != nil
+        else { return nil }
+        return MessageSenderPresentation(
+            userID: message.senderID,
+            displayName: message.senderDisplayName,
+            avatarURL: message.senderAvatarURL
+        )
+    }
+
+    private func loadSenderDirectoryIfNeeded() {
+        guard !isRevoked, let senderDirectory, senderDirectoryTask == nil
+        else { return }
+        senderDirectoryTask = Task { [weak self] in
+            do {
+                let values = try await senderDirectory.loadPresentations()
+                guard !Task.isCancelled, let self else { return }
+                self.senderPresentations = values
+            } catch {
+                // Sender decoration is additive. A directory outage must not
+                // hide otherwise valid cached/server messages.
+            }
+            self?.senderDirectoryTask = nil
+        }
+    }
+
+    public func refresh() {
+        refresh(retrySenderDirectory: true)
+    }
+
+    private func refresh(retrySenderDirectory: Bool) {
+        guard !isRevoked, refreshTask == nil else { return }
+        // A failed additive member-directory read is retried on the next
+        // explicit/reconnect refresh. Successful adapters return their
+        // coalesced chat-scoped cache without issuing an N+1 request.
+        if retrySenderDirectory { loadSenderDirectoryIfNeeded() }
+        isRefreshing = true
+        errorMessage = nil
+        let repository = repository
+        let limit = pageSize
+        refreshTask = Task { [weak self] in
+            do {
+                let value = try await repository.refresh(
+                    before: nil,
+                    limit: limit
+                )
+                guard !Task.isCancelled, let self else { return }
+                let transient = self.transientAttachmentMessages()
+                self.installMessages(value.messages + transient)
+                self.applyRemoteActions(value.actions, replacing: true)
+                self.nextCursor = value.nextCursor
+                self.hasMore = value.nextCursor != nil
+                self.connectivity = .online
+                self.updateContentPhase()
+                self.enqueueDurableOutbox()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.applyRefreshFailure(error)
+            }
+            guard let self else { return }
+            self.isRefreshing = false
+            self.refreshTask = nil
+        }
+    }
+
+    public func loadEarlier() {
+        guard !isRevoked, earlierTask == nil, let cursor = nextCursor
+        else { return }
+        isLoadingEarlier = true
+        let repository = repository
+        let limit = pageSize
+        earlierTask = Task { [weak self] in
+            do {
+                let value = try await repository.refresh(
+                    before: cursor,
+                    limit: limit
+                )
+                guard !Task.isCancelled, let self else { return }
+                let transient = self.transientAttachmentMessages()
+                self.installMessages(value.messages + transient)
+                self.applyRemoteActions(value.actions, replacing: false)
+                self.nextCursor = value.nextCursor
+                self.hasMore = value.nextCursor != nil
+                self.connectivity = .online
+                self.updateContentPhase()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+                if Self.isOffline(error) { self.connectivity = .offline }
+            }
+            guard let self else { return }
+            self.isLoadingEarlier = false
+            self.earlierTask = nil
+        }
+    }
+
+    public func send() {
+        guard !isRevoked else { return }
+        if isDraftOverLimit {
+            errorMessage = "Сообщение длиннее 16 384 символов"
+            return
+        }
+        guard sendPolicy.allowsPlaintext else {
+            errorMessage = switch sendPolicy {
+            case .allowed: nil
+            case .secretRequiresE2EE:
+                "Обычный текст запрещён в секретном чате"
+            case .channelRoleRequired:
+                "Публиковать в этом канале может только администратор"
+            case .unverifiedChatKind:
+                "Тип чата не подтверждён сервером. Отправка недоступна"
+            case .groupMembershipRequired:
+                "Роль в группе не подтверждает право отправки"
+            }
+            return
+        }
+        guard canSend, enqueueTask == nil else { return }
+        let text = draft
+        let replyMessageID = replyTarget?.messageID
+        isPreparingSend = true
+        errorMessage = nil
+        let repository = repository
+        enqueueTask = Task { [weak self] in
+            do {
+                let message: Message
+                if let replyMessageID {
+                    message = try await repository.enqueueReply(
+                        text,
+                        to: replyMessageID
+                    )
+                } else {
+                    message = try await repository.enqueueText(text)
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.replace(message)
+                self.draftSaveTask?.cancel()
+                self.draft = ""
+                if self.replyTarget?.messageID == replyMessageID {
+                    self.replyTarget = nil
+                }
+                self.queueForSubmission(message.clientMessageID)
+                self.updateContentPhase()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+            }
+            guard let self else { return }
+            self.isPreparingSend = false
+            self.enqueueTask = nil
+        }
+    }
+
+    public func sendGIF(_ item: GIFSearchItem) {
+        guard !isRevoked, enqueueTask == nil, !isPreparingSend else { return }
+        guard sendPolicy.allowsPlaintext,
+              specialMedia?.isPlainSpecialMediaAllowed == true
+        else {
+            errorMessage = "GIF недоступен в этом чате"
+            return
+        }
+        isPreparingSend = true
+        errorMessage = nil
+        let repository = repository
+        let recoveryID = pendingExpiredGIFRecoveryID
+        enqueueTask = Task { [weak self] in
+            do {
+                let message: Message
+                if let recoveryID {
+                    message = try await repository
+                        .replacePendingGIFSelection(
+                            clientMessageID: recoveryID,
+                            newSelection: item
+                        )
+                } else {
+                    message = try await repository.sendGIF(item)
+                }
+                guard !Task.isCancelled, let self else { return }
+                self.replace(message)
+                if self.pendingExpiredGIFRecoveryID == recoveryID {
+                    self.pendingExpiredGIFRecoveryID = nil
+                }
+                self.queueForSubmission(message.clientMessageID)
+                self.updateContentPhase()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+                if Self.isOffline(error) { self.connectivity = .offline }
+            }
+            guard let self else { return }
+            self.isPreparingSend = false
+            self.enqueueTask = nil
+        }
+    }
+
+    /// GIF-07 recovery: a newly confirmed selection replaces only the expired
+    /// capability/presentation of the existing failed row. The repository
+    /// preserves its original `client_temp_id` before this queues a retry.
+    public func replacePendingGIFSelection(
+        clientMessageID: ClientMessageID,
+        newSelection: GIFSearchItem
+    ) {
+        guard !isRevoked, enqueueTask == nil, !isPreparingSend else { return }
+        guard sendPolicy.allowsPlaintext,
+              specialMedia?.isPlainSpecialMediaAllowed == true
+        else {
+            errorMessage = "GIF недоступен в этом чате"
+            return
+        }
+        isPreparingSend = true
+        errorMessage = nil
+        let repository = repository
+        enqueueTask = Task { [weak self] in
+            do {
+                let message = try await repository
+                    .replacePendingGIFSelection(
+                        clientMessageID: clientMessageID,
+                        newSelection: newSelection
+                )
+                guard !Task.isCancelled, let self else { return }
+                self.replace(message)
+                if self.pendingExpiredGIFRecoveryID == clientMessageID {
+                    self.pendingExpiredGIFRecoveryID = nil
+                }
+                self.queueForSubmission(message.clientMessageID)
+                self.updateContentPhase()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+                if Self.isOffline(error) { self.connectivity = .offline }
+            }
+            guard let self else { return }
+            self.isPreparingSend = false
+            self.enqueueTask = nil
+        }
+    }
+
+    public func sendSticker(_ item: StickerItem) {
+        guard !isRevoked, enqueueTask == nil, !isPreparingSend else { return }
+        guard sendPolicy.allowsPlaintext,
+              specialMedia?.isPlainSpecialMediaAllowed == true
+        else {
+            errorMessage = "Стикеры недоступны в этом чате"
+            return
+        }
+        isPreparingSend = true
+        errorMessage = nil
+        let repository = repository
+        enqueueTask = Task { [weak self] in
+            do {
+                let message = try await repository.sendSticker(item)
+                guard !Task.isCancelled, let self else { return }
+                self.replace(message)
+                self.queueForSubmission(message.clientMessageID)
+                self.updateContentPhase()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+                if Self.isOffline(error) { self.connectivity = .offline }
+            }
+            guard let self else { return }
+            self.isPreparingSend = false
+            self.enqueueTask = nil
+        }
+    }
+
+    /// Sends a user-selected file through the verified two-step legacy
+    /// transport. Photo/video compression and security-scoped file copying
+    /// remain caller responsibilities because their policy belongs to the
+    /// native picker/editor, not the network store. The store takes ownership
+    /// of app-staged draft files immediately; every denied, cancelled or
+    /// terminally failed path removes that owned copy.
+    public func sendAttachment(_ draft: MessagingAttachmentDraft) {
+        guard !isRevoked else {
+            Self.removeOwnedTemporaryFile(for: draft)
+            return
+        }
+        guard sendPolicy.allowsPlaintext else {
+            Self.removeOwnedTemporaryFile(for: draft)
+            errorMessage = switch sendPolicy {
+            case .allowed: nil
+            case .secretRequiresE2EE:
+                "Обычные вложения запрещены в секретном чате"
+            case .channelRoleRequired:
+                "Публиковать в этом канале может только администратор"
+            case .unverifiedChatKind:
+                "Тип чата не подтверждён сервером. Отправка недоступна"
+            case .groupMembershipRequired:
+                "Роль в группе не подтверждает право отправки"
+            }
+            return
+        }
+        guard enqueueTask == nil, !isPreparingSend else {
+            Self.removeOwnedTemporaryFile(for: draft)
+            return
+        }
+        isPreparingSend = true
+        errorMessage = nil
+        let repository = repository
+        enqueueTask = Task { [weak self] in
+            var transferredToOutbox = false
+            defer {
+                if !transferredToOutbox {
+                    Self.removeOwnedTemporaryFile(for: draft)
+                }
+            }
+            do {
+                let message = try await repository.prepareAttachment(draft)
+                guard !Task.isCancelled, let self else { return }
+                self.attachmentDrafts[message.clientMessageID] = draft
+                transferredToOutbox = true
+                self.replace(message)
+                self.queueForSubmission(message.clientMessageID)
+                self.updateContentPhase()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+            }
+            guard let self else { return }
+            self.isPreparingSend = false
+            self.enqueueTask = nil
+        }
+    }
+
+    public func canReply(to message: Message) -> Bool {
+        guard !isRevoked,
+              sendPolicy.allowsPlaintext,
+              message.messageID != nil,
+              message.deliveryState != .deleted
+        else { return false }
+        if case .deleted = message.content { return false }
+        return true
+    }
+
+    public func beginReply(to message: Message) {
+        guard !isRevoked else { return }
+        guard canReply(to: message) else { return }
+        replyTarget = message
+    }
+
+    public func cancelReply() { replyTarget = nil }
+
+    public func canEdit(_ message: Message) -> Bool {
+        guard !isRevoked,
+              sendPolicy.allowsPlaintext,
+              message.isOutgoing,
+              message.messageID != nil,
+              message.deliveryState != .deleted,
+              case .text = message.content
+        else { return false }
+        return true
+    }
+
+    public func canDeleteForEveryone(_ message: Message) -> Bool {
+        !isRevoked
+            && sendPolicy.hasVerifiedConversationContext
+            && message.isOutgoing
+            && message.messageID != nil
+    }
+
+    public func canReact(to message: Message) -> Bool {
+        guard !isRevoked,
+              sendPolicy != .secretRequiresE2EE,
+              sendPolicy.hasVerifiedConversationContext,
+              message.messageID != nil,
+              message.deliveryState != .deleted
+        else { return false }
+        if case .deleted = message.content { return false }
+        return true
+    }
+
+    public func reactions(for message: Message) -> [MessageReaction] {
+        guard let id = message.messageID else { return [] }
+        return messageActions[id]?.reactions ?? []
+    }
+
+    public func actionMetadata(for message: Message) -> MessageActionMetadata {
+        guard let id = message.messageID else { return MessageActionMetadata() }
+        return messageActions[id] ?? MessageActionMetadata()
+    }
+
+    public func isPinned(_ message: Message) -> Bool {
+        actionMetadata(for: message).isPinned
+    }
+
+    public func canPin(_ message: Message) -> Bool {
+        !isRevoked && MessageActionPolicy.canPin(
+            message,
+            metadata: actionMetadata(for: message),
+            context: repository.messagingContext
+        )
+    }
+
+    public func canForward(_ message: Message) -> Bool {
+        !isRevoked && MessageActionPolicy.canForward(
+            message,
+            metadata: actionMetadata(for: message),
+            context: repository.messagingContext
+        )
+    }
+
+    public func exportPayload(for message: Message) -> MessageExportPayload? {
+        guard !isRevoked, sendPolicy.hasVerifiedConversationContext
+        else { return nil }
+        return MessageActionPolicy.exportPayload(
+            for: message,
+            metadata: actionMetadata(for: message)
+        )
+    }
+
+    public var visibleForwardTargets: [MessagingForwardTarget] {
+        let query = forwardSearchQuery.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard !query.isEmpty else { return forwardTargets }
+        return forwardTargets.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    public func togglePin(_ message: Message) {
+        guard !isRevoked, canPin(message), let messageID = message.messageID,
+              actionTasks[messageID] == nil
+        else { return }
+        let original = actionMetadata(for: message)
+        var optimistic = original
+        optimistic.isPinned.toggle()
+        messageActions[messageID] = optimistic
+        beginAction(messageID)
+        let repository = repository
+        let task = Task { [weak self] in
+            do {
+                try await repository.setPinned(
+                    message,
+                    pinned: optimistic.isPinned,
+                    metadata: original
+                )
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                if self.messageActions[messageID] == optimistic {
+                    self.messageActions[messageID] = original
+                }
+                self.errorMessage = Self.copy(for: error)
+            }
+            self?.finishAction(messageID)
+        }
+        actionTasks[messageID] = task
+    }
+
+    public func beginForward(_ message: Message) {
+        guard !isRevoked, canForward(message), !isForwarding else { return }
+        forwardTargetsTask?.cancel()
+        forwardingMessage = message
+        forwardTargets = []
+        forwardSearchQuery = ""
+        isLoadingForwardTargets = true
+        errorMessage = nil
+        let repository = repository
+        let metadata = actionMetadata(for: message)
+        forwardTargetsTask = Task { [weak self] in
+            do {
+                let targets = try await repository.fetchForwardTargets(
+                    for: message,
+                    metadata: metadata,
+                    limit: 200
+                )
+                guard !Task.isCancelled, let self,
+                      self.forwardingMessage?.messageID == message.messageID
+                else { return }
+                self.forwardTargets = targets
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+            }
+            guard let self else { return }
+            self.isLoadingForwardTargets = false
+            self.forwardTargetsTask = nil
+        }
+    }
+
+    public func reloadForwardTargets() {
+        guard !isRevoked, let message = forwardingMessage,
+              !isLoadingForwardTargets
+        else {
+            return
+        }
+        beginForward(message)
+    }
+
+    public func cancelForward() {
+        forwardTargetsTask?.cancel()
+        forwardTargetsTask = nil
+        if !isForwarding { forwardTask?.cancel() }
+        forwardingMessage = nil
+        forwardTargets = []
+        forwardSearchQuery = ""
+        isLoadingForwardTargets = false
+    }
+
+    public func forward(to target: MessagingForwardTarget) {
+        guard !isRevoked,
+              let message = forwardingMessage,
+              !isForwarding,
+              MessageActionPolicy.canForward(
+                  message,
+                  metadata: actionMetadata(for: message),
+                  context: repository.messagingContext,
+                  to: target
+              )
+        else { return }
+        let metadata = actionMetadata(for: message)
+        let clientMessageID = ClientMessageID(UUID().uuidString.lowercased())
+        isForwarding = true
+        errorMessage = nil
+        let repository = repository
+        forwardTask = Task { [weak self] in
+            do {
+                _ = try await repository.forwardMessage(
+                    message,
+                    metadata: metadata,
+                    to: target,
+                    clientMessageID: clientMessageID
+                )
+                guard !Task.isCancelled, let self else { return }
+                self.operationMessage = "Сообщение переслано в «\(target.title)»"
+                self.forwardingMessage = nil
+                self.forwardTargets = []
+                self.forwardSearchQuery = ""
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+            }
+            guard let self else { return }
+            self.isForwarding = false
+            self.forwardTask = nil
+        }
+    }
+
+    public func edit(_ message: Message, text: String) {
+        guard !isRevoked, canEdit(message), let messageID = message.messageID,
+              actionTasks[messageID] == nil
+        else { return }
+        let normalized: String
+        do { normalized = try MessageTextGuard.normalizedAndValidated(text) }
+        catch {
+            errorMessage = Self.copy(for: error)
+            return
+        }
+        guard case let .text(current) = message.content,
+              current != normalized
+        else { return }
+
+        let original = message
+        var optimistic = message
+        optimistic.content = .text(normalized)
+        optimistic.editedAt = .now
+        replace(optimistic)
+        beginAction(messageID)
+        let repository = repository
+        let task = Task { [weak self] in
+            do {
+                let accepted = try await repository.editMessage(
+                    original,
+                    text: normalized
+                )
+                guard !Task.isCancelled, let self else { return }
+                self.replace(accepted)
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.rollback(optimistic: optimistic, to: original)
+                self.errorMessage = Self.copy(for: error)
+            }
+            self?.finishAction(messageID)
+        }
+        actionTasks[messageID] = task
+    }
+
+    public func delete(
+        _ message: Message,
+        scope: MessageDeletionScope
+    ) {
+        guard !isRevoked,
+              sendPolicy.hasVerifiedConversationContext,
+              let messageID = message.messageID,
+              actionTasks[messageID] == nil,
+              scope != .forEveryone || canDeleteForEveryone(message)
+        else { return }
+        let originalActions = messageActions.removeValue(forKey: messageID)
+        messages.removeAll { $0.clientMessageID == message.clientMessageID }
+        updateContentPhase()
+        beginAction(messageID)
+        let repository = repository
+        let task = Task { [weak self] in
+            do {
+                try await repository.deleteMessage(message, scope: scope)
+                guard !Task.isCancelled, let self else { return }
+                self.messages.removeAll {
+                    $0.messageID == messageID
+                        || $0.clientMessageID == message.clientMessageID
+                }
+                self.messageActions.removeValue(forKey: messageID)
+                if self.replyTarget?.messageID == messageID {
+                    self.replyTarget = nil
+                }
+                self.updateContentPhase()
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                if !self.messages.contains(where: {
+                    $0.clientMessageID == message.clientMessageID
+                }) {
+                    self.messages.append(message)
+                    self.messages = self.ordered(self.messages)
+                }
+                if let originalActions {
+                    self.messageActions[messageID] = originalActions
+                }
+                self.updateContentPhase()
+                self.errorMessage = Self.copy(for: error)
+            }
+            self?.finishAction(messageID)
+        }
+        actionTasks[messageID] = task
+    }
+
+    public func toggleReaction(_ emoji: String, on message: Message) {
+        guard !isRevoked, canReact(to: message),
+              let messageID = message.messageID,
+              actionTasks[messageID] == nil
+        else { return }
+        let emoji = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !emoji.isEmpty else { return }
+        let original = messageActions[messageID] ?? MessageActionMetadata()
+        let remove = original.reactions.contains {
+            $0.emoji == emoji && $0.isMine
+        }
+        let optimistic = MessageActionMetadata(
+            reactions: Self.optimisticReactions(
+                original.reactions,
+                emoji: emoji,
+                remove: remove
+            )
+        )
+        messageActions[messageID] = optimistic
+        beginAction(messageID)
+        let repository = repository
+        let task = Task { [weak self] in
+            do {
+                try await repository.setReaction(
+                    on: message,
+                    emoji: emoji,
+                    remove: remove
+                )
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                if self.messageActions[messageID] == optimistic {
+                    self.messageActions[messageID] = original
+                }
+                self.errorMessage = Self.copy(for: error)
+            }
+            self?.finishAction(messageID)
+        }
+        actionTasks[messageID] = task
+    }
+
+    public func scheduleSearch(_ value: String) {
+        searchTask?.cancel()
+        let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchQuery = query
+        searchResults = localSearch(query)
+        guard !isRevoked else {
+            isSearching = false
+            searchTask = nil
+            return
+        }
+        guard !query.isEmpty else {
+            isSearching = false
+            searchTask = nil
+            return
+        }
+        // The handoff 0035 OpenAPI contract requires q.minLength == 2.
+        // Keep one-scalar queries useful through local filtering, but never
+        // turn them into a guaranteed 422 from the production endpoint.
+        guard query.unicodeScalars.count >= 2 else {
+            isSearching = false
+            searchTask = nil
+            return
+        }
+        guard sendPolicy != .secretRequiresE2EE,
+              sendPolicy.hasVerifiedConversationContext
+        else {
+            isSearching = false
+            return
+        }
+        isSearching = true
+        let repository = repository
+        searchTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(280))
+                let remote = try await repository.searchMessages(
+                    query,
+                    limit: 100
+                )
+                guard !Task.isCancelled, let self,
+                      self.searchQuery == query
+                else { return }
+                self.searchResults = self.mergeSearch(
+                    local: self.localSearch(query),
+                    remote: remote
+                )
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                self.errorMessage = Self.copy(for: error)
+            }
+            guard let self, self.searchQuery == query else { return }
+            self.isSearching = false
+            self.searchTask = nil
+        }
+    }
+
+    public func selectSearchResult(_ message: Message) {
+        guard !isRevoked else { return }
+        replace(message)
+        updateContentPhase()
+    }
+
+    public func markLatestIncomingRead() {
+        guard !isRevoked, sendPolicy.hasVerifiedConversationContext,
+              let message = messages.last(where: {
+            !$0.isOutgoing && $0.messageID != nil
+        }) else { return }
+        markIncomingRead(through: message)
+    }
+
+    /// Marks only a server message that the presentation layer has proved is
+    /// visible. Loading/refreshing a timeline must never call this with an
+    /// off-screen tail message.
+    public func markIncomingRead(through message: Message) {
+        guard !isRevoked, sendPolicy.hasVerifiedConversationContext,
+              !message.isOutgoing,
+              let messageID = message.messageID,
+              lastMarkedReadMessageID != messageID,
+              message.sequence.map({ sequence in
+                  lastMarkedReadSequence.map { sequence > $0 } ?? true
+              }) ?? true
+        else { return }
+        if readTask != nil {
+            if pendingReadTarget.map({ Self.isLater(message, than: $0) })
+                ?? true
+            {
+                pendingReadTarget = message
+            }
+            return
+        }
+        let repository = repository
+        readTask = Task { [weak self] in
+            var acknowledged = false
+            do {
+                try await repository.markRead(through: message)
+                guard !Task.isCancelled, let self else { return }
+                self.lastMarkedReadMessageID = messageID
+                self.lastMarkedReadSequence = message.sequence
+                acknowledged = true
+            } catch {
+                // A read receipt is best-effort and must not cover the chat
+                // with an error banner while offline.
+            }
+            guard let self else { return }
+            self.readTask = nil
+            let next = acknowledged ? self.pendingReadTarget : nil
+            self.pendingReadTarget = nil
+            if let next { self.markIncomingRead(through: next) }
+        }
+    }
+
+    private static func isLater(_ lhs: Message, than rhs: Message) -> Bool {
+        if let left = lhs.sequence, let right = rhs.sequence, left != right {
+            return left > right
+        }
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+        return lhs.id > rhs.id
+    }
+
+    public func retry(_ message: Message) {
+        guard !isRevoked,
+              sendPolicy.allowsPlaintext,
+              message.isOutgoing,
+              message.deliveryState == .failed
+                || message.deliveryState == .queued
+        else { return }
+        if message.pendingSpecialMedia?.kind == .gif,
+           message.pendingSpecialMedia?.attemptState == .selectionExpired
+        {
+            pendingExpiredGIFRecoveryID = message.clientMessageID
+            errorMessage = "Выберите GIF повторно — сообщение сохранит прежний ID"
+            return
+        }
+        if case .media = message.content,
+           message.pendingSpecialMedia == nil,
+           attachmentDrafts[message.clientMessageID] == nil
+        {
+            errorMessage = "Выберите файл повторно для отправки"
+            return
+        }
+        queueForSubmission(message.clientMessageID)
+    }
+
+    public func retryOutbox() {
+        guard !isRevoked, sendPolicy.allowsPlaintext else { return }
+        for message in messages where message.isOutgoing
+            && (message.deliveryState == .queued
+                || message.deliveryState == .failed)
+        {
+            if message.pendingSpecialMedia?.kind == .gif,
+               message.pendingSpecialMedia?.attemptState == .selectionExpired
+            { continue }
+            if case .media = message.content,
+               message.pendingSpecialMedia == nil,
+               attachmentDrafts[message.clientMessageID] == nil
+            { continue }
+            appendSubmission(message.clientMessageID)
+        }
+        startOutboxWorker()
+    }
+
+    public func clearError() { errorMessage = nil }
+
+    public func cancelPendingGIFRecovery() {
+        pendingExpiredGIFRecoveryID = nil
+    }
+
+    public func clearOperationMessage() { operationMessage = nil }
+
+    public func presentLocalError(_ message: String) {
+        let value = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        errorMessage = value
+    }
+
+    public func mediaResourcePhase(
+        for attachment: MediaAttachment
+    ) -> OrdinaryMediaPreparationPhase {
+        mediaResourcePhases[attachment.assetID] ?? .idle
+    }
+
+    public func documentResourcePhase(
+        for attachment: MediaAttachment
+    ) -> OrdinaryMediaPreparationPhase {
+        documentResourcePhases[attachment.assetID] ?? .idle
+    }
+
+    public func posterResourcePhase(
+        for attachment: MediaAttachment
+    ) -> OrdinaryMediaPreparationPhase {
+        posterResourcePhases[attachment.assetID] ?? .idle
+    }
+
+    public func shareResourcePhase(
+        for attachment: MediaAttachment
+    ) -> OrdinaryMediaPreparationPhase {
+        shareResourcePhases[attachment.assetID] ?? .idle
+    }
+
+    public func prepareMedia(
+        _ attachment: MediaAttachment,
+        preferThumbnail: Bool = false,
+        forceRefresh: Bool = false
+    ) {
+        guard !isRevoked,
+              !attachment.isProtected, !attachment.isViewOnce,
+              attachment.kind != .document
+        else { return }
+        if !forceRefresh,
+           case .ready = mediaResourcePhases[attachment.assetID]
+        { return }
+
+        let assetID = attachment.assetID
+        let requestID = UUID()
+        mediaTasks[assetID]?.cancel()
+        mediaRequestIDs[assetID] = requestID
+        mediaResourcePhases[assetID] = .loading
+        let repository = repository
+        let sourceMessage = message(containing: attachment)
+        mediaTasks[assetID] = Task { [weak self] in
+            do {
+                let resolution =
+                    try await repository.resolveOrdinaryMediaResource(
+                        attachment,
+                        message: sourceMessage,
+                        preferThumbnail: preferThumbnail,
+                        forceRefresh: forceRefresh
+                    )
+                try Task.checkCancellation()
+                guard let self,
+                      self.mediaRequestIDs[assetID] == requestID
+                else { return }
+                if self.installPersistedMediaResolution(
+                    resolution,
+                    sourceMessage: sourceMessage,
+                    assetID: assetID
+                ) {
+                    self.mediaResourcePhases[assetID] = .ready(resolution.url)
+                } else {
+                    self.mediaResourcePhases.removeValue(forKey: assetID)
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as NexusError where error == .cancelled {
+                guard let self,
+                      self.mediaRequestIDs[assetID] == requestID
+                else { return }
+                self.mediaResourcePhases.removeValue(forKey: assetID)
+                self.mediaTasks[assetID] = nil
+                return
+            } catch {
+                guard !Task.isCancelled, let self,
+                      self.mediaRequestIDs[assetID] == requestID
+                else { return }
+                self.mediaResourcePhases[assetID] = .failed(
+                    Self.mediaCopy(for: error)
+                )
+            }
+            guard let self,
+                  self.mediaRequestIDs[assetID] == requestID
+            else { return }
+            self.mediaTasks[assetID] = nil
+        }
+    }
+
+    /// AVFoundation/AsyncImage failures get one automatic forced refresh.
+    /// Further retries are explicit user actions, preventing retry loops.
+    public func mediaPlaybackFailed(_ attachment: MediaAttachment) {
+        guard !isRevoked,
+              automaticMediaRefreshes.insert(attachment.assetID).inserted
+        else {
+            mediaResourcePhases[attachment.assetID] = .failed(
+                "Не удалось загрузить медиа"
+            )
+            return
+        }
+        prepareMedia(attachment, forceRefresh: true)
+    }
+
+    public func retryMedia(_ attachment: MediaAttachment) {
+        guard !isRevoked else { return }
+        automaticMediaRefreshes.remove(attachment.assetID)
+        prepareMedia(attachment, forceRefresh: true)
+    }
+
+    /// Resolves the poster independently from the playback resource. Backend
+    /// handoff 0035 can rotate a media-document poster and playback capability
+    /// at different times, so sharing one phase would let the first completed
+    /// request overwrite the other one.
+    public func preparePoster(
+        _ attachment: MediaAttachment,
+        forceRefresh: Bool = false
+    ) {
+        guard !isRevoked,
+              !attachment.isProtected, !attachment.isViewOnce,
+              attachment.kind == .gif,
+              attachment.posterURL != nil
+                || attachment.thumbnailURL != nil
+                || attachment.documentID != nil
+        else { return }
+        if !forceRefresh,
+           case .ready = posterResourcePhases[attachment.assetID]
+        { return }
+
+        let assetID = attachment.assetID
+        let requestID = UUID()
+        posterTasks[assetID]?.cancel()
+        posterRequestIDs[assetID] = requestID
+        posterResourcePhases[assetID] = .loading
+        let repository = repository
+        let sourceMessage = message(containing: attachment)
+        posterTasks[assetID] = Task { [weak self] in
+            do {
+                let resolution =
+                    try await repository.resolveOrdinaryMediaResource(
+                        attachment,
+                        message: sourceMessage,
+                        preferThumbnail: true,
+                        forceRefresh: forceRefresh
+                    )
+                try Task.checkCancellation()
+                guard let self,
+                      self.posterRequestIDs[assetID] == requestID
+                else { return }
+                if self.installPersistedMediaResolution(
+                    resolution,
+                    sourceMessage: sourceMessage,
+                    assetID: assetID
+                ) {
+                    self.posterResourcePhases[assetID] = .ready(resolution.url)
+                } else {
+                    self.posterResourcePhases.removeValue(forKey: assetID)
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as NexusError where error == .cancelled {
+                guard let self,
+                      self.posterRequestIDs[assetID] == requestID
+                else { return }
+                self.posterResourcePhases.removeValue(forKey: assetID)
+                self.posterTasks[assetID] = nil
+                return
+            } catch {
+                guard !Task.isCancelled, let self,
+                      self.posterRequestIDs[assetID] == requestID
+                else { return }
+                self.posterResourcePhases[assetID] = .failed(
+                    Self.mediaCopy(for: error)
+                )
+            }
+            guard let self,
+                  self.posterRequestIDs[assetID] == requestID
+            else { return }
+            self.posterTasks[assetID] = nil
+        }
+    }
+
+    /// A failed image decode or expired capability gets one forced refresh.
+    /// Playback remains independent, and a second failure becomes terminal
+    /// until an explicit retry or a newer media-document revision arrives.
+    public func posterPlaybackFailed(_ attachment: MediaAttachment) {
+        guard !isRevoked,
+              automaticPosterRefreshes.insert(attachment.assetID).inserted
+        else {
+            posterResourcePhases[attachment.assetID] = .failed(
+                "Не удалось загрузить постер"
+            )
+            return
+        }
+        preparePoster(attachment, forceRefresh: true)
+    }
+
+    public func retryPoster(_ attachment: MediaAttachment) {
+        guard !isRevoked else { return }
+        automaticPosterRefreshes.remove(attachment.assetID)
+        preparePoster(attachment, forceRefresh: true)
+    }
+
+    public func prepareDocument(_ attachment: MediaAttachment) {
+        guard !isRevoked,
+              attachment.kind == .document,
+              !attachment.isProtected,
+              !attachment.isViewOnce
+        else { return }
+        let assetID = attachment.assetID
+        if case let .ready(url) = documentResourcePhases[assetID],
+           FileManager.default.fileExists(atPath: url.path)
+        { return }
+        let requestID = UUID()
+        documentTasks[assetID]?.cancel()
+        documentRequestIDs[assetID] = requestID
+        documentResourcePhases[assetID] = .loading
+        let repository = repository
+        let sourceMessage = message(containing: attachment)
+        documentTasks[assetID] = Task { [weak self] in
+            do {
+                let resolution =
+                    try await repository.prepareOrdinaryDocumentResource(
+                        attachment,
+                        message: sourceMessage
+                    )
+                let url = try OrdinaryMediaLocalFilePolicy.validateShareable(
+                    resolution.url
+                )
+                try Task.checkCancellation()
+                guard let self,
+                      self.documentRequestIDs[assetID] == requestID
+                else {
+                    try? FileManager.default.removeItem(at: url)
+                    return
+                }
+                if self.installPersistedMediaResolution(
+                    resolution,
+                    sourceMessage: sourceMessage,
+                    assetID: assetID
+                ) {
+                    self.documentResourcePhases[assetID] = .ready(url)
+                } else {
+                    try? FileManager.default.removeItem(at: url)
+                    self.documentResourcePhases.removeValue(forKey: assetID)
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as NexusError where error == .cancelled {
+                guard let self,
+                      self.documentRequestIDs[assetID] == requestID
+                else { return }
+                self.documentResourcePhases.removeValue(forKey: assetID)
+                self.documentTasks[assetID] = nil
+                return
+            } catch {
+                guard !Task.isCancelled, let self,
+                      self.documentRequestIDs[assetID] == requestID
+                else { return }
+                self.documentResourcePhases[assetID] = .failed(
+                    Self.mediaCopy(for: error)
+                )
+            }
+            guard let self,
+                  self.documentRequestIDs[assetID] == requestID
+            else { return }
+            self.documentTasks[assetID] = nil
+        }
+    }
+
+    /// Downloads a revocation-checked, app-owned copy before sharing. A
+    /// repository can never smuggle a signed `https:` capability into the
+    /// share sheet because the local-file policy is revalidated here.
+    public func prepareMediaForSharing(_ attachment: MediaAttachment) {
+        guard !isRevoked, !attachment.isProtected, !attachment.isViewOnce
+        else { return }
+        let assetID = attachment.assetID
+        if case let .ready(url) = shareResourcePhases[assetID],
+           (try? OrdinaryMediaLocalFilePolicy.validateShareable(url)) != nil
+        { return }
+        let requestID = UUID()
+        shareTasks[assetID]?.cancel()
+        shareRequestIDs[assetID] = requestID
+        shareResourcePhases[assetID] = .loading
+        let repository = repository
+        let sourceMessage = message(containing: attachment)
+        shareTasks[assetID] = Task { [weak self] in
+            do {
+                let resolution = try await repository
+                    .prepareOrdinaryMediaForSharingResource(
+                        attachment,
+                        message: sourceMessage
+                    )
+                let url = try OrdinaryMediaLocalFilePolicy.validateShareable(
+                    resolution.url
+                )
+                try Task.checkCancellation()
+                guard let self,
+                      self.shareRequestIDs[assetID] == requestID
+                else { return }
+                if self.installPersistedMediaResolution(
+                    resolution,
+                    sourceMessage: sourceMessage,
+                    assetID: assetID
+                ) {
+                    self.shareResourcePhases[assetID] = .ready(url)
+                } else {
+                    try? FileManager.default.removeItem(at: url)
+                    self.shareResourcePhases.removeValue(forKey: assetID)
+                }
+            } catch is CancellationError {
+                return
+            } catch let error as NexusError where error == .cancelled {
+                guard let self,
+                      self.shareRequestIDs[assetID] == requestID
+                else { return }
+                self.shareResourcePhases.removeValue(forKey: assetID)
+                self.shareTasks[assetID] = nil
+                return
+            } catch {
+                guard !Task.isCancelled, let self,
+                      self.shareRequestIDs[assetID] == requestID
+                else { return }
+                self.shareResourcePhases[assetID] = .failed(
+                    Self.mediaCopy(for: error)
+                )
+            }
+            guard let self,
+                  self.shareRequestIDs[assetID] == requestID
+            else { return }
+            self.shareTasks[assetID] = nil
+        }
+    }
+
+    public func persistDraftNow() {
+        guard !isRevoked, draftHydrated else { return }
+        draftSaveTask?.cancel()
+        let value = draft
+        let repository = repository
+        draftSaveTask = Task { [weak self] in
+            do { try await repository.saveDraft(value) }
+            catch {
+                guard !Task.isCancelled else { return }
+                self?.errorMessage = Self.copy(for: error)
+            }
+            self?.draftSaveTask = nil
+        }
+    }
+
+    /// Irreversibly invalidates this exact context generation. Unlike ordinary
+    /// task cancellation, revocation is a permanent authorization decision:
+    /// stale SwiftUI/store references remain fail-closed forever.
+    public func revoke() {
+        guard !isRevoked else { return }
+        isRevoked = true
+        draftHydrated = false
+        cancelAllTasks()
+    }
+
+    public func cancelAllTasks() {
+        if isRevoked {
+            specialMedia?.revoke()
+        } else {
+            specialMedia?.stop()
+        }
+        bootstrapTask?.cancel()
+        refreshTask?.cancel()
+        earlierTask?.cancel()
+        enqueueTask?.cancel()
+        draftSaveTask?.cancel()
+        outboxTask?.cancel()
+        searchTask?.cancel()
+        readTask?.cancel()
+        forwardTargetsTask?.cancel()
+        forwardTask?.cancel()
+        senderDirectoryTask?.cancel()
+        for task in actionTasks.values { task.cancel() }
+        for task in mediaTasks.values { task.cancel() }
+        for task in posterTasks.values { task.cancel() }
+        for task in documentTasks.values { task.cancel() }
+        for task in shareTasks.values { task.cancel() }
+        actionTasks.removeAll()
+        mediaTasks.removeAll()
+        posterTasks.removeAll()
+        documentTasks.removeAll()
+        shareTasks.removeAll()
+        senderDirectoryTask = nil
+        mediaRequestIDs.removeAll()
+        posterRequestIDs.removeAll()
+        documentRequestIDs.removeAll()
+        shareRequestIDs.removeAll()
+        automaticMediaRefreshes.removeAll()
+        automaticPosterRefreshes.removeAll()
+        mediaResourcePhases.removeAll()
+        posterResourcePhases.removeAll()
+        documentResourcePhases.removeAll()
+        shareResourcePhases.removeAll()
+        pendingActionMessageIDs.removeAll()
+        pendingExpiredGIFRecoveryID = nil
+        pendingReadTarget = nil
+        submissionQueue.removeAll()
+        activeSubmissionID = nil
+        for draft in attachmentDrafts.values {
+            Self.removeOwnedTemporaryFile(for: draft)
+        }
+        attachmentDrafts.removeAll()
+        isRefreshing = false
+        isLoadingEarlier = false
+        isPreparingSend = false
+        isFlushingOutbox = false
+        isSearching = false
+        forwardingMessage = nil
+        forwardTargets = []
+        isLoadingForwardTargets = false
+        isForwarding = false
+        let repository = repository
+        Task { await repository.purgeOrdinaryMedia() }
+    }
+
+    private func beginAction(_ messageID: MessageID) {
+        pendingActionMessageIDs.insert(messageID)
+        errorMessage = nil
+    }
+
+    private func applyRemoteActions(
+        _ remote: [MessageID: MessageActionMetadata],
+        replacing: Bool
+    ) {
+        var updated = messageActions
+        updated.merge(remote) { _, latest in latest }
+        if replacing {
+            let visibleIDs = Set(messages.compactMap(\.messageID))
+            updated = updated.filter { visibleIDs.contains($0.key) }
+        }
+        for messageID in pendingActionMessageIDs {
+            if let optimistic = messageActions[messageID] {
+                updated[messageID] = optimistic
+            }
+        }
+        messageActions = updated
+    }
+
+    private func finishAction(_ messageID: MessageID) {
+        actionTasks[messageID] = nil
+        pendingActionMessageIDs.remove(messageID)
+    }
+
+    private func rollback(optimistic: Message, to original: Message) {
+        guard let current = messages.first(where: {
+            $0.clientMessageID == optimistic.clientMessageID
+        }), current == optimistic else { return }
+        replace(original)
+    }
+
+    private func localSearch(_ query: String) -> [Message] {
+        guard !query.isEmpty else { return [] }
+        return messages.filter { message in
+            switch message.content {
+            case let .text(text), let .system(text):
+                text.localizedCaseInsensitiveContains(query)
+            case let .media(caption, attachments):
+                caption?.localizedCaseInsensitiveContains(query) == true
+                    || attachments.contains {
+                        $0.fileName?.localizedCaseInsensitiveContains(query)
+                            == true
+                    }
+            case .deleted, .unsupported:
+                false
+            }
+        }
+    }
+
+    private func mergeSearch(
+        local: [Message],
+        remote: [Message]
+    ) -> [Message] {
+        var byID: [String: Message] = [:]
+        for message in local + remote {
+            let key = message.messageID?.rawValue
+                ?? "client:\(message.clientMessageID.rawValue)"
+            byID[key] = message
+        }
+        return byID.values.sorted { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt {
+                return lhs.createdAt > rhs.createdAt
+            }
+            return lhs.id > rhs.id
+        }
+    }
+
+    private static func optimisticReactions(
+        _ source: [MessageReaction],
+        emoji: String,
+        remove: Bool
+    ) -> [MessageReaction] {
+        var result = source
+        if let previousMine = result.firstIndex(where: \.isMine) {
+            result[previousMine].count = max(0, result[previousMine].count - 1)
+            result[previousMine].isMine = false
+            if result[previousMine].count == 0 {
+                result.remove(at: previousMine)
+            }
+        }
+        if !remove {
+            if let index = result.firstIndex(where: { $0.emoji == emoji }) {
+                result[index].count += 1
+                result[index].isMine = true
+            } else {
+                result.append(MessageReaction(
+                    emoji: emoji,
+                    count: 1,
+                    isMine: true
+                ))
+            }
+        }
+        return result.sorted { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return lhs.emoji < rhs.emoji
+        }
+    }
+
+    private func scheduleDraftSave() {
+        guard !isRevoked else { return }
+        draftSaveTask?.cancel()
+        let value = draft
+        let repository = repository
+        let debounce = draftDebounce
+        draftSaveTask = Task { [weak self] in
+            do {
+                if debounce > .zero { try await Task.sleep(for: debounce) }
+                try Task.checkCancellation()
+                try await repository.saveDraft(value)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.errorMessage = Self.copy(for: error)
+            }
+            self?.draftSaveTask = nil
+        }
+    }
+
+    private func enqueueDurableOutbox() {
+        guard !isRevoked, sendPolicy.allowsPlaintext else { return }
+        for index in messages.indices where messages[index].isOutgoing {
+            var message = messages[index]
+            let recoveredAmbiguousSpecialMedia =
+                message.deliveryState == .submitting
+                && message.pendingSpecialMedia?.attemptState
+                    == .reconcileBeforePost
+            guard message.deliveryState == .queued
+                    || recoveredAmbiguousSpecialMedia
+            else { continue }
+            if recoveredAmbiguousSpecialMedia {
+                // `.submitting` is a process-local activity state. The durable
+                // reconcile marker is the crash authority: after relaunch show
+                // the row as queued and let the repository perform GET by the
+                // stable client ID before it can issue another POST.
+                message.deliveryState = .queued
+                messages[index] = message
+            }
+            if case .media = message.content,
+               message.pendingSpecialMedia == nil,
+               attachmentDrafts[message.clientMessageID] == nil
+            { continue }
+            appendSubmission(message.clientMessageID)
+        }
+        startOutboxWorker()
+    }
+
+    private func queueForSubmission(_ id: ClientMessageID) {
+        guard !isRevoked, sendPolicy.allowsPlaintext else { return }
+        appendSubmission(id)
+        startOutboxWorker()
+    }
+
+    private func appendSubmission(_ id: ClientMessageID) {
+        guard !isRevoked,
+              sendPolicy.allowsPlaintext,
+              activeSubmissionID != id,
+              !submissionQueue.contains(id)
+        else { return }
+        submissionQueue.append(id)
+    }
+
+    private func startOutboxWorker() {
+        guard !isRevoked, sendPolicy.allowsPlaintext,
+              outboxTask == nil, !submissionQueue.isEmpty
+        else { return }
+        isFlushingOutbox = true
+        let repository = repository
+        outboxTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, !self.isRevoked,
+                      self.sendPolicy.allowsPlaintext,
+                      !self.submissionQueue.isEmpty
+                else { break }
+                let id = self.submissionQueue.removeFirst()
+                self.activeSubmissionID = id
+                guard let message = self.messages.first(where: {
+                    $0.clientMessageID == id
+                }) else {
+                    self.activeSubmissionID = nil
+                    continue
+                }
+                guard !self.isRevoked else {
+                    self.activeSubmissionID = nil
+                    break
+                }
+                self.replace(self.withState(message, .submitting))
+                let result: MessageSubmissionResult
+                if let draft = self.attachmentDrafts[id] {
+                    result = await repository.submitAttachment(
+                        message,
+                        draft: draft
+                    )
+                } else {
+                    result = await repository.submit(message)
+                }
+                guard !Task.isCancelled else {
+                    self.activeSubmissionID = nil
+                    break
+                }
+                switch result {
+                case let .accepted(receipt):
+                    self.replace(receipt)
+                    if let draft = self.attachmentDrafts.removeValue(forKey: id) {
+                        Self.removeOwnedTemporaryFile(for: draft)
+                    }
+                    self.connectivity = .online
+                case let .queued(queued, reason):
+                    if let draft = self.attachmentDrafts.removeValue(forKey: id) {
+                        Self.removeOwnedTemporaryFile(for: draft)
+                        // A media retry cannot be durable without retaining
+                        // its local file. Fail honestly and ask the user to
+                        // select it again instead of leaking a temp draft.
+                        self.replace(self.withState(queued, .failed))
+                    } else {
+                        self.replace(queued)
+                    }
+                    self.errorMessage = Self.copy(for: reason)
+                    if Self.isOffline(reason) { self.connectivity = .offline }
+                    break
+                case let .rejected(failed, reason):
+                    self.replace(failed)
+                    if let draft = self.attachmentDrafts.removeValue(forKey: id) {
+                        Self.removeOwnedTemporaryFile(for: draft)
+                    }
+                    self.errorMessage = Self.copy(for: reason)
+                }
+                self.activeSubmissionID = nil
+                if case .queued = result { break }
+            }
+            guard let self else { return }
+            self.activeSubmissionID = nil
+            self.isFlushingOutbox = false
+            self.outboxTask = nil
+        }
+    }
+
+    private func message(containing attachment: MediaAttachment) -> Message? {
+        let documentID = attachment.documentID ?? attachment.document?.id
+        let matches = messages.filter { message in
+            guard case let .media(_, attachments) = message.content else {
+                return false
+            }
+            return attachments.contains { candidate in
+                guard candidate.assetID == attachment.assetID else {
+                    return false
+                }
+                guard let documentID else { return true }
+                return candidate.documentID == documentID
+                    || candidate.document?.id == documentID
+            }
+        }
+        // Asset IDs back every preparation-phase dictionary. Ambiguity across
+        // timeline rows would make a durable replacement unsafe, so retain the
+        // legacy URL-only path instead of guessing a message identity.
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    private func installPersistedMediaResolution(
+        _ resolution: OrdinaryMediaResourceResolution,
+        sourceMessage: Message?,
+        assetID: AssetID
+    ) -> Bool {
+        guard let persisted = resolution.persistedMessage else { return true }
+        guard let sourceMessage,
+              persisted.accountID == sourceMessage.accountID,
+              persisted.chatID == sourceMessage.chatID,
+              persisted.clientMessageID == sourceMessage.clientMessageID,
+              messages.contains(where: {
+                  $0.clientMessageID == sourceMessage.clientMessageID
+              }),
+              let refreshedDocument = resolution.refreshedDocument,
+              case let .media(_, attachments) = persisted.content,
+              attachments.contains(where: {
+                  $0.assetID == assetID
+                      && $0.documentID == refreshedDocument.id
+                      && $0.documentRevision == refreshedDocument.revision
+                      && $0.document == refreshedDocument
+              })
+        else { return false }
+        // The repository has already committed this exact row. Publishing it
+        // now invalidates every phase/task keyed by the older attachment
+        // signature before the winning URL is marked ready below.
+        replace(
+            persisted,
+            acceptingCommittedMediaDocument: true,
+            preservingActiveMediaResolutionsFor: assetID
+        )
+        guard let installed = messages.first(where: {
+                  $0.clientMessageID == sourceMessage.clientMessageID
+              }),
+              case let .media(_, installedAttachments) = installed.content,
+              installedAttachments.contains(where: {
+                  $0.assetID == assetID
+                      && $0.documentID == refreshedDocument.id
+                      && $0.documentRevision == refreshedDocument.revision
+                      && $0.document == refreshedDocument
+              })
+        else {
+            // A higher document revision may have committed after this
+            // transaction but before this task reached the main actor.
+            return false
+        }
+        return true
+    }
+
+    private func replace(
+        _ message: Message,
+        acceptingCommittedMediaDocument: Bool = false,
+        preservingActiveMediaResolutionsFor assetID: AssetID? = nil
+    ) {
+        if let index = messages.firstIndex(where: {
+            $0.clientMessageID == message.clientMessageID
+                || (message.messageID != nil && $0.messageID == message.messageID)
+        }) {
+            let current = messages[index]
+            let replacement: Message
+            if current.version > message.version {
+                replacement = current
+            } else if acceptingCommittedMediaDocument {
+                replacement = message.preservingStrictlyNewerMediaDocuments(
+                    from: current
+                )
+            } else {
+                replacement = message.preservingNewerMediaDocuments(
+                    from: current
+                )
+            }
+            invalidateChangedMediaResources(
+                previous: messages[index],
+                replacement: replacement,
+                preservingActiveMediaResolutionsFor: assetID
+            )
+            messages[index] = replacement
+        } else {
+            messages.append(message)
+        }
+        messages = ordered(messages)
+        discardStaleGIFRecoverySelection()
+    }
+
+    private func installMessages(_ values: [Message]) {
+        let existing = Dictionary(
+            messages.map { ($0.clientMessageID, $0) },
+            uniquingKeysWith: { current, _ in current }
+        )
+        let replacements = ordered(values.map { incoming in
+            guard let current = existing[incoming.clientMessageID] else {
+                return incoming
+            }
+            guard incoming.version >= current.version else { return current }
+            return incoming.preservingNewerMediaDocuments(from: current)
+        })
+        invalidateChangedMediaResources(
+            previous: messages,
+            replacements: replacements
+        )
+        messages = replacements
+        discardStaleGIFRecoverySelection()
+    }
+
+    private func discardStaleGIFRecoverySelection() {
+        guard let selected = pendingExpiredGIFRecoveryID else { return }
+        let remainsExpired = messages.contains {
+            $0.clientMessageID == selected
+                && $0.deliveryState == .failed
+                && $0.pendingSpecialMedia?.kind == .gif
+                && $0.pendingSpecialMedia?.attemptState == .selectionExpired
+        }
+        if !remainsExpired { pendingExpiredGIFRecoveryID = nil }
+    }
+
+    /// A stable asset ID identifies the logical media, not one particular
+    /// signed URL/document revision. Any prepared result for an older
+    /// revision must be cancelled and forgotten before the replacement row is
+    /// published, otherwise a late task can render or export stale bytes.
+    private func invalidateChangedMediaResources(
+        previous: Message,
+        replacement: Message,
+        preservingActiveMediaResolutionsFor preservedAssetID: AssetID? = nil
+    ) {
+        let old = mediaSignatures(in: previous)
+        let new = mediaSignatures(in: replacement)
+        let assetIDs = Set(old.keys).union(new.keys)
+        for assetID in assetIDs where old[assetID] != new[assetID] {
+            invalidateMediaResourceState(
+                for: assetID,
+                preservingActiveResolutions: assetID == preservedAssetID
+            )
+        }
+    }
+
+    private func invalidateChangedMediaResources(
+        previous: [Message],
+        replacements: [Message]
+    ) {
+        let old = mediaSignatures(in: previous)
+        let new = mediaSignatures(in: replacements)
+        let assetIDs = Set(old.keys).union(new.keys)
+        for assetID in assetIDs where old[assetID] != new[assetID] {
+            invalidateMediaResourceState(for: assetID)
+        }
+    }
+
+    private func invalidateMediaResourceState(
+        for assetID: AssetID,
+        preservingActiveResolutions: Bool = false
+    ) {
+        let preserveMedia = preservingActiveResolutions
+            && mediaTasks[assetID] != nil
+            && mediaRequestIDs[assetID] != nil
+            && mediaResourcePhases[assetID] == .loading
+        let preservePoster = preservingActiveResolutions
+            && posterTasks[assetID] != nil
+            && posterRequestIDs[assetID] != nil
+            && posterResourcePhases[assetID] == .loading
+        let preserveDocument = preservingActiveResolutions
+            && documentTasks[assetID] != nil
+            && documentRequestIDs[assetID] != nil
+            && documentResourcePhases[assetID] == .loading
+        let preserveShare = preservingActiveResolutions
+            && shareTasks[assetID] != nil
+            && shareRequestIDs[assetID] != nil
+            && shareResourcePhases[assetID] == .loading
+
+        if !preserveMedia {
+            mediaTasks.removeValue(forKey: assetID)?.cancel()
+            mediaRequestIDs.removeValue(forKey: assetID)
+            automaticMediaRefreshes.remove(assetID)
+            mediaResourcePhases.removeValue(forKey: assetID)
+        }
+        if !preservePoster {
+            posterTasks.removeValue(forKey: assetID)?.cancel()
+            posterRequestIDs.removeValue(forKey: assetID)
+            automaticPosterRefreshes.remove(assetID)
+            posterResourcePhases.removeValue(forKey: assetID)
+        }
+        if !preserveDocument {
+            documentTasks.removeValue(forKey: assetID)?.cancel()
+            documentRequestIDs.removeValue(forKey: assetID)
+            documentResourcePhases.removeValue(forKey: assetID)
+        }
+        if !preserveShare {
+            shareTasks.removeValue(forKey: assetID)?.cancel()
+            shareRequestIDs.removeValue(forKey: assetID)
+            shareResourcePhases.removeValue(forKey: assetID)
+        }
+    }
+
+    private func mediaSignatures(
+        in message: Message
+    ) -> [AssetID: OrdinaryMediaAttachmentSignature] {
+        guard case let .media(_, attachments) = message.content else {
+            return [:]
+        }
+        return Dictionary(
+            attachments.map {
+                ($0.assetID, OrdinaryMediaAttachmentSignature($0))
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
+    }
+
+    private func mediaSignatures(
+        in messages: [Message]
+    ) -> [AssetID: OrdinaryMediaAttachmentSignature] {
+        var result: [AssetID: OrdinaryMediaAttachmentSignature] = [:]
+        for message in messages {
+            for (assetID, signature) in mediaSignatures(in: message) {
+                result[assetID] = signature
+            }
+        }
+        return result
+    }
+
+    private func transientAttachmentMessages() -> [Message] {
+        messages.filter { attachmentDrafts[$0.clientMessageID] != nil }
+    }
+
+    private func withState(
+        _ message: Message,
+        _ state: MessageDeliveryState
+    ) -> Message {
+        var value = message
+        value.deliveryState = state
+        return value
+    }
+
+    private func ordered(_ values: [Message]) -> [Message] {
+        var deduplicated: [ClientMessageID: Message] = [:]
+        for value in values {
+            guard value.deliveryState != .deleted else { continue }
+            if case .deleted = value.content { continue }
+            if let current = deduplicated[value.clientMessageID],
+               current.version > value.version
+            { continue }
+            deduplicated[value.clientMessageID] = value
+        }
+        return deduplicated.values.sorted { lhs, rhs in
+            if let left = lhs.sequence, let right = rhs.sequence, left != right {
+                return left < right
+            }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+            return lhs.id < rhs.id
+        }
+    }
+
+    private func updateContentPhase() {
+        phase = messages.isEmpty ? .empty : .ready
+    }
+
+    private func applyRefreshFailure(_ error: Error) {
+        let message = Self.copy(for: error)
+        errorMessage = message
+        if Self.isOffline(error) { connectivity = .offline }
+        phase = messages.isEmpty ? .failed(message) : .ready
+    }
+
+    private static func isOffline(_ error: Error) -> Bool {
+        guard let error = error as? NexusError else { return false }
+        return error == .transport || error == .timeout
+    }
+
+    private static func copy(for error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription
+            ?? "Не удалось выполнить операцию. Попробуйте ещё раз."
+    }
+
+    private static func mediaCopy(for error: Error) -> String {
+        if let error = error as? OrdinaryMediaResourceError {
+            return switch error {
+            case .protectedResource:
+                "Защищённое медиа открывается только в защищённом просмотрщике"
+            case .documentTooLarge:
+                "Документ слишком большой"
+            case .unsafeURL, .invalidResponse:
+                "Сервер вернул небезопасный адрес медиа"
+            case .emptyDocument:
+                "Сервер вернул пустой документ"
+            case .unsupportedResource:
+                "Медиа недоступно"
+            }
+        }
+        return copy(for: error)
+    }
+
+    nonisolated private static func removeOwnedTemporaryFile(
+        for draft: MessagingAttachmentDraft
+    ) {
+        guard case let .file(file) = draft else { return }
+        AttachmentDraftStager.discardOwnedFile(at: file.localFileURL)
+    }
+}

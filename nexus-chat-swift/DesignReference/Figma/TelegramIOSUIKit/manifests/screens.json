@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "requestedFileKey": "E5yMyGPxRxBSmCxSZ672kU",
+  "payloadFileKeyVerified": false,
+  "exportedAt": "2026-07-18",
+  "importedAt": "2026-07-19",
+  "screens": [
+    {
+      "page": "General",
+      "name": "Chats - Bot - Info",
+      "nodeId": "6865:14645",
+      "width": 900,
+      "height": 1840,
+      "path": "../screens/png/General__Chats - Bot - Info__6865-14645.png",
+      "sha256": "b4ae5c033f62bb6e816cb2bb4fb70f44a6270dfb8a6f3e5dd3a05a8df56115c4"
+    },
+    {
+      "page": "General",
+      "name": "Chats - Bot",
+      "nodeId": "6865:14622",
+      "width": 900,
+      "height": 1840,
+      "path": "../screens/png/General__Chats - Bot__6865-14622.png",
+      "sha256": "4b912eb081572da73fe917ce1ae202cbfc1d897b2e741225b87dc179b7d81c5a"
+    },
+    {
+      "page": "General",
+      "name": "Chats - Group - Info",
+      "nodeId": "6965:20376",
+      "width": 900,
+      "height": 1840,
+      "path": "../screens/png/General__Chats - Group - Info__6965-20376.png",
+      "sha256": "1b3e090f5964767b094c8db474fcad387a79ed34678bb359372561ffccc6c887"
+    },
+    {
+      "page": "General",
+      "name": "Chats - Group",
+      "nodeId": "6965:20347",
+      "width": 900,
+      "height": 1840,
+      "path": "../screens/png/General__Chats - Group__6965-20347.png",
+      "sha256": "eaa790ad7607dd2552f04785cc33655000f3361c130d62c23d226531317990d4"
+    },
+    {
+      "page": "General",
+      "name": "Chats - Personal",
+      "nodeId": "6802:19987",
+      "width": 900,
+      "height": 1840,
+      "path": "../screens/png/General__Chats - Personal__6802-19987.png",
+      "sha256": "ada644d6c64962137e280802e05cd46af424881617f841cc1f59f13e0c0cf08a"
+    },
+    {
+      "page": "Sources",
+      "name": "Ducks",
+      "nodeId": "6045:7390",
+      "width": 1300,
+      "height": 1300,
+      "path": "../screens/png/Sources__Ducks__6045-7390.png",
+      "sha256": "a93261954c41ea2e088ab23cb5ee14a7fc9c1cbf9ea7f915862fd4b5fef08d2a"
+    },
+    {
+      "page": "Sources",
+      "name": "Gift - Symbl (not all)",
+      "nodeId": "6614:21642",
+      "width": 1096,
+      "height": 1096,
+      "path": "../screens/png/Sources__Gift - Symbl (not all)__6614-21642.png",
+      "sha256": "de7b558bf8333972fc048f7b5ce3bbd33e87abed78b89650bca9f6de522315fb"
+    },
+    {
+      "page": "Sources",
+      "name": "Icons - svg",
+      "nodeId": "6045:5173",
+      "width": 2542,
+      "height": 2728,
+      "path": "../screens/png/Sources__Icons - svg__6045-5173.png",
+      "sha256": "a22a8531fbc1072730566627acc6704566d946732b4510e0454de0ddc7543694"
+    }
+  ]
+}
+

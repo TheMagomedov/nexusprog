@@ -1,0 +1,14 @@
+{
+  "fileKey": "E5yMyGPxRxBSmCxSZ672kU",
+  "page": {"id":"2:4","name":"Cover","type":"CANVAS"},
+  "status": "METADATA_ONLY_BLOCKED_BY_FIGMA_RATE_LIMIT",
+  "fullChildIndexComplete": false,
+  "referenceScreenshot": null,
+  "verifiedRepresentativeNodes": [
+    {"id":"6022:1915","name":"Cover image","type":"FRAME","width":1204,"height":677,"classification":"cover_art_or_documentation"},
+    {"id":"6965:32254","name":"Chats - Group","type":"FRAME","width":402,"height":874,"classification":"embedded_screen_reference"},
+    {"id":"7028:23049","name":"Channel - Join","type":"FRAME","width":402,"height":874,"classification":"embedded_screen_reference"}
+  ],
+  "unresolved": ["exhaustiveChildren","screenshots","designContext","variables","styles","libraries","prototypes","motion"]
+}
+

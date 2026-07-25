@@ -1,0 +1,472 @@
+import Foundation
+import NexusNetworking
+import Testing
+
+@testable import NexusStories
+
+@Suite("Native stories contracts", .serialized)
+struct NexusStoriesTests {
+    @Test("Legacy user and channel groups decode without fabricated media")
+    func legacyRailDecoding() throws {
+        let decoder = StoriesWireDecoder(
+            mediaBaseURL: URL(string: "https://api.nexus.test/api")
+        )
+        let page = try decoder.decodePage(Data(
+            """
+            {
+              "groups": [
+                {
+                  "user": {
+                    "id": "peer-1",
+                    "username": "alice",
+                    "display_name": "Алиса",
+                    "avatar_url": "/avatars/alice.jpg"
+                  },
+                  "latest_at": "2026-07-15T11:00:00Z",
+                  "stories": [{
+                    "id": "story-1",
+                    "user_id": "peer-1",
+                    "media_type": "image",
+                    "media_url": "/stories/one.jpg",
+                    "caption": "Горы",
+                    "created_at": "2026-07-15T10:00:00.123Z",
+                    "expires_at": "2026-07-16T10:00:00Z",
+                    "viewed_by_me": false,
+                    "views_count": "4",
+                    "reaction_counts": {"❤️": 2, "🔥": "3"},
+                    "my_reaction": "🔥"
+                  }]
+                },
+                {
+                  "sourceType": "channel",
+                  "channel": {
+                    "channel_id": "news",
+                    "name": "Новости",
+                    "canPublish": true
+                  },
+                  "stories": [{
+                    "id": "story-2",
+                    "owner_id": "editor",
+                    "channel_id": "news",
+                    "source_type": "channel",
+                    "media_type": "text",
+                    "caption": "Главное за день",
+                    "background_color": "#166FD9",
+                    "created_at": "2026-07-15T11:00:00Z",
+                    "expires_at": "2026-07-16T11:00:00Z"
+                  }]
+                }
+              ],
+              "next_cursor": "page-2",
+              "server_time": "2026-07-15T12:00:00Z"
+            }
+            """.utf8
+        ))
+
+        #expect(page.groups.count == 2)
+        #expect(page.nextCursor == "page-2")
+        #expect(page.groups[0].owner?.displayName == "Алиса")
+        #expect(
+            page.groups[0].displayAvatarURL?.absoluteString
+                == "https://api.nexus.test/avatars/alice.jpg"
+        )
+        let image = try #require(page.groups[0].stories.first)
+        #expect(image.mediaURL?.absoluteString == "https://api.nexus.test/stories/one.jpg")
+        #expect(image.reactionsCount == 5)
+        #expect(image.myReaction == "🔥")
+        #expect(page.groups[1].id == "channel:news")
+        #expect(page.groups[1].canManageChannelStories)
+    }
+
+    @Test("Malformed remote media fails closed")
+    func malformedMediaFailsClosed() {
+        let payload = Data(
+            """
+            [{"user":{"id":"u","display_name":"User"},"stories":[{
+              "id":"s","user_id":"u","media_type":"image",
+              "created_at":"2026-07-15T10:00:00Z",
+              "expires_at":"2026-07-16T10:00:00Z"
+            }]}]
+            """.utf8
+        )
+        #expect(throws: StoriesContractError.malformedResponse) {
+            try StoriesWireDecoder().decodePage(payload)
+        }
+    }
+
+    @Test("Missing channel title stays unknown instead of fabricating a brand")
+    func missingChannelTitleIsTruthful() throws {
+        let page = try StoriesWireDecoder().decodePage(Data(
+            """
+            [{
+              "source_type":"channel",
+              "channel":{"id":"untitled"},
+              "stories":[{
+                "id":"story", "owner_id":"editor",
+                "channel_id":"untitled", "source_type":"channel",
+                "media_type":"text", "caption":"Новость",
+                "created_at":"2026-07-15T10:00:00Z",
+                "expires_at":"2026-07-16T10:00:00Z"
+              }]
+            }]
+            """.utf8
+        ))
+
+        let group = try #require(page.groups.first)
+        #expect(group.channel?.title == "")
+        #expect(group.displayTitle == "Канал")
+        #expect(group.displayTitle != "Nexus")
+    }
+
+    @Test("Fetch, view, reaction and reply preserve shipped routes")
+    func interactionRequests() async throws {
+        let client = RecordingStoriesHTTPClient(responses: [
+            response("[]"),
+            response("{}", statusCode: 201),
+            response(storyJSON(reaction: "🔥")),
+            response(storyJSON(reaction: nil)),
+            response("{}", statusCode: 201),
+        ])
+        let api = LiveNexusStoriesAPI(client: client)
+
+        _ = try await api.fetchActiveStories(limit: 100, cursor: " page-2 ")
+        try await api.markViewed(storyID: "story/one")
+        _ = try await api.setReaction(storyID: "story/one", emoji: " 🔥 ")
+        _ = try await api.deleteReaction(storyID: "story/one")
+        try await api.reply(storyID: "story/one", text: " Отлично! ")
+
+        let requests = await client.requests
+        #expect(requests.count == 5)
+        #expect(requests[0].method == .get)
+        #expect(requests[0].path == "/stories/")
+        #expect(requests[0].query.first(where: { $0.name == "limit" })?.value == "100")
+        #expect(requests[0].query.first(where: { $0.name == "cursor" }) == nil)
+        #expect(requests[1].path == "/stories/story%2Fone/view")
+        #expect(requests[1].body == nil)
+        #expect(requests[2].path == "/stories/story%2Fone/reaction")
+        #expect(try body(requests[2])["emoji"] as? String == "🔥")
+        #expect(requests[3].method == .delete)
+        #expect(requests[3].path == "/stories/story%2Fone/reaction")
+        #expect(requests[4].path == "/stories/story%2Fone/reply")
+        #expect(try body(requests[4])["text"] as? String == "Отлично!")
+        #expect(requests.allSatisfy { $0.allowsAuthenticationRetry })
+    }
+
+    @Test("Text publishing sends only current StoryCreate fields")
+    func textPublishingPayload() async throws {
+        let client = RecordingStoriesHTTPClient(responses: [
+            response(storyJSON(kind: "text", mediaURL: nil, reaction: nil), statusCode: 201),
+        ])
+        let api = LiveNexusStoriesAPI(client: client)
+        let audience = try StoryAudienceDraft(
+            audience: .selected,
+            includedUserIDs: ["u1", "u2"],
+            excludedUserIDs: ["u3"]
+        )
+        let draft = try StoryCreateDraft(
+            mediaKind: .text,
+            caption: "Новый статус",
+            backgroundColor: "#7C3AED",
+            expiresInHours: 48,
+            audience: audience
+        )
+
+        _ = try await api.createStory(draft)
+
+        let request = try #require(await client.requests.first)
+        #expect(request.method == .post)
+        #expect(request.path == "/stories/")
+        #expect(request.allowsAuthenticationRetry)
+        let value = try body(request)
+        #expect(value["media_type"] as? String == "text")
+        #expect(value["caption"] as? String == "Новый статус")
+        #expect(value["background_color"] as? String == "#7C3AED")
+        #expect(value["expires_in_hours"] as? Int == 48)
+        #expect(value["audience"] as? String == "contacts")
+        #expect(value["allow_replies"] == nil)
+        #expect(value["allow_sharing"] == nil)
+        #expect(value["profile_permanent"] == nil)
+        #expect(value["overlays"] == nil)
+        #expect(value["include_user_ids"] as? [String] == ["u1", "u2"])
+        #expect(value["exclude_user_ids"] as? [String] == ["u3"])
+        #expect(value["media_url"] == nil)
+    }
+
+    @Test("Media upload is exact multipart file contract")
+    func mediaUploadContract() async throws {
+        let client = RecordingStoriesHTTPClient(responses: [
+            response(#"{"url":"/uploads/story.jpg"}"#, statusCode: 201),
+        ])
+        let api = LiveNexusStoriesAPI(
+            client: client,
+            mediaBaseURL: URL(string: "https://api.nexus.test/api")
+        )
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nexus-story-\(UUID().uuidString).jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let url = try await api.uploadStoryMedia(
+            fileURL: fileURL,
+            mimeType: "image/jpeg"
+        )
+
+        #expect(url.absoluteString == "https://api.nexus.test/uploads/story.jpg")
+        let request = try #require(await client.requests.first)
+        #expect(request.method == .post)
+        #expect(request.path == "/files/upload")
+        #expect(request.allowsAuthenticationRetry)
+        #expect(request.timeout == .seconds(120))
+        let contentType = try #require(request.headers["Content-Type"])
+        #expect(contentType.hasPrefix("multipart/form-data; boundary=NexusBoundary-"))
+        let multipart = String(decoding: try #require(request.body), as: UTF8.self)
+        #expect(multipart.contains("name=\"file\""))
+        #expect(multipart.contains("Content-Type: image/jpeg"))
+        #expect(multipart.contains(fileURL.lastPathComponent))
+    }
+
+    @Test("Story inputs enforce the published schema before network")
+    func storySchemaLimits() async {
+        #expect(throws: StoriesContractError.invalidDraft("caption")) {
+            try StoryCreateDraft.text(String(repeating: "а", count: 513))
+        }
+        #expect(throws: StoriesContractError.invalidDraft("duration_seconds")) {
+            try StoryCreateDraft(
+                mediaURL: URL(string: "https://api.nexus.test/files/v.mp4"),
+                mediaKind: .video,
+                durationSeconds: 2
+            )
+        }
+        #expect(throws: StoriesContractError.invalidDraft("expires_in_hours")) {
+            try StoryCreateDraft(
+                mediaKind: .text,
+                caption: "Status",
+                expiresInHours: 49
+            )
+        }
+        #expect(throws: StoriesContractError.invalidDraft("audience")) {
+            try StoryAudienceDraft(audience: .closeFriends)
+        }
+
+        let client = RecordingStoriesHTTPClient(responses: [])
+        let api = LiveNexusStoriesAPI(client: client)
+        await #expect(throws: StoriesContractError.invalidDraft("emoji")) {
+            _ = try await api.setReaction(
+                storyID: "story",
+                emoji: String(repeating: "x", count: 17)
+            )
+        }
+        await #expect(throws: StoriesContractError.invalidDraft("text")) {
+            try await api.reply(
+                storyID: "story",
+                text: String(repeating: "x", count: 1_001)
+            )
+        }
+        #expect(await client.requests.isEmpty)
+    }
+
+    @Test("Store marks one view optimistically and deduplicates it")
+    @MainActor
+    func storeViewDeduplication() async throws {
+        let story = fixtureStory()
+        let group = StoryGroup(
+            owner: StoryOwnerSummary(id: "peer", displayName: "Peer"),
+            sourceType: "user",
+            stories: [story],
+            latestAt: story.createdAt
+        )
+        let api = StoriesAPISpy(page: StoryPage(
+            groups: [group], nextCursor: nil,
+            serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+        ))
+        let store = NexusStoriesStore(
+            currentUserID: "me",
+            api: api,
+            now: { Date(timeIntervalSince1970: 1_752_600_000) }
+        )
+
+        await store.load()
+        let loaded = try #require(store.story(id: story.id))
+        await store.markViewed(loaded)
+        await store.markViewed(loaded)
+
+        #expect(store.story(id: story.id)?.viewedByMe == true)
+        #expect(store.story(id: story.id)?.viewsCount == 1)
+        #expect(await api.viewedIDs == [story.id])
+    }
+
+    @Test("Text publishing defaults closed while media publishing remains available")
+    @MainActor
+    func publishingCapabilityFailsClosed() async throws {
+        let api = StoriesAPISpy(page: StoryPage(
+            groups: [], nextCursor: nil,
+            serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+        ))
+        let store = NexusStoriesStore(currentUserID: "me", api: api)
+        let textDraft = try StoryCreateDraft.text("Статус")
+
+        #expect(await store.publish(textDraft) == nil)
+        #expect(store.messageIsError)
+        #expect(await api.createdDrafts.isEmpty)
+
+        let mediaDraft = try StoryCreateDraft(
+            mediaURL: URL(string: "https://cdn.nexus.test/story.jpg"),
+            mediaKind: .image
+        )
+        #expect(await store.publish(mediaDraft) != nil)
+        #expect(await api.createdDrafts == [mediaDraft])
+
+        let enabledAPI = StoriesAPISpy(page: StoryPage(
+            groups: [], nextCursor: nil,
+            serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+        ))
+        let enabledStore = NexusStoriesStore(
+            currentUserID: "me",
+            api: enabledAPI,
+            publishingCapabilities: StoryPublishingCapabilities(
+                allowsTextStories: true
+            )
+        )
+        #expect(await enabledStore.publish(textDraft) != nil)
+        #expect(await enabledAPI.createdDrafts == [textDraft])
+    }
+
+    @Test("Composer exposes text only after the authoritative rollout gate")
+    func composerModesFailClosed() {
+        #expect(
+            StoryPublishingCapabilities.failClosed.availableComposerModes
+                == [.media]
+        )
+        #expect(
+            StoryPublishingCapabilities(allowsTextStories: true)
+                .availableComposerModes == [.media, .text]
+        )
+    }
+
+    @Test("Viewer starts at first unseen and otherwise at the newest story")
+    func viewerInitialIndex() {
+        let base = Date(timeIntervalSince1970: 1_752_596_400)
+        func story(_ id: String, offset: TimeInterval, viewed: Bool) -> StoryItem {
+            StoryItem(
+                id: id,
+                userID: "peer",
+                mediaURL: URL(string: "https://cdn.nexus.test/\(id).jpg"),
+                mediaKind: .image,
+                createdAt: base.addingTimeInterval(offset),
+                expiresAt: base.addingTimeInterval(86_400),
+                viewedByMe: viewed
+            )
+        }
+
+        let partiallyViewed = StoryGroup(
+            owner: StoryOwnerSummary(id: "peer", displayName: "Peer"),
+            sourceType: "user",
+            stories: [
+                story("one", offset: 0, viewed: true),
+                story("two", offset: 1, viewed: false),
+                story("three", offset: 2, viewed: false),
+            ],
+            latestAt: base.addingTimeInterval(2)
+        )
+        #expect(partiallyViewed.initialViewerIndex == 1)
+
+        let fullyViewed = StoryGroup(
+            owner: partiallyViewed.owner,
+            sourceType: "user",
+            stories: [
+                story("one", offset: 0, viewed: true),
+                story("two", offset: 1, viewed: true),
+                story("three", offset: 2, viewed: true),
+            ],
+            latestAt: base.addingTimeInterval(2)
+        )
+        #expect(fullyViewed.initialViewerIndex == 2)
+    }
+}
+
+private actor RecordingStoriesHTTPClient: NexusHTTPClient {
+    private var responses: [HTTPResponse]
+    private(set) var requests: [APIRequest] = []
+
+    init(responses: [HTTPResponse]) { self.responses = responses }
+
+    func send(_ request: APIRequest) async throws -> HTTPResponse {
+        requests.append(request)
+        guard !responses.isEmpty else {
+            return HTTPResponse(statusCode: 500, headers: [:], body: Data())
+        }
+        return responses.removeFirst()
+    }
+}
+
+private actor StoriesAPISpy: NexusStoriesAPI {
+    let page: StoryPage
+    private(set) var viewedIDs: [String] = []
+    private(set) var createdDrafts: [StoryCreateDraft] = []
+
+    init(page: StoryPage) { self.page = page }
+
+    func fetchActiveStories(limit: Int, cursor: String?) async throws -> StoryPage { page }
+    func fetchStories(userID: String) async throws -> StoryGroup {
+        guard let group = page.groups.first else {
+            throw StoriesContractError.malformedResponse
+        }
+        return group
+    }
+    func createStory(_ draft: StoryCreateDraft) async throws -> StoryItem {
+        createdDrafts.append(draft)
+        return fixtureStory()
+    }
+    func uploadStoryMedia(fileURL: URL, mimeType: String) async throws -> URL {
+        URL(string: "https://cdn.nexus.test/story.jpg")!
+    }
+    func markViewed(storyID: String) async throws { viewedIDs.append(storyID) }
+    func setReaction(storyID: String, emoji: String) async throws -> StoryItem {
+        fixtureStory()
+    }
+    func deleteReaction(storyID: String) async throws -> StoryItem { fixtureStory() }
+    func reply(storyID: String, text: String) async throws {}
+    func deleteStory(storyID: String) async throws {}
+}
+
+private func response(_ body: String, statusCode: Int = 200) -> HTTPResponse {
+    HTTPResponse(
+        statusCode: statusCode,
+        headers: [:],
+        body: Data(body.utf8)
+    )
+}
+
+private func body(_ request: APIRequest) throws -> [String: Any] {
+    guard let data = request.body,
+          let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { throw StoriesContractError.malformedResponse }
+    return result
+}
+
+private func storyJSON(
+    kind: String = "image",
+    mediaURL: String? = "https://cdn.nexus.test/story.jpg",
+    reaction: String?
+) -> String {
+    let media = mediaURL.map { #", "media_url":"\#($0)""# } ?? ""
+    let reaction = reaction.map { #", "my_reaction":"\#($0)""# } ?? ""
+    return """
+    {
+      "id":"story-1", "user_id":"peer", "media_type":"\(kind)"\(media),
+      "caption":"Status", "created_at":"2026-07-15T10:00:00Z",
+      "expires_at":"2026-07-16T10:00:00Z"\(reaction)
+    }
+    """
+}
+
+private func fixtureStory() -> StoryItem {
+    StoryItem(
+        id: "story-1",
+        userID: "peer",
+        mediaURL: URL(string: "https://cdn.nexus.test/story.jpg"),
+        mediaKind: .image,
+        createdAt: Date(timeIntervalSince1970: 1_752_596_400),
+        expiresAt: Date(timeIntervalSince1970: 1_752_682_800)
+    )
+}

@@ -1,0 +1,25 @@
+{
+  "not_modified": false,
+  "hash": "4444444444444444444444444444444444444444444444444444444444444444",
+  "revision": 13,
+  "recent": [],
+  "favorites": [
+    {
+      "provider": "nexus",
+      "provider_id": "nexus-example",
+      "title": "Nexus example",
+      "preview_url": "/static/gifs/example.gif",
+      "url": "/static/gifs/example.gif",
+      "width": 512,
+      "height": 512,
+      "selection_token": "OPAQUE_EXAMPLE_SELECTION_TOKEN",
+      "library_id": "22222222-2222-4222-8222-222222222222",
+      "is_favorite": true,
+      "document_id": null,
+      "mime_type": "image/gif",
+      "duration_ms": 0,
+      "size_bytes": 0,
+      "document": null
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "actual_source" : "artifacts/visual/contacts/6801-13696/light/actual.png",
+  "comparison_size" : {
+    "height" : 2622,
+    "width" : 1206
+  },
+  "difference_threshold" : 12,
+  "differing_pixel_ratio" : 0.10052711272015211,
+  "masked_regions" : [
+
+  ],
+  "mean_absolute_error" : 10.728904422712271,
+  "perceptual_similarity" : 0.83820060841248989,
+  "reference_original_size" : {
+    "height" : 1274,
+    "width" : 582
+  },
+  "reference_source" : "artifacts/visual/contacts/6801-13696/light/reference.png",
+  "root_mean_square_error" : 41.258844854815088,
+  "schema_version" : 1
+}

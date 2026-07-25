@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "packageVersion": "0.2.0-rc2",
+  "protocol": "nexus-e2ee-v1",
+  "nativeCore": {
+    "crate": "nexus_e2ee_core",
+    "crateVersion": "0.2.0",
+    "abiVersion": 2,
+    "algorithm": "vodozemac_olm_v1",
+    "vodozemacVersion": "0.10.0",
+    "storageKeyBytes": 32,
+    "minimumIOS": "13.0",
+    "exports": [
+      "nexus_e2ee_call",
+      "nexus_e2ee_string_free"
+    ]
+  },
+  "network": {
+    "apiBaseUrl": "https://api.nexus-corp.ru/api",
+    "webSocketUrl": "wss://api.nexus-corp.ru/ws/",
+    "rawIpAllowed": false
+  },
+  "reportCommitmentV1": {
+    "domainAsciiWithTrailingNul": "NEXUS-E2EE-REPORT-COMMITMENT-V1\u0000",
+    "hash": "SHA-256",
+    "lengthEncoding": "big-endian",
+    "metadataLengthBytes": 4,
+    "plaintextLengthBytes": 8,
+    "metadataCanonicalJson": "{\"chat_id\":\"11111111-1111-1111-1111-111111111111\",\"client_temp_id\":\"tmp-42\",\"envelope_type\":\"message\",\"recipient_device_id\":\"33333333-3333-3333-3333-333333333333\",\"sender_device_id\":\"22222222-2222-2222-2222-222222222222\",\"v\":1}",
+    "metadata": {
+      "v": 1,
+      "chat_id": "11111111-1111-1111-1111-111111111111",
+      "client_temp_id": "tmp-42",
+      "sender_device_id": "22222222-2222-2222-2222-222222222222",
+      "recipient_device_id": "33333333-3333-3333-3333-333333333333",
+      "envelope_type": "message"
+    },
+    "plaintextUtf8": "{\"attachments\":[],\"text\":\"test\"}",
+    "bodyBase64Canonical": "eyJhdHRhY2htZW50cyI6W10sInRleHQiOiJ0ZXN0In0=",
+    "openingHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "openingBase64Canonical": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "expectedCommitmentBase64Canonical": "6yFduTnksW+q/RvSLdJG2qbn7kRXJrUl5J3vCv7YfnE=",
+    "negativeCases": [
+      {
+        "mutation": "replace plaintext with forged",
+        "expected": "reject"
+      },
+      {
+        "mutation": "change any opening byte",
+        "expected": "reject"
+      },
+      {
+        "mutation": "change chat_id or any bound metadata field",
+        "expected": "reject"
+      }
+    ]
+  },
+  "requiredBehaviorTests": [
+    "android_to_ios_prekey_message",
+    "ios_to_android_ratcheted_message",
+    "process_restart_and_offline_retry_same_ciphertext",
+    "exact_multi_device_fanout",
+    "tampered_key_signature_rejected",
+    "tampered_ciphertext_or_hash_rejected",
+    "inner_outer_metadata_mismatch_rejected",
+    "commitment_or_opening_mismatch_rejected",
+    "replay_rejected_after_latest_pickle_persisted",
+    "identity_change_requires_explicit_reset",
+    "historical_identity_verifies_old_message",
+    "selected_message_report_verified",
+    "logout_and_account_delete_crypto_erase",
+    "no_plaintext_fallback_or_sensitive_logs"
+  ],
+  "fullAndroidIosFlowVector": "native/nexus_e2ee_core_v2/interop_vectors/android_ios_v2.json"
+}

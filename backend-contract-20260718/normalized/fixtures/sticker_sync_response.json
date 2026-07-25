@@ -1,0 +1,48 @@
+{
+  "not_modified": false,
+  "hash": "5555555555555555555555555555555555555555555555555555555555555555",
+  "revision": 21,
+  "packs": [
+    {
+      "id": "7f4a8e10-6d65-4b31-9a80-000000000001",
+      "title": "Nexus Essentials",
+      "description": "Official Nexus sticker pack",
+      "cover_url": "/static/stickers/nexus_essentials/cover.png",
+      "author_id": null,
+      "is_official": true,
+      "status": "published",
+      "visibility": "public",
+      "sticker_count": 16,
+      "is_installed": true,
+      "created_at": "2026-07-17T09:00:00Z",
+      "updated_at": "2026-07-17T09:00:00Z",
+      "short_name": "nexus_essentials",
+      "slug": "nexus-essentials",
+      "revision": 2,
+      "version": 2,
+      "content_hash": "6666666666666666666666666666666666666666666666666666666666666666",
+      "hash": "6666666666666666666666666666666666666666666666666666666666666666",
+      "position": 0,
+      "stickers": [
+        {
+          "id": "7f4a8e10-6d65-4b31-9a80-000000000101",
+          "pack_id": "7f4a8e10-6d65-4b31-9a80-000000000001",
+          "emoji": "👋",
+          "image_url": "/static/stickers/nexus_essentials/hello.png",
+          "mime_type": "image/png",
+          "width": 512,
+          "height": 512,
+          "is_animated": false,
+          "sort_order": 0,
+          "keywords": ["hello", "привет"],
+          "is_favorite": false,
+          "document_id": null,
+          "format": "static",
+          "document": null
+        }
+      ]
+    }
+  ],
+  "recent": [],
+  "favorites": []
+}

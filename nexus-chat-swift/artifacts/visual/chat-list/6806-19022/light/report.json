@@ -1,0 +1,23 @@
+{
+  "actual_source": "actual.png",
+  "comparison_size": {
+    "height": 2622,
+    "width": 1206
+  },
+  "difference_threshold": 12,
+  "differing_pixel_ratio": 0.38278383065602573,
+  "figma_node": "6806:19022",
+  "implementation_file": "Sources/NexusChatList/ChatListView.swift",
+  "masked_regions": [],
+  "mean_absolute_error": 23.791526413192113,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "perceptual_similarity": 0.7711957826409842,
+  "reference_original_size": {
+    "height": 1274,
+    "width": 582
+  },
+  "reference_source": "reference.png",
+  "root_mean_square_error": 58.34507542654904,
+  "schema_version": 1,
+  "simulator": "iPhone 17 Pro, iOS 26.5, light, deterministic Debug fixture"
+}

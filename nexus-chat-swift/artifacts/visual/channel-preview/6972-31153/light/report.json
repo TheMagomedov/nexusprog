@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "figma_node": "6972:31153",
+  "state": "Channel preview / join",
+  "implementation_file": "Sources/NexusCommunities/NexusCommunitiesView.swift",
+  "reference_source": "reference.png",
+  "actual_source": null,
+  "diff_source": null,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "notes": "Reference preserved from the structured 2026-07-19 handoff. Join is server-backed; reactions/comments/gifts are not fabricated. Simulator capture and measured diff remain pending."
+}

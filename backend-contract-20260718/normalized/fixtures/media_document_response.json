@@ -1,0 +1,49 @@
+{
+  "id": "11111111-1111-4111-8111-111111111111",
+  "kind": "animation",
+  "status": "ready",
+  "revision": 3,
+  "width": 480,
+  "height": 270,
+  "duration_ms": 2400,
+  "codec": "h264",
+  "has_audio": false,
+  "attributes": {
+    "loop": true,
+    "provider": "nexus"
+  },
+  "primary": {
+    "role": "primary",
+    "mime_type": "video/mp4",
+    "byte_size": 245760,
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "url": "/files/media/example.mp4?expires=EXAMPLE&signature=REDACTED",
+    "width": 480,
+    "height": 270,
+    "duration_ms": 2400
+  },
+  "variants": [
+    {
+      "role": "poster",
+      "mime_type": "image/jpeg",
+      "byte_size": 18432,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "url": "/files/media/example-poster.jpg?expires=EXAMPLE&signature=REDACTED",
+      "width": 480,
+      "height": 270,
+      "duration_ms": null
+    },
+    {
+      "role": "source",
+      "mime_type": "image/gif",
+      "byte_size": 310272,
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "url": "/files/media/example.gif?expires=EXAMPLE&signature=REDACTED",
+      "width": 480,
+      "height": 270,
+      "duration_ms": 2400
+    }
+  ],
+  "created_at": "2026-07-17T09:00:00Z",
+  "updated_at": "2026-07-17T09:01:00Z"
+}

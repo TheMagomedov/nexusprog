@@ -1,0 +1,18 @@
+{
+  "actual_source": "actual.png",
+  "channel_threshold": 8,
+  "differing_pixel_ratio": 0.517818,
+  "differing_pixels": 1637410,
+  "figma_node": "6965:20347",
+  "implementation_file": "Sources/NexusMessaging/NexusConversationView.swift",
+  "masked_regions": [],
+  "mean_absolute_error": 33.81146,
+  "normalized_height": 2622,
+  "normalized_width": 1206,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "perceptual_similarity_proxy": 0.760231,
+  "reference_normalization": "The 402x874 Figma frame was normalized to the 1206x2622 iPhone 17 Pro Simulator capture without visual masks.",
+  "reference_source": "../../../../DesignReference/Figma/TelegramIOSUIKit/screens/png/General__Chats - Group__6965-20347.png",
+  "root_mean_square_error": 61.141199,
+  "schema_version": 1
+}

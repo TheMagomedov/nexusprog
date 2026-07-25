@@ -1,0 +1,4 @@
+module NexusE2EECoreC {
+    header "nexus_e2ee.h"
+    export *
+}

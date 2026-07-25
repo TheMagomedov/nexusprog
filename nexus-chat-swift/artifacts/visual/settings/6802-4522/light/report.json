@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "figma_node": "6802:4522",
+  "state": "Settings / Profile Color",
+  "implementation_file": "Sources/NexusProfile/NexusFigmaSettingsHome.swift",
+  "reference_source": "reference.png",
+  "actual_source": null,
+  "diff_source": null,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "notes": "Reference is preserved from the structured 2026-07-19 handoff. The previous simulator capture is not accepted after subsequent Settings/Profile changes; parent release verification must recapture and diff this state."
+}

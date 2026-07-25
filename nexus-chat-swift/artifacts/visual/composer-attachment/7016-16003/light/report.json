@@ -1,0 +1,21 @@
+{
+  "actual_source" : "artifacts/visual/composer-attachment/7016-16003/light/actual.png",
+  "comparison_size" : {
+    "height" : 2622,
+    "width" : 1206
+  },
+  "difference_threshold" : 12,
+  "differing_pixel_ratio" : 0.97123143499385856,
+  "masked_regions" : [
+
+  ],
+  "mean_absolute_error" : 75.191986714448774,
+  "perceptual_similarity" : 0.62235307499173753,
+  "reference_original_size" : {
+    "height" : 1274,
+    "width" : 582
+  },
+  "reference_source" : "artifacts/visual/composer-attachment/7016-16003/light/reference.png",
+  "root_mean_square_error" : 96.299965877106928,
+  "schema_version" : 1
+}

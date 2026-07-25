@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "requestedFileKey": "E5yMyGPxRxBSmCxSZ672kU",
+  "sourceDirectory": "/Users/amirmagomedov/Desktop/NexusFigmaHandoff",
+  "pageCount": 33,
+  "indexedNodeCount": 49770,
+  "componentCount": 2008,
+  "componentSetCount": 362,
+  "heuristicScreenCandidateCount": 246,
+  "screenPngCount": 8,
+  "screenSvgCount": 0,
+  "screenPdfCount": 0,
+  "componentBinaryCount": 0,
+  "imageFillBinaryCount": 0,
+  "normalizedNodeIndex": "../../../../docs/figma/FIGMA_NODE_INDEX.json",
+  "screenMatrix": "../../../../docs/figma/FIGMA_SCREEN_MATRIX.md",
+  "unresolvedItems": "../../../../docs/figma/FIGMA_UNRESOLVED_ITEMS.md",
+  "completeness": "PARTIAL_BINARY_EXPORT",
+  "secretsIncluded": false
+}

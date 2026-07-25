@@ -1,0 +1,45 @@
+{
+  "schema": "nexus-e2ee-android-ios-v2",
+  "protocol": {
+    "api_version": 2,
+    "algorithm": "vodozemac_olm_v1"
+  },
+  "actors": {
+    "android": {
+      "registration_id": "101",
+      "server_device_id": "11111111-1111-4111-8111-111111111111",
+      "user_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "storage_key_hex": "0707070707070707070707070707070707070707070707070707070707070707"
+    },
+    "ios": {
+      "registration_id": "202",
+      "server_device_id": "22222222-2222-4222-8222-222222222222",
+      "user_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "storage_key_hex": "0909090909090909090909090909090909090909090909090909090909090909"
+    }
+  },
+  "chat_id": "33333333-3333-4333-8333-333333333333",
+  "messages": [
+    {
+      "direction": "android_to_ios",
+      "client_temp_id": "interop-android-1",
+      "body_utf8": "Привет с Android 👋",
+      "sent_at_ms": 1720000000000
+    },
+    {
+      "direction": "ios_to_android",
+      "client_temp_id": "interop-ios-2",
+      "body_utf8": "Ответ с iPhone 🔐",
+      "sent_at_ms": 1720000001000
+    }
+  ],
+  "key_lifecycle": {
+    "refill_one_time_keys": 3
+  },
+  "expected_failures": {
+    "tampered_identity_signature": "invalid_key_signature",
+    "wrong_storage_key": "invalid_pickle",
+    "metadata_mismatch": "envelope_mismatch",
+    "replay_after_ratchet_persist": "decrypt_failed"
+  }
+}

@@ -1,0 +1,16 @@
+# NexusChat iOS client configuration (no secrets)
+# Copy values into an xcconfig/Info.plist configuration owned by the iOS app.
+
+NEXUS_API_BASE_URL=https://api.nexus-corp.ru/api
+NEXUS_API_ORIGIN=https://api.nexus-corp.ru
+NEXUS_MAIN_WS_URL=wss://api.nexus-corp.ru/ws/
+NEXUS_CALL_SIGNAL_WS_URL=wss://api.nexus-corp.ru/api/calls/signal
+NEXUS_WEB_BASE_URL=https://app.nexus-corp.ru
+
+NEXUS_CLIENT_PLATFORM=ios
+# Read these from CFBundleShortVersionString and CFBundleVersion at runtime.
+NEXUS_APP_VERSION=REPLACE_WITH_CF_BUNDLE_SHORT_VERSION
+NEXUS_APP_BUILD=REPLACE_WITH_CF_BUNDLE_VERSION
+
+# Never put access/refresh tokens, APNs keys, JWT secrets, admin credentials,
+# Firebase service accounts or E2EE private material into this file.

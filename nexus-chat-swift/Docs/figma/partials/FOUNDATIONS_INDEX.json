@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-07-18",
+  "fileKey": "E5yMyGPxRxBSmCxSZ672kU",
+  "scope": "Foundation pages assigned to figma_index_foundations",
+  "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+  "access": {
+    "remoteMcpConfigured": true,
+    "serverName": "figma",
+    "serverUrl": "https://mcp.figma.com/mcp",
+    "authentication": "OAuth",
+    "serverEnabled": true,
+    "planTier": "starter",
+    "seat": "View",
+    "structuredAccessConfirmedForThisScope": false,
+    "readOnly": true,
+    "figmaMutations": 0
+  },
+  "evidence": {
+    "successful": [
+      {
+        "operation": "codex mcp list",
+        "result": "Remote Figma MCP is enabled with OAuth."
+      },
+      {
+        "operation": "figma.whoami",
+        "result": "Authenticated account reported Starter tier and View seat."
+      }
+    ],
+    "failed": [
+      {
+        "operation": "figma.get_design_context",
+        "nodeId": "2944:26607",
+        "result": "You currently have nothing selected. You need to select a layer first before using this tool.",
+        "interpretation": "The target may be a page/canvas or another non-renderable node; its type was not verified."
+      },
+      {
+        "operation": "figma.get_metadata",
+        "nodeId": "2944:26607",
+        "result": "You've reached the Figma MCP tool call limit on the Starter plan.",
+        "resource": "file://figma/docs/rate-limits-access.md"
+      },
+      {
+        "operation": "figma.use_figma",
+        "nodeId": "2944:26607",
+        "result": "Cancelled before execution after the rate-limit blocker was confirmed.",
+        "dataReturned": false
+      }
+    ]
+  },
+  "pages": [
+    {
+      "id": "2944:26607",
+      "expectedName": "System",
+      "nameSource": "task_assignment",
+      "mcpVerifiedName": false,
+      "type": null,
+      "dimensions": null,
+      "classification": "unknown",
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "frames": [],
+      "componentSets": [],
+      "components": [],
+      "variables": {
+        "collections": [],
+        "items": [],
+        "unavailableReason": "Figma MCP Starter plan tool-call limit reached before metadata/Plugin API inspection."
+      },
+      "styles": {
+        "text": [],
+        "paint": [],
+        "effect": [],
+        "grid": [],
+        "unavailableReason": "Figma MCP Starter plan tool-call limit reached before style inspection."
+      },
+      "prototypeHints": [],
+      "designContextReferences": [
+        {
+          "nodeId": "2944:26607",
+          "status": "NON_RENDERABLE_OR_UNSELECTED",
+          "summary": "get_design_context returned the explicit nothing-selected error; no design context was returned."
+        }
+      ],
+      "screenshotReferences": [],
+      "unresolved": [
+        "Node type and assigned name were not verified through MCP.",
+        "Top-level frames, sections, component sets, variants and dimensions are unavailable.",
+        "Variables, styles, prototype reactions and screenshots are unavailable.",
+        "A child renderable frame must be discovered before retrying get_design_context."
+      ]
+    },
+    {
+      "id": "65:2478",
+      "expectedName": "Backgrounds",
+      "nameSource": "task_assignment",
+      "mcpVerifiedName": false,
+      "type": null,
+      "dimensions": null,
+      "classification": "unknown",
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "frames": [],
+      "componentSets": [],
+      "components": [],
+      "variables": {
+        "collections": [],
+        "items": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "styles": {
+        "text": [],
+        "paint": [],
+        "effect": [],
+        "grid": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "prototypeHints": [],
+      "designContextReferences": [],
+      "screenshotReferences": [],
+      "unresolved": [
+        "All requested structured fields remain unresolved due to the confirmed rate limit."
+      ]
+    },
+    {
+      "id": "62:2425",
+      "expectedName": "Emoji",
+      "nameSource": "task_assignment",
+      "mcpVerifiedName": false,
+      "type": null,
+      "dimensions": null,
+      "classification": "unknown",
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "frames": [],
+      "componentSets": [],
+      "components": [],
+      "variables": {
+        "collections": [],
+        "items": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "styles": {
+        "text": [],
+        "paint": [],
+        "effect": [],
+        "grid": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "prototypeHints": [],
+      "designContextReferences": [],
+      "screenshotReferences": [],
+      "unresolved": [
+        "All requested structured fields remain unresolved due to the confirmed rate limit."
+      ]
+    },
+    {
+      "id": "2:3",
+      "expectedName": "Sources",
+      "nameSource": "task_assignment",
+      "mcpVerifiedName": false,
+      "type": null,
+      "dimensions": null,
+      "classification": "unknown",
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "frames": [],
+      "componentSets": [],
+      "components": [],
+      "variables": {
+        "collections": [],
+        "items": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "styles": {
+        "text": [],
+        "paint": [],
+        "effect": [],
+        "grid": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "prototypeHints": [],
+      "designContextReferences": [],
+      "screenshotReferences": [],
+      "unresolved": [
+        "All requested structured fields remain unresolved due to the confirmed rate limit."
+      ]
+    },
+    {
+      "id": "6016:23662",
+      "expectedName": "Materials",
+      "nameSource": "task_assignment",
+      "mcpVerifiedName": false,
+      "type": null,
+      "dimensions": null,
+      "classification": "unknown",
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "frames": [],
+      "componentSets": [],
+      "components": [],
+      "variables": {
+        "collections": [],
+        "items": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "styles": {
+        "text": [],
+        "paint": [],
+        "effect": [],
+        "grid": [],
+        "unavailableReason": "Not queried after the Figma MCP Starter plan tool-call limit was confirmed."
+      },
+      "prototypeHints": [],
+      "designContextReferences": [],
+      "screenshotReferences": [],
+      "unresolved": [
+        "All requested structured fields remain unresolved due to the confirmed rate limit."
+      ]
+    }
+  ],
+  "verifiedCounts": {
+    "requestedPages": 5,
+    "mcpVerifiedPages": 0,
+    "mcpVerifiedTopLevelNodes": 0,
+    "mcpVerifiedSections": 0,
+    "mcpVerifiedFrames": 0,
+    "mcpVerifiedComponentSets": 0,
+    "mcpVerifiedComponents": 0,
+    "mcpVerifiedVariableCollections": 0,
+    "mcpVerifiedVariables": 0,
+    "mcpVerifiedPrototypeHints": 0,
+    "mcpVerifiedScreenshots": 0,
+    "mcpVerifiedDesignContexts": 0,
+    "blockedPages": 5
+  },
+  "resumePlan": [
+    "Wait for the Figma MCP Starter quota to reset or upgrade the authenticated plan.",
+    "Run one read-only use_figma call per requested page in a single parallel fan-out, with skillNames resource:figma-use.",
+    "For each page, enumerate only its top-level nodes and indexed COMPONENT/COMPONENT_SET descendants, variables, styles and prototype reactions.",
+    "Call get_design_context with resource:figma-design-to-code only for renderable representative child frames, not page/canvas nodes.",
+    "Capture representative screenshots after node discovery and replace all unresolved placeholders with verified data."
+  ]
+}

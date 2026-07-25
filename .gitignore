@@ -1,0 +1,34 @@
+# macOS and runtime noise
+.DS_Store
+**/.DS_Store
+*.log
+
+# Generated build and dependency state
+**/.dart_tool/
+**/build/
+**/.build/
+**/DerivedData/
+**/Pods/
+**/target/
+**/.swiftpm/
+**/xcuserdata/
+**/*.xcuserstate
+
+# Local credentials and service configuration
+**/.env
+**/.env.*
+!**/.env.example
+**/*.p8
+**/*.p12
+**/*.pem
+**/*.mobileprovision
+**/*.keystore
+**/*.jks
+**/GoogleService-Info.plist
+**/google-services.json
+**/*service-account*.json
+**/*service_account*.json
+**/firebase-adminsdk*.json
+**/Secrets.xcconfig
+**/key.properties
+**/local.properties

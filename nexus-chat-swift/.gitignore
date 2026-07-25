@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+GoogleService-Info.plist
+*service-account*.json
+firebase-adminsdk*.json
+.env
+.env.*
+!.env.example
+Secrets.xcconfig

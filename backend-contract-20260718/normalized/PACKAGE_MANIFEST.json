@@ -1,0 +1,217 @@
+{
+    "schema_version":  1,
+    "package_name":  "NexusChat-iOS-Backend-Handoff",
+    "package_version":  "backend-0050-20260718-klipy-direct",
+    "generated_at_utc":  "2026-07-18T02:32:51Z",
+    "source_date_range":  "2026-07-16/2026-07-18",
+    "backend_alembic_head":  "0050_media_documents",
+    "openapi":  {
+                    "title":  "Nexus Chat API",
+                    "version":  "1.0.0",
+                    "paths":  231,
+                    "component_schemas":  147,
+                    "sha256":  "eb360874bb4ad4ec11500399508ab2f839c9f1d79029013e7f1e8d53f3261347"
+                },
+    "verification":  {
+                         "backend_pytest":  "580 passed, 12 skipped (pre-compliance full snapshot)",
+                         "klipy_compliance_pytest":  "66 passed",
+                         "flutter_klipy_compliance":  "35/35 targeted tests passed; flutter analyze clean",
+                         "production_web_klipy_verification":  "build SHA-256 prefix 50fe006f; light/dark logo, Search/Powered markers, memory-only source policy",
+                         "client_provider_secret_scan":  "no API/HMAC secret",
+                         "production_klipy_library_rows":  0,
+                         "openapi_source_match":  "byte-for-byte",
+                         "production_health":  "ok",
+                         "migration_chain":  "0046..0050 byte-for-byte verified",
+                         "json_fixtures":  "validated"
+                     },
+    "content_policy":  {
+                           "swift_source_or_examples":  false,
+                           "test_accounts_or_credentials":  false,
+                           "runtime_or_production_secrets":  false,
+                           "official_provider_branding_assets":  true,
+                           "public_deterministic_e2ee_test_vectors":  true
+                       },
+    "checksum_scope":  "files[] contains every payload file except PACKAGE_MANIFEST.json and PACKAGE_SHA256SUMS.txt; PACKAGE_SHA256SUMS.txt additionally contains the manifest and excludes itself",
+    "files":  [
+                  {
+                      "path":  "ACCEPTANCE_MATRIX.md",
+                      "size":  12127,
+                      "sha256":  "083580f9e49cc35c3df9b8eefe40142e4c501cae2128e2e87208493544b632e5"
+                  },
+                  {
+                      "path":  "API_ENV.example",
+                      "size":  1030,
+                      "sha256":  "202f305d052983466477762f29bdfe6e232490e4c9eab5049998f5e549f2075b"
+                  },
+                  {
+                      "path":  "BACKEND_CHANGELOG_2026-07-16_17.md",
+                      "size":  17868,
+                      "sha256":  "dbc6689cb3c01c12d32d84f72b7245ee02a2e9d48a7ede154e0e7e37f4ea73e5"
+                  },
+                  {
+                      "path":  "backend-migrations/0046_sticker_gif_library.py",
+                      "size":  22228,
+                      "sha256":  "8769555fe9e10d3ae8a81499b28dc90cfc941b017dad1ba563c2c1510ab00343"
+                  },
+                  {
+                      "path":  "backend-migrations/0047_seed_nexus_essentials.py",
+                      "size":  3883,
+                      "sha256":  "3de6a108b128790182852ffd8f7ec64e42664538f72ed0f7b27bc920afe614bd"
+                  },
+                  {
+                      "path":  "backend-migrations/0048_seed_nexus_gifs.py",
+                      "size":  3234,
+                      "sha256":  "44c4bc19814149d75db30c14f910aa5fdcf6c14a6415eb47ff7de6dc14056e60"
+                  },
+                  {
+                      "path":  "backend-migrations/0049_expand_nexus_essentials.py",
+                      "size":  4113,
+                      "sha256":  "414cfea4942b470eb1d6cb2e9c68b2c98ba5c6bbda36333afd3fb2d9be69154c"
+                  },
+                  {
+                      "path":  "backend-migrations/0050_media_documents.py",
+                      "size":  24133,
+                      "sha256":  "3553154e1f44f31a7d938078ecd2a0179c746a1732759d77e6b20a989e1a0314"
+                  },
+                  {
+                      "path":  "backend-migrations/README.md",
+                      "size":  1180,
+                      "sha256":  "f7c042302c9e450c94b6faf2ecb512e414fd4ff905b0a5ae27fe1df6e59b0571"
+                  },
+                  {
+                      "path":  "branding/klipy/powered_by_klipy_yellow_black_horizontal.png",
+                      "size":  9495,
+                      "sha256":  "774f72f8295917580102b93f32cd30b0edc56ce76f40f31fc200a1685b194524"
+                  },
+                  {
+                      "path":  "branding/klipy/powered_by_klipy_yellow_white_horizontal.png",
+                      "size":  9864,
+                      "sha256":  "82b3ecafbcbe1ac892e1503cec5612905d42e85a079264b505b34260c326a324"
+                  },
+                  {
+                      "path":  "branding/klipy/README.md",
+                      "size":  2735,
+                      "sha256":  "77f8dc034c9a9ffa2d6e28c0e5ac6ee00596d30caf4d9291a50a8527ae0d6fd0"
+                  },
+                  {
+                      "path":  "e2ee-ios/INTEROP_VECTORS.json",
+                      "size":  2826,
+                      "sha256":  "d782ba481bfbb0560057fdb46880c5fb9f4e1fe79182cc550cefea06151b7306"
+                  },
+                  {
+                      "path":  "e2ee-ios/native/nexus_e2ee_core_v2/Cargo.lock",
+                      "size":  19520,
+                      "sha256":  "43595bf33c086ba3b181f2464b7477e17f066cb15eb05197c46bdc549b24a2d8"
+                  },
+                  {
+                      "path":  "e2ee-ios/native/nexus_e2ee_core_v2/Cargo.toml",
+                      "size":  542,
+                      "sha256":  "7a805509f80fb61a85c0bff68f93de5ed66c5bd4cfbf421e6822b12c9597f35f"
+                  },
+                  {
+                      "path":  "e2ee-ios/native/nexus_e2ee_core_v2/include/nexus_e2ee.h",
+                      "size":  342,
+                      "sha256":  "4d4086cd0435a2741b8014c16a0d9a32ed73d2e04367de47289bd339985c26dc"
+                  },
+                  {
+                      "path":  "e2ee-ios/native/nexus_e2ee_core_v2/interop_vectors/android_ios_v2.json",
+                      "size":  1393,
+                      "sha256":  "c0257fc155fb04b7af2d6b42682307ec281d34a4e5f7ef47371335e08a84bd35"
+                  },
+                  {
+                      "path":  "e2ee-ios/native/nexus_e2ee_core_v2/IOS_BUILD.md",
+                      "size":  2333,
+                      "sha256":  "0fe5b0291fc080f57a45a1dbc022785f14e7acadd91892274b0491e76191e33f"
+                  },
+                  {
+                      "path":  "e2ee-ios/native/nexus_e2ee_core_v2/scripts/build_ios_xcframework.sh",
+                      "size":  3290,
+                      "sha256":  "65569630b78d1aadf38b434e06bfb03fe89cf3173c1393e18c956fbc8f884cf9"
+                  },
+                  {
+                      "path":  "e2ee-ios/native/nexus_e2ee_core_v2/src/lib.rs",
+                      "size":  51718,
+                      "sha256":  "41306ed406bf5259da248f7477e49ed8ec897a4c70caf123329b31b66241dbb5"
+                  },
+                  {
+                      "path":  "e2ee-ios/README.md",
+                      "size":  1977,
+                      "sha256":  "1f6e879f34962b8e7f422beac2e1a189fef122fa2fefd69b2e6f092aeddad2bc"
+                  },
+                  {
+                      "path":  "ERROR_CATALOG.md",
+                      "size":  12985,
+                      "sha256":  "0968339f4e531c981cb484022622d11f06dde5fc45d13abbfa492f03cfa962ce"
+                  },
+                  {
+                      "path":  "fixtures/gif_search_response.json",
+                      "size":  831,
+                      "sha256":  "7bb96a626a528e2263a741efe3da9eec1bb0bf275be327346b4704a237c99e6f"
+                  },
+                  {
+                      "path":  "fixtures/gif_sync_response.json",
+                      "size":  677,
+                      "sha256":  "4c773ad8ddc9dabeff7ab6624b3b05fe121824f5c347b070c7f6ef35e0b697da"
+                  },
+                  {
+                      "path":  "fixtures/media_document_response.json",
+                      "size":  1342,
+                      "sha256":  "262019e744138b7767a4cce6257bd6911522260d39c07c989128f16175b9e786"
+                  },
+                  {
+                      "path":  "fixtures/sticker_sync_response.json",
+                      "size":  1531,
+                      "sha256":  "43c9a8d01269dea92557e76588a57999a1c307f56575965259fddcfb635e982f"
+                  },
+                  {
+                      "path":  "fixtures/ws_event_ack.json",
+                      "size":  87,
+                      "sha256":  "db0c3eed38650f582a268d8c8df141f682be4a0486933755a1025154e4b37527"
+                  },
+                  {
+                      "path":  "fixtures/ws_library_events.json",
+                      "size":  698,
+                      "sha256":  "a21186da1ed1c5748d6cced490532688804316ff7f78555768f967269578c292"
+                  },
+                  {
+                      "path":  "fixtures/ws_operation_ack.json",
+                      "size":  425,
+                      "sha256":  "25a4457c136d07e92b3b8cf2284ba940ad972ee6c279f1707d298066121759a0"
+                  },
+                  {
+                      "path":  "GIF_STICKER_API.md",
+                      "size":  18452,
+                      "sha256":  "13479d77da3cdfb4214c4fd40e85cfd99edd3ec21299a76fd9b7d6d6a58fc672"
+                  },
+                  {
+                      "path":  "KLIPY_GIF_IOS.md",
+                      "size":  23303,
+                      "sha256":  "633fe24720bb9fc2accf609efc913e32d274d404ecb08265f7d753eb0d319755"
+                  },
+                  {
+                      "path":  "MEDIA_DOCUMENTS.md",
+                      "size":  6227,
+                      "sha256":  "3eda359f8e09c57358ed25e12707a30fa26c965b79e1cc851c0a8230d7c5f3d2"
+                  },
+                  {
+                      "path":  "openapi.json",
+                      "size":  526282,
+                      "sha256":  "eb360874bb4ad4ec11500399508ab2f839c9f1d79029013e7f1e8d53f3261347"
+                  },
+                  {
+                      "path":  "README_RU.md",
+                      "size":  29055,
+                      "sha256":  "03c1499ed295e70f6588b8d8256a9a0a1e7afa5d8e8cbed148fd7c8c3df64a99"
+                  },
+                  {
+                      "path":  "SOURCES.md",
+                      "size":  11491,
+                      "sha256":  "184a79a7f276b0bd416772b04b701a666c8dd60a04636b07410bc2c9c9f80067"
+                  },
+                  {
+                      "path":  "WEBSOCKET_PROTOCOL.md",
+                      "size":  16714,
+                      "sha256":  "c38e30efe4934e4df6668580fd79104d157c307481182de674ce90ba16218d86"
+                  }
+              ]
+}

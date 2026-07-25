@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "figma_node": "6802:22938",
+  "state": "Personal info/profile",
+  "implementation_file": "Sources/NexusCommunities/NexusCommunitiesView.swift",
+  "reference_source": "reference.png",
+  "actual_source": null,
+  "diff_source": null,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "notes": "Reference preserved from the structured 2026-07-19 handoff. A post-change simulator capture and measured diff are required before PASS."
+}

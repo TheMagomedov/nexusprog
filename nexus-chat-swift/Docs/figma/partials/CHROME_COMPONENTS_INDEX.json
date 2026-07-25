@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "document_kind": "figma_partial_component_index",
+  "generated_at": "2026-07-18",
+  "timezone": "Europe/Moscow",
+  "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+  "read_only": true,
+  "source": {
+    "provider": "figma",
+    "file_key": "E5yMyGPxRxBSmCxSZ672kU",
+    "file_name": null,
+    "client_languages": [
+      "swift"
+    ],
+    "client_frameworks": [
+      "swiftui"
+    ]
+  },
+  "blocker": {
+    "code": "FIGMA_STARTER_PLAN_MCP_RATE_LIMIT",
+    "message_summary": "The authenticated Figma MCP Starter-plan call limit was reached.",
+    "first_blocked_node_id": "6211:4842",
+    "first_blocked_operation": "get_metadata",
+    "retry_attempted": false,
+    "alternate_mcp_route_attempted": false
+  },
+  "method": {
+    "skills_loaded": [
+      "figma-use",
+      "figma-swiftui"
+    ],
+    "indexing_mode": "read_only",
+    "figma_mutations": 0,
+    "swift_or_ui_mutations": 0
+  },
+  "nodes": [
+    {
+      "node_id": "6211:4842",
+      "supplied_label": "Menus",
+      "supplied_label_verified_from_figma": false,
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "metadata": null,
+      "top_level_frames": null,
+      "sections": null,
+      "components": null,
+      "component_sets": null,
+      "dimensions": null,
+      "variants": null,
+      "component_properties": null,
+      "variables": null,
+      "styles": null,
+      "prototypes": null,
+      "classification": null,
+      "design_context": null,
+      "screenshots": []
+    },
+    {
+      "node_id": "6211:4913",
+      "supplied_label": "Sheets",
+      "supplied_label_verified_from_figma": false,
+      "status": "UNRESOLVED_NOT_ATTEMPTED_AFTER_RATE_LIMIT",
+      "metadata": null,
+      "top_level_frames": null,
+      "sections": null,
+      "components": null,
+      "component_sets": null,
+      "dimensions": null,
+      "variants": null,
+      "component_properties": null,
+      "variables": null,
+      "styles": null,
+      "prototypes": null,
+      "classification": null,
+      "design_context": null,
+      "screenshots": []
+    },
+    {
+      "node_id": "2944:26350",
+      "supplied_label": "Tab Bars",
+      "supplied_label_verified_from_figma": false,
+      "status": "UNRESOLVED_NOT_ATTEMPTED_AFTER_RATE_LIMIT",
+      "metadata": null,
+      "top_level_frames": null,
+      "sections": null,
+      "components": null,
+      "component_sets": null,
+      "dimensions": null,
+      "variants": null,
+      "component_properties": null,
+      "variables": null,
+      "styles": null,
+      "prototypes": null,
+      "classification": null,
+      "design_context": null,
+      "screenshots": []
+    },
+    {
+      "node_id": "2944:26347",
+      "supplied_label": "Toolbars",
+      "supplied_label_verified_from_figma": false,
+      "status": "UNRESOLVED_NOT_ATTEMPTED_AFTER_RATE_LIMIT",
+      "metadata": null,
+      "top_level_frames": null,
+      "sections": null,
+      "components": null,
+      "component_sets": null,
+      "dimensions": null,
+      "variants": null,
+      "component_properties": null,
+      "variables": null,
+      "styles": null,
+      "prototypes": null,
+      "classification": null,
+      "design_context": null,
+      "screenshots": []
+    }
+  ],
+  "counts": {
+    "requested_nodes": 4,
+    "successfully_indexed_nodes": 0,
+    "verified_top_level_frames": 0,
+    "verified_sections": 0,
+    "verified_components": 0,
+    "verified_component_sets": 0,
+    "verified_variants_or_states": 0,
+    "verified_variables_or_tokens": 0,
+    "verified_prototype_reactions": 0,
+    "captured_screenshots": 0,
+    "unresolved_requested_nodes": 4,
+    "figma_mcp_calls_attempted": 1,
+    "figma_mcp_calls_succeeded": 0,
+    "figma_mutations": 0,
+    "swift_or_ui_mutations": 0,
+    "documentation_files_created": 2
+  }
+}

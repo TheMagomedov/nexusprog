@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <!-- The serving edge replaces {{CSP_NONCE}} per response and sends the
+       equivalent CSP as an HTTP header. Do not weaken this with wildcard
+       script/frame origins. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'; script-src 'nonce-{{CSP_NONCE}}' https://player.twitch.tv; style-src 'nonce-{{CSP_NONCE}}'; frame-src https://player.twitch.tv https://clips.twitch.tv; img-src 'self' data: https://static-cdn.jtvnw.net; connect-src 'self';">
+  <style nonce="{{CSP_NONCE}}">
+    html,body,#player{width:100%;height:100%;margin:0;background:#000;overflow:hidden}
+    #gate{position:absolute;z-index:2;inset:0;display:grid;place-items:center;background:#000;color:#fff;border:0;font:600 17px system-ui;-webkit-tap-highlight-color:transparent}
+    #gate[hidden]{display:none}
+    #gate span{padding:14px 20px;border-radius:999px;background:#9146ff;box-shadow:0 8px 24px #0008}
+    iframe{border:0;width:100%;height:100%}
+  </style>
+</head>
+<body>
+  <div id="player"></div>
+  <button id="gate" type="button" aria-label="Начать просмотр Twitch"><span>Смотреть трансляцию</span></button>
+  <script nonce="{{CSP_NONCE}}" src="https://player.twitch.tv/js/embed/v1.js"></script>
+  <script nonce="{{CSP_NONCE}}">
+    (() => {
+      'use strict';
+      const query = new URLSearchParams(location.search);
+      const kind = query.get('kind') || '';
+      const id = query.get('id') || '';
+      const parent = query.get('parent') || '';
+      const rules = {
+        liveChannel: /^[A-Za-z0-9_]{1,25}$/,
+        video: /^[0-9]{1,20}$/,
+        clip: /^[A-Za-z0-9_-]{1,100}$/
+      };
+      const emit = (event, extra = {}) => window.dispatchEvent(
+        new CustomEvent('nexusTwitchEvent', {detail: {event, ...extra}})
+      );
+      if (!rules[kind] || !rules[kind].test(id) || parent !== location.hostname) {
+        emit('failed', {code: 'invalid_wrapper_request'});
+        document.getElementById('gate').disabled = true;
+        return;
+      }
+
+      const gate = document.getElementById('gate');
+      const target = document.getElementById('player');
+      let player = null;
+      let creating = false;
+
+      const revealGate = () => {
+        gate.hidden = false;
+        gate.disabled = false;
+      };
+
+      const start = () => {
+        emit('userGesture');
+        gate.disabled = true;
+        if (player) {
+          player.play();
+        } else if (!creating) {
+          createPlayer();
+        }
+      };
+
+      const createPlayer = () => {
+        creating = true;
+        if (kind === 'clip') {
+          const iframe = document.createElement('iframe');
+          const url = new URL('https://clips.twitch.tv/embed');
+          url.searchParams.set('clip', id);
+          url.searchParams.set('parent', parent);
+          url.searchParams.set('autoplay', 'true');
+          iframe.src = url.toString();
+          iframe.allow = 'autoplay; fullscreen; picture-in-picture';
+          iframe.allowFullscreen = true;
+          iframe.onload = () => {
+            creating = false;
+            gate.hidden = true;
+            emit('ready');
+            // Clips use Twitch's documented non-interactive iframe, which has
+            // no Player.PLAYING API. A completed iframe load is the earliest
+            // standards-compliant point at which the cover can be removed.
+            emit('playing');
+          };
+          target.replaceChildren(iframe);
+          return;
+        }
+
+        const options = {
+          width: '100%',
+          height: '100%',
+          parent: [parent],
+          // The player is created only from an explicit gate tap. Twitch may
+          // still reject playback on a device; PLAYBACK_BLOCKED below restores
+          // the gate instead of showing a fake spinner.
+          autoplay: true,
+          muted: false
+        };
+        if (kind === 'liveChannel') options.channel = id;
+        if (kind === 'video') options.video = id;
+        player = new Twitch.Player('player', options);
+        player.addEventListener(Twitch.Player.READY, () => {
+          creating = false;
+          emit('ready');
+        });
+        player.addEventListener(Twitch.Player.PLAY, () => {
+          emit('buffering');
+        });
+        player.addEventListener(Twitch.Player.PLAYING, () => {
+          gate.hidden = true;
+          gate.disabled = false;
+          emit('playing');
+        });
+        player.addEventListener(Twitch.Player.PLAYBACK_BLOCKED, () => {
+          revealGate();
+          emit('playbackBlocked');
+        });
+        player.addEventListener(Twitch.Player.PAUSE, () => emit('paused'));
+        player.addEventListener(Twitch.Player.OFFLINE, () => emit('offline'));
+        player.addEventListener(Twitch.Player.ENDED, () => emit('ended'));
+      };
+
+      gate.addEventListener('click', start);
+
+      window.addEventListener('nexusTwitchCommand', (event) => {
+        if (!event.detail) return;
+        if (event.detail.command === 'play') start();
+        if (event.detail.command === 'pause' && player) player.pause();
+      });
+    })();
+  </script>
+</body>
+</html>

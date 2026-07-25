@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "figma_node": "6972:31561",
+  "state": "Channel preview / subscribed",
+  "implementation_file": "Sources/NexusCommunities/NexusCommunitiesView.swift",
+  "reference_source": "reference.png",
+  "actual_source": null,
+  "diff_source": null,
+  "parity_status": "VISUAL_REVIEW_REQUIRED",
+  "notes": "Reference preserved from the structured 2026-07-19 handoff. Membership and mute display are server-derived; mute mutation remains explicitly unavailable until its backend contract exists."
+}

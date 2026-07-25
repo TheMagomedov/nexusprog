@@ -1,0 +1,14 @@
+{
+    "schemaVersion":  1,
+    "packageName":  "NexusChat-iOS-E2EE-Handoff-v0.2.0-rc1",
+    "packageVersion":  "0.2.0-rc1",
+    "protocol":  "nexus-e2ee-v1",
+    "nativeCoreVersion":  "0.2.0",
+    "nativeAbiVersion":  2,
+    "minimumIOS":  "13.0",
+    "apiBaseUrl":  "https://api.nexus-corp.ru/api",
+    "webSocketUrl":  "wss://api.nexus-corp.ru/ws/",
+    "fileCount":  35,
+    "containsBuildOutputs":  false,
+    "containsSecrets":  false
+}

@@ -1,0 +1,30 @@
+{
+  "configured": true,
+  "attribution": "Powered by KLIPY",
+  "online_configured": true,
+  "video_playback_configured": true,
+  "source": "klipy",
+  "online_provider": "klipy",
+  "degraded": false,
+  "results": [
+    {
+      "provider": "klipy",
+      "provider_id": "example-provider-id",
+      "title": "Example animation",
+      "preview_url": "https://static.klipy.com/example-preview.gif",
+      "url": "https://static.klipy.com/example-full.gif",
+      "width": 480,
+      "height": 270,
+      "selection_token": "OPAQUE_EXAMPLE_SELECTION_TOKEN",
+      "library_id": null,
+      "is_favorite": false,
+      "document_id": null,
+      "mime_type": "image/gif",
+      "duration_ms": 2400,
+      "size_bytes": 245760,
+      "document": null
+    }
+  ],
+  "next_position": "OPAQUE_EXAMPLE_CURSOR",
+  "unavailable_reason": null
+}

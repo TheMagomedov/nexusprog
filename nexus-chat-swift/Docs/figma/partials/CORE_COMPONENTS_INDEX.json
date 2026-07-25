@@ -1,0 +1,224 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-07-18",
+  "source": {
+    "provider": "OAuth-connected remote Figma MCP",
+    "fileKey": "E5yMyGPxRxBSmCxSZ672kU",
+    "requestedPageIds": [
+      "2944:26349",
+      "2944:26351",
+      "2944:26345",
+      "2944:26353"
+    ]
+  },
+  "status": "PARTIAL_BLOCKED_BY_FIGMA_RATE_LIMIT",
+  "evidencePolicy": {
+    "metadataTagsAreDirectEvidence": true,
+    "componentSetTypesInferred": false,
+    "variantAxesParsedFromNames": true,
+    "missingArraysMeanUnresolvedWhenStatusIsBlocked": true,
+    "figmaMutated": false,
+    "swiftOrUIFilesMutated": false
+  },
+  "pages": [
+    {
+      "id": "2944:26349",
+      "assignedName": "Buttons",
+      "confirmedName": "􁸞 Buttons",
+      "status": "METADATA_ONLY",
+      "metadataRepresentation": {
+        "tag": "canvas",
+        "x": 0,
+        "y": 0,
+        "width": 0,
+        "height": 0
+      },
+      "topLevelNodes": [
+        {
+          "id": "6022:2837",
+          "metadataTag": "frame",
+          "name": "_Label - Text - Default",
+          "bounds": { "x": 0, "y": 216, "width": 150, "height": 132 },
+          "classification": "COMPONENT_SET_OR_SHOWCASE_CANDIDATE",
+          "classificationConfirmed": false,
+          "children": [
+            { "id": "6022:2836", "metadataTag": "symbol", "name": "Mode=Light, State=Default", "bounds": { "x": 20, "y": 20, "width": 45, "height": 36 } },
+            { "id": "6781:30558", "metadataTag": "symbol", "name": "Mode=Dark, State=Default", "bounds": { "x": 85, "y": 20, "width": 45, "height": 36 } },
+            { "id": "6022:2843", "metadataTag": "symbol", "name": "Mode=Light, State=Disabled", "bounds": { "x": 20, "y": 76, "width": 45, "height": 36 } },
+            { "id": "6781:30561", "metadataTag": "symbol", "name": "Mode=Dark, State=Disabled", "bounds": { "x": 85, "y": 76, "width": 45, "height": 36 } }
+          ]
+        },
+        {
+          "id": "6022:2860",
+          "metadataTag": "frame",
+          "name": "_Label - Text - Preferred",
+          "bounds": { "x": 210, "y": 216, "width": 150, "height": 132 },
+          "classification": "COMPONENT_SET_OR_SHOWCASE_CANDIDATE",
+          "classificationConfirmed": false,
+          "children": [
+            { "id": "6022:2861", "metadataTag": "symbol", "name": "Mode=Light, State=Default", "bounds": { "x": 20, "y": 20, "width": 45, "height": 36 } },
+            { "id": "6781:30582", "metadataTag": "symbol", "name": "Mode=Dark, State=Default", "bounds": { "x": 85, "y": 20, "width": 45, "height": 36 } },
+            { "id": "6022:2863", "metadataTag": "symbol", "name": "Mode=Light, State=Disabled", "bounds": { "x": 20, "y": 76, "width": 45, "height": 36 } },
+            { "id": "6781:30585", "metadataTag": "symbol", "name": "Mode=Dark, State=Disabled", "bounds": { "x": 85, "y": 76, "width": 45, "height": 36 } }
+          ]
+        },
+        {
+          "id": "6022:2872",
+          "metadataTag": "frame",
+          "name": "_Label - Symbol - Default",
+          "bounds": { "x": 560, "y": 216, "width": 110, "height": 132 },
+          "classification": "COMPONENT_SET_OR_SHOWCASE_CANDIDATE",
+          "classificationConfirmed": false,
+          "children": [
+            { "id": "6022:2873", "metadataTag": "symbol", "name": "Mode=Light, State=Default", "bounds": { "x": 20, "y": 20, "width": 25, "height": 36 } },
+            { "id": "6781:30625", "metadataTag": "symbol", "name": "Mode=Dark, State=Default", "bounds": { "x": 65, "y": 20, "width": 25, "height": 36 } },
+            { "id": "6022:2875", "metadataTag": "symbol", "name": "Mode=Light, State=Disabled", "bounds": { "x": 20, "y": 76, "width": 25, "height": 36 } },
+            { "id": "6781:30627", "metadataTag": "symbol", "name": "Mode=Dark, State=Disabled", "bounds": { "x": 65, "y": 76, "width": 25, "height": 36 } }
+          ]
+        },
+        {
+          "id": "6022:2882",
+          "metadataTag": "frame",
+          "name": "_Label - Symbol - Preferred",
+          "bounds": { "x": 730, "y": 216, "width": 110, "height": 132 },
+          "classification": "COMPONENT_SET_OR_SHOWCASE_CANDIDATE",
+          "classificationConfirmed": false,
+          "children": [
+            { "id": "6022:2883", "metadataTag": "symbol", "name": "Mode=Light, State=Default", "bounds": { "x": 20, "y": 20, "width": 25, "height": 36 } },
+            { "id": "6781:30630", "metadataTag": "symbol", "name": "Mode=Dark, State=Default", "bounds": { "x": 65, "y": 20, "width": 25, "height": 36 } },
+            { "id": "6022:2885", "metadataTag": "symbol", "name": "Mode=Light, State=Disabled", "bounds": { "x": 20, "y": 76, "width": 25, "height": 36 } },
+            { "id": "6781:30632", "metadataTag": "symbol", "name": "Mode=Dark, State=Disabled", "bounds": { "x": 65, "y": 76, "width": 25, "height": 36 } }
+          ]
+        },
+        {
+          "id": "6023:1580",
+          "metadataTag": "frame",
+          "name": "Button - Liquid Glass - Text",
+          "bounds": { "x": 3.552713678800501e-15, "y": 0, "width": 125, "height": 156 },
+          "classification": "COMPONENT_SET_OR_SHOWCASE_CANDIDATE",
+          "classificationConfirmed": false,
+          "children": [
+            { "id": "6023:1590", "metadataTag": "symbol", "name": "Tinted=False", "bounds": { "x": 20, "y": 20, "width": 85, "height": 48 } },
+            { "id": "6023:1587", "metadataTag": "symbol", "name": "Tinted=True", "bounds": { "x": 20, "y": 88, "width": 85, "height": 48 } }
+          ]
+        },
+        {
+          "id": "6023:1765",
+          "metadataTag": "frame",
+          "name": "Button - Liquid Glass - Symbol",
+          "bounds": { "x": 560, "y": 0, "width": 88, "height": 156 },
+          "classification": "COMPONENT_SET_OR_SHOWCASE_CANDIDATE",
+          "classificationConfirmed": false,
+          "children": [
+            { "id": "6023:1775", "metadataTag": "symbol", "name": "Tinted=False", "bounds": { "x": 20, "y": 20, "width": 48, "height": 48 } },
+            { "id": "6023:1772", "metadataTag": "symbol", "name": "Tinted=True", "bounds": { "x": 20, "y": 88, "width": 48, "height": 48 } }
+          ]
+        },
+        {
+          "id": "6135:29559",
+          "metadataTag": "instance",
+          "name": "_Component Header",
+          "bounds": { "x": 0, "y": -172, "width": 312, "height": 172 },
+          "classification": "DOCUMENTATION_HEADER_INSTANCE",
+          "classificationConfirmed": false,
+          "children": []
+        }
+      ],
+      "sections": [],
+      "confirmedComponentSets": [],
+      "componentSetCandidates": [
+        "6022:2837",
+        "6022:2860",
+        "6022:2872",
+        "6022:2882",
+        "6023:1580",
+        "6023:1765"
+      ],
+      "variantAxesParsedFromNames": [
+        { "axis": "Mode", "values": ["Light", "Dark"], "families": ["6022:2837", "6022:2860", "6022:2872", "6022:2882"] },
+        { "axis": "State", "values": ["Default", "Disabled"], "families": ["6022:2837", "6022:2860", "6022:2872", "6022:2882"] },
+        { "axis": "Tinted", "values": ["False", "True"], "families": ["6023:1580", "6023:1765"] }
+      ],
+      "variables": [],
+      "styles": [],
+      "prototypeHints": [],
+      "inspectedDesignContexts": [],
+      "inspectedScreenshots": [],
+      "unresolved": [
+        "Actual node types for frame/symbol metadata representations",
+        "Component property definitions and instance swaps",
+        "Pressed, selected, loading, destructive, and other hidden states",
+        "Variables, variable collections, aliases, modes, and bindings",
+        "Paint, text, effect, and grid styles",
+        "Prototype reactions, overlays, destinations, and transitions",
+        "Design context and screenshots"
+      ]
+    },
+    {
+      "id": "2944:26351",
+      "assignedName": "Folders",
+      "confirmedName": null,
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "confirmedComponentSets": [],
+      "variables": [],
+      "styles": [],
+      "prototypeHints": [],
+      "inspectedDesignContexts": [],
+      "inspectedScreenshots": [],
+      "unresolved": ["Entire page inspection"]
+    },
+    {
+      "id": "2944:26345",
+      "assignedName": "Lists",
+      "confirmedName": null,
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "confirmedComponentSets": [],
+      "variables": [],
+      "styles": [],
+      "prototypeHints": [],
+      "inspectedDesignContexts": [],
+      "inspectedScreenshots": [],
+      "unresolved": ["Entire page inspection"]
+    },
+    {
+      "id": "2944:26353",
+      "assignedName": "Messages",
+      "confirmedName": null,
+      "status": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+      "topLevelNodes": [],
+      "sections": [],
+      "confirmedComponentSets": [],
+      "variables": [],
+      "styles": [],
+      "prototypeHints": [],
+      "inspectedDesignContexts": [],
+      "inspectedScreenshots": [],
+      "unresolved": ["Entire page inspection"]
+    }
+  ],
+  "counts": {
+    "targetPages": 4,
+    "pagesWithStructuredMetadata": 1,
+    "pagesBlockedBeforeMetadata": 3,
+    "buttonsTopLevelNodes": 7,
+    "buttonsTopLevelFrameTags": 6,
+    "buttonsTopLevelInstanceTags": 1,
+    "buttonsNestedSymbolTags": 20,
+    "parsedVariantAxes": 3,
+    "confirmedComponentSets": 0,
+    "successfulDesignContexts": 0,
+    "successfulScreenshots": 0,
+    "confirmedVariables": 0,
+    "confirmedStyles": 0,
+    "confirmedPrototypeHints": 0
+  },
+  "blocker": {
+    "code": "BLOCKED_BY_FIGMA_RATE_LIMIT",
+    "message": "Figma MCP Starter-plan tool-call limit reached",
+    "resumeAction": "After the Figma MCP quota resets or the plan is upgraded, inspect each blocked page independently, then request design context and screenshots for bounded production component nodes."
+  }
+}

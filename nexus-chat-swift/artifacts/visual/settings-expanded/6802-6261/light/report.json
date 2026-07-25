@@ -1,0 +1,21 @@
+{
+  "actual_source" : "artifacts/visual/settings-expanded/6802-6261/light/actual.png",
+  "comparison_size" : {
+    "height" : 2622,
+    "width" : 1206
+  },
+  "difference_threshold" : 12,
+  "differing_pixel_ratio" : 0.70576497122827253,
+  "masked_regions" : [
+
+  ],
+  "mean_absolute_error" : 73.008815044195927,
+  "perceptual_similarity" : 0.56315456399762764,
+  "reference_original_size" : {
+    "height" : 1274,
+    "width" : 582
+  },
+  "reference_source" : "artifacts/visual/settings-expanded/6802-6261/light/reference.png",
+  "root_mean_square_error" : 111.39558618060495,
+  "schema_version" : 1
+}

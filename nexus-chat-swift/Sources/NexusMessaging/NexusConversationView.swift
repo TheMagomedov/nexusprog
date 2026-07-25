@@ -1,0 +1,9022 @@
+import AVFoundation
+import AVKit
+import Combine
+import MapKit
+import NexusDesignSystem
+import NexusDomain
+import NexusNetworking
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+#if canImport(PhotosUI)
+import CoreTransferable
+import PhotosUI
+#endif
+#if canImport(Photos)
+import Photos
+#endif
+#if canImport(QuickLook) && canImport(UIKit)
+import QuickLook
+#endif
+
+private struct NexusOutgoingMessageEnvironmentKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var nexusMessageIsOutgoing: Bool {
+        get { self[NexusOutgoingMessageEnvironmentKey.self] }
+        set { self[NexusOutgoingMessageEnvironmentKey.self] = newValue }
+    }
+}
+
+#if canImport(PhotosUI)
+private struct StagedPhotoPickerAttachment: Transferable, Sendable {
+    let draft: PendingFileAttachment
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            try await importFile(received.file, kind: .photo)
+        }
+        FileRepresentation(importedContentType: .movie) { received in
+            try await importFile(received.file, kind: .video)
+        }
+    }
+
+    private static func importFile(
+        _ source: URL,
+        kind: MessagingFileAttachmentKind
+    ) async throws -> StagedPhotoPickerAttachment {
+        let draft = try AttachmentDraftStager.stageMedia(
+            from: source,
+            kind: kind
+        )
+        do {
+            try Task.checkCancellation()
+            return StagedPhotoPickerAttachment(draft: draft)
+        } catch {
+            AttachmentDraftStager.discard(draft)
+            throw error
+        }
+    }
+}
+#endif
+
+private struct ConversationTimelineViewportPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct ConversationTimelineBottomPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = .greatestFiniteMagnitude
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = min(value, nextValue())
+    }
+}
+
+/// Animates only a live row as it is appended. Initial hydration, pagination
+/// and later LazyVStack materialization stay still, avoiding a global list
+/// animation that would fight interactive scrolling.
+private struct TimelineMessageInsertionMotion: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isOutgoing: Bool
+    @State private var isPresented: Bool
+    @State private var hasPendingInsertionAnimation: Bool
+
+    init(isOutgoing: Bool, animatesInsertion: Bool) {
+        self.isOutgoing = isOutgoing
+        _isPresented = State(initialValue: !animatesInsertion)
+        _hasPendingInsertionAnimation = State(
+            initialValue: animatesInsertion
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isPresented ? 1 : 0)
+            .offset(
+                x: isPresented || reduceMotion ? 0 : (isOutgoing ? 18 : -18),
+                y: isPresented || reduceMotion ? 0 : 5
+            )
+            .scaleEffect(isPresented || reduceMotion ? 1 : 0.985)
+            .onAppear {
+                guard hasPendingInsertionAnimation else {
+                    isPresented = true
+                    return
+                }
+                hasPendingInsertionAnimation = false
+                withAnimation(
+                    NexusLiquidMotion.present(reduceMotion: reduceMotion)
+                ) {
+                    isPresented = true
+                }
+            }
+    }
+}
+
+private struct ConversationTimelineMessageFramesPreferenceKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+
+    static func reduce(
+        value: inout [String: CGRect],
+        nextValue: () -> [String: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+/// Geometry alone is not proof of user exposure: a mounted SwiftUI hierarchy
+/// can continue laying out while its scene is backgrounded or after navigation
+/// has started removing it.
+enum ConversationReadVisibilityGate {
+    static func permitsRead(
+        isConversationPresented: Bool,
+        isSceneActive: Bool,
+        isObscured: Bool
+    ) -> Bool {
+        isConversationPresented && isSceneActive && !isObscured
+    }
+}
+
+@MainActor
+private enum ConversationPlatformOcclusion {
+    static var hasPresentedSurface: Bool {
+        #if canImport(UIKit)
+        let scenes = UIApplication.shared.connectedScenes.compactMap {
+            $0 as? UIWindowScene
+        }
+        guard let window = scenes
+            .filter({ $0.activationState == .foregroundActive })
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow),
+            let root = window.rootViewController
+        else { return true }
+        return root.presentedViewController != nil
+        #elseif canImport(AppKit)
+        guard let window = NSApp.keyWindow else { return true }
+        return window.attachedSheet != nil
+        #else
+        return true
+        #endif
+    }
+}
+
+public struct NexusConversationView: View {
+    @Bindable private var store: MessagingStore
+    @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.nexusConversationHostIsVisible)
+    private var conversationHostIsVisible
+
+    @State private var mediaPlaybackCoordinator = MediaPlaybackCoordinator()
+    @State private var pendingAttachment: PendingFileAttachment?
+    @State private var showsFileImporter = false
+    @State private var showsAttachmentPicker = false
+    @State private var showsVoiceRecorder = false
+    @State private var showsVideoNoteRecorder: Bool
+    @State private var videoNoteCaptureCommand = VideoNoteCaptureCommand.none
+    @State private var isImportingAttachment = false
+    @State private var editingMessage: Message?
+    @State private var deletingMessage: Message?
+    @State private var showsMessageSearch = false
+    @State private var searchText = ""
+    @State private var requestedMessageID: String?
+    @State private var callErrorMessage: String?
+    @State private var isStartingCall = false
+    @State private var captureMachine = ComposerCaptureStateMachine()
+    @State private var accessoryMachine: ComposerAccessoryStateMachine
+    @State private var requestedPickerKind: NexusPickerKind? = nil
+    @State private var composerVoiceRecorder = NativeVoiceRecorder()
+    @State private var captureHoldTask: Task<Void, Never>?
+    @State private var attachmentImportTask: Task<Void, Never>?
+    @State private var finishVoiceAfterStart = false
+    @State private var captureCancelProgress: CGFloat = 0
+    @State private var isCaptureLocked = false
+    @State private var contextMessage: Message?
+    @State private var messageSelection = NexusMessageSelectionState()
+    @State private var showsSelectionDeleteConfirmation = false
+    @State private var timelineViewportHeight: CGFloat = 0
+    @State private var timelineBottomY: CGFloat = .greatestFiniteMagnitude
+    @State private var timelineMessageFrames: [String: CGRect] = [:]
+    @State private var isTimelineNearBottom = true
+    @State private var hasUnseenIncomingMessage = false
+    @State private var isConversationPresented = false
+    @State private var hasSeededTimelineMotion = false
+    @State private var knownTimelineMessageIDs: Set<ClientMessageID> = []
+    @State private var latestKnownTimelineDate: Date?
+    @FocusState private var isComposerFocused: Bool
+#if canImport(PhotosUI)
+    @State private var showsPhotoPicker = false
+    @State private var photoSelection: PhotosPickerItem?
+#endif
+
+    private let title: String
+    private let subtitle: String?
+    private let avatarURL: URL?
+    private let profileAction: (() -> Void)?
+    private let callAction: (@MainActor (Bool) async throws -> Void)?
+    private let initialMessageID: String?
+    private let capabilities: MessagingCapabilityPolicy
+    private let chatBackgroundAccountID: String?
+
+    public init(
+        store: MessagingStore,
+        title: String,
+        subtitle: String? = nil,
+        avatarURL: URL? = nil,
+        profileAction: (() -> Void)? = nil,
+        callAction: (@MainActor (Bool) async throws -> Void)? = nil,
+        initialMessageID: String? = nil,
+        chatBackgroundAccountID: String? = nil,
+        capabilities: MessagingCapabilityPolicy = .verifiedFoundation,
+        initialAccessorySurface: ComposerAccessorySurface = .none,
+        initiallyPresentsVideoNoteRecorder: Bool = false
+    ) {
+        self.store = store
+        self.title = title
+        self.subtitle = subtitle
+        self.avatarURL = avatarURL
+        self.profileAction = profileAction
+        self.callAction = callAction
+        self.initialMessageID = initialMessageID
+        self.chatBackgroundAccountID = chatBackgroundAccountID
+        self.capabilities = capabilities
+        _accessoryMachine = State(initialValue: ComposerAccessoryStateMachine(
+            surface: initialAccessorySurface
+        ))
+        _showsVideoNoteRecorder = State(
+            initialValue: initiallyPresentsVideoNoteRecorder
+        )
+    }
+
+    public var body: some View {
+        ZStack {
+            conversationBackground.ignoresSafeArea()
+            ConversationWallpaper(accountID: chatBackgroundAccountID)
+            if accessoryMachine.surface == .emojiFull {
+                fullEmojiSurface
+            } else {
+                // The timeline owns the full conversation viewport. The top
+                // toolbar and write bar float above it as independent glass
+                // controls, allowing messages to travel underneath them while
+                // scrolling instead of being clipped by opaque chrome.
+                timeline
+
+                conversationChrome
+            }
+
+            if showsVideoNoteRecorder {
+                Color.black.opacity(reduceTransparency ? 0.72 : 0.22)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+
+                VideoNoteRecordingSheet(
+                    command: videoNoteCaptureCommand,
+                    copy: copy,
+                    completion: completeVideoNoteCapture
+                )
+                .ignoresSafeArea()
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
+                .zIndex(5)
+            }
+
+            if let contextMessage {
+                messageContextOverlay(for: contextMessage)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .scale(
+                                    scale: 0.94,
+                                    anchor: contextMessage.isOutgoing
+                                        ? .bottomTrailing : .bottomLeading
+                                ).combined(with: .opacity),
+                                removal: .scale(
+                                    scale: 0.985,
+                                    anchor: contextMessage.isOutgoing
+                                        ? .bottomTrailing : .bottomLeading
+                                ).combined(with: .opacity)
+                            )
+                    )
+                    .zIndex(10)
+            }
+        }
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86),
+            value: showsVideoNoteRecorder
+        )
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90),
+            value: contextMessage?.id
+        )
+        .animation(
+            NexusLiquidMotion.present(reduceMotion: reduceMotion),
+            value: accessoryMachine.surface
+        )
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.18),
+            value: messageSelection.isActive
+        )
+#if os(iOS)
+        // A conversation is a focused destination, not another root tab.
+        // Keeping the system tab bar visible steals the composer's safe area
+        // and produces a second navigation surface below the write bar.
+        .toolbar(.hidden, for: .tabBar)
+#endif
+        .environment(
+            \.nexusMediaPlaybackCoordinator,
+            mediaPlaybackCoordinator
+        )
+        .onAppear {
+            isConversationPresented = true
+            seedTimelineMotionIfPossible()
+            store.start()
+            markVisibleIncomingRead(timelineMessageFrames)
+            if accessoryMachine.surface == .attachment {
+                showsAttachmentPicker = true
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            // Frames may not emit a new preference after foregrounding, so
+            // explicitly reconsider the last materialized viewport snapshot.
+            markVisibleIncomingRead(timelineMessageFrames)
+        }
+        .onChange(of: conversationIsLocallyObscured) { _, isObscured in
+            guard !isObscured else { return }
+            markVisibleIncomingRead(timelineMessageFrames)
+        }
+        .onChange(of: store.messages.map(\.clientMessageID)) { _, identifiers in
+            messageSelection.reconcile(with: store.messages)
+            reconcileTimelineMotion(with: identifiers)
+        }
+        .onChange(of: store.phase) { _, phase in
+            guard phase == .empty, store.messages.isEmpty else { return }
+            hasSeededTimelineMotion = true
+        }
+        .onDisappear {
+            isConversationPresented = false
+            mediaPlaybackCoordinator.stopAll()
+            store.persistDraftNow()
+            discardPendingAttachment()
+            attachmentImportTask?.cancel()
+            attachmentImportTask = nil
+            captureHoldTask?.cancel()
+            captureHoldTask = nil
+            if composerVoiceRecorder.isRecording {
+                composerVoiceRecorder.cancel()
+            }
+            _ = captureMachine.cancel()
+            accessoryMachine.dismiss()
+        }
+#if canImport(PhotosUI)
+        .photosPicker(
+            isPresented: $showsPhotoPicker,
+            selection: $photoSelection,
+            matching: .any(of: [.images, .videos])
+        )
+        .onChange(of: photoSelection) { _, selection in
+            guard let selection else { return }
+            attachmentImportTask?.cancel()
+            attachmentImportTask = Task { await importPhoto(selection) }
+        }
+#endif
+        .fileImporter(
+            isPresented: $showsFileImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: false,
+            onCompletion: importDocument
+        )
+        .sheet(
+            isPresented: $showsAttachmentPicker,
+            onDismiss: { accessoryMachine.dismiss() }
+        ) {
+            AttachmentPickerSheet(
+                capabilities: capabilities,
+                copy: copy,
+                choosePhoto: {
+                    showsAttachmentPicker = false
+#if canImport(PhotosUI)
+                    showsPhotoPicker = true
+#endif
+                },
+                chooseDocument: {
+                    showsAttachmentPicker = false
+                    showsFileImporter = true
+                },
+                chooseVoice: {
+                    showsAttachmentPicker = false
+                    showsVoiceRecorder = true
+                },
+                chooseVideoNote: {
+                    showsAttachmentPicker = false
+                    videoNoteCaptureCommand = .none
+                    showsVideoNoteRecorder = true
+                }
+            )
+            .presentationDetents([
+                .height(NexusConversationMetric.attachmentInspectorHeight),
+                .large,
+            ])
+            .presentationDragIndicator(.visible)
+#if os(iOS)
+            .presentationCornerRadius(NexusConversationMetric.emojiPanelRadius)
+            .presentationBackground(.clear)
+#endif
+        }
+        .sheet(isPresented: $showsVoiceRecorder) {
+            VoiceRecordingSheet(copy: copy) { draft in
+                showsVoiceRecorder = false
+                guard let draft else { return }
+                installPendingAttachment(PendingFileAttachment(
+                    kind: .voice,
+                    fileURL: draft.fileURL,
+                    mimeType: "audio/mp4",
+                    fileName: draft.fileURL.lastPathComponent,
+                    byteCount: AttachmentDraftStager.fileByteCount(draft.fileURL),
+                    durationSeconds: draft.durationSeconds,
+                    waveformSamples: draft.waveformSamples
+                ))
+            }
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(item: $editingMessage) { message in
+            MessageEditSheet(
+                message: message,
+                copy: copy,
+                save: { text in
+                    store.edit(message, text: text)
+                    editingMessage = nil
+                }
+            )
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showsMessageSearch) {
+            MessageSearchSheet(
+                store: store,
+                query: $searchText,
+                copy: copy,
+                select: { message in
+                    store.selectSearchResult(message)
+                    requestedMessageID = message.id
+                    showsMessageSearch = false
+                }
+            )
+        }
+        .sheet(isPresented: Binding(
+            get: { store.forwardingMessage != nil },
+            set: { if !$0 { store.cancelForward() } }
+        )) {
+            ForwardMessageSheet(store: store, copy: copy)
+                .interactiveDismissDisabled(store.isForwarding)
+        }
+        .confirmationDialog(
+            copy("Удалить сообщение?", "Delete message?"),
+            isPresented: Binding(
+                get: { deletingMessage != nil },
+                set: { if !$0 { deletingMessage = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let message = deletingMessage {
+                if store.canDeleteForEveryone(message) {
+                    Button(
+                        copy("Удалить у всех", "Delete for everyone"),
+                        role: .destructive
+                    ) {
+                        deletingMessage = nil
+                        store.delete(message, scope: .forEveryone)
+                    }
+                }
+                Button(
+                    copy("Удалить только у меня", "Delete only for me"),
+                    role: .destructive
+                ) {
+                    deletingMessage = nil
+                    store.delete(message, scope: .onlyForMe)
+                }
+            }
+            Button(copy("Отмена", "Cancel"), role: .cancel) {
+                deletingMessage = nil
+            }
+        }
+        .confirmationDialog(
+            copy(
+                "Удалить выбранные сообщения?",
+                "Delete selected messages?"
+            ),
+            isPresented: $showsSelectionDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            if !selectedMessages.isEmpty,
+               selectedMessages.allSatisfy({ store.canDeleteForEveryone($0) })
+            {
+                Button(
+                    copy("Удалить у всех", "Delete for everyone"),
+                    role: .destructive
+                ) {
+                    deleteSelectedMessages(scope: .forEveryone)
+                }
+            }
+            Button(
+                copy("Удалить только у меня", "Delete only for me"),
+                role: .destructive
+            ) {
+                deleteSelectedMessages(scope: .onlyForMe)
+            }
+            Button(copy("Отмена", "Cancel"), role: .cancel) {}
+        }
+        .alert(
+            copy("Не удалось начать звонок", "Unable to start call"),
+            isPresented: Binding(
+                get: { callErrorMessage != nil },
+                set: { if !$0 { callErrorMessage = nil } }
+            )
+        ) {
+            Button(copy("Понятно", "OK"), role: .cancel) {
+                callErrorMessage = nil
+            }
+        } message: {
+            Text(callErrorMessage ?? "")
+        }
+    }
+
+    private var conversationChrome: some View {
+        VStack(spacing: 0) {
+            if messageSelection.isActive {
+                selectionHeader
+            } else {
+                header
+                statusBanner
+            }
+
+            Spacer(minLength: 0)
+
+            if messageSelection.isActive {
+                selectionActionBar
+            } else if store.sendPolicy == .allowed {
+                composer
+            } else {
+                readOnlyComposerStatus
+            }
+
+            if !messageSelection.isActive,
+               store.sendPolicy == .allowed,
+               accessoryMachine.surface == .emojiCompact
+            {
+                emojiPicker
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .bottom).combined(with: .opacity)
+                    )
+            }
+        }
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: store.sendPolicy
+        )
+        .background(Color.clear.allowsHitTesting(false))
+    }
+
+    private var fullEmojiSurface: some View {
+        VStack(spacing: 0) {
+            if messageSelection.isActive {
+                selectionHeader
+                Spacer(minLength: 0)
+                selectionActionBar
+            } else if store.sendPolicy == .allowed {
+                composer
+                emojiPicker
+            } else {
+                Spacer(minLength: 0)
+                readOnlyComposerStatus
+            }
+        }
+    }
+
+    private var conversationBackground: some View {
+        Group {
+            if colorScheme == .dark {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.012, green: 0.009, blue: 0.020),
+                        Color(red: 0.025, green: 0.014, blue: 0.040),
+                        Color(red: 0.008, green: 0.012, blue: 0.028),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottomTrailing
+                )
+            } else {
+                // Structured Figma node 6802:20408, Theme=Light, Type=Default.
+                // This preserves the three independent radial bases instead of
+                // approximating them with a single diagonal gradient.
+                FigmaConversationBackground()
+            }
+        }
+    }
+
+    private func completeVideoNoteCapture(_ draft: RecordedVideoNoteDraft?) {
+        showsVideoNoteRecorder = false
+        videoNoteCaptureCommand = .none
+        isCaptureLocked = false
+        _ = captureMachine.cancel()
+        guard let draft else { return }
+        installPendingAttachment(PendingFileAttachment(
+            kind: .videoNote,
+            fileURL: draft.fileURL,
+            mimeType: "video/quicktime",
+            fileName: draft.fileURL.lastPathComponent,
+            byteCount: AttachmentDraftStager.fileByteCount(draft.fileURL),
+            durationSeconds: draft.durationSeconds
+        ))
+    }
+
+    private func messageContextOverlay(for message: Message) -> some View {
+        let metadata = store.actionMetadata(for: message)
+        let isPending = message.messageID.map {
+            store.pendingActionMessageIDs.contains($0)
+        } ?? false
+
+        return MessageContextOverlay(
+            message: message,
+            metadata: metadata,
+            exportPayload: store.exportPayload(for: message),
+            replyPreview: replyPreview(for: message),
+            canReact: store.canReact(to: message),
+            capabilities: NexusMessageContextCapabilities(
+                canReply: store.canReply(to: message),
+                canCopy: store.exportPayload(for: message) != nil,
+                canEdit: store.canEdit(message),
+                canPin: store.canPin(message),
+                canForward: store.canForward(message),
+                canDelete: message.messageID != nil,
+                canSelect: message.messageID != nil
+            ),
+            isActionPending: isPending,
+            copy: copy,
+            dismiss: { dismissMessageContext() },
+            reply: {
+                dismissMessageContext {
+                    store.beginReply(to: message)
+                }
+            },
+            edit: {
+                dismissMessageContext {
+                    editingMessage = message
+                }
+            },
+            react: { emoji in
+                dismissMessageContext {
+                    store.toggleReaction(emoji, on: message)
+                }
+            },
+            togglePin: {
+                dismissMessageContext {
+                    store.togglePin(message)
+                }
+            },
+            forward: {
+                dismissMessageContext {
+                    store.beginForward(message)
+                }
+            },
+            delete: {
+                dismissMessageContext {
+                    deletingMessage = message
+                }
+            },
+            select: {
+                dismissMessageContext {
+                    beginSelection(with: message)
+                }
+            }
+        )
+    }
+
+    private func presentMessageContext(_ message: Message) {
+        guard contextMessage?.clientMessageID != message.clientMessageID else {
+            return
+        }
+        withAnimation(
+            NexusLiquidMotion.present(reduceMotion: reduceMotion)
+        ) {
+            contextMessage = message
+        }
+    }
+
+    private func dismissMessageContext(
+        then action: @escaping @MainActor () -> Void = {}
+    ) {
+        guard contextMessage != nil else {
+            action()
+            return
+        }
+        guard !reduceMotion else {
+            contextMessage = nil
+            action()
+            return
+        }
+        withAnimation(
+            .easeOut(duration: 0.18),
+            completionCriteria: .logicallyComplete
+        ) {
+            contextMessage = nil
+        } completion: {
+            action()
+        }
+    }
+
+    private var selectedMessages: [Message] {
+        messageSelection.messages(from: store.messages)
+    }
+
+    private var selectionExportText: String? {
+        let messages = selectedMessages
+        guard !messages.isEmpty else { return nil }
+        let payloads = messages.compactMap { store.exportPayload(for: $0) }
+        guard payloads.count == messages.count else { return nil }
+        let value = payloads.map(\.text).joined(separator: "\n\n")
+        return value.isEmpty ? nil : value
+    }
+
+    private func beginSelection(with message: Message) {
+        accessoryMachine.dismiss()
+        isComposerFocused = false
+        messageSelection.begin(with: message)
+    }
+
+    private func deleteSelectedMessages(scope: MessageDeletionScope) {
+        let messages = selectedMessages
+        messageSelection.cancel()
+        for message in messages {
+            store.delete(message, scope: scope)
+        }
+    }
+
+    private var selectionHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                guard !selectedMessages.isEmpty else { return }
+                showsSelectionDeleteConfirmation = true
+            } label: {
+                NexusLiquidCapsule {
+                    Text(copy("Удалить", "Delete"))
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(NexusColor.danger)
+                        .frame(minWidth: 75, minHeight: 44)
+                        .padding(.horizontal, 8)
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .disabled(selectedMessages.isEmpty)
+
+            Spacer(minLength: 0)
+
+            NexusLiquidCapsule {
+                Text(copy(
+                    "Выбрано: \(messageSelection.count)",
+                    "\(messageSelection.count) Selected"
+                ))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(NexusColor.textPrimary)
+                .frame(minWidth: 77, minHeight: 44)
+                .padding(.horizontal, 8)
+            }
+            .accessibilityAddTraits(.isHeader)
+
+            Spacer(minLength: 0)
+
+            Button {
+                messageSelection.cancel()
+            } label: {
+                NexusLiquidCapsule {
+                    Text(copy("Отмена", "Cancel"))
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(NexusColor.electricBlue)
+                        .frame(minWidth: 57, minHeight: 44)
+                        .padding(.horizontal, 8)
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+        }
+        .padding(.horizontal, 16)
+        .frame(height: NexusConversationMetric.toolbarHeight)
+    }
+
+    private func selectionControl(for message: Message) -> some View {
+        Button {
+            messageSelection.toggle(message)
+        } label: {
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.95), lineWidth: 1.5)
+                    .frame(width: 22, height: 22)
+                if messageSelection.contains(message) {
+                    Circle()
+                        .fill(NexusColor.electricBlue)
+                        .frame(width: 22, height: 22)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .frame(width: 34, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(messageSelection.contains(message)
+            ? copy("Снять выбор", "Deselect message")
+            : copy("Выбрать сообщение", "Select message"))
+    }
+
+    private var selectionActionBar: some View {
+        HStack(spacing: 0) {
+            selectionBarButton(
+                systemName: "trash",
+                label: copy("Удалить", "Delete"),
+                isDestructive: true,
+                enabled: !selectedMessages.isEmpty
+            ) {
+                showsSelectionDeleteConfirmation = true
+            }
+
+            Spacer(minLength: 0)
+
+            if let selectionExportText {
+                ShareLink(item: selectionExportText) {
+                    selectionBarGlyph(
+                        systemName: "square.and.arrow.up",
+                        isDestructive: false
+                    )
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel(copy("Поделиться", "Share"))
+            } else {
+                selectionBarGlyph(
+                    systemName: "square.and.arrow.up",
+                    isDestructive: false
+                )
+                .opacity(0.35)
+                .accessibilityHidden(true)
+            }
+
+            Spacer(minLength: 0)
+
+            selectionBarButton(
+                systemName: "arrowshape.turn.up.right",
+                label: copy("Переслать", "Forward"),
+                isDestructive: false,
+                enabled: selectedMessages.count == 1
+                    && selectedMessages.first.map {
+                        store.canForward($0)
+                    } == true
+            ) {
+                guard let message = selectedMessages.first else { return }
+                messageSelection.cancel()
+                store.beginForward(message)
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 4)
+        .frame(height: NexusConversationMetric.writeBarHeight, alignment: .top)
+    }
+
+    private func selectionBarButton(
+        systemName: String,
+        label: String,
+        isDestructive: Bool,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            selectionBarGlyph(
+                systemName: systemName,
+                isDestructive: isDestructive
+            )
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+
+    private func selectionBarGlyph(
+        systemName: String,
+        isDestructive: Bool
+    ) -> some View {
+        NexusLiquidOrb {
+            Image(systemName: systemName)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(isDestructive
+                    ? NexusColor.danger : NexusColor.textPrimary)
+                .frame(width: 42, height: 42)
+                .contentShape(Circle())
+        }
+    }
+
+    private var header: some View {
+        GeometryReader { proxy in
+            ZStack {
+                headerIdentity
+                    .frame(
+                        maxWidth: min(
+                            NexusConversationMetric.toolbarTitleMaximumWidth,
+                            max(
+                                104,
+                                proxy.size.width - 2 * (
+                                    NexusConversationMetric.toolbarHorizontalInset
+                                        + NexusConversationMetric.toolbarControlSize
+                                        + NexusConversationMetric
+                                            .toolbarTitleSideClearance
+                                )
+                            )
+                        )
+                    )
+                    .layoutPriority(1)
+            }
+            .frame(
+                width: proxy.size.width,
+                height: NexusConversationMetric.toolbarContentHeight
+            )
+            .overlay(alignment: .leading) {
+                headerBackButton
+                    .frame(
+                        width: NexusConversationMetric.toolbarControlSize,
+                        height: NexusConversationMetric.toolbarControlSize
+                    )
+                    .padding(
+                        .leading,
+                        NexusConversationMetric.toolbarHorizontalInset
+                    )
+            }
+            .overlay(alignment: .trailing) {
+                headerProfileAndActions
+                    .frame(
+                        width: NexusConversationMetric.toolbarControlSize,
+                        height: NexusConversationMetric.toolbarControlSize
+                    )
+                    .padding(
+                        .trailing,
+                        NexusConversationMetric.toolbarHorizontalInset
+                    )
+            }
+            .padding(.top, NexusConversationMetric.toolbarTopInset)
+        }
+        .frame(height: NexusConversationMetric.toolbarHeight)
+        .background(Color.clear.allowsHitTesting(false))
+    }
+
+    private var headerBackButton: some View {
+        Button { dismiss() } label: {
+            NexusLiquidOrb {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(NexusColor.textPrimary)
+                    .frame(
+                        width: NexusConversationMetric.toolbarControlSize,
+                        height: NexusConversationMetric.toolbarControlSize
+                    )
+                    .contentShape(Circle())
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel(copy("Назад", "Back"))
+    }
+
+    @ViewBuilder
+    private var headerProfileAndActions: some View {
+        if profileAction != nil {
+            Menu {
+                conversationHeaderMenu
+            } label: {
+                headerAvatar
+            } primaryAction: {
+                profileAction?()
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(headerProfileAccessibilityLabel)
+            .accessibilityHint(copy(
+                "Нажмите для профиля, удерживайте для действий чата",
+                "Tap for profile, hold for chat actions"
+            ))
+        } else {
+            Menu {
+                conversationHeaderMenu
+            } label: {
+                headerAvatar
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copy("Действия чата", "Chat actions"))
+        }
+    }
+
+    @ViewBuilder
+    private var conversationHeaderMenu: some View {
+        if callAction != nil {
+            Button {
+                startCall(video: false)
+            } label: {
+                Label(copy("Аудиозвонок", "Audio call"), systemImage: "phone.fill")
+            }
+            .disabled(isStartingCall)
+            Button {
+                startCall(video: true)
+            } label: {
+                Label(copy("Видеозвонок", "Video call"), systemImage: "video.fill")
+            }
+            .disabled(isStartingCall)
+            Divider()
+        }
+        Button {
+            showsMessageSearch = true
+        } label: {
+            Label(
+                copy("Поиск сообщений", "Search messages"),
+                systemImage: "magnifyingglass"
+            )
+        }
+        Button(action: store.refresh) {
+            Label(copy("Обновить чат", "Refresh chat"), systemImage: "arrow.clockwise")
+        }
+        .disabled(store.isRefreshing)
+    }
+
+    @ViewBuilder
+    private var headerIdentity: some View {
+        if profileAction != nil {
+            Button {
+                profileAction?()
+            } label: {
+                headerIdentityLabel
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(headerProfileAccessibilityLabel)
+            .accessibilityHint(copy(
+                "Показывает сведения, медиа и общие группы",
+                "Shows details, media, and mutual groups"
+            ))
+        } else {
+            headerIdentityLabel
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var headerProfileAccessibilityLabel: String {
+        guard let subtitle, !subtitle.isEmpty else {
+            return copy(
+                "\(title), открыть профиль",
+                "\(title), open profile"
+            )
+        }
+        return copy(
+            "\(title), \(subtitle), открыть профиль",
+            "\(title), \(subtitle), open profile"
+        )
+    }
+
+    private var headerIdentityLabel: some View {
+        NexusLiquidCapsule {
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    if store.sendPolicy == .secretRequiresE2EE {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(NexusColor.electricBlue)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .font(NexusConversationTypography.toolbarTitle)
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                .frame(height: NexusConversationMetric.toolbarTitleLineHeight)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(NexusConversationTypography.toolbarSubtitle)
+                        .frame(height: NexusConversationMetric.toolbarSubtitleLineHeight)
+                        .foregroundStyle(subtitleColor)
+                        .lineLimit(1)
+                }
+            }
+            .padding(
+                .horizontal,
+                NexusConversationMetric.toolbarTitleHorizontalInset
+            )
+            .padding(.vertical, NexusConversationMetric.toolbarTitleVerticalInset)
+            .frame(height: NexusConversationMetric.toolbarContentHeight)
+        }
+        .contentShape(Capsule(style: .continuous))
+    }
+
+    private var subtitleColor: Color {
+        guard let subtitle else { return NexusColor.textSecondary }
+        let normalized = subtitle.lowercased()
+        if normalized.contains("онлайн") || normalized.contains("online") {
+            return NexusColor.electricBlue
+        }
+        return NexusColor.textSecondary
+    }
+
+    private func headerActionButton(
+        systemName: String,
+        accessibilityLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            headerActionGlyph(systemName: systemName)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private func headerActionGlyph(systemName: String) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(NexusColor.electricBlue)
+            .frame(
+                width: NexusControlMetric.minimumTouch,
+                height: NexusControlMetric.minimumTouch
+            )
+            .contentShape(Circle())
+    }
+
+    private var headerAvatar: some View {
+        NexusLiquidOrb {
+            ZStack {
+                Circle().fill(NexusColor.electricBlue.opacity(0.20))
+                if let avatarURL {
+                    NexusRemoteImage(
+                        url: avatarURL,
+                        transaction: Transaction(
+                            animation: reduceMotion ? nil : NexusMotion.quick
+                        )
+                    ) { phase in
+                        switch phase {
+                        case let .success(image):
+                            image.resizable().scaledToFill()
+                        case .empty:
+                            ProgressView().controlSize(.mini).tint(NexusColor.cyan)
+                        case .failure:
+                            Image(systemName: "person.crop.circle.fill")
+                                .foregroundStyle(NexusColor.electricBlue)
+                        }
+                    }
+                    .clipShape(Circle())
+                } else {
+                    Image(systemName: store.displaysSenderIdentity
+                        ? "person.2.fill"
+                        : "person.crop.circle.fill")
+                        .font(.system(size: 23, weight: .medium))
+                        .foregroundStyle(NexusColor.electricBlue)
+                }
+            }
+            .frame(
+                width: NexusConversationMetric.toolbarAvatarSize,
+                height: NexusConversationMetric.toolbarAvatarSize
+            )
+            .padding(3)
+        }
+        .frame(
+            width: NexusConversationMetric.toolbarControlSize,
+            height: NexusConversationMetric.toolbarControlSize
+        )
+        .contentShape(Circle())
+    }
+
+    private func startCall(video: Bool) {
+        guard let callAction, !isStartingCall else { return }
+        isStartingCall = true
+        Task { @MainActor in
+            defer { isStartingCall = false }
+            do {
+                try await callAction(video)
+            } catch {
+                callErrorMessage = copy(
+                    "Проверьте соединение, разрешения и доступность собеседника.",
+                    "Check your connection, permissions, and peer availability."
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusBanner: some View {
+        if store.connectivity == .offline || !store.outbox.isEmpty
+            || store.errorMessage != nil || store.operationMessage != nil
+        {
+            HStack(alignment: .top, spacing: NexusSpacing.sm) {
+                Image(systemName: store.operationMessage != nil
+                      ? "checkmark.circle.fill"
+                      : (store.connectivity == .offline
+                         ? "wifi.slash" : "arrow.up.circle"))
+                    .foregroundStyle(store.connectivity == .offline
+                                     ? NexusColor.warning : NexusColor.cyan)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+                    if store.connectivity == .offline {
+                        Text(copy(
+                            "Офлайн — история и черновик доступны",
+                            "Offline — history and draft remain available"
+                        ))
+                    } else if store.outbox.queued + store.outbox.submitting > 0 {
+                        Text(copy(
+                            "Исходящие: \(store.outbox.queued + store.outbox.submitting)",
+                            "Outgoing: \(store.outbox.queued + store.outbox.submitting)"
+                        ))
+                    }
+                    if store.outbox.failed > 0 {
+                        Button(action: store.retryOutbox) {
+                            Text(copy(
+                                "Повторить неотправленные: \(store.outbox.failed)",
+                                "Retry failed: \(store.outbox.failed)"
+                            ))
+                            .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(NexusLiquidPressStyle())
+                        .foregroundStyle(NexusColor.cyan)
+                    }
+                    if let error = store.errorMessage {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(NexusColor.textSecondary)
+                            .lineLimit(2)
+                    }
+                    if let message = store.operationMessage {
+                        HStack(spacing: NexusSpacing.xs) {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(NexusColor.textSecondary)
+                                .lineLimit(2)
+                            Button(action: store.clearOperationMessage) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .symbolRenderingMode(.hierarchical)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(copy(
+                                "Скрыть уведомление",
+                                "Dismiss notice"
+                            ))
+                        }
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(NexusColor.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, NexusSpacing.md)
+            .padding(.vertical, NexusSpacing.xs)
+            .background(
+                Color.primary.opacity(0.07),
+                in: RoundedRectangle(
+                    cornerRadius: NexusRadius.compact,
+                    style: .continuous
+                )
+            )
+            .accessibilityElement(children: .contain)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+        }
+    }
+
+    @ViewBuilder
+    private var timeline: some View {
+        switch store.phase {
+        case .idle where store.messages.isEmpty,
+             .loading where store.messages.isEmpty:
+            stateView(
+                icon: "ellipsis.bubble.fill",
+                title: copy("Загружаем сообщения…", "Loading messages…"),
+                showsProgress: true
+            )
+        case let .failed(message) where store.messages.isEmpty:
+            stateView(
+                icon: "exclamationmark.arrow.triangle.2.circlepath",
+                title: message,
+                actionTitle: copy("Повторить", "Try again"),
+                action: store.refresh
+            )
+        case .empty where store.messages.isEmpty:
+            stateView(
+                icon: "sparkles",
+                title: copy(
+                    "Начните разговор с текстового сообщения",
+                    "Start with a text message"
+                )
+            )
+        default:
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        // Chrome is intentionally overlaid rather than laid out
+                        // beside the timeline. These clearances keep the first
+                        // and last bubbles reachable at rest, while the scroll
+                        // viewport itself continues beneath the glass controls.
+                        Color.clear
+                            .frame(height: timelineTopClearance)
+                            .allowsHitTesting(false)
+
+                        if store.hasMore {
+                            Button(action: store.loadEarlier) {
+                                if store.isLoadingEarlier {
+                                    ProgressView().controlSize(.small)
+                                } else {
+                                    Text(copy(
+                                        "Загрузить предыдущие",
+                                        "Load earlier messages"
+                                    ))
+                                    .font(.caption.weight(.semibold))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(NexusColor.cyan)
+                            .frame(minHeight: NexusControlMetric.minimumTouch)
+                        }
+                        ForEach(
+                            Array(store.messages.enumerated()),
+                            id: \.element.id
+                        ) { index, message in
+                            let previous = index > 0
+                                ? store.messages[index - 1] : nil
+                            let next = index + 1 < store.messages.count
+                                ? store.messages[index + 1] : nil
+                            let beginsGroup = previous.map {
+                                !isSameMessageGroup($0, message)
+                            } ?? true
+                            let endsGroup = next.map {
+                                !isSameMessageGroup(message, $0)
+                            } ?? true
+
+                            if previous == nil || !Calendar.current.isDate(
+                                previous?.createdAt ?? message.createdAt,
+                                inSameDayAs: message.createdAt
+                            ) {
+                                ConversationDateSeparator(
+                                    date: message.createdAt,
+                                    copy: copy
+                                )
+                                .padding(.vertical, 10)
+                            }
+
+                            let metadata = store.actionMetadata(for: message)
+                            HStack(alignment: .bottom, spacing: 2) {
+                                if messageSelection.isActive {
+                                    selectionControl(for: message)
+                                        .transition(.opacity)
+                                }
+                                SwipeToReplyBubble(
+                                    enabled: !messageSelection.isActive
+                                        && store.canReply(to: message),
+                                    reply: { store.beginReply(to: message) }
+                                ) {
+                                    MessageBubble(
+                                        store: store,
+                                        message: message,
+                                        conversationTitle: title,
+                                        senderPresentation: store
+                                            .senderPresentation(for: message),
+                                        showsSenderIdentity: store
+                                            .displaysSenderIdentity,
+                                        metadata: metadata,
+                                        beginsGroup: beginsGroup,
+                                        endsGroup: endsGroup,
+                                        replyPreview: replyPreview(for: message),
+                                        canReply: store.canReply(to: message),
+                                        canEdit: store.canEdit(message),
+                                        canReact: store.canReact(to: message),
+                                        canPin: store.canPin(message),
+                                        canForward: store.canForward(message),
+                                        exportPayload: store.exportPayload(
+                                            for: message
+                                        ),
+                                        isActionPending: message.messageID.map {
+                                            store.pendingActionMessageIDs.contains($0)
+                                        } ?? false,
+                                        copy: copy,
+                                        retry: { retryMessage(message) },
+                                        reply: { store.beginReply(to: message) },
+                                        edit: { editingMessage = message },
+                                        react: { store.toggleReaction($0, on: message) },
+                                        togglePin: { store.togglePin(message) },
+                                        forward: { store.beginForward(message) },
+                                        delete: { deletingMessage = message },
+                                        presentContext: {
+                                            guard !messageSelection.isActive else {
+                                                return
+                                            }
+                                            presentMessageContext(message)
+                                        }
+                                    )
+                                    .onTapGesture {
+                                        guard messageSelection.isActive else {
+                                            return
+                                        }
+                                        messageSelection.toggle(message)
+                                    }
+                                }
+                                .frame(
+                                    maxWidth: .infinity,
+                                    alignment: message.isOutgoing
+                                        ? .trailing : .leading
+                                )
+                            }
+                            .padding(
+                                .horizontal,
+                                NexusConversationMetric.messageHorizontalInset
+                            )
+                            .frame(
+                                maxWidth: .infinity,
+                                alignment: message.isOutgoing
+                                    ? .trailing : .leading
+                            )
+                            // Telegram keeps consecutive bubbles visually joined:
+                            // one point inside a group, a compact four point break
+                            // before the next sender/day group.
+                            .padding(
+                                .bottom,
+                                endsGroup
+                                    ? NexusConversationMetric.messageSectionSpacing
+                                    : NexusConversationMetric.messageGroupSpacing
+                            )
+                            .background {
+                                GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: ConversationTimelineMessageFramesPreferenceKey.self,
+                                        value: [
+                                            message.id: geometry.frame(
+                                                in: .named("conversation-timeline")
+                                            ),
+                                        ]
+                                    )
+                                }
+                            }
+                            .modifier(
+                                TimelineMessageInsertionMotion(
+                                    isOutgoing: message.isOutgoing,
+                                    animatesInsertion:
+                                        shouldAnimateTimelineInsertion(message)
+                                )
+                            )
+                            .id(message.id)
+                        }
+                        Color.clear
+                            .frame(height: timelineBottomClearance)
+                            .allowsHitTesting(false)
+                        Color.clear
+                            .frame(height: 1)
+                            .background {
+                                GeometryReader { geometry in
+                                    Color.clear.preference(
+                                        key: ConversationTimelineBottomPreferenceKey.self,
+                                        value: geometry.frame(
+                                            in: .named("conversation-timeline")
+                                        ).minY
+                                    )
+                                }
+                            }
+                            .allowsHitTesting(false)
+                            .id("timeline-bottom")
+                    }
+                    .padding(.vertical, 3)
+                }
+                .coordinateSpace(name: "conversation-timeline")
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: ConversationTimelineViewportPreferenceKey.self,
+                            value: geometry.size.height
+                        )
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                .defaultScrollAnchor(.bottom)
+                .onPreferenceChange(
+                    ConversationTimelineViewportPreferenceKey.self
+                ) { height in
+                    timelineViewportHeight = height
+                    updateTimelineBottomState()
+                    markVisibleIncomingRead(timelineMessageFrames)
+                }
+                .onPreferenceChange(
+                    ConversationTimelineBottomPreferenceKey.self
+                ) { value in
+                    timelineBottomY = value
+                    updateTimelineBottomState()
+                }
+                .onPreferenceChange(
+                    ConversationTimelineMessageFramesPreferenceKey.self
+                ) { frames in
+                    timelineMessageFrames = frames
+                    markVisibleIncomingRead(frames)
+                }
+                .onChange(of: store.messages.last?.id) { _, newID in
+                    guard let newID,
+                          let newest = store.messages.last(where: {
+                              $0.id == newID
+                          })
+                    else { return }
+                    if isTimelineNearBottom || newest.isOutgoing {
+                        withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                            proxy.scrollTo("timeline-bottom", anchor: .bottom)
+                        }
+                    } else if !newest.isOutgoing {
+                        hasUnseenIncomingMessage = true
+                    }
+                    scrollToInitialMessageIfAvailable(proxy)
+                }
+                .onChange(of: requestedMessageID) { _, value in
+                    guard let value else { return }
+                    withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                        proxy.scrollTo(value, anchor: .center)
+                    }
+                    requestedMessageID = nil
+                }
+                .onAppear {
+                    scrollToInitialMessageIfAvailable(proxy)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if hasUnseenIncomingMessage && !isTimelineNearBottom {
+                        Button {
+                            withAnimation(
+                                reduceMotion ? nil : NexusMotion.quick
+                            ) {
+                                proxy.scrollTo(
+                                    "timeline-bottom",
+                                    anchor: .bottom
+                                )
+                            }
+                        } label: {
+                            Label(
+                                copy("Новое сообщение", "New message"),
+                                systemImage: "arrow.down"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 40)
+                            .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 14)
+                        .padding(.bottom, timelineBottomClearance + 10)
+                        .accessibilityHint(copy(
+                            "Перейти к последнему сообщению",
+                            "Jump to the latest message"
+                        ))
+                    }
+                }
+            }
+        }
+    }
+
+    private func seedTimelineMotionIfPossible() {
+        guard !hasSeededTimelineMotion else { return }
+        guard !store.messages.isEmpty || store.phase == .empty else { return }
+        knownTimelineMessageIDs = Set(store.messages.map(\.clientMessageID))
+        latestKnownTimelineDate = store.messages.map(\.createdAt).max()
+        hasSeededTimelineMotion = true
+    }
+
+    private func reconcileTimelineMotion(
+        with identifiers: [ClientMessageID]
+    ) {
+        guard hasSeededTimelineMotion else {
+            guard !identifiers.isEmpty else { return }
+            knownTimelineMessageIDs = Set(identifiers)
+            latestKnownTimelineDate = store.messages.map(\.createdAt).max()
+            hasSeededTimelineMotion = true
+            return
+        }
+        knownTimelineMessageIDs = Set(identifiers)
+        if let latest = store.messages.map(\.createdAt).max() {
+            latestKnownTimelineDate = max(latestKnownTimelineDate ?? latest, latest)
+        }
+    }
+
+    private func shouldAnimateTimelineInsertion(_ message: Message) -> Bool {
+        guard hasSeededTimelineMotion,
+              !knownTimelineMessageIDs.contains(message.clientMessageID)
+        else { return false }
+        guard let latestKnownTimelineDate else { return true }
+        // Loading an older page can insert dozens of rows at once. Animate
+        // only live/appended messages so scrolling and pagination stay stable.
+        return message.createdAt >= latestKnownTimelineDate
+    }
+
+    private func isSameMessageGroup(_ lhs: Message, _ rhs: Message) -> Bool {
+        ConversationPresentation.messagesBelongToSameGroup(lhs, rhs)
+    }
+
+    private var timelineTopClearance: CGFloat {
+        timelineClearance.top
+    }
+
+    private var timelineBottomClearance: CGFloat {
+        timelineClearance.bottom
+    }
+
+    private var timelineClearance: ConversationTimelineClearance {
+        let bottomComponents: [CGFloat]
+        if messageSelection.isActive {
+            bottomComponents = [NexusConversationMetric.writeBarHeight]
+        } else {
+            bottomComponents = [
+                NexusConversationMetric.writeBarHeight,
+                store.replyTarget == nil ? 0 : 52,
+                pendingAttachment == nil ? 0 : 60,
+                composerVoiceRecorder.isRecording || showsDraftCounter ? 20 : 0,
+                accessoryMachine.surface == .emojiCompact
+                    ? NexusConversationMetric.emojiCompactHeight : 0,
+            ]
+        }
+        return ConversationPresentation.timelineClearance(
+            topComponents: [
+                NexusConversationMetric.toolbarHeight,
+                showsConversationStatusBanner ? 68 : 0,
+            ],
+            bottomComponents: bottomComponents
+        )
+    }
+
+    private var showsConversationStatusBanner: Bool {
+        store.connectivity == .offline
+            || !store.outbox.isEmpty
+            || store.errorMessage != nil
+            || store.operationMessage != nil
+    }
+
+    private func scrollToInitialMessageIfAvailable(
+        _ proxy: ScrollViewProxy
+    ) {
+        guard let initialMessageID,
+              store.messages.contains(where: { $0.id == initialMessageID })
+        else { return }
+        withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+            proxy.scrollTo(initialMessageID, anchor: .center)
+        }
+    }
+
+    private func updateTimelineBottomState() {
+        guard timelineViewportHeight > 0,
+              timelineBottomY.isFinite,
+              timelineBottomY < .greatestFiniteMagnitude
+        else { return }
+        let nearBottom = timelineBottomY <= timelineViewportHeight + 96
+        isTimelineNearBottom = nearBottom
+        if nearBottom { hasUnseenIncomingMessage = false }
+    }
+
+    /// Geometry preferences are emitted only by materialized LazyVStack rows.
+    /// Requiring a meaningful intersection with the unobscured viewport keeps
+    /// read receipts behind what the user could actually see, rather than the
+    /// newest message merely present in the loaded model.
+    private func markVisibleIncomingRead(_ frames: [String: CGRect]) {
+        guard ConversationReadVisibilityGate.permitsRead(
+            isConversationPresented: isConversationPresented,
+            isSceneActive: scenePhase == .active,
+            isObscured: conversationIsLocallyObscured
+                || ConversationPlatformOcclusion.hasPresentedSurface
+        ), timelineViewportHeight > 0 else { return }
+        let visibleTop = timelineTopClearance
+        let visibleBottom = max(
+            visibleTop,
+            timelineViewportHeight - timelineBottomClearance
+        )
+        let visibleIncoming = store.messages.filter { message in
+            guard !message.isOutgoing, message.messageID != nil,
+                  let frame = frames[message.id], frame.height > 0
+            else { return false }
+            let overlap = min(frame.maxY, visibleBottom)
+                - max(frame.minY, visibleTop)
+            let required = min(32, max(1, frame.height * 0.35))
+            return overlap >= required
+        }
+        guard let latest = visibleIncoming.max(by: timelineMessageIsEarlier)
+        else { return }
+        store.markIncomingRead(through: latest)
+    }
+
+    private var conversationIsLocallyObscured: Bool {
+        !conversationHostIsVisible
+            || showsAttachmentPicker
+            || showsVoiceRecorder
+            || showsVideoNoteRecorder
+            || editingMessage != nil
+            || showsMessageSearch
+            || store.forwardingMessage != nil
+            || deletingMessage != nil
+            || showsSelectionDeleteConfirmation
+            || callErrorMessage != nil
+            || contextMessage != nil
+            || photoPickerIsPresented
+            || showsFileImporter
+    }
+
+    private var photoPickerIsPresented: Bool {
+        #if canImport(PhotosUI)
+        showsPhotoPicker
+        #else
+        false
+        #endif
+    }
+
+    private func timelineMessageIsEarlier(_ lhs: Message, _ rhs: Message)
+        -> Bool
+    {
+        if let left = lhs.sequence, let right = rhs.sequence, left != right {
+            return left < right
+        }
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+        return lhs.id < rhs.id
+    }
+
+    private func replyPreview(for message: Message) -> String? {
+        guard let replyID = message.replyToMessageID else { return nil }
+        guard let source = store.messages.first(where: {
+            $0.messageID == replyID
+        }) else {
+            return copy("Исходное сообщение", "Original message")
+        }
+        switch source.content {
+        case let .text(text), let .system(text):
+            return text
+        case let .media(caption, attachments):
+            return caption?.isEmpty == false
+                ? caption
+                : attachments.first?.fileName
+                    ?? copy("Медиа", "Media")
+        case .deleted:
+            return copy("Сообщение удалено", "Message deleted")
+        case .unsupported:
+            return copy("Сообщение", "Message")
+        }
+    }
+
+    private func stateView(
+        icon: String,
+        title: String,
+        showsProgress: Bool = false,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) -> some View {
+        VStack(spacing: NexusSpacing.md) {
+            Spacer(minLength: 20)
+            if showsProgress {
+                ProgressView().controlSize(.large).tint(NexusColor.cyan)
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 38, weight: .semibold))
+                    .foregroundStyle(NexusColor.cyan)
+            }
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(NexusColor.textSecondary)
+                .multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .tint(NexusColor.electricBlue)
+            }
+            Spacer(minLength: 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(NexusSpacing.lg)
+    }
+
+    private var readOnlyComposerStatus: some View {
+        NexusLiquidPanel(cornerRadius: NexusRadius.control) {
+            Label(
+                sendPolicyCopy,
+                systemImage: sendPolicySystemImage
+            )
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(NexusColor.warning)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, NexusSpacing.md)
+            .padding(.vertical, NexusSpacing.sm)
+        }
+        .padding(.horizontal, NexusSpacing.md)
+        .padding(.bottom, NexusSpacing.sm)
+        .transition(NexusMotion.presentationTransition(
+            reduceMotion: reduceMotion
+        ))
+        .accessibilityElement(children: .combine)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let replyTarget = store.replyTarget {
+                ReplyComposerPanel(
+                    preview: messagePreview(replyTarget),
+                    copy: copy,
+                    cancel: store.cancelReply
+                )
+                .padding(.horizontal, 6)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
+            }
+            if let pendingAttachment {
+                PendingAttachmentRow(
+                    attachment: pendingAttachment,
+                    remove: discardPendingAttachment,
+                    copy: copy
+                )
+                .padding(.horizontal, 6)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
+            }
+
+            NexusLiquidContainer(spacing: NexusConversationMetric.writeBarSpacing) {
+                HStack(
+                    alignment: .bottom,
+                    spacing: NexusConversationMetric.writeBarSpacing
+                ) {
+                    Button {
+                        handleAccessoryEffect(
+                            accessoryMachine.presentAttachment()
+                        )
+                        showsAttachmentPicker = true
+                    } label: {
+                        NexusLiquidOrb {
+                            Group {
+                                if isImportingAttachment {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .transition(.opacity)
+                                } else {
+                                    Image(systemName: "paperclip")
+                                        .font(.system(size: 20, weight: .medium))
+                                        .rotationEffect(.degrees(-42))
+                                        .transition(.opacity)
+                                }
+                            }
+                            .animation(
+                                NexusLiquidMotion.morph(
+                                    reduceMotion: reduceMotion
+                                ),
+                                value: isImportingAttachment
+                            )
+                            .frame(
+                                width: NexusConversationMetric.writeBarControlSize,
+                                height: NexusConversationMetric.writeBarControlSize
+                            )
+                            .contentShape(Circle())
+                        }
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .foregroundStyle(NexusColor.textPrimary)
+                    .disabled(
+                        isImportingAttachment
+                            || !store.sendPolicy.allowsPlaintext
+                            || store.replyTarget != nil
+                    )
+                    .accessibilityLabel(copy(
+                        "Добавить вложение",
+                        "Add attachment"
+                    ))
+
+                    if composerVoiceRecorder.isRecording
+                        || captureMachine.phase == .recording(.voice)
+                    {
+                        activeVoiceCapture
+                            .transition(.opacity)
+                    } else {
+                        NexusLiquidCapsule {
+                            HStack(alignment: .bottom, spacing: 0) {
+                                TextField(
+                                    copy("Сообщение", "Message"),
+                                    text: $store.draft,
+                                    axis: .vertical
+                                )
+                                .lineLimit(1...6)
+                                .font(.system(size: 17, weight: .regular))
+                                .padding(.leading, 6)
+                                .padding(.vertical, 7)
+                                .onSubmit(sendComposerContent)
+                                .disabled(!store.sendPolicy.allowsPlaintext)
+                                .focused($isComposerFocused)
+
+                                Button {
+                                    toggleEmojiPicker()
+                                } label: {
+                                    Image(systemName:
+                                        accessoryMachine.surface.isEmoji
+                                            ? "keyboard" : "face.smiling"
+                                    )
+                                        .font(.system(size: 20, weight: .regular))
+                                        .foregroundStyle(NexusColor.textSecondary)
+                                        .contentTransition(
+                                            reduceMotion
+                                                ? .identity
+                                                : .symbolEffect(.replace)
+                                        )
+                                        .frame(width: 36, height: 36)
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(NexusLiquidPressStyle())
+                                .disabled(!store.sendPolicy.allowsPlaintext)
+                                .accessibilityLabel(copy(
+                                    accessoryMachine.surface.isEmoji
+                                        ? "Открыть клавиатуру"
+                                        : "Открыть эмодзи",
+                                    accessoryMachine.surface.isEmoji
+                                        ? "Open keyboard"
+                                        : "Open emoji"
+                                ))
+
+                                if showsComposerSendButton {
+                                    sendButton
+                                        .transition(reduceMotion
+                                            ? .opacity
+                                            : .scale(scale: 0.78)
+                                                .combined(with: .opacity))
+                                }
+                            }
+                            .padding(3)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: NexusConversationMetric.writeBarContentHeight,
+                                maxHeight: NexusConversationMetric.writeBarContentHeight
+                            )
+                        }
+                        .transition(.opacity)
+                    }
+
+                    if !showsComposerSendButton {
+                        if isCaptureLocked,
+                           composerVoiceRecorder.isRecording
+                        {
+                            lockedVoiceFinishButton
+                                .transition(reduceMotion
+                                    ? .opacity
+                                    : .scale(scale: 0.72)
+                                        .combined(with: .opacity))
+                        } else {
+                            captureButton
+                                .transition(reduceMotion
+                                    ? .opacity
+                                    : .scale(scale: 0.72)
+                                        .combined(with: .opacity))
+                        }
+                    }
+                }
+            }
+            .padding(
+                .horizontal,
+                NexusConversationMetric.writeBarHorizontalInset
+            )
+            .padding(.top, NexusConversationMetric.writeBarTopInset)
+            .animation(
+                reduceMotion ? nil : NexusMotion.quick,
+                value: showsComposerSendButton
+            )
+            .animation(
+                reduceMotion ? nil : NexusMotion.quick,
+                value: captureMachine.mode
+            )
+            .animation(
+                NexusLiquidMotion.morph(reduceMotion: reduceMotion),
+                value: composerVoiceRecorder.isRecording
+            )
+            .animation(
+                NexusLiquidMotion.morph(reduceMotion: reduceMotion),
+                value: isCaptureLocked
+            )
+
+            if composerVoiceRecorder.isRecording || showsDraftCounter {
+                HStack(spacing: NexusSpacing.xs) {
+                    if composerVoiceRecorder.isRecording {
+                        Label(
+                            isCaptureLocked
+                                ? copy("Запись зафиксирована", "Recording locked")
+                                : copy("Влево — отмена · вверх — фиксация", "Left to cancel · up to lock"),
+                            systemImage: isCaptureLocked ? "lock.fill" : "chevron.left.2"
+                        )
+                        .foregroundStyle(captureCancelProgress > 0.65
+                            ? NexusColor.danger : NexusColor.textSecondary)
+                        .transition(.opacity)
+                    }
+                    Spacer(minLength: 0)
+                    if showsDraftCounter {
+                        Text(
+                            "\(store.draftUnicodeScalarCount.formatted()) / "
+                                + "\(MessagingLimits.maximumTextUnicodeScalars.formatted())"
+                        )
+                        .contentTransition(
+                            reduceMotion ? .identity : .numericText()
+                        )
+                        .animation(
+                            reduceMotion ? nil : NexusMotion.quick,
+                            value: store.draftUnicodeScalarCount
+                        )
+                        .foregroundStyle(
+                            store.isDraftOverLimit
+                                ? NexusColor.danger : NexusColor.textSecondary
+                        )
+                        .accessibilityLabel(copy(
+                            "Длина сообщения: \(store.draftUnicodeScalarCount) из \(MessagingLimits.maximumTextUnicodeScalars)",
+                            "Message length: \(store.draftUnicodeScalarCount) of \(MessagingLimits.maximumTextUnicodeScalars)"
+                        ))
+                    }
+                }
+                .font(.caption2.monospacedDigit().weight(.medium))
+                .padding(.horizontal, 12)
+            }
+        }
+        // The wallpaper must remain visible between the independent glass
+        // controls. A full-width material/gradient here creates the dark
+        // "tray" seen in the regression screenshot and prevents native glass
+        // from refracting the actual conversation beneath it.
+        .background(Color.clear.allowsHitTesting(false))
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9),
+            value: store.replyTarget != nil
+        )
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.9),
+            value: pendingAttachment?.id
+        )
+        .animation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
+            value: showsDraftCounter
+        )
+        .animation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
+            value: composerVoiceRecorder.isRecording
+        )
+        .onChange(of: isComposerFocused) { _, focused in
+            guard focused, accessoryMachine.surface.isEmoji else { return }
+            accessoryMachine.dismiss()
+        }
+    }
+
+    @ViewBuilder
+    private var emojiPicker: some View {
+        NexusEmojiPickerPanel(
+            isExpanded: accessoryMachine.surface == .emojiFull,
+            specialMedia: store.specialMedia,
+            requestedKind: requestedPickerKind,
+            copy: copy,
+            select: { emoji in
+                guard store.sendPolicy.allowsPlaintext else { return }
+                store.draft.append(emoji)
+            },
+            selectGIF: { item in
+                store.sendGIF(item)
+            },
+            selectSticker: { item in
+                store.sendSticker(item)
+            },
+            deleteBackward: {
+                guard !store.draft.isEmpty else { return }
+                store.draft.removeLast()
+            },
+            expand: { accessoryMachine.expandEmoji() },
+            collapse: { accessoryMachine.collapseEmoji() },
+            dismiss: {
+                accessoryMachine.dismiss()
+                requestedPickerKind = nil
+                store.cancelPendingGIFRecovery()
+            }
+        )
+        .frame(
+            height: accessoryMachine.surface == .emojiFull
+                ? nil : NexusConversationMetric.emojiCompactHeight
+        )
+        .frame(maxHeight: accessoryMachine.surface == .emojiFull
+            ? .infinity : NexusConversationMetric.emojiCompactHeight)
+    }
+
+    private func toggleEmojiPicker() {
+        handleAccessoryEffect(accessoryMachine.toggleEmoji())
+    }
+
+    private func retryMessage(_ message: Message) {
+        store.retry(message)
+        guard store.pendingExpiredGIFRecoveryID
+                == message.clientMessageID
+        else { return }
+        requestedPickerKind = .gif
+        if !accessoryMachine.surface.isEmoji {
+            handleAccessoryEffect(accessoryMachine.toggleEmoji())
+        }
+    }
+
+    private func handleAccessoryEffect(_ effect: ComposerAccessoryEffect) {
+        switch effect {
+        case .none:
+            break
+        case .dismissKeyboard:
+            isComposerFocused = false
+        case .focusKeyboard:
+            Task { @MainActor in isComposerFocused = true }
+        }
+    }
+
+    private var showsDraftCounter: Bool {
+        store.draftUnicodeScalarCount
+            >= Int(Double(MessagingLimits.maximumTextUnicodeScalars) * 0.9)
+    }
+
+    private var showsComposerSendButton: Bool {
+        pendingAttachment != nil
+            || !store.draft.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            ).isEmpty
+    }
+
+    private var sendButton: some View {
+        Button(action: sendComposerContent) {
+            ZStack {
+                Capsule(style: .continuous).fill(NexusColor.electricBlue)
+                if store.isPreparingSend {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(.white)
+                        .transition(.opacity)
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.white)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.78).combined(with: .opacity)
+                        )
+                }
+            }
+            .animation(
+                NexusLiquidMotion.morph(reduceMotion: reduceMotion),
+                value: store.isPreparingSend
+            )
+            .frame(width: 44, height: 36)
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .disabled(!canSendComposerContent)
+        .opacity(canSendComposerContent ? 1 : 0.42)
+        .accessibilityLabel(copy("Отправить", "Send"))
+    }
+
+    private var lockedVoiceFinishButton: some View {
+        Button {
+            isCaptureLocked = false
+            handleCaptureEffect(captureMachine.pressEnded())
+        } label: {
+            NexusLiquidOrb {
+                ZStack {
+                    Circle().fill(NexusColor.electricBlue)
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(
+                    width: NexusConversationMetric.writeBarControlSize,
+                    height: NexusConversationMetric.writeBarControlSize
+                )
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel(copy("Завершить запись", "Finish recording"))
+    }
+
+    private var captureButton: some View {
+        let isVoice = captureMachine.mode == .voice
+        return NexusLiquidOrb {
+            Image(systemName: isVoice ? "mic.fill" : "video.fill")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(NexusColor.textPrimary)
+                .contentTransition(
+                    reduceMotion ? .identity : .symbolEffect(.replace)
+                )
+                .frame(
+                    width: NexusConversationMetric.writeBarControlSize,
+                    height: NexusConversationMetric.writeBarControlSize
+                )
+        }
+        .frame(
+            width: NexusConversationMetric.writeBarControlSize,
+            height: NexusConversationMetric.writeBarControlSize
+        )
+        .contentShape(Circle())
+        .scaleEffect(captureMachine.phase == .pressing ? 0.91 : 1)
+        .animation(
+            reduceMotion ? nil : NexusMotion.quick,
+            value: captureMachine.phase
+        )
+        .gesture(captureGesture)
+        .accessibilityElement()
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(isVoice
+            ? copy("Голосовое сообщение", "Voice message")
+            : copy("Видеокружок", "Video message"))
+        .accessibilityValue(isVoice
+            ? copy("Выбран режим голоса", "Voice mode selected")
+            : copy("Выбран режим видеокружка", "Video mode selected"))
+        .accessibilityHint(copy(
+            "Нажмите для смены режима, удерживайте для записи",
+            "Tap to switch mode, hold to record"
+        ))
+        .accessibilityAction {
+            captureMachine.pressBegan()
+            handleCaptureEffect(captureMachine.pressEnded())
+        }
+        .accessibilityAction(named: Text(copy(
+            isVoice ? "Записать голосовое сообщение" : "Записать видеокружок",
+            isVoice ? "Record voice message" : "Record video message"
+        ))) {
+            accessibilityToggleCapture()
+        }
+    }
+
+    private var captureGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard captureMachine.phase == .idle else {
+                    if case .recording = captureMachine.phase {
+                        if value.translation.height <= -68,
+                           !isCaptureLocked
+                        {
+                            isCaptureLocked = true
+                            captureCancelProgress = 0
+                            captureFeedback()
+                        } else if !isCaptureLocked {
+                            captureCancelProgress = min(
+                                1,
+                                max(0, -value.translation.width / 92)
+                            )
+                        }
+                    }
+                    return
+                }
+                _ = captureMachine.pressBegan()
+                captureCancelProgress = 0
+                captureHoldTask?.cancel()
+                captureHoldTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(280))
+                    guard !Task.isCancelled else { return }
+                    guard store.replyTarget == nil else {
+                        _ = captureMachine.cancel()
+                        store.presentLocalError(copy(
+                            "Нельзя прикрепить медиа к ответу",
+                            "Media cannot be attached to a reply"
+                        ))
+                        return
+                    }
+                    guard !store.isPreparingSend, !isImportingAttachment else {
+                        _ = captureMachine.cancel()
+                        return
+                    }
+                    let effect = captureMachine.holdRecognized(
+                        sendPolicy: store.sendPolicy,
+                        capabilities: capabilities
+                    )
+                    handleCaptureEffect(effect)
+                }
+            }
+            .onEnded { value in
+                captureHoldTask?.cancel()
+                captureHoldTask = nil
+                guard !isCaptureLocked else {
+                    captureCancelProgress = 0
+                    return
+                }
+                let shouldCancel = value.translation.width <= -72
+                handleCaptureEffect(captureMachine.pressEnded(
+                    cancelRecording: shouldCancel
+                ))
+                captureCancelProgress = 0
+            }
+    }
+
+    private var activeVoiceCapture: some View {
+        HStack(spacing: NexusSpacing.xs) {
+            if isCaptureLocked {
+                Button {
+                    isCaptureLocked = false
+                    handleCaptureEffect(captureMachine.cancel())
+                } label: {
+                    Image(systemName: "trash.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(NexusColor.danger)
+                        .frame(width: 34, height: 34)
+                        .background(Color.primary.opacity(0.07), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copy("Отменить запись", "Cancel recording"))
+            }
+            Circle()
+                .fill(NexusColor.danger)
+                .frame(width: 9, height: 9)
+                .symbolEffect(
+                    .pulse,
+                    options: .repeating,
+                    isActive: !reduceMotion
+                )
+                .accessibilityHidden(true)
+            Text(Self.captureDuration(composerVoiceRecorder.elapsedSeconds))
+                .font(.callout.monospacedDigit().weight(.semibold))
+                .foregroundStyle(NexusColor.textPrimary)
+            HStack(alignment: .center, spacing: 2) {
+                let samples = Array(
+                    composerVoiceRecorder.waveformSamples.suffix(28)
+                )
+                ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
+                    Capsule()
+                        .fill(NexusColor.cyan)
+                        .frame(width: 2.5, height: max(4, sample * 25))
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .trailing)
+        }
+        .padding(.horizontal, NexusSpacing.sm)
+        .frame(maxWidth: .infinity, minHeight: NexusControlMetric.minimumTouch)
+        .background(
+            NexusColor.danger.opacity(0.075),
+            in: Capsule(style: .continuous)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(NexusColor.danger.opacity(0.25), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(copy("Идёт запись голоса", "Recording voice"))
+    }
+
+    private func handleCaptureEffect(_ effect: ComposerCaptureEffect) {
+        switch effect {
+        case .none:
+            break
+        case .modeChanged:
+            captureFeedback()
+        case let .beginRecording(mode):
+            isCaptureLocked = false
+            captureFeedback()
+            switch mode {
+            case .voice:
+                finishVoiceAfterStart = false
+                Task { @MainActor in
+                    await composerVoiceRecorder.start()
+                    guard captureMachine.phase == .recording(.voice) else {
+                        if composerVoiceRecorder.isRecording {
+                            if finishVoiceAfterStart {
+                                finishVoiceCapture()
+                            } else {
+                                composerVoiceRecorder.cancel()
+                            }
+                        }
+                        return
+                    }
+                    guard composerVoiceRecorder.isRecording else {
+                        _ = captureMachine.cancel()
+                        if let error = composerVoiceRecorder.errorMessage {
+                            store.presentLocalError(error)
+                        }
+                        return
+                    }
+                }
+            case .videoNote:
+                videoNoteCaptureCommand = .none
+                showsVideoNoteRecorder = true
+            }
+        case let .finishRecording(mode):
+            isCaptureLocked = false
+            switch mode {
+            case .voice:
+                if composerVoiceRecorder.isRecording {
+                    finishVoiceCapture()
+                } else {
+                    finishVoiceAfterStart = true
+                }
+            case .videoNote:
+                videoNoteCaptureCommand = .finish
+            }
+        case let .cancelRecording(mode):
+            isCaptureLocked = false
+            switch mode {
+            case .voice:
+                finishVoiceAfterStart = false
+                composerVoiceRecorder.cancel()
+            case .videoNote:
+                videoNoteCaptureCommand = .cancel
+            }
+            captureFeedback()
+        case let .blocked(reason):
+            isCaptureLocked = false
+            let message = switch reason {
+            case .sendingNotAllowed:
+                sendPolicyCopy
+            case .transportUnavailable(.videoNote):
+                copy(
+                    "Видеосообщения сейчас недоступны",
+                    "Video messages are currently unavailable"
+                )
+            case .transportUnavailable(.voice):
+                copy(
+                    "Голосовые сообщения сейчас недоступны",
+                    "Voice messages are currently unavailable"
+                )
+            }
+            store.presentLocalError(message)
+        }
+    }
+
+    private func finishVoiceCapture() {
+        isCaptureLocked = false
+        finishVoiceAfterStart = false
+        guard let draft = composerVoiceRecorder.finish() else { return }
+        installPendingAttachment(PendingFileAttachment(
+            kind: .voice,
+            fileURL: draft.fileURL,
+            mimeType: "audio/mp4",
+            fileName: draft.fileURL.lastPathComponent,
+            byteCount: AttachmentDraftStager.fileByteCount(draft.fileURL),
+            durationSeconds: draft.durationSeconds,
+            waveformSamples: draft.waveformSamples
+        ))
+        captureFeedback()
+    }
+
+    private func captureFeedback() {
+#if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+#endif
+    }
+
+    private static func captureDuration(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private var canSendComposerContent: Bool {
+        if pendingAttachment != nil {
+            return !store.isPreparingSend
+                && store.sendPolicy.allowsPlaintext
+                && !store.isDraftOverLimit
+        }
+        return store.canSend
+    }
+
+    private func messagePreview(_ message: Message) -> String {
+        switch message.content {
+        case let .text(text), let .system(text): text
+        case let .media(caption, attachments):
+            caption?.isEmpty == false
+                ? caption!
+                : attachments.first?.fileName ?? copy("Медиа", "Media")
+        case .deleted: copy("Сообщение удалено", "Message deleted")
+        case .unsupported: copy("Сообщение", "Message")
+        }
+    }
+
+    private func sendComposerContent() {
+        guard let pendingAttachment else {
+            store.send()
+            return
+        }
+        let draft = MessagingFileAttachmentDraft(
+            kind: pendingAttachment.kind,
+            localFileURL: pendingAttachment.fileURL,
+            mimeType: pendingAttachment.mimeType,
+            fileName: pendingAttachment.fileName,
+            caption: store.draft,
+            width: pendingAttachment.width,
+            height: pendingAttachment.height,
+            durationSeconds: pendingAttachment.durationSeconds,
+            waveformSamples: pendingAttachment.waveformSamples
+        )
+        store.sendAttachment(.file(draft))
+        store.draft = ""
+        self.pendingAttachment = nil
+    }
+
+    private func discardPendingAttachment() {
+        guard let pendingAttachment else { return }
+        self.pendingAttachment = nil
+        AttachmentDraftStager.discard(pendingAttachment)
+    }
+
+    private func installPendingAttachment(_ attachment: PendingFileAttachment) {
+        if let current = pendingAttachment,
+           current.fileURL.standardizedFileURL
+            != attachment.fileURL.standardizedFileURL
+        {
+            AttachmentDraftStager.discard(current)
+        }
+        pendingAttachment = attachment
+    }
+
+    private func accessibilityToggleCapture() {
+        switch captureMachine.phase {
+        case .recording:
+            handleCaptureEffect(captureMachine.pressEnded())
+        case .idle:
+            captureMachine.pressBegan()
+            handleCaptureEffect(captureMachine.holdRecognized(
+                sendPolicy: store.sendPolicy,
+                capabilities: capabilities
+            ))
+        case .pressing:
+            handleCaptureEffect(captureMachine.holdRecognized(
+                sendPolicy: store.sendPolicy,
+                capabilities: capabilities
+            ))
+        }
+    }
+
+#if canImport(PhotosUI)
+    @MainActor
+    private func importPhoto(_ selection: PhotosPickerItem) async {
+        isImportingAttachment = true
+        var unclaimedDraft: PendingFileAttachment?
+        defer {
+            if let unclaimedDraft {
+                AttachmentDraftStager.discard(unclaimedDraft)
+            }
+            isImportingAttachment = false
+            photoSelection = nil
+        }
+        do {
+            guard let transfer = try await selection.loadTransferable(
+                type: StagedPhotoPickerAttachment.self
+            ) else {
+                throw AttachmentImportError.unreadable
+            }
+            let staged = transfer.draft
+            unclaimedDraft = staged
+            try Task.checkCancellation()
+            installPendingAttachment(staged)
+            unclaimedDraft = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            store.presentLocalError(AttachmentDraftStager.errorCopy(error))
+        }
+    }
+#endif
+
+    private func importDocument(_ result: Result<[URL], any Error>) {
+        guard case let .success(urls) = result, let source = urls.first else {
+            if case let .failure(error) = result {
+                store.presentLocalError(AttachmentDraftStager.errorCopy(error))
+            }
+            return
+        }
+        isImportingAttachment = true
+        attachmentImportTask?.cancel()
+        attachmentImportTask = Task { @MainActor in
+            var unclaimedDraft: PendingFileAttachment?
+            defer {
+                if let unclaimedDraft {
+                    AttachmentDraftStager.discard(unclaimedDraft)
+                }
+                isImportingAttachment = false
+            }
+            do {
+                let staged = try await Task.detached(
+                    priority: .userInitiated
+                ) {
+                    try AttachmentDraftStager.stageDocument(from: source)
+                }.value
+                unclaimedDraft = staged
+                try Task.checkCancellation()
+                installPendingAttachment(staged)
+                unclaimedDraft = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                store.presentLocalError(AttachmentDraftStager.errorCopy(error))
+            }
+        }
+    }
+
+    private var sendPolicyCopy: String {
+        switch store.sendPolicy {
+        case .allowed:
+            ""
+        case .secretRequiresE2EE:
+            copy(
+                "Отправка в этом секретном чате сейчас недоступна",
+                "Sending in this secret chat is currently unavailable"
+            )
+        case .channelRoleRequired:
+            copy(
+                "Публиковать в этом канале может только владелец или администратор.",
+                "Only an owner or administrator can post in this channel."
+            )
+        case .unverifiedChatKind:
+            copy(
+                "Тип этого чата не подтверждён сервером. Отправка недоступна.",
+                "This chat type is not verified by the server. Sending is unavailable."
+            )
+        case .groupMembershipRequired:
+            copy(
+                "Ваша роль в группе не подтверждает право отправки.",
+                "Your group role does not currently allow sending."
+            )
+        }
+    }
+
+    private var sendPolicySystemImage: String {
+        switch store.sendPolicy {
+        case .allowed:
+            "checkmark.shield.fill"
+        case .secretRequiresE2EE:
+            "lock.shield.fill"
+        case .channelRoleRequired:
+            "person.badge.key.fill"
+        case .unverifiedChatKind:
+            "exclamationmark.shield.fill"
+        case .groupMembershipRequired:
+            "person.crop.circle.badge.exclamationmark"
+        }
+    }
+
+    private func copy(_ ru: String, _ en: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? ru : en
+    }
+}
+
+private struct ConversationWallpaper: View {
+    let accountID: String?
+
+    var body: some View {
+        NexusLiveChatBackground(accountID: accountID)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .ignoresSafeArea()
+    }
+}
+
+/// Reconstructs the exact affine radial paint bases exported for Figma node
+/// `6802:20408`. A regular SwiftUI `RadialGradient` is circular and cannot
+/// represent these independently oriented handles.
+private struct FigmaConversationBackground: View {
+    var body: some View {
+        ZStack {
+            Color(
+                red: 0.5725490451,
+                green: 0.7176470757,
+                blue: 0.5333333611
+            )
+
+            FigmaAffineRadialGradient(
+                center: CGPoint(x: 0, y: 0),
+                firstHandle: CGPoint(x: 0.1306666712, y: 0.6465517311),
+                secondHandle: CGPoint(x: -0.6412527838, y: 0.0276402066),
+                color: Color(
+                    red: 0.8392156959,
+                    green: 0.8470588326,
+                    blue: 0.5882353187
+                )
+            )
+            .blendMode(.lighten)
+
+            FigmaAffineRadialGradient(
+                center: CGPoint(x: 0.9999998666, y: 0.9999998739),
+                firstHandle: CGPoint(x: 0.9999999531, y: 0.3516009429),
+                secondHandle: CGPoint(x: 1.5774577327, y: 0.9999998903),
+                color: Color(
+                    red: 0.8588235378,
+                    green: 0.8666666746,
+                    blue: 0.7450980544
+                )
+            )
+
+            FigmaAffineRadialGradient(
+                center: CGPoint(x: 0.0000001434, y: 0.9999999541),
+                firstHandle: CGPoint(x: 0.4986666832, y: 0.4729064085),
+                secondHandle: CGPoint(x: 0.4694245979, y: 1.0947193092),
+                color: Color(
+                    red: 0.4705882370,
+                    green: 0.6392157078,
+                    blue: 0.5372549295
+                )
+            )
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+private struct FigmaAffineRadialGradient: View {
+    let center: CGPoint
+    let firstHandle: CGPoint
+    let secondHandle: CGPoint
+    let color: Color
+
+    var body: some View {
+        Canvas(opaque: false, rendersAsynchronously: true) { context, size in
+            let origin = CGPoint(
+                x: center.x * size.width,
+                y: center.y * size.height
+            )
+            let firstAxis = CGVector(
+                dx: (firstHandle.x - center.x) * size.width,
+                dy: (firstHandle.y - center.y) * size.height
+            )
+            let secondAxis = CGVector(
+                dx: (secondHandle.x - center.x) * size.width,
+                dy: (secondHandle.y - center.y) * size.height
+            )
+            var transformed = context
+            transformed.concatenate(CGAffineTransform(
+                a: firstAxis.dx,
+                b: firstAxis.dy,
+                c: secondAxis.dx,
+                d: secondAxis.dy,
+                tx: origin.x,
+                ty: origin.y
+            ))
+            transformed.fill(
+                Path(ellipseIn: CGRect(x: -1, y: -1, width: 2, height: 2)),
+                with: .radialGradient(
+                    Gradient(stops: [
+                        .init(color: color, location: 0),
+                        .init(color: color.opacity(0), location: 1),
+                    ]),
+                    center: .zero,
+                    startRadius: 0,
+                    endRadius: 1
+                )
+            )
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct ConversationDateSeparator: View {
+    let date: Date
+    let copy: (String, String) -> String
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(NexusColor.textSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.thinMaterial, in: Capsule(style: .continuous))
+            .overlay {
+                Capsule(style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel(label)
+    }
+
+    private var label: String {
+        if Calendar.current.isDateInToday(date) {
+            return copy("Сегодня", "Today")
+        }
+        if Calendar.current.isDateInYesterday(date) {
+            return copy("Вчера", "Yesterday")
+        }
+        return date.formatted(.dateTime.day().month(.wide))
+    }
+}
+
+private struct NexusMessageBubbleShape: Shape {
+    let isOutgoing: Bool
+    let beginsGroup: Bool
+    let endsGroup: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let tailWidth: CGFloat = endsGroup ? 6 : 0
+        let bodyRect = CGRect(
+            x: isOutgoing ? 0 : tailWidth,
+            y: 0,
+            width: max(0, rect.width - tailWidth),
+            height: rect.height
+        )
+        let rounded = isOutgoing
+            ? UnevenRoundedRectangle(
+                topLeadingRadius: 17,
+                bottomLeadingRadius: 17,
+                bottomTrailingRadius: endsGroup ? 5 : 8,
+                topTrailingRadius: beginsGroup ? 17 : 8,
+                style: .continuous
+            )
+            : UnevenRoundedRectangle(
+                topLeadingRadius: beginsGroup ? 17 : 8,
+                bottomLeadingRadius: endsGroup ? 5 : 8,
+                bottomTrailingRadius: 17,
+                topTrailingRadius: 17,
+                style: .continuous
+            )
+
+        var path = Path()
+        path.addPath(rounded.path(in: bodyRect))
+
+        guard endsGroup, rect.height > 12 else { return path }
+        var tail = Path()
+        if isOutgoing {
+            tail.move(to: CGPoint(x: bodyRect.maxX - 8, y: bodyRect.maxY - 10))
+            tail.addQuadCurve(
+                to: CGPoint(x: rect.maxX, y: rect.maxY - 1),
+                control: CGPoint(x: bodyRect.maxX - 1, y: bodyRect.maxY - 2)
+            )
+            tail.addLine(to: CGPoint(x: bodyRect.maxX - 8, y: bodyRect.maxY))
+        } else {
+            tail.move(to: CGPoint(x: bodyRect.minX + 8, y: bodyRect.maxY - 10))
+            tail.addQuadCurve(
+                to: CGPoint(x: rect.minX, y: rect.maxY - 1),
+                control: CGPoint(x: bodyRect.minX + 1, y: bodyRect.maxY - 2)
+            )
+            tail.addLine(to: CGPoint(x: bodyRect.minX + 8, y: bodyRect.maxY))
+        }
+        tail.closeSubpath()
+        path.addPath(tail)
+        return path
+    }
+}
+
+/// SwiftUI can ask an `HStack` child for its unconstrained ideal width before
+/// it distributes the real row width. A flexible frame only clamps the
+/// reported size in that pass, allowing text and backgrounds to paint outside
+/// the frame. This layout gives message content a finite proposal up front, so
+/// wrapping, media sizing, the bubble shape and its footer all share one width.
+private struct MessageWidthCappedLayout: Layout {
+    let maximumWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let proposedWidth = min(
+            maximumWidth,
+            max(1, proposal.width ?? maximumWidth)
+        )
+        let size = subview.sizeThatFits(ProposedViewSize(
+            width: proposedWidth,
+            height: proposal.height
+        ))
+        return CGSize(
+            width: min(size.width, proposedWidth),
+            height: size.height
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(
+                width: bounds.width,
+                height: bounds.height
+            )
+        )
+    }
+}
+
+private struct MessageBubble: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Bindable var store: MessagingStore
+    let message: Message
+    let conversationTitle: String
+    let senderPresentation: MessageSenderPresentation?
+    let showsSenderIdentity: Bool
+    let metadata: MessageActionMetadata
+    let beginsGroup: Bool
+    let endsGroup: Bool
+    let replyPreview: String?
+    let canReply: Bool
+    let canEdit: Bool
+    let canReact: Bool
+    let canPin: Bool
+    let canForward: Bool
+    let exportPayload: MessageExportPayload?
+    let isActionPending: Bool
+    let copy: (String, String) -> String
+    let retry: () -> Void
+    let reply: () -> Void
+    let edit: () -> Void
+    let react: (String) -> Void
+    let togglePin: () -> Void
+    let forward: () -> Void
+    let delete: () -> Void
+    let presentContext: () -> Void
+
+    private var reactions: [MessageReaction] { metadata.reactions }
+
+    var body: some View {
+        HStack(
+            alignment: .bottom,
+            spacing: NexusConversationMetric.messageBubbleSpacing
+        ) {
+            if showsSenderIdentity, !message.isOutgoing {
+                senderAvatar
+                    .opacity(endsGroup ? 1 : 0)
+                    .accessibilityHidden(!endsGroup)
+            }
+            if message.isOutgoing {
+                Spacer(
+                    minLength: NexusConversationMetric
+                        .messageOppositeSideMinimumInset
+                )
+            }
+            messageSurface
+            if !message.isOutgoing {
+                Spacer(minLength: showsSenderIdentity
+                    ? NexusConversationMetric.groupIncomingTrailingInset
+                    : NexusConversationMetric.messageOppositeSideMinimumInset)
+            }
+        }
+        .padding(
+            .leading,
+            showsSenderIdentity && !message.isOutgoing
+                ? NexusConversationMetric.groupSenderLeadingInset
+                : 0
+        )
+        .frame(
+            maxWidth: .infinity,
+            alignment: message.isOutgoing ? .trailing : .leading
+        )
+        .overlay(alignment: message.isOutgoing ? .bottomTrailing : .bottomLeading) {
+            if !reactions.isEmpty {
+                HStack(spacing: 3) {
+                    ForEach(reactions.prefix(4)) { reaction in
+                        Button {
+                            withAnimation(messageMotion) {
+                                react(reaction.emoji)
+                            }
+                        } label: {
+                            MessageReactionChip(reaction: reaction)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canReact || isActionPending)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.82).combined(with: .opacity)
+                        )
+                    }
+                }
+                .offset(y: 13)
+            }
+        }
+        .padding(.bottom, reactions.isEmpty ? 0 : 13)
+        .animation(messageMotion, value: reactions)
+        .animation(messageMotion, value: message.deliveryState.rawValue)
+        .animation(messageMotion, value: isActionPending)
+        .onLongPressGesture(minimumDuration: 0.32, perform: presentContext)
+        .accessibilityAction(
+            named: Text(copy("Действия сообщения", "Message actions")),
+            presentContext
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var messageSurface: some View {
+        if let videoNote = standaloneVideoNoteAttachment {
+            standaloneVideoNote(videoNote)
+                .environment(\.nexusMessageIsOutgoing, message.isOutgoing)
+        } else if let sticker = standaloneStickerAttachment {
+            standaloneSticker(sticker)
+                .environment(\.nexusMessageIsOutgoing, message.isOutgoing)
+        } else {
+            regularMessageSurface
+                .offset(
+                    x: message.isOutgoing
+                        ? -NexusConversationMetric
+                            .messageRegularSurfaceEdgeOffset
+                        : NexusConversationMetric
+                            .messageRegularSurfaceEdgeOffset
+                )
+        }
+    }
+
+    private var regularMessageSurface: some View {
+        MessageWidthCappedLayout(
+            maximumWidth: NexusConversationMetric.messageMaximumWidth
+                - NexusConversationMetric.messageContentHorizontalInset * 2
+        ) {
+            VStack(alignment: .leading, spacing: 4) {
+                if showsSenderIdentity,
+                   !message.isOutgoing,
+                   beginsGroup
+                {
+                    senderIdentity
+                }
+                if metadata.isForwarded {
+                    Label(
+                        copy("Пересланное сообщение", "Forwarded message"),
+                        systemImage: "arrowshape.turn.up.right.fill"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(message.isOutgoing
+                        ? outgoingAccent : NexusColor.electricBlue)
+                }
+                if let replyPreview {
+                    HStack(spacing: 6) {
+                        Capsule()
+                            .fill(message.isOutgoing
+                                ? outgoingAccent
+                                : NexusColor.electricBlue)
+                            .frame(width: 3, height: 30)
+                        Text(replyPreview)
+                            .font(.caption)
+                            .foregroundStyle(message.isOutgoing
+                                ? outgoingSecondary
+                                : NexusColor.textSecondary)
+                            .lineLimit(2)
+                    }
+                }
+                messageContentAndFooter
+            }
+        }
+        .environment(\.nexusMessageIsOutgoing, message.isOutgoing)
+        .padding(
+            .horizontal,
+            NexusConversationMetric.messageContentHorizontalInset
+        )
+        .padding(.top, NexusConversationMetric.messageContentTopInset)
+        .padding(.bottom, NexusConversationMetric.messageContentBottomInset)
+        .background { bubbleBackground }
+        .clipShape(bubbleShape)
+        .overlay {
+            bubbleShape.stroke(
+                colorScheme == .dark
+                    ? (message.isOutgoing
+                        ? Color.white.opacity(0.055)
+                        : Color.white.opacity(0.045))
+                    : Color.clear,
+                lineWidth: 0.5
+            )
+        }
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.14 : 0.075),
+            radius: colorScheme == .dark ? 2 : 1,
+            x: 0,
+            y: 1
+        )
+        .overlay(alignment: .bottomLeading) {
+            if isActionPending {
+                ProgressView()
+                    .controlSize(.mini)
+                    .padding(5)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .offset(y: 13)
+            }
+        }
+    }
+
+    private var standaloneVideoNoteAttachment: MediaAttachment? {
+        guard metadata.structuredContent == nil,
+              !metadata.isForwarded,
+              replyPreview == nil,
+              let attachment = ConversationPresentation
+                .standaloneCircularVideoNote(in: message.content)
+        else { return nil }
+        return attachment
+    }
+
+    private var standaloneStickerAttachment: MediaAttachment? {
+        guard metadata.structuredContent == nil,
+              !metadata.isForwarded,
+              replyPreview == nil,
+              let attachment = ConversationPresentation
+                .standaloneSticker(in: message.content)
+        else { return nil }
+        return attachment
+    }
+
+    private var videoNoteLayout: ConversationCircularVideoNoteLayout {
+        ConversationPresentation.circularVideoNoteLayout(
+            containerWidth: NexusConversationMetric.referenceWidth,
+            isOutgoing: message.isOutgoing
+        )
+    }
+
+    private func standaloneVideoNote(
+        _ attachment: MediaAttachment
+    ) -> some View {
+        ZStack {
+            // Keeps the video-note silhouette stable while the real backend
+            // media resource is being resolved. MediaMessageContent still owns
+            // preparation, retry and playback; this is presentation only.
+            Circle()
+                .fill(colorScheme == .dark
+                    ? Color.black.opacity(0.28)
+                    : Color.primary.opacity(0.06))
+
+            MediaMessageContent(
+                store: store,
+                caption: nil,
+                attachments: [attachment],
+                viewerTitle: conversationTitle,
+                messageDate: message.createdAt,
+                canDelete: message.messageID != nil,
+                delete: delete,
+                copy: copy
+            )
+        }
+        .frame(
+            width: videoNoteLayout.diameter,
+            height: videoNoteLayout.diameter
+        )
+        .clipShape(Circle())
+        .overlay {
+            Circle().stroke(Color.white.opacity(0.86), lineWidth: 1)
+        }
+        .overlay(alignment: .bottomLeading) {
+            videoNoteDurationBadge(attachment.duration)
+                .offset(x: message.isOutgoing ? 2 : 20, y: 1)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            videoNoteFooter
+                .offset(x: message.isOutgoing ? -2 : -20, y: 1)
+        }
+        .overlay(alignment: .bottomLeading) {
+            if isActionPending {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(.white)
+                    .padding(5)
+                    .background(Color.black.opacity(0.58), in: Circle())
+                    .offset(x: 2, y: -24)
+            }
+        }
+        .contentShape(Circle())
+        // Standard bubbles begin two points from the screen edge. The circular
+        // media reference begins at eight, so its renderer owns six more.
+        .padding(
+            .horizontal,
+            max(
+                0,
+                videoNoteLayout.edgeInset
+                    - NexusConversationMetric.messageHorizontalInset
+            )
+        )
+    }
+
+    private func standaloneSticker(
+        _ attachment: MediaAttachment
+    ) -> some View {
+        MediaMessageContent(
+            store: store,
+            caption: nil,
+            attachments: [attachment],
+            viewerTitle: conversationTitle,
+            messageDate: message.createdAt,
+            canDelete: message.messageID != nil,
+            delete: delete,
+            copy: copy
+        )
+        .frame(width: 220, height: 220)
+        .overlay(alignment: .bottomTrailing) {
+            videoNoteFooter
+                .offset(x: -2, y: -2)
+        }
+        .overlay(alignment: .bottomLeading) {
+            if isActionPending {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(.white)
+                    .padding(5)
+                    .background(Color.black.opacity(0.58), in: Circle())
+                    .offset(x: 2, y: -2)
+            }
+        }
+        .contentShape(Rectangle())
+        .padding(
+            .horizontal,
+            max(
+                0,
+                ConversationPresentation.circularVideoNoteLayout(
+                    containerWidth: NexusConversationMetric.referenceWidth,
+                    isOutgoing: message.isOutgoing
+                ).edgeInset - NexusConversationMetric.messageHorizontalInset
+            )
+        )
+    }
+
+    private func videoNoteDurationBadge(_ duration: Duration?) -> some View {
+        HStack(spacing: 3) {
+            Text(videoNoteDuration(duration))
+                .monospacedDigit()
+            Circle()
+                .fill(Color.white.opacity(0.86))
+                .frame(width: 3, height: 3)
+        }
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 5)
+        .frame(height: 17)
+        .background(Color.black.opacity(0.40), in: Capsule())
+        .accessibilityLabel(copy(
+            "Длительность " + videoNoteDuration(duration),
+            "Duration " + videoNoteDuration(duration)
+        ))
+    }
+
+    private var videoNoteFooter: some View {
+        HStack(spacing: 2) {
+            Text(message.createdAt.formatted(date: .omitted, time: .shortened))
+                .monospacedDigit()
+            if message.isOutgoing {
+                deliveryState
+            }
+        }
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 5)
+        .frame(height: 17)
+        .background(Color.black.opacity(0.40), in: Capsule())
+    }
+
+    private func videoNoteDuration(_ duration: Duration?) -> String {
+        let totalSeconds = max(0, Int(duration?.components.seconds ?? 0))
+        return String(
+            format: "%d:%02d",
+            totalSeconds / 60,
+            totalSeconds % 60
+        )
+    }
+
+    private var senderIdentity: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(senderDisplayName)
+                .font(.system(
+                    size: NexusConversationMetric.groupSenderNameSize,
+                    weight: .regular
+                ))
+                .frame(
+                    height: NexusConversationMetric.groupSenderNameLineHeight
+                )
+                .foregroundStyle(senderAccent)
+                .lineLimit(1)
+            if let badge = senderBadge {
+                Text(badge)
+                    .font(.system(
+                        size: NexusConversationMetric.groupRoleSize,
+                        weight: .regular
+                    ))
+                    .frame(height: NexusConversationMetric.groupRoleLineHeight)
+                    .foregroundStyle(senderBadgeAccent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(
+                        senderBadgeAccent.opacity(0.12),
+                        in: Capsule()
+                    )
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(senderAccessibilityLabel)
+    }
+
+    private var senderAvatar: some View {
+        ZStack {
+            Circle().fill(senderAccent.opacity(0.17))
+            NexusRemoteImage(url: senderPresentation?.avatarURL) { phase in
+                switch phase {
+                case let .success(image):
+                    image.resizable().scaledToFill()
+                case .empty, .failure:
+                    Text(senderInitials)
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(senderAccent)
+                }
+            }
+        }
+        .frame(
+            width: NexusConversationMetric.groupSenderAvatarSize,
+            height: NexusConversationMetric.groupSenderAvatarSize
+        )
+        .clipShape(Circle())
+        .accessibilityLabel(senderDisplayName)
+    }
+
+    private var senderDisplayName: String {
+        if let value = senderPresentation?.displayName?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !value.isEmpty
+        {
+            return value
+        }
+        return copy("Участник", "Member")
+    }
+
+    private var senderInitials: String {
+        let words = senderDisplayName.split(separator: " ").prefix(2)
+        let value = words.compactMap(\.first).map(String.init).joined()
+        return value.isEmpty ? "N" : value.uppercased()
+    }
+
+    private var senderBadge: String? {
+        if let custom = senderPresentation?.customTitle,
+           !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return custom
+        }
+        switch senderPresentation?.role {
+        case .owner: return copy("владелец", "owner")
+        case .admin: return copy("админ", "admin")
+        default: return nil
+        }
+    }
+
+    private var senderAccessibilityLabel: String {
+        guard let senderBadge else { return senderDisplayName }
+        return "\(senderDisplayName), \(senderBadge)"
+    }
+
+    private var senderAccent: Color {
+        // The visible sender-name variants in group screen `6965:20347` use
+        // RGB 0/136/255. The backend contract currently has no author-color
+        // field, so do not invent a pseudo-random color from a user ID.
+        Color(red: 0, green: 136 / 255, blue: 1)
+    }
+
+    private var senderBadgeAccent: Color {
+        // Figma's Owner role variant is RGB 203/48/224. Other verified roles
+        // use the regular group accent until the API exposes a role color.
+        senderPresentation?.role == .owner
+            ? Color(red: 203 / 255, green: 48 / 255, blue: 224 / 255)
+            : senderAccent
+    }
+
+    @ViewBuilder
+    private var messageContentAndFooter: some View {
+        if case let .text(text) = message.content,
+           !metadata.isForwarded,
+           replyPreview == nil,
+           metadata.structuredContent == nil
+        {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .lastTextBaseline, spacing: 6) {
+                    messageText(text)
+                        .fixedSize(horizontal: true, vertical: true)
+                    footer
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    messageText(text)
+                    footer.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        } else {
+            content
+            footer.frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    private func messageText(_ text: String) -> some View {
+        Text(text)
+            .font(NexusConversationTypography.message)
+            .lineSpacing(1)
+            .foregroundStyle(messageTextColor)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 2) {
+            if metadata.isPinned {
+                Image(systemName: "pin.fill")
+                    .accessibilityLabel(copy("Закреплено", "Pinned"))
+            }
+            if message.editedAt != nil {
+                Text(copy("изм.", "edited"))
+            }
+            Text(message.createdAt.formatted(date: .omitted, time: .shortened))
+                .monospacedDigit()
+            if message.isOutgoing {
+                deliveryState
+                    .transition(reduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.78).combined(with: .opacity))
+            }
+        }
+        .font(NexusConversationTypography.metadata)
+        .foregroundStyle(footerColor)
+        .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private var messageTextColor: Color {
+        if message.isOutgoing, colorScheme == .dark { return .white }
+        return NexusColor.textPrimary
+    }
+
+    private var footerColor: Color {
+        guard message.isOutgoing else { return NexusColor.textSecondary }
+        return colorScheme == .dark
+            ? Color(red: 0.68, green: 0.82, blue: 0.91)
+            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+    }
+
+    private var outgoingAccent: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.90)
+            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+    }
+
+    private var outgoingSecondary: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.72)
+            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+    }
+
+    private var messageMotion: Animation? {
+        reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88)
+    }
+
+    @ViewBuilder
+    private var bubbleBackground: some View {
+        if message.isOutgoing {
+            if colorScheme == .dark {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.16, green: 0.35, blue: 0.27),
+                        Color(red: 0.10, green: 0.27, blue: 0.20),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            } else {
+                // Figma outgoing bubble fill from `6965:20368`.
+                Color(red: 239 / 255, green: 254 / 255, blue: 221 / 255)
+            }
+        } else {
+            if colorScheme == .dark {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.18, green: 0.15, blue: 0.21),
+                        Color(red: 0.115, green: 0.12, blue: 0.15),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            } else {
+                Color.white
+            }
+        }
+    }
+
+    private var bubbleShape: NexusMessageBubbleShape {
+        NexusMessageBubbleShape(
+            isOutgoing: message.isOutgoing,
+            beginsGroup: beginsGroup,
+            endsGroup: endsGroup
+        )
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let structured = metadata.structuredContent {
+            StructuredMessageContent(content: structured, copy: copy)
+        } else {
+            switch message.content {
+            case let .text(text):
+                messageText(text)
+            case let .system(text):
+                Label(text, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(NexusColor.textSecondary)
+            case .deleted:
+                Label(
+                    copy("Сообщение удалено", "Message deleted"),
+                    systemImage: "trash"
+                )
+                .font(.footnote.italic())
+                .foregroundStyle(NexusColor.textSecondary)
+            case let .unsupported(type):
+                unsupported(type)
+            case let .media(caption, attachments):
+                MediaMessageContent(
+                    store: store,
+                    caption: caption,
+                    attachments: attachments,
+                    viewerTitle: conversationTitle,
+                    messageDate: message.createdAt,
+                    canDelete: message.messageID != nil,
+                    delete: delete,
+                    copy: copy
+                )
+            }
+        }
+    }
+
+    private func unsupported(_ type: String) -> some View {
+        Button(action: store.refresh) {
+            HStack(spacing: 8) {
+                Image(systemName: unsupportedIcon(type))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(NexusColor.electricBlue)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        NexusColor.electricBlue.opacity(0.13),
+                        in: Circle()
+                    )
+                Text(unsupportedTitle(type))
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(messageTextColor)
+                    .lineLimit(1)
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(message.isOutgoing
+                        ? outgoingAccent : NexusColor.electricBlue)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(store.isRefreshing)
+        .accessibilityHint(copy(
+            "Повторно загружает историю чата",
+            "Reloads chat history"
+        ))
+    }
+
+    private func unsupportedTitle(_ type: String) -> String {
+        switch ConversationPresentation.unavailableContentKind(for: type) {
+        case .media:
+            copy("Медиа", "Media")
+        case .audio:
+            copy("Аудио", "Audio")
+        case .message:
+            copy("Сообщение", "Message")
+        }
+    }
+
+    private func unsupportedIcon(_ type: String) -> String {
+        switch ConversationPresentation.unavailableContentKind(for: type) {
+        case .media: "photo"
+        case .audio: "waveform"
+        case .message: "doc.text"
+        }
+    }
+
+    @ViewBuilder
+    private var deliveryState: some View {
+        let presentation = ConversationPresentation.deliveryIndicator(
+            for: message.deliveryState
+        )
+        ZStack {
+            switch presentation.kind {
+            case .pending:
+                Image(systemName: "clock")
+                    .font(.system(size: 9, weight: .medium))
+                    .accessibilityLabel(copy("В очереди", "Queued"))
+            case .submitting:
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.68)
+                    .frame(width: 12, height: 12)
+                    .accessibilityLabel(copy("Отправляется", "Sending"))
+            case .accepted:
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .accessibilityLabel(copy("Отправлено", "Sent"))
+            case .delivered:
+                DeliveryCheckmarks(color: footerColor)
+                    .accessibilityLabel(copy("Доставлено", "Delivered"))
+            case .read:
+                DeliveryCheckmarks(color: readReceiptColor)
+                    .accessibilityLabel(copy("Прочитано", "Read"))
+            case .retry:
+                Button(action: retry) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(NexusColor.danger)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel(copy("Повторить отправку", "Retry send"))
+            case .hidden:
+                EmptyView()
+            }
+        }
+        .id(message.deliveryState.rawValue)
+        .transition(
+            reduceMotion
+                ? .opacity
+                : .scale(scale: 0.82).combined(with: .opacity)
+        )
+    }
+
+    private var readReceiptColor: Color {
+        // The verified message matrix keeps time and both receipt ticks in one
+        // adaptive bubble accent. Delivered/read remain distinguishable to
+        // VoiceOver through their explicit labels, without inventing a blue
+        // transport state that is absent from the supplied reference.
+        footerColor
+    }
+}
+
+private struct MessageReactionChip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let reaction: MessageReaction
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(reaction.emoji)
+                .font(.system(size: 13))
+            if reaction.count > 1 {
+                Text(reaction.count.formatted())
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .contentTransition(
+                        reduceMotion ? .identity : .numericText()
+                    )
+            }
+        }
+        .foregroundStyle(reaction.isMine
+            ? NexusColor.electricBlue : NexusColor.textPrimary)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 27)
+        .background(
+            reaction.isMine
+                ? NexusColor.electricBlue.opacity(0.18)
+                : Color.primary.opacity(0.09),
+            in: Capsule(style: .continuous)
+        )
+        .overlay {
+            Capsule(style: .continuous)
+                .stroke(
+                    reaction.isMine
+                        ? NexusColor.electricBlue.opacity(0.34)
+                        : Color.primary.opacity(0.10),
+                    lineWidth: 0.5
+                )
+        }
+        .contentShape(Capsule(style: .continuous))
+        .animation(
+            reduceMotion ? nil : NexusMotion.quick,
+            value: reaction.count
+        )
+        .animation(
+            reduceMotion ? nil : NexusMotion.quick,
+            value: reaction.isMine
+        )
+    }
+}
+
+private struct MessageContextOverlay: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    let message: Message
+    let metadata: MessageActionMetadata
+    let exportPayload: MessageExportPayload?
+    let replyPreview: String?
+    let canReact: Bool
+    let capabilities: NexusMessageContextCapabilities
+    let isActionPending: Bool
+    let copy: (String, String) -> String
+    let dismiss: () -> Void
+    let reply: () -> Void
+    let edit: () -> Void
+    let react: (String) -> Void
+    let togglePin: () -> Void
+    let forward: () -> Void
+    let delete: () -> Void
+    let select: () -> Void
+
+    @State private var showsExtendedReactions = false
+
+    private let quickReactions = ["😀", "👋", "🤝", "🥰", "🐵", "❤️", "🥳"]
+    private let extendedReactions = ["👍", "🔥", "😂", "😮", "😢", "🎉", "🤔"]
+
+    var body: some View {
+        ZStack {
+            backdrop
+                .ignoresSafeArea()
+                .onTapGesture(perform: dismiss)
+
+            HStack(alignment: .bottom, spacing: 0) {
+                if message.isOutgoing { Spacer(minLength: 30) }
+                NexusLiquidContainer(spacing: 7) {
+                    VStack(
+                        alignment: message.isOutgoing ? .trailing : .leading,
+                        spacing: 7
+                    ) {
+                        if canReact {
+                            reactionStrip
+                            if showsExtendedReactions {
+                                extendedReactionStrip
+                                    .transition(.opacity.combined(
+                                        with: .scale(scale: 0.96)
+                                    ))
+                            }
+                        }
+                        preview
+                        actionMenu
+                    }
+                }
+                .frame(maxWidth: 310, alignment: message.isOutgoing
+                    ? .trailing : .leading)
+                if !message.isOutgoing { Spacer(minLength: 30) }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 34)
+            .frame(maxWidth: .infinity)
+        }
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88),
+            value: isActionPending
+        )
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.86),
+            value: showsExtendedReactions
+        )
+        .accessibilityAddTraits(.isModal)
+    }
+
+    @ViewBuilder
+    private var backdrop: some View {
+        if reduceTransparency {
+            Color.black.opacity(colorScheme == .dark ? 0.82 : 0.58)
+        } else {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(colorScheme == .dark ? 0.42 : 0.22))
+        }
+    }
+
+    private var reactionStrip: some View {
+        NexusLiquidSurface(
+            shape: Capsule(style: .continuous),
+            isInteractive: true
+        ) {
+            HStack(spacing: 6) {
+                ForEach(quickReactions, id: \.self) { emoji in
+                    Button {
+                        react(emoji)
+                    } label: {
+                        Text(emoji)
+                            .font(.system(size: 22))
+                            .frame(width: 38, height: 38)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .disabled(isActionPending)
+                }
+                Button {
+                    withAnimation(
+                        reduceMotion
+                            ? nil
+                            : .spring(response: 0.25, dampingFraction: 0.86)
+                    ) {
+                        showsExtendedReactions.toggle()
+                    }
+                } label: {
+                    Image(systemName: showsExtendedReactions
+                        ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .background(Color.primary.opacity(0.08), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel(copy(
+                    showsExtendedReactions
+                        ? "Скрыть реакции" : "Показать больше реакций",
+                    showsExtendedReactions
+                        ? "Hide reactions" : "Show more reactions"
+                ))
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .frame(width: 354, height: 46)
+        }
+        .overlay {
+            Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+        }
+        .shadow(color: Color.black.opacity(0.14), radius: 18, y: 7)
+        .nexusEntrance(offset: 8)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var extendedReactionStrip: some View {
+        NexusLiquidSurface(
+            shape: Capsule(style: .continuous),
+            isInteractive: true
+        ) {
+            HStack(spacing: 6) {
+                ForEach(extendedReactions, id: \.self) { emoji in
+                    Button {
+                        react(emoji)
+                    } label: {
+                        Text(emoji)
+                            .font(.system(size: 22))
+                            .frame(width: 38, height: 38)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .disabled(isActionPending)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .frame(height: 46)
+        }
+        .overlay {
+            Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+        }
+        .nexusEntrance(offset: 6, delay: 0.025)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if metadata.isForwarded {
+                Label(
+                    copy("Пересланное сообщение", "Forwarded message"),
+                    systemImage: "arrowshape.turn.up.right.fill"
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(previewAccent)
+            }
+            if let replyPreview {
+                HStack(spacing: 6) {
+                    Capsule()
+                        .fill(previewAccent)
+                        .frame(width: 3, height: 26)
+                    Text(replyPreview)
+                        .font(.caption)
+                        .foregroundStyle(previewSecondary)
+                        .lineLimit(2)
+                }
+            }
+            Label {
+                Text(previewText)
+                    .font(.body)
+                    .foregroundStyle(NexusColor.textPrimary)
+                    .lineLimit(8)
+                    .multilineTextAlignment(.leading)
+            } icon: {
+                if let previewIcon {
+                    Image(systemName: previewIcon)
+                        .foregroundStyle(previewAccent)
+                }
+            }
+            HStack(spacing: 3) {
+                Spacer(minLength: 10)
+                if metadata.isPinned {
+                    Image(systemName: "pin.fill")
+                }
+                Text(message.createdAt.formatted(date: .omitted, time: .shortened))
+                    .font(.caption2.monospacedDigit())
+            }
+            .foregroundStyle(previewSecondary)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 310, alignment: .leading)
+        .background { previewBackground }
+        .clipShape(NexusMessageBubbleShape(
+            isOutgoing: message.isOutgoing,
+            beginsGroup: true,
+            endsGroup: true
+        ))
+        .overlay {
+            NexusMessageBubbleShape(
+                isOutgoing: message.isOutgoing,
+                beginsGroup: true,
+                endsGroup: true
+            )
+            .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+        }
+        .shadow(color: Color.black.opacity(0.18), radius: 18, y: 8)
+        .nexusEntrance(offset: 9, delay: 0.035)
+    }
+
+    private var actionMenu: some View {
+        NexusLiquidSurface(
+            shape: RoundedRectangle(
+                cornerRadius: 30,
+                style: .continuous
+            ),
+            isInteractive: true
+        ) {
+            VStack(spacing: 0) {
+                ForEach(capabilities.orderedActions) { action in
+                    if action == .select { menuDivider }
+                    contextAction(for: action)
+                }
+            }
+            .padding(.vertical, 10)
+            .frame(width: 238)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+        }
+        .shadow(color: Color.black.opacity(0.16), radius: 20, y: 8)
+        .nexusEntrance(offset: 11, delay: 0.06)
+    }
+
+    @ViewBuilder
+    private func contextAction(
+        for kind: NexusMessageContextAction
+    ) -> some View {
+        switch kind {
+        case .reply:
+            contextAction(
+                copy("Ответить", "Reply"),
+                systemName: "arrowshape.turn.up.left",
+                action: reply
+            )
+        case .copy:
+#if canImport(UIKit) || canImport(AppKit)
+            if let exportPayload {
+                contextAction(
+                    copy("Скопировать", "Copy"),
+                    systemName: "doc.on.doc"
+                ) {
+                    NativeMessageClipboard.write(exportPayload.text)
+                    dismiss()
+                }
+            }
+#endif
+        case .edit:
+            contextAction(
+                copy("Изменить", "Edit"),
+                systemName: "square.and.pencil",
+                disabled: isActionPending,
+                action: edit
+            )
+        case .pin:
+            contextAction(
+                metadata.isPinned
+                    ? copy("Открепить", "Unpin")
+                    : copy("Закрепить", "Pin"),
+                systemName: metadata.isPinned ? "pin.slash" : "pin",
+                disabled: isActionPending,
+                action: togglePin
+            )
+        case .forward:
+            contextAction(
+                copy("Переслать", "Forward"),
+                systemName: "arrowshape.turn.up.right",
+                disabled: isActionPending,
+                action: forward
+            )
+        case .delete:
+            contextAction(
+                copy("Удалить", "Delete"),
+                systemName: "trash",
+                isDestructive: true,
+                disabled: isActionPending,
+                action: delete
+            )
+        case .select:
+            contextAction(
+                copy("Выбрать", "Select"),
+                systemName: "checkmark.circle",
+                action: select
+            )
+        }
+    }
+
+    private func contextAction(
+        _ title: String,
+        systemName: String,
+        isDestructive: Bool = false,
+        disabled: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            contextActionLabel(
+                title,
+                systemName: systemName,
+                isDestructive: isDestructive
+            )
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .animation(
+            reduceMotion ? nil : NexusMotion.quick,
+            value: disabled
+        )
+    }
+
+    private func contextActionLabel(
+        _ title: String,
+        systemName: String,
+        isDestructive: Bool
+    ) -> some View {
+        HStack(spacing: 12) {
+            Text(title)
+                .font(.body)
+            Spacer(minLength: 12)
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 24)
+        }
+        .foregroundStyle(isDestructive ? NexusColor.danger : NexusColor.textPrimary)
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .contentShape(Rectangle())
+    }
+
+    private var menuDivider: some View {
+        Divider()
+            .padding(.leading, 14)
+            .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private var previewBackground: some View {
+        if message.isOutgoing {
+            Rectangle().fill(colorScheme == .dark
+                ? Color(red: 0.16, green: 0.35, blue: 0.28)
+                : Color(red: 0.79, green: 0.94, blue: 0.70))
+        } else if reduceTransparency {
+            Rectangle().fill(colorScheme == .dark
+                ? Color(red: 0.14, green: 0.16, blue: 0.17)
+                : Color.white)
+        } else {
+            Rectangle().fill(.regularMaterial)
+        }
+    }
+
+    private var previewAccent: Color {
+        if !message.isOutgoing { return NexusColor.electricBlue }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.90)
+            : Color(red: 0.13, green: 0.49, blue: 0.31)
+    }
+
+    private var previewSecondary: Color {
+        if !message.isOutgoing { return NexusColor.textSecondary }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.72)
+            : Color(red: 0.22, green: 0.40, blue: 0.28)
+    }
+
+    private var previewText: String {
+        switch message.content {
+        case let .text(text), let .system(text):
+            return text
+        case let .media(caption, attachments):
+            if let caption, !caption.isEmpty { return caption }
+            return attachments.first?.fileName
+                ?? copy("Медиа", "Media")
+        case .deleted:
+            return copy("Сообщение удалено", "Message deleted")
+        case let .unsupported(type):
+            return type
+        }
+    }
+
+    private var previewIcon: String? {
+        switch message.content {
+        case .text:
+            nil
+        case .system:
+            "info.circle"
+        case let .media(_, attachments):
+            switch attachments.first?.kind {
+            case .photo, .gif, .sticker: "photo"
+            case .video, .videoNote: "video"
+            case .voice, .audio: "waveform"
+            case .document: "doc"
+            default: "paperclip"
+            }
+        case .deleted:
+            "trash"
+        case .unsupported:
+            "lock.doc"
+        }
+    }
+}
+
+private struct DeliveryCheckmarks: View {
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: -5) {
+            Image(systemName: "checkmark")
+            Image(systemName: "checkmark")
+        }
+        .font(.system(size: 9, weight: .semibold))
+        .foregroundStyle(color)
+        .frame(width: 13, height: 12)
+        .accessibilityElement(children: .ignore)
+    }
+}
+
+private struct SwipeToReplyBubble<Content: View>: View {
+    let enabled: Bool
+    let reply: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @GestureState private var dragOffset: CGFloat = 0
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(NexusColor.cyan)
+                .frame(width: 42, height: 42)
+                .opacity(min(1, horizontalOffset / 42))
+                .accessibilityHidden(true)
+            content()
+                .offset(x: horizontalOffset)
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18)
+                .updating($dragOffset) { value, state, _ in
+                    guard enabled,
+                          value.translation.width > 0,
+                          abs(value.translation.width)
+                            > abs(value.translation.height) * 1.25
+                    else { return }
+                    state = min(72, value.translation.width)
+                }
+                .onEnded { value in
+                    guard enabled,
+                          value.translation.width >= 54,
+                          abs(value.translation.width)
+                            > abs(value.translation.height) * 1.25
+                    else { return }
+                    reply()
+                }
+        )
+    }
+
+    private var horizontalOffset: CGFloat {
+        max(0, min(72, dragOffset))
+    }
+}
+
+private struct ReplyComposerPanel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let preview: String
+    let copy: (String, String) -> String
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: NexusSpacing.sm) {
+            Capsule()
+                .fill(NexusColor.cyan)
+                .frame(width: 3, height: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(copy("Ответ", "Reply"))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(NexusColor.cyan)
+                Text(preview)
+                    .font(.caption)
+                    .foregroundStyle(NexusColor.textSecondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Button(action: cancel) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .symbolRenderingMode(.hierarchical)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(copy("Отменить ответ", "Cancel reply"))
+        }
+        .padding(.horizontal, NexusSpacing.xs)
+        .padding(.vertical, 6)
+        .background {
+            NexusLiquidSurface(
+                shape: RoundedRectangle(
+                    cornerRadius: NexusRadius.compact,
+                    style: .continuous
+                )
+            ) { Color.clear }
+        }
+        .animation(
+            reduceMotion ? nil : NexusMotion.quick,
+            value: preview
+        )
+    }
+}
+
+private struct MessageEditSheet: View {
+    let message: Message
+    let copy: (String, String) -> String
+    let save: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var text: String
+
+    init(
+        message: Message,
+        copy: @escaping (String, String) -> String,
+        save: @escaping (String) -> Void
+    ) {
+        self.message = message
+        self.copy = copy
+        self.save = save
+        if case let .text(value) = message.content {
+            _text = State(initialValue: value)
+        } else {
+            _text = State(initialValue: "")
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NexusAmbientBackground()
+                VStack(alignment: .leading, spacing: NexusSpacing.sm) {
+                    TextField(
+                        copy("Сообщение", "Message"),
+                        text: $text,
+                        axis: .vertical
+                    )
+                    .lineLimit(3...10)
+                    .padding(NexusSpacing.md)
+                    .background(
+                        Color.primary.opacity(0.07),
+                        in: RoundedRectangle(
+                            cornerRadius: NexusRadius.control,
+                            style: .continuous
+                        )
+                    )
+                    Text(
+                        "\(text.unicodeScalars.count.formatted()) / "
+                            + "\(MessagingLimits.maximumTextUnicodeScalars.formatted())"
+                    )
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(isValid
+                        ? NexusColor.textSecondary : NexusColor.danger)
+                    Spacer(minLength: 0)
+                }
+                .padding(NexusSpacing.md)
+            }
+            .navigationTitle(copy("Изменить", "Edit"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(copy("Отмена", "Cancel")) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copy("Готово", "Done")) { save(text) }
+                        .disabled(!isValid)
+                }
+            }
+        }
+    }
+
+    private var isValid: Bool {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !normalized.isEmpty
+            && text.unicodeScalars.count
+                <= MessagingLimits.maximumTextUnicodeScalars
+    }
+}
+
+private struct MessageSearchSheet: View {
+    @Bindable var store: MessagingStore
+    @Binding var query: String
+    let copy: (String, String) -> String
+    let select: (Message) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NexusAmbientBackground()
+                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView(
+                        copy("Поиск сообщений", "Search messages"),
+                        systemImage: "magnifyingglass",
+                        description: Text(copy(
+                            "Введите текст из сообщения",
+                            "Enter text from a message"
+                        ))
+                    )
+                } else if store.searchResults.isEmpty && !store.isSearching {
+                    ContentUnavailableView.search(text: query)
+                } else {
+                    List(store.searchResults) { message in
+                        Button { select(message) } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(preview(message))
+                                    .font(.body)
+                                    .foregroundStyle(NexusColor.textPrimary)
+                                    .lineLimit(3)
+                                Text(message.createdAt.formatted(
+                                    date: .abbreviated,
+                                    time: .shortened
+                                ))
+                                .font(.caption)
+                                .foregroundStyle(NexusColor.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.primary.opacity(0.045))
+                    }
+                    .scrollContentBackground(.hidden)
+                }
+                if store.isSearching {
+                    ProgressView()
+                        .padding(10)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .padding(.top, NexusSpacing.sm)
+                }
+            }
+            .navigationTitle(copy("Поиск", "Search"))
+            .searchable(
+                text: $query,
+                placement: .automatic,
+                prompt: copy("Сообщения", "Messages")
+            )
+            .onChange(of: query) { _, value in
+                store.scheduleSearch(value)
+            }
+            .onAppear { store.scheduleSearch(query) }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(copy("Готово", "Done")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func preview(_ message: Message) -> String {
+        switch message.content {
+        case let .text(text), let .system(text): text
+        case let .media(caption, attachments):
+            caption?.isEmpty == false
+                ? caption!
+                : attachments.first?.fileName ?? copy("Медиа", "Media")
+        case .deleted: copy("Сообщение удалено", "Message deleted")
+        case .unsupported: copy("Сообщение", "Message")
+        }
+    }
+}
+
+private struct ForwardMessageSheet: View {
+    @Bindable var store: MessagingStore
+    let copy: (String, String) -> String
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                NexusAmbientBackground()
+                content
+            }
+            .navigationTitle(copy("Переслать", "Forward"))
+            .searchable(
+                text: $store.forwardSearchQuery,
+                prompt: copy("Поиск чата", "Search chats")
+            )
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(copy("Отмена", "Cancel"), action: store.cancelForward)
+                        .disabled(store.isForwarding)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if store.isLoadingForwardTargets {
+            VStack(spacing: NexusSpacing.sm) {
+                ProgressView().controlSize(.large).tint(NexusColor.cyan)
+                Text(copy("Загружаем чаты…", "Loading chats…"))
+                    .foregroundStyle(NexusColor.textSecondary)
+            }
+        } else if store.visibleForwardTargets.isEmpty {
+            ContentUnavailableView {
+                Label(
+                    store.forwardSearchQuery.isEmpty
+                        ? copy("Нет доступных чатов", "No available chats")
+                        : copy("Ничего не найдено", "No results"),
+                    systemImage: "arrowshape.turn.up.right"
+                )
+            } description: {
+                Text(copy(
+                    "Секретные и недоступные для публикации чаты скрыты.",
+                    "Secret and read-only chats are hidden."
+                ))
+            } actions: {
+                if store.forwardSearchQuery.isEmpty {
+                    Button(
+                        copy("Повторить", "Retry"),
+                        action: store.reloadForwardTargets
+                    )
+                    .disabled(store.isForwarding)
+                }
+            }
+        } else {
+            List(store.visibleForwardTargets) { target in
+                Button { store.forward(to: target) } label: {
+                    HStack(spacing: NexusSpacing.sm) {
+                        Image(systemName: icon(for: target.kind))
+                            .font(.headline)
+                            .foregroundStyle(NexusColor.cyan)
+                            .frame(width: 42, height: 42)
+                            .background(
+                                NexusColor.electricBlue.opacity(0.14),
+                                in: Circle()
+                            )
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(target.title)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(NexusColor.textPrimary)
+                                .lineLimit(1)
+                            Text(kindTitle(target.kind))
+                                .font(.caption)
+                                .foregroundStyle(NexusColor.textSecondary)
+                        }
+                        Spacer(minLength: 0)
+                        if store.isForwarding {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrowshape.turn.up.right.fill")
+                                .foregroundStyle(NexusColor.cyan)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isForwarding)
+                .listRowBackground(Color.primary.opacity(0.045))
+            }
+            .scrollContentBackground(.hidden)
+        }
+    }
+
+    private func icon(for kind: ChatKind) -> String {
+        switch kind {
+        case .personal: "person.crop.circle.fill"
+        case .group: "person.2.fill"
+        case .channel: "megaphone.fill"
+        case .saved: "bookmark.fill"
+        default: "bubble.left.fill"
+        }
+    }
+
+    private func kindTitle(_ kind: ChatKind) -> String {
+        switch kind {
+        case .personal: copy("Личный чат", "Private chat")
+        case .group: copy("Группа", "Group")
+        case .channel: copy("Канал", "Channel")
+        case .saved: copy("Избранное", "Saved messages")
+        default: copy("Чат", "Chat")
+        }
+    }
+}
+
+private struct StructuredMessageContent: View {
+    @Environment(\.nexusMessageIsOutgoing) private var isOutgoing
+    @Environment(\.colorScheme) private var colorScheme
+    let content: MessageStructuredContent
+    let copy: (String, String) -> String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+            switch content {
+            case let .contact(contact):
+                contactCard(contact)
+            case let .location(location):
+                locationCard(location)
+            case let .poll(poll):
+                header(icon: "chart.bar.fill", title: poll.question)
+                VStack(spacing: 0) {
+                    ForEach(Array(poll.options.enumerated()), id: \.offset) {
+                        index, option in
+                        HStack(alignment: .center, spacing: 9) {
+                            Circle()
+                                .stroke(structuredAccent.opacity(0.76), lineWidth: 1.2)
+                                .frame(width: 18, height: 18)
+                            Text(option)
+                                .font(.subheadline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(minHeight: 39)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(index + 1). \(option)")
+                        if index < poll.options.count - 1 {
+                            Divider().padding(.leading, 27)
+                        }
+                    }
+                }
+                switch poll.presentationMode {
+                case .readOnly:
+                    Label(
+                        copy(
+                            "Только просмотр",
+                            "View only"
+                        ),
+                        systemImage: "eye"
+                    )
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(structuredSecondary)
+                }
+            case let .checklist(checklist):
+                header(icon: "checklist", title: checklist.title)
+                ForEach(
+                    Array(checklist.items.prefix(12).enumerated()),
+                    id: \.offset
+                ) { _, item in
+                    Label {
+                        Text(item.text)
+                            .font(.subheadline)
+                            .strikethrough(item.isCompleted)
+                    } icon: {
+                        Image(systemName: item.isCompleted
+                              ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(item.isCompleted
+                                             ? structuredAccent
+                                             : structuredSecondary)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: 280, alignment: .leading)
+    }
+
+    private func contactCard(_ contact: MessageContactCard) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle().fill(structuredAccent)
+                    Text(contactInitials(contact.displayName))
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 42, height: 42)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(contact.displayName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(structuredAccent)
+                        .lineLimit(1)
+                    Text(contactSubtitle(contact))
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(contactSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 58)
+
+            Rectangle()
+                .fill(contactDivider)
+                .frame(height: 1)
+
+            HStack(spacing: 0) {
+                Text(copy("СООБЩЕНИЕ", "MESSAGE"))
+                    .frame(maxWidth: .infinity)
+                Rectangle()
+                    .fill(contactDivider)
+                    .frame(width: 1, height: 18)
+                Text(copy("ДОБАВИТЬ", "ADD"))
+                    .frame(maxWidth: .infinity)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(structuredAccent)
+            .frame(height: 38)
+        }
+        .frame(width: 237, height: 97)
+        .background(
+            contactPanelBackground,
+            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+        )
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(structuredAccent)
+                .frame(width: 3)
+        }
+        .padding(.leading, 4)
+        .frame(width: 248, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            contact.displayName + ", " + contactSubtitle(contact)
+        )
+    }
+
+    private func locationCard(_ location: MessageLocationCard) -> some View {
+        Link(destination: mapURL(location)) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .bottomLeading) {
+                    Map(
+                        initialPosition: .region(mapRegion(location)),
+                        interactionModes: []
+                    ) {
+                        Marker(
+                            location.name ?? copy("Геопозиция", "Location"),
+                            coordinate: CLLocationCoordinate2D(
+                                latitude: location.latitude,
+                                longitude: location.longitude
+                            )
+                        )
+                        .tint(Color(red: 0, green: 139 / 255, blue: 1))
+                    }
+                    .mapStyle(.standard(pointsOfInterest: .excludingAll))
+                    .allowsHitTesting(false)
+
+                    Label(
+                        location.isLive
+                            ? copy("Живая геопозиция", "Live location")
+                            : copy("Открыть в Картах", "Open in Maps"),
+                        systemImage: location.isLive
+                            ? "location.fill.viewfinder" : "map.fill"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .frame(height: 27)
+                    .background(Color.black.opacity(0.48), in: Capsule())
+                    .padding(7)
+                }
+                .frame(width: 248, height: 132)
+                .clipShape(RoundedRectangle(
+                    cornerRadius: 13,
+                    style: .continuous
+                ))
+
+                if location.name != nil || location.address != nil {
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let name = location.name {
+                            Text(name)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(structuredAccent)
+                        }
+                        if let address = location.address {
+                            Text(address)
+                                .font(.caption)
+                                .foregroundStyle(structuredSecondary)
+                        }
+                    }
+                    .lineLimit(2)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            location.name
+                ?? location.address
+                ?? copy("Геопозиция", "Location")
+        )
+        .accessibilityHint(copy("Открыть в Картах", "Open in Maps"))
+    }
+
+    private func contactInitials(_ name: String) -> String {
+        let value = name.split(separator: " ")
+            .prefix(2)
+            .compactMap(\.first)
+            .map(String.init)
+            .joined()
+        return value.isEmpty ? "N" : value.uppercased()
+    }
+
+    private func contactSubtitle(_ contact: MessageContactCard) -> String {
+        contact.phones.first
+            ?? contact.emails.first
+            ?? copy("Контакт", "Contact")
+    }
+
+    private func header(icon: String, title: String) -> some View {
+        Label {
+            Text(title)
+                .font(.subheadline.weight(.bold))
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: icon).foregroundStyle(structuredAccent)
+        }
+    }
+
+    private var structuredAccent: Color {
+        guard isOutgoing else {
+            return Color(red: 0, green: 139 / 255, blue: 1)
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.92)
+            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+    }
+
+    private var structuredSecondary: Color {
+        guard isOutgoing else { return NexusColor.textSecondary }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.68)
+            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+    }
+
+    private var contactPanelBackground: Color {
+        if colorScheme == .dark {
+            return Color.white.opacity(isOutgoing ? 0.12 : 0.08)
+        }
+        return isOutgoing
+            ? Color(red: 225 / 255, green: 247 / 255, blue: 202 / 255)
+            : Color(red: 229 / 255, green: 243 / 255, blue: 1)
+    }
+
+    private var contactDivider: Color {
+        if colorScheme == .dark { return Color.white.opacity(0.10) }
+        return isOutgoing
+            ? Color(red: 215 / 255, green: 236 / 255, blue: 193 / 255)
+            : Color(red: 219 / 255, green: 232 / 255, blue: 243 / 255)
+    }
+
+    private var contactSecondary: Color {
+        guard isOutgoing else { return Color(red: 0.30, green: 0.30, blue: 0.32) }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.70)
+            : Color(red: 0.25, green: 0.42, blue: 0.25)
+    }
+
+    private func mapURL(_ location: MessageLocationCard) -> URL {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "maps.apple.com"
+        components.path = "/"
+        let coordinate = "\(location.latitude),\(location.longitude)"
+        components.queryItems = [
+            URLQueryItem(name: "ll", value: coordinate),
+            URLQueryItem(
+                name: "q",
+                value: location.name ?? location.address ?? coordinate
+            ),
+        ]
+        return components.url ?? URL(string: "https://maps.apple.com")!
+    }
+
+    private func mapRegion(
+        _ location: MessageLocationCard
+    ) -> MKCoordinateRegion {
+        MKCoordinateRegion(
+            center: CLLocationCoordinate2D(
+                latitude: location.latitude,
+                longitude: location.longitude
+            ),
+            span: MKCoordinateSpan(
+                latitudeDelta: 0.008,
+                longitudeDelta: 0.008
+            )
+        )
+    }
+}
+
+#if canImport(UIKit) || canImport(AppKit)
+private enum NativeMessageClipboard {
+    static func write(_ value: String) {
+#if canImport(UIKit)
+        UIPasteboard.general.string = value
+#elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+#endif
+    }
+}
+#endif
+
+private enum NexusPickerKind: String, CaseIterable, Identifiable {
+    case gif
+    case stickers
+    case emoji
+
+    var id: String { rawValue }
+}
+
+private struct NexusEmojiPickerPanel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var emojiQuery = ""
+    @State private var category = EmojiCategory.recent
+    @State private var kind = NexusPickerKind.emoji
+    @State private var gifSection = GIFPickerSection.online
+    @State private var stickerSection = StickerPickerSection.online
+
+    let isExpanded: Bool
+    let specialMedia: SpecialMediaStore?
+    let requestedKind: NexusPickerKind?
+    let copy: (String, String) -> String
+    let select: (String) -> Void
+    let selectGIF: (GIFSearchItem) -> Void
+    let selectSticker: (StickerItem) -> Void
+    let deleteBackward: () -> Void
+    let expand: () -> Void
+    let collapse: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        NexusLiquidPanel(cornerRadius: NexusConversationMetric.emojiPanelRadius) {
+            VStack(spacing: 0) {
+                if kind == .emoji {
+                    categoryStrip
+                } else {
+                    specialMediaHeader
+                }
+                searchBar
+                specialMediaRecoveryNotice
+                specialMediaSectionPicker
+                pickerContent
+                pickerToolbar
+            }
+            .padding(.horizontal, NexusConversationMetric.emojiPanelHorizontalInset)
+            .padding(.top, 10)
+        }
+        .padding(.horizontal, 0.5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(copy("Панель медиа и эмодзи", "Media and emoji panel"))
+        .accessibilityAction(named: Text(isExpanded
+            ? copy("Свернуть панель", "Collapse panel")
+            : copy("Развернуть панель", "Expand panel")
+        )) {
+            isExpanded ? collapse() : expand()
+        }
+        .accessibilityAction(named: Text(copy("Закрыть", "Close"))) {
+            dismiss()
+        }
+        .onAppear {
+            if let requestedKind { kind = requestedKind }
+        }
+        .onChange(of: requestedKind) { _, requestedKind in
+            if let requestedKind { kind = requestedKind }
+        }
+    }
+
+    private var categoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(EmojiCategory.allCases) { item in
+                    Button {
+                        withAnimation(
+                            reduceMotion
+                                ? nil
+                                : .spring(response: 0.24, dampingFraction: 0.88)
+                        ) {
+                            category = item
+                        }
+                    } label: {
+                        Text(item.symbol)
+                            .font(.system(size: 21))
+                            .frame(width: 37, height: 44)
+                            .background(
+                                item == category
+                                    ? Color.primary.opacity(0.09) : Color.clear,
+                                in: Circle()
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(item.label(copy: copy))
+                    .accessibilityAddTraits(
+                        item == category ? .isSelected : []
+                    )
+                }
+            }
+        }
+        .frame(height: NexusConversationMetric.emojiCategoryHeight)
+        .contentShape(Rectangle())
+        .simultaneousGesture(panelGesture)
+    }
+
+    private var specialMediaHeader: some View {
+        HStack(spacing: 10) {
+            if kind == .gif, showsKlipyAttribution {
+                Image("PoweredByKlipy")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 126, maxHeight: 25)
+                    .accessibilityLabel("Powered by KLIPY")
+            } else {
+                Text(headerTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(NexusColor.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if isLoadingSpecialMedia {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(NexusColor.cyan)
+                    .accessibilityLabel(copy("Загрузка", "Loading"))
+            }
+        }
+        .frame(height: NexusConversationMetric.emojiCategoryHeight)
+        .contentShape(Rectangle())
+        .simultaneousGesture(panelGesture)
+    }
+
+    @ViewBuilder
+    private var specialMediaSectionPicker: some View {
+        switch kind {
+        case .gif:
+            if let projection = currentGIFProjection,
+               currentQuery.isEmpty,
+               projection.sections.count > 1
+            {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(projection.sections) { option in
+                            Button {
+                                withAnimation(
+                                    reduceMotion ? nil : NexusMotion.quick
+                                ) {
+                                    gifSection = option.section
+                                }
+                            } label: {
+                                pickerSectionLabel(
+                                    title: gifSectionTitle(option.section),
+                                    count: option.itemCount,
+                                    isSelected: projection.activeSection
+                                        == option.section
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(
+                                "\(gifSectionTitle(option.section)), "
+                                    + "\(option.itemCount)"
+                            )
+                            .accessibilityAddTraits(
+                                projection.activeSection == option.section
+                                    ? .isSelected : []
+                            )
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(height: 42)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(copy(
+                    "Разделы библиотеки GIF",
+                    "GIF library sections"
+                ))
+            }
+        case .stickers:
+            if let projection = currentStickerProjection,
+               currentQuery.isEmpty,
+               projection.sections.count > 1
+            {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(projection.sections) { option in
+                            let title = stickerSectionTitle(
+                                option.section,
+                                packTitle: option.packTitle
+                            )
+                            Button {
+                                withAnimation(
+                                    reduceMotion ? nil : NexusMotion.quick
+                                ) {
+                                    stickerSection = option.section
+                                }
+                            } label: {
+                                pickerSectionLabel(
+                                    title: title,
+                                    count: option.itemCount,
+                                    isSelected: projection.activeSection
+                                        == option.section
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(
+                                "\(title), \(option.itemCount)"
+                            )
+                            .accessibilityAddTraits(
+                                projection.activeSection == option.section
+                                    ? .isSelected : []
+                            )
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .frame(height: 42)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(copy(
+                    "Разделы библиотеки стикеров",
+                    "Sticker library sections"
+                ))
+            }
+        case .emoji:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var specialMediaRecoveryNotice: some View {
+        if kind == .gif,
+           specialMedia?.gifLibrarySendPreparation == .itemUnavailable
+        {
+            Label(
+                copy(
+                    "GIF удалён из библиотеки",
+                    "GIF was removed from the library"
+                ),
+                systemImage: "arrow.clockwise"
+            )
+            .font(.caption)
+            .foregroundStyle(NexusColor.textSecondary)
+            .frame(maxWidth: .infinity, minHeight: 30)
+            .accessibilityLabel(copy(
+                "GIF больше недоступен. Библиотека обновлена",
+                "GIF is no longer available. Library refreshed"
+            ))
+        }
+    }
+
+    private func pickerSectionLabel(
+        title: String,
+        count: Int,
+        isSelected: Bool
+    ) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .lineLimit(1)
+            Text("\(count)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(NexusColor.textSecondary)
+        }
+        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+        .foregroundStyle(isSelected ? Color.primary : NexusColor.textSecondary)
+        .padding(.horizontal, 11)
+        .frame(minHeight: 32)
+        .background(
+            isSelected ? Color.primary.opacity(0.10) : Color.primary.opacity(0.045),
+            in: Capsule()
+        )
+        .contentShape(Capsule())
+    }
+
+    private var panelGesture: some Gesture {
+        DragGesture(minimumDistance: 22)
+            .onEnded { value in
+                switch ComposerAccessoryGesturePolicy.action(
+                    horizontal: value.translation.width,
+                    vertical: value.translation.height,
+                    isExpanded: isExpanded
+                ) {
+                case .none:
+                    break
+                case .expand:
+                    expand()
+                case .collapse:
+                    collapse()
+                case .dismiss:
+                    dismiss()
+                }
+            }
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .medium))
+            TextField(searchPlaceholder, text: searchBinding)
+                .font(.system(size: 17))
+            if !currentQuery.isEmpty {
+                Button {
+                    withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                        searchBinding.wrappedValue = ""
+                    }
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copy("Очистить поиск", "Clear search"))
+            }
+        }
+        .foregroundStyle(NexusColor.textSecondary)
+        .padding(.horizontal, 12)
+        .frame(height: NexusConversationMetric.emojiSearchHeight)
+        .background(Color.primary.opacity(0.055), in: Capsule())
+        .animation(
+            reduceMotion ? nil : NexusMotion.quick,
+            value: currentQuery.isEmpty
+        )
+    }
+
+    @ViewBuilder
+    private var pickerContent: some View {
+        switch kind {
+        case .emoji:
+            emojiContent
+        case .gif:
+            gifContent
+        case .stickers:
+            stickerContent
+        }
+    }
+
+    private var emojiContent: some View {
+        ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    LazyVGrid(
+                        columns: Array(
+                            repeating: GridItem(.flexible(), spacing: 4),
+                            count: 8
+                        ),
+                        spacing: 7
+                    ) {
+                        ForEach(filteredEmoji, id: \.self) { emoji in
+                            Button {
+                                select(emoji)
+                            } label: {
+                                Text(emoji)
+                                    .font(.system(size: isExpanded ? 28 : 27))
+                                    .frame(minWidth: 40, minHeight: 40)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(NexusLiquidPressStyle())
+                            .accessibilityLabel(copy(
+                                "Вставить эмодзи \(emoji)",
+                                "Insert emoji \(emoji)"
+                            ))
+                        }
+                    }
+                    .padding(.vertical, 3)
+                } header: {
+                    Text(sectionTitle)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .textCase(.uppercase)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: NexusConversationMetric.emojiSectionHeaderHeight
+                        )
+                        .background(.clear)
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .animation(reduceMotion ? nil : NexusMotion.quick, value: category)
+        .animation(reduceMotion ? nil : NexusMotion.quick, value: emojiQuery)
+    }
+
+    @ViewBuilder
+    private var gifContent: some View {
+        if let specialMedia, let projection = currentGIFProjection {
+            if projection.usesServerResults {
+                switch specialMedia.gifPhase {
+                case .idle, .loading:
+                    if projection.items.isEmpty {
+                        loadingState
+                    } else {
+                        gifGrid(specialMedia, projection: projection)
+                    }
+                case .empty:
+                    emptyState(copy("GIF не найдены", "No GIFs found"))
+                case let .unavailable(reason):
+                    unavailableState(
+                        reason ?? copy(
+                            "GIF сейчас недоступны",
+                            "GIFs are unavailable"
+                        )
+                    )
+                case .restricted:
+                    unavailableState(copy(
+                        "GIF недоступны в защищённом чате",
+                        "GIFs are unavailable in an encrypted chat"
+                    ))
+                case let .failed(message):
+                    failureState(message) { specialMedia.refreshGIFStatus() }
+                case .ready:
+                    gifGrid(specialMedia, projection: projection)
+                }
+            } else if projection.items.isEmpty {
+                emptyState(copy(
+                    "В этом разделе пока нет GIF",
+                    "There are no GIFs in this section"
+                ))
+            } else {
+                VStack(spacing: 0) {
+                    if specialMedia.gifLibrarySendPreparation == .failed {
+                        Label(
+                            copy(
+                                "Не удалось обновить GIF. Нажмите ещё раз",
+                                "Could not refresh GIF. Tap it again"
+                            ),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .padding(.vertical, 5)
+                        .accessibilityLabel(copy(
+                            "Не удалось подготовить GIF. Повторите отправку",
+                            "Could not prepare GIF. Try sending it again"
+                        ))
+                    }
+                    gifGrid(specialMedia, projection: projection)
+                }
+            }
+        } else {
+            unavailableState(copy("GIF не настроены", "GIFs are not configured"))
+        }
+    }
+
+    private func gifGrid(
+        _ specialMedia: SpecialMediaStore,
+        projection: GIFPickerProjection
+    ) -> some View {
+        ScrollView {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 7),
+                    GridItem(.flexible(), spacing: 7),
+                ],
+                spacing: 7
+            ) {
+                ForEach(projection.items) { item in
+                    Button {
+                        if projection.usesServerResults {
+                            selectGIF(item)
+                            dismiss()
+                        } else {
+                            Task { @MainActor in
+                                do {
+                                    let refreshed = try await specialMedia
+                                        .prepareGIFForSending(
+                                            item,
+                                            from: projection.activeSection
+                                        )
+                                    selectGIF(refreshed)
+                                    dismiss()
+                                } catch {
+                                    // The store exposes a localized retry
+                                    // state; the persisted token is discarded.
+                                }
+                            }
+                        }
+                    } label: {
+                        let previewURL = specialMedia.gifPreviewURL(for: item)
+                        NexusRemoteImage(url: previewURL) { phase in
+                            switch phase {
+                            case let .success(image):
+                                image.resizable().scaledToFill()
+                            case .failure:
+                                mediaPlaceholder("photo.badge.exclamationmark")
+                                    .onAppear {
+                                        specialMedia
+                                            .retryGIFPreviewAfterFailure(item)
+                                    }
+                            case .empty:
+                                if item.document != nil,
+                                   previewURL == nil
+                                {
+                                    mediaPlaceholder("clock")
+                                } else {
+                                    mediaPlaceholder("sparkles")
+                                        .overlay(ProgressView().tint(
+                                            NexusColor.cyan
+                                        ))
+                                }
+                            }
+                        }
+                        .frame(minHeight: 112, maxHeight: isExpanded ? 180 : 132)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay {
+                            if specialMedia.gifLibrarySendPreparation
+                                == .reselecting(itemID: item.id)
+                            {
+                                ZStack {
+                                    Color.black.opacity(0.24)
+                                    ProgressView().tint(.white)
+                                }
+                                .clipShape(RoundedRectangle(
+                                    cornerRadius: 12,
+                                    style: .continuous
+                                ))
+                                .accessibilityLabel(copy(
+                                    "Подготовка GIF",
+                                    "Preparing GIF"
+                                ))
+                            }
+                        }
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .disabled(specialMedia.isReselectingLibraryGIF)
+                    .accessibilityLabel(item.title.isEmpty
+                        ? copy("Отправить GIF", "Send GIF")
+                        : copy("Отправить GIF: \(item.title)", "Send GIF: \(item.title)"))
+                    .onAppear {
+                        specialMedia.prepareGIFPreview(item)
+                        guard projection.allowsPagination,
+                              item.id == projection.items.last?.id
+                        else { return }
+                        specialMedia.loadMoreGIFs()
+                    }
+                }
+            }
+            .padding(.vertical, 7)
+            if projection.allowsPagination,
+               specialMedia.isLoadingMoreGIFs
+            {
+                ProgressView().tint(NexusColor.cyan).padding(.bottom, 8)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    @ViewBuilder
+    private var stickerContent: some View {
+        if let specialMedia, let projection = currentStickerProjection {
+            if projection.usesServerResults {
+                switch specialMedia.stickerPhase {
+                case .idle, .loading:
+                    if projection.items.isEmpty {
+                        loadingState
+                    } else {
+                        stickerGrid(specialMedia, projection: projection)
+                    }
+                case .empty:
+                    emptyState(copy("Стикеры не найдены", "No stickers found"))
+                case .unavailable:
+                    unavailableState(copy(
+                        "Стикеры сейчас недоступны",
+                        "Stickers are unavailable"
+                    ))
+                case .restricted:
+                    unavailableState(copy(
+                        "Стикеры недоступны в защищённом чате",
+                        "Stickers are unavailable in an encrypted chat"
+                    ))
+                case let .failed(message):
+                    failureState(message) {
+                        specialMedia.updateStickerQuery(
+                            specialMedia.stickerQuery
+                        )
+                    }
+                case .ready:
+                    stickerGrid(specialMedia, projection: projection)
+                }
+            } else if projection.items.isEmpty {
+                emptyState(copy(
+                    "В этом разделе пока нет стикеров",
+                    "There are no stickers in this section"
+                ))
+            } else {
+                stickerGrid(specialMedia, projection: projection)
+            }
+        } else {
+            unavailableState(copy(
+                "Стикеры не настроены",
+                "Stickers are not configured"
+            ))
+        }
+    }
+
+    private func stickerGrid(
+        _ specialMedia: SpecialMediaStore,
+        projection: StickerPickerProjection
+    ) -> some View {
+        ScrollView {
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.flexible(), spacing: 8),
+                    count: isExpanded ? 4 : 3
+                ),
+                spacing: 8
+            ) {
+                ForEach(projection.items) { item in
+                    Button {
+                        selectSticker(item)
+                        dismiss()
+                    } label: {
+                        let previewURL = specialMedia.stickerPreviewURL(
+                            for: item
+                        )
+                        NexusRemoteImage(url: previewURL) { phase in
+                            switch phase {
+                            case let .success(image):
+                                image.resizable().scaledToFit()
+                            case .failure:
+                                mediaPlaceholder("face.smiling.inverse")
+                                    .onAppear {
+                                        specialMedia
+                                            .retryStickerPreviewAfterFailure(
+                                                item
+                                            )
+                                    }
+                            case .empty:
+                                if item.document != nil,
+                                   previewURL == nil
+                                {
+                                    mediaPlaceholder("clock")
+                                } else {
+                                    mediaPlaceholder("face.smiling")
+                                        .overlay(ProgressView().tint(
+                                            NexusColor.cyan
+                                        ))
+                                }
+                            }
+                        }
+                        .frame(minHeight: 78, maxHeight: isExpanded ? 112 : 94)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .accessibilityLabel(copy(
+                        "Отправить стикер \(item.emoji ?? "")",
+                        "Send sticker \(item.emoji ?? "")"
+                    ))
+                    .onAppear {
+                        specialMedia.prepareStickerPreview(item)
+                        guard projection.allowsPagination,
+                              item.id == projection.items.last?.id
+                        else { return }
+                        specialMedia.loadMoreStickers()
+                    }
+                }
+            }
+            .padding(.vertical, 7)
+            if projection.allowsPagination,
+               specialMedia.isLoadingMoreStickers
+            {
+                ProgressView().tint(NexusColor.cyan).padding(.bottom, 8)
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private var loadingState: some View {
+        VStack(spacing: 10) {
+            ProgressView().tint(NexusColor.cyan)
+            Text(copy("Загрузка…", "Loading…"))
+                .font(.footnote)
+                .foregroundStyle(NexusColor.textSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func emptyState(_ message: String) -> some View {
+        stateLabel(message, systemName: "magnifyingglass")
+    }
+
+    private func unavailableState(_ message: String) -> some View {
+        stateLabel(message, systemName: "exclamationmark.circle")
+    }
+
+    private func failureState(
+        _ message: String,
+        retry: @escaping () -> Void
+    ) -> some View {
+        VStack(spacing: 10) {
+            stateLabel(message, systemName: "wifi.exclamationmark")
+            Button(copy("Повторить", "Retry"), action: retry)
+                .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func stateLabel(
+        _ message: String,
+        systemName: String
+    ) -> some View {
+        ContentUnavailableView {
+            Label(message, systemImage: systemName)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func mediaPlaceholder(_ systemName: String) -> some View {
+        ZStack {
+            Color.primary.opacity(0.055)
+            Image(systemName: systemName)
+                .font(.title2)
+                .foregroundStyle(NexusColor.textSecondary)
+        }
+    }
+
+    private var pickerToolbar: some View {
+        HStack(spacing: 8) {
+            NexusLiquidOrb {
+                Image(systemName: kind == .emoji ? "globe" : "sparkles")
+                    .font(.system(size: 19, weight: .medium))
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityHidden(true)
+
+            NexusLiquidCapsule {
+                HStack(spacing: 0) {
+                    if specialMedia?.isPlainSpecialMediaAllowed == true {
+                        pickerModeButton(.gif, title: copy("GIF", "GIF"))
+                        pickerModeButton(
+                            .stickers,
+                            title: copy("Стикеры", "Stickers")
+                        )
+                    }
+                    pickerModeButton(.emoji, title: copy("Эмодзи", "Emoji"))
+                }
+                .padding(3)
+            }
+
+            Button(action: kind == .emoji ? deleteBackward : dismiss) {
+                NexusLiquidOrb {
+                    Image(systemName: kind == .emoji
+                        ? "delete.left" : "keyboard.chevron.compact.down")
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 44, height: 44)
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(kind == .emoji
+                ? copy("Удалить символ", "Delete character")
+                : copy("Закрыть панель", "Close panel"))
+        }
+        .frame(height: 64)
+        .padding(.bottom, 2)
+    }
+
+    private func pickerModeButton(
+        _ target: NexusPickerKind,
+        title: String
+    ) -> some View {
+        let available = target == .emoji
+            || specialMedia?.isPlainSpecialMediaAllowed == true
+        return Button {
+            guard available else { return }
+            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                kind = target
+            }
+        } label: {
+            Text(title)
+                .font(.system(
+                    size: 15,
+                    weight: kind == target ? .semibold : .medium
+                ))
+                .foregroundStyle(available
+                    ? Color.primary : NexusColor.textSecondary.opacity(0.65))
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(
+                    kind == target ? Color.primary.opacity(0.10) : Color.clear,
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(!available)
+        .accessibilityAddTraits(kind == target ? .isSelected : [])
+        .accessibilityHint(available
+            ? "" : copy("Недоступно в этом чате", "Unavailable in this chat"))
+    }
+
+    private var searchBinding: Binding<String> {
+        Binding(
+            get: { currentQuery },
+            set: { value in
+                switch kind {
+                case .emoji:
+                    emojiQuery = value
+                case .gif:
+                    specialMedia?.updateGIFQuery(value)
+                case .stickers:
+                    specialMedia?.updateStickerQuery(value)
+                }
+            }
+        )
+    }
+
+    private var currentQuery: String {
+        switch kind {
+        case .emoji: emojiQuery
+        case .gif: specialMedia?.gifQuery ?? ""
+        case .stickers: specialMedia?.stickerQuery ?? ""
+        }
+    }
+
+    private var currentGIFProjection: GIFPickerProjection? {
+        specialMedia?.gifPickerProjection(selectedSection: gifSection)
+    }
+
+    private var currentStickerProjection: StickerPickerProjection? {
+        specialMedia?.stickerPickerProjection(
+            selectedSection: stickerSection
+        )
+    }
+
+    private var searchPlaceholder: String {
+        switch kind {
+        case .emoji: copy("Поиск эмодзи", "Search emoji")
+        case .gif: copy("Поиск GIF", "Search GIFs")
+        case .stickers: copy("Поиск стикеров", "Search stickers")
+        }
+    }
+
+    private var headerTitle: String {
+        switch kind {
+        case .emoji:
+            return category.label(copy: copy)
+        case .gif:
+            guard let projection = currentGIFProjection else {
+                return copy("GIF", "GIF")
+            }
+            switch projection.activeSection {
+            case .online:
+                return specialMedia?.gifAttribution ?? copy("GIF", "GIF")
+            case .favorites:
+                return copy("Избранные GIF", "Favorite GIFs")
+            case .recent:
+                return copy("Недавние GIF", "Recent GIFs")
+            }
+        case .stickers:
+            guard let projection = currentStickerProjection else {
+                return copy("Стикеры", "Stickers")
+            }
+            return stickerSectionTitle(
+                projection.activeSection,
+                packTitle: projection.sections.first(where: {
+                    $0.section == projection.activeSection
+                })?.packTitle
+            )
+        }
+    }
+
+    private var showsKlipyAttribution: Bool {
+        guard let specialMedia,
+              let projection = currentGIFProjection,
+              projection.usesServerResults
+        else { return false }
+        if projection.items.contains(where: \.isKlipy) { return true }
+        return projection.items.isEmpty
+            && specialMedia.gifStatus?.attribution == "Powered by KLIPY"
+            && (specialMedia.gifStatus?.source == .klipy
+                || specialMedia.gifStatus?.onlineProvider == .klipy)
+    }
+
+    private var isLoadingSpecialMedia: Bool {
+        guard let specialMedia else { return false }
+        switch kind {
+        case .gif:
+            return specialMedia.gifPhase == .loading
+                || specialMedia.isLoadingMoreGIFs
+                || specialMedia.isReselectingLibraryGIF
+        case .stickers:
+            return specialMedia.stickerPhase == .loading
+                || specialMedia.isLoadingMoreStickers
+        case .emoji:
+            return false
+        }
+    }
+
+    private func gifSectionTitle(_ section: GIFPickerSection) -> String {
+        switch section {
+        case .online: copy("В сети", "Online")
+        case .favorites: copy("Избранное", "Favorites")
+        case .recent: copy("Недавние", "Recent")
+        }
+    }
+
+    private func stickerSectionTitle(
+        _ section: StickerPickerSection,
+        packTitle: String?
+    ) -> String {
+        switch section {
+        case .online:
+            copy("В сети", "Online")
+        case .favorites:
+            copy("Избранное", "Favorites")
+        case .recent:
+            copy("Недавние", "Recent")
+        case .installedPack:
+            packTitle ?? copy("Набор", "Pack")
+        }
+    }
+
+    private var filteredEmoji: [String] {
+        let normalized = emojiQuery
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !normalized.isEmpty else { return category.emoji }
+        return EmojiCategory.allCases.flatMap(\.searchableEmoji).compactMap {
+            emoji, keywords in
+            keywords.localizedCaseInsensitiveContains(normalized) ? emoji : nil
+        }
+    }
+
+    private var sectionTitle: String {
+        emojiQuery.isEmpty
+            ? category.label(copy: copy) : copy("Результаты", "Results")
+    }
+}
+
+private enum EmojiCategory: String, CaseIterable, Identifiable {
+    case recent, faces, animals, food, activities, travel, objects, symbols
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .recent: "🕘"
+        case .faces: "😀"
+        case .animals: "🐶"
+        case .food: "🍔"
+        case .activities: "⚽️"
+        case .travel: "🚙"
+        case .objects: "💡"
+        case .symbols: "❤️"
+        }
+    }
+
+    func label(copy: (String, String) -> String) -> String {
+        switch self {
+        case .recent: copy("Недавно использованные", "Recently used")
+        case .faces: copy("Эмоции", "Smileys & emotion")
+        case .animals: copy("Животные", "Animals")
+        case .food: copy("Еда", "Food")
+        case .activities: copy("Активности", "Activities")
+        case .travel: copy("Путешествия", "Travel")
+        case .objects: copy("Предметы", "Objects")
+        case .symbols: copy("Символы", "Symbols")
+        }
+    }
+
+    var emoji: [String] {
+        switch self {
+        case .recent:
+            ["🫡", "👀", "🥲", "😘", "🐸", "😱", "🥳", "😅", "✅", "⛔️", "🔥", "❤️", "👍", "🙏", "😂", "🤔"]
+        case .faces:
+            ["😀", "😃", "😄", "😁", "😆", "🥹", "😅", "😂", "🤣", "🥲", "😊", "😇", "🙂", "🙃", "😉", "😌", "😍", "🥰", "😘", "😗", "😙", "😚", "😋", "😛", "😝", "😜", "🤪", "🤨", "🧐", "🤓", "😎", "🥸", "🤩", "🥳", "😏", "😒", "😞", "😔", "😟", "😕"]
+        case .animals:
+            ["🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐻‍❄️", "🐨", "🐯", "🦁", "🐮", "🐷", "🐸", "🐵", "🐔", "🐧", "🐦", "🦄"]
+        case .food:
+            ["🍏", "🍎", "🍐", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🫐", "🍒", "🍑", "🥭", "🍍", "🥥", "🥝", "🍅", "🥑", "🍔", "🍕"]
+        case .activities:
+            ["⚽️", "🏀", "🏈", "⚾️", "🥎", "🎾", "🏐", "🏉", "🥏", "🎱", "🪀", "🏓", "🏸", "🏒", "⛳️", "🛹", "🎿", "🏆", "🎯", "🎮"]
+        case .travel:
+            ["🚗", "🚕", "🚙", "🚌", "🚎", "🏎️", "🚓", "🚑", "🚒", "🚐", "🛻", "🚚", "🏍️", "🚲", "✈️", "🚀", "🚁", "⛵️", "🚆", "🚇"]
+        case .objects:
+            ["⌚️", "📱", "💻", "⌨️", "🖥️", "🖨️", "🖱️", "📷", "📸", "📹", "🎥", "📞", "☎️", "💡", "🔦", "📚", "✏️", "📌", "🔑", "🎁"]
+        case .symbols:
+            ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💔", "❣️", "💕", "💞", "💓", "💗", "💖", "💘", "💝", "✅", "❌"]
+        }
+    }
+
+    var searchableEmoji: [(String, String)] {
+        emoji.map { ($0, "\(rawValue) \($0)") }
+    }
+}
+
+private struct AttachmentPickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    let capabilities: MessagingCapabilityPolicy
+    let copy: (String, String) -> String
+    let choosePhoto: () -> Void
+    let chooseDocument: () -> Void
+    let chooseVoice: () -> Void
+    let chooseVideoNote: () -> Void
+
+    var body: some View {
+        ZStack {
+            sheetBackground.ignoresSafeArea()
+
+            VStack(spacing: 12) {
+                attachmentHeader
+
+                NexusLiquidContainer(spacing: 10) {
+                    VStack(spacing: 10) {
+#if canImport(PhotosUI)
+                        if capabilities.allows(.photo)
+                            || capabilities.allows(.video)
+                        {
+                            Button(action: choosePhoto) {
+                                NexusLiquidPanel(cornerRadius: 28) {
+                                    HStack(spacing: 14) {
+                                        Image(systemName:
+                                            "photo.on.rectangle.angled"
+                                        )
+                                        .font(.system(size: 28, weight: .medium))
+                                        .foregroundStyle(NexusColor.electricBlue)
+                                        .frame(width: 52, height: 52)
+                                        .background(
+                                            NexusColor.electricBlue.opacity(0.14),
+                                            in: RoundedRectangle(
+                                                cornerRadius: 17,
+                                                style: .continuous
+                                            )
+                                        )
+
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(copy(
+                                                "Фото и видео",
+                                                "Photos and videos"
+                                            ))
+                                            .font(.system(
+                                                size: 17,
+                                                weight: .semibold
+                                            ))
+                                            Text(copy(
+                                                "Открыть системную медиатеку",
+                                                "Open the system photo library"
+                                            ))
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(
+                                                NexusColor.textSecondary
+                                            )
+                                        }
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(
+                                                size: 14,
+                                                weight: .semibold
+                                            ))
+                                            .foregroundStyle(
+                                                NexusColor.textSecondary
+                                            )
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 82)
+                                    .contentShape(Rectangle())
+                                }
+                            }
+                            .buttonStyle(NexusLiquidPressStyle())
+                            .accessibilityHint(copy(
+                                "Открывает системный выбор без копирования всей медиатеки",
+                                "Opens the system picker without reading the whole library"
+                            ))
+                        }
+#endif
+
+                        HStack(spacing: 10) {
+                            if capabilities.allows(.document) {
+                                quickAction(
+                                    title: copy("Файл", "File"),
+                                    systemName: "doc.fill",
+                                    action: chooseDocument
+                                )
+                            }
+                            if capabilities.allows(.voice) {
+                                quickAction(
+                                    title: copy("Голос", "Voice"),
+                                    systemName: "waveform",
+                                    action: chooseVoice
+                                )
+                            }
+                            if capabilities.allows(.videoNote) {
+                                quickAction(
+                                    title: copy("Кружок", "Video"),
+                                    systemName: "video.fill",
+                                    action: chooseVideoNote
+                                )
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+
+                Spacer(minLength: 0)
+
+                attachmentToolbar
+            }
+            .padding(.bottom, 10)
+        }
+    }
+
+    @ViewBuilder
+    private var sheetBackground: some View {
+        if reduceTransparency {
+            colorScheme == .dark
+                ? Color(red: 0.08, green: 0.09, blue: 0.10)
+                : Color(red: 0.97, green: 0.97, blue: 0.98)
+        } else {
+            Color.clear
+        }
+    }
+
+    private var attachmentHeader: some View {
+        ZStack {
+            Text(copy("Вложения", "Attachments"))
+                .font(.system(size: 17, weight: .semibold))
+
+            HStack {
+                Button(action: dismiss.callAsFunction) {
+                    NexusLiquidOrb {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 20, weight: .medium))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Circle())
+                    }
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel(copy("Закрыть", "Close"))
+
+                Spacer(minLength: 0)
+
+                Button(action: dismiss.callAsFunction) {
+                    NexusLiquidOrb {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel(copy("Свернуть", "Collapse"))
+            }
+            .padding(.horizontal, 16)
+        }
+        .frame(height: NexusConversationMetric.attachmentHeaderHeight)
+    }
+
+    private var attachmentToolbar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            NexusLiquidCapsule {
+                HStack(alignment: .top, spacing: 3) {
+#if canImport(PhotosUI)
+                    if capabilities.allows(.photo)
+                        || capabilities.allows(.video)
+                    {
+                        attachmentButton(
+                            title: copy("Галерея", "Gallery"),
+                            systemName: "photo.on.rectangle",
+                            isSelected: true,
+                            action: choosePhoto
+                        )
+                    }
+#endif
+                    if capabilities.allows(.document) {
+                        attachmentButton(
+                            title: copy("Файл", "File"),
+                            systemName: "doc.fill",
+                            isSelected: false,
+                            action: chooseDocument
+                        )
+                    }
+                    if capabilities.allows(.voice) {
+                        attachmentButton(
+                            title: copy("Голос", "Voice"),
+                            systemName: "waveform",
+                            isSelected: false,
+                            action: chooseVoice
+                        )
+                    }
+                    if capabilities.allows(.videoNote) {
+                        attachmentButton(
+                            title: copy("Кружок", "Video"),
+                            systemName: "video.fill",
+                            isSelected: false,
+                            action: chooseVideoNote
+                        )
+                    }
+                }
+                .padding(4)
+            }
+        }
+        .contentMargins(.horizontal, 18, for: .scrollContent)
+        .frame(height: NexusConversationMetric.attachmentToolbarHeight)
+    }
+
+    private func quickAction(
+        title: String,
+        systemName: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            NexusLiquidPanel(cornerRadius: 24) {
+                VStack(spacing: 7) {
+                    Image(systemName: systemName)
+                        .font(.system(size: 23, weight: .semibold))
+                        .foregroundStyle(NexusColor.electricBlue)
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 76)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .frame(maxWidth: .infinity)
+    }
+
+    private func attachmentButton(
+        title: String,
+        systemName: String,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemName)
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundStyle(isSelected
+                        ? NexusColor.electricBlue : NexusColor.textPrimary)
+                    .frame(width: 52, height: 42)
+                Text(title)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected
+                        ? NexusColor.electricBlue : NexusColor.textPrimary)
+                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(width: 68, height: 66, alignment: .top)
+            .background(
+                isSelected ? NexusColor.electricBlue.opacity(0.11) : .clear,
+                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+    }
+}
+
+private struct PendingAttachmentRow: View {
+    let attachment: PendingFileAttachment
+    let remove: () -> Void
+    let copy: (String, String) -> String
+
+    var body: some View {
+        HStack(spacing: NexusSpacing.sm) {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(NexusColor.cyan)
+                .frame(width: 38, height: 38)
+                .background(NexusColor.electricBlue.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(attachment.fileName)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(ByteCountFormatter.string(
+                    fromByteCount: attachment.byteCount,
+                    countStyle: .file
+                ))
+                .font(.caption)
+                .foregroundStyle(NexusColor.textSecondary)
+            }
+            Spacer(minLength: 0)
+            Button(action: remove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .symbolRenderingMode(.hierarchical)
+                    .frame(width: 36, height: 36)
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(copy("Убрать вложение", "Remove attachment"))
+        }
+        .padding(NexusSpacing.xs)
+        .background(Color.primary.opacity(0.055), in: RoundedRectangle(
+            cornerRadius: NexusRadius.compact,
+            style: .continuous
+        ))
+    }
+
+    private var icon: String {
+        switch attachment.kind {
+        case .photo: "photo.fill"
+        case .video, .videoNote: "video.fill"
+        case .document: "doc.fill"
+        case .voice: "waveform"
+        }
+    }
+}
+
+private struct VoiceRecordingSheet: View {
+    @State private var recorder = NativeVoiceRecorder()
+    @Environment(\.dismiss) private var dismiss
+    let copy: (String, String) -> String
+    let completion: (RecordedVoiceDraft?) -> Void
+
+    var body: some View {
+        ZStack {
+            NexusAmbientBackground()
+            VStack(spacing: NexusSpacing.lg) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: 42, height: 5)
+                Text(copy("Голосовое сообщение", "Voice message"))
+                    .font(.title3.bold())
+                waveform
+                    .frame(height: 48)
+                Text(Self.duration(recorder.elapsedSeconds))
+                    .font(.title2.monospacedDigit().weight(.semibold))
+                if let error = recorder.errorMessage {
+                    Text(error)
+                        .font(.footnote)
+                        .foregroundStyle(NexusColor.danger)
+                        .multilineTextAlignment(.center)
+                }
+                HStack(spacing: NexusSpacing.xl) {
+                    Button {
+                        recorder.cancel()
+                        completion(nil)
+                        dismiss()
+                    } label: {
+                        Label(copy("Отмена", "Cancel"), systemImage: "xmark")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 54, height: 54)
+                            .background(Color.primary.opacity(0.09), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if recorder.isRecording {
+                            if let value = recorder.finish() {
+                                completion(value)
+                                dismiss()
+                            }
+                        } else {
+                            Task { await recorder.start() }
+                        }
+                    } label: {
+                        Image(systemName: recorder.isRecording ? "stop.fill" : "mic.fill")
+                            .font(.system(size: 25, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 70, height: 70)
+                            .background(
+                                recorder.isRecording
+                                    ? NexusColor.danger : NexusColor.electricBlue,
+                                in: Circle()
+                            )
+                            .shadow(
+                                color: (recorder.isRecording
+                                    ? NexusColor.danger : NexusColor.electricBlue)
+                                    .opacity(0.32),
+                                radius: 20
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        recorder.isRecording
+                            ? copy("Завершить запись", "Finish recording")
+                            : copy("Начать запись", "Start recording")
+                    )
+
+                    Color.clear.frame(width: 54, height: 54)
+                }
+                Text(recorder.isRecording
+                    ? copy("Нажмите, чтобы завершить", "Tap to finish")
+                    : copy("Нажмите для записи", "Tap to record"))
+                    .font(.footnote)
+                    .foregroundStyle(NexusColor.textSecondary)
+            }
+            .padding(NexusSpacing.lg)
+        }
+        .onDisappear {
+            if recorder.isRecording { recorder.cancel() }
+        }
+    }
+
+    private var waveform: some View {
+        GeometryReader { proxy in
+            let samples = recorder.waveformSamples.suffix(42)
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
+                    Capsule()
+                        .fill(NexusColor.cyan)
+                        .frame(
+                            width: max(2, (proxy.size.width - 123) / 42),
+                            height: max(4, proxy.size.height * sample)
+                        )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+    }
+
+    private static func duration(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+private enum VideoNoteCaptureCommand: Equatable {
+    case none
+    case finish
+    case cancel
+}
+
+private struct VideoNoteRecordingSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var recorder = NativeVideoNoteRecorder()
+    @State private var isFinishing = false
+    @State private var hasStartedRecording = false
+    let command: VideoNoteCaptureCommand
+    let copy: (String, String) -> String
+    let completion: (RecordedVideoNoteDraft?) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let diameter = min(374, max(236, proxy.size.width - 28))
+            ZStack {
+                videoBackdrop
+
+                VStack(spacing: 0) {
+                    Spacer(minLength: 92)
+                    videoPreview(diameter: diameter)
+                    Spacer(minLength: 84)
+                    recordingControls
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, max(24, proxy.safeAreaInsets.bottom + 8))
+                }
+
+                VStack {
+                    Spacer()
+                    HStack {
+                        Button(action: cancel) {
+                            NexusLiquidOrb {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .frame(width: 44, height: 44)
+                            }
+                        }
+                        .buttonStyle(NexusLiquidPressStyle())
+                        .accessibilityLabel(copy("Отменить запись", "Cancel recording"))
+
+                        Spacer()
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, max(98, proxy.safeAreaInsets.bottom + 82))
+                }
+
+                HStack {
+                    Spacer()
+                    NexusLiquidCapsule {
+                        VStack(spacing: 5) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .frame(width: 44, height: 72)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(copy(
+                        "Проведите вверх, чтобы зафиксировать запись",
+                        "Slide up to lock recording"
+                    ))
+                }
+                .padding(.trailing, 18)
+                .offset(y: 176)
+
+                if let error = recorder.errorMessage {
+                    Text(error)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(NexusColor.danger)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .padding(.top, 68)
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .task {
+            guard command != .cancel else {
+                completion(nil)
+                return
+            }
+            await recorder.start()
+            hasStartedRecording = recorder.isRecording
+            apply(command)
+        }
+        .onChange(of: command) { _, newCommand in
+            apply(newCommand)
+        }
+        .onChange(of: recorder.isRecording) { oldValue, newValue in
+            guard oldValue, !newValue, hasStartedRecording, !isFinishing,
+                  let draft = recorder.consumeCompletedDraft()
+            else { return }
+            completion(draft)
+        }
+        .onDisappear {
+            if recorder.isRecording { recorder.cancel() }
+        }
+    }
+
+    @ViewBuilder
+    private var videoBackdrop: some View {
+        if reduceTransparency {
+            Color.black.opacity(0.93)
+        } else {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.12))
+        }
+    }
+
+    private func videoPreview(diameter: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(Color.black.opacity(0.16))
+
+            if let session = recorder.captureSession {
+                NativeCameraPreview(session: session)
+                    .clipShape(Circle())
+            } else if recorder.isPreparing {
+                ProgressView().controlSize(.large).tint(.white)
+            } else {
+                Image(systemName: "video.slash.fill")
+                    .font(.system(size: 42, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+
+            Circle()
+                .trim(from: 0, to: recordingProgress)
+                .stroke(
+                    NexusColor.electricBlue,
+                    style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .padding(2)
+        }
+        .frame(width: diameter, height: diameter)
+        .shadow(color: Color.black.opacity(0.24), radius: 24, y: 12)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(copy("Предпросмотр камеры", "Camera preview"))
+    }
+
+    private var recordingControls: some View {
+        HStack(spacing: 0) {
+            NexusLiquidCapsule {
+                HStack(spacing: 9) {
+                    Circle()
+                        .fill(NexusColor.danger)
+                        .frame(width: 9, height: 9)
+                        .symbolEffect(
+                            .pulse,
+                            options: .repeating,
+                            isActive: recorder.isRecording && !reduceMotion
+                        )
+                    Text(Self.preciseDuration(recorder.elapsedSeconds))
+                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                    Spacer(minLength: 6)
+                    Text(copy("‹ Влево — отмена", "‹ Slide to cancel"))
+                        .font(.system(size: 15, weight: .regular))
+                        .lineLimit(1)
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 42)
+                .frame(height: 42)
+            }
+
+            Button(action: finish) {
+                NexusLiquidOrb {
+                    ZStack {
+                        Circle().fill(NexusColor.electricBlue.opacity(0.88))
+                        Image(systemName: "video.circle.fill")
+                            .font(.system(size: 30, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 86, height: 86)
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .disabled(!recorder.isRecording || isFinishing)
+            .opacity(recorder.isRecording ? 1 : 0.5)
+            .accessibilityLabel(copy(
+                "Завершить видеокружок",
+                "Finish video message"
+            ))
+            .padding(.leading, -34)
+        }
+    }
+
+    private var recordingProgress: Double {
+        min(
+            1,
+            max(
+                0,
+                Double(recorder.elapsedSeconds)
+                    / Double(recorder.maximumDurationSeconds)
+            )
+        )
+    }
+
+    private func finish() {
+        guard recorder.isRecording, !isFinishing else { return }
+        isFinishing = true
+        Task { @MainActor in
+            let draft = await recorder.finish()
+            completion(draft)
+        }
+    }
+
+    private func cancel() {
+        recorder.cancel()
+        completion(nil)
+    }
+
+    private func apply(_ command: VideoNoteCaptureCommand) {
+        switch command {
+        case .none:
+            break
+        case .finish:
+            finish()
+        case .cancel:
+            cancel()
+        }
+    }
+
+    private static func duration(_ seconds: Int) -> String {
+        String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private static func preciseDuration(_ seconds: Int) -> String {
+        String(format: "0:%02d", min(59, max(0, seconds)))
+    }
+}
+
+#if canImport(UIKit)
+private struct NativeCameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    func makeUIView(context: Context) -> CameraPreviewView {
+        let view = CameraPreviewView()
+        view.previewLayer.session = session
+        view.previewLayer.videoGravity = .resizeAspectFill
+        return view
+    }
+
+    func updateUIView(_ view: CameraPreviewView, context: Context) {
+        _ = context
+        view.previewLayer.session = session
+    }
+
+    final class CameraPreviewView: UIView {
+        override class var layerClass: AnyClass {
+            AVCaptureVideoPreviewLayer.self
+        }
+
+        var previewLayer: AVCaptureVideoPreviewLayer {
+            layer as! AVCaptureVideoPreviewLayer
+        }
+    }
+}
+#else
+private struct NativeCameraPreview: View {
+    let session: AVCaptureSession
+
+    var body: some View {
+        _ = session
+        return Color.black
+    }
+}
+#endif
+
+private struct MediaMessageContent: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Bindable var store: MessagingStore
+    let caption: String?
+    let attachments: [MediaAttachment]
+    let viewerTitle: String
+    let messageDate: Date
+    let canDelete: Bool
+    let delete: () -> Void
+    let copy: (String, String) -> String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+            if ConversationPresentation.usesCompactMediaGrid(attachments) {
+                GeometryReader { proxy in
+                    let gridWidth = min(
+                        NexusConversationMetric.messageMediaGridMaximumWidth,
+                        max(1, proxy.size.width)
+                    )
+
+                    VStack(
+                        alignment: .leading,
+                        spacing: NexusConversationMetric.messageMediaGridSpacing
+                    ) {
+                        ForEach(
+                            Array(compactGridRows.enumerated()),
+                            id: \.offset
+                        ) { _, row in
+                            let rowSpacing = CGFloat(max(0, row.count - 1))
+                                * NexusConversationMetric.messageMediaGridSpacing
+                            let cellWidth = max(
+                                1,
+                                (gridWidth - rowSpacing) / CGFloat(row.count)
+                            )
+
+                            HStack(
+                                spacing: NexusConversationMetric
+                                    .messageMediaGridSpacing
+                            ) {
+                                ForEach(row, id: \.self) { index in
+                                    MediaAttachmentCard(
+                                        store: store,
+                                        attachment: attachments[index],
+                                        viewerTitle: viewerTitle,
+                                        messageDate: messageDate,
+                                        canDelete: canDelete,
+                                        delete: delete,
+                                        copy: copy,
+                                        albumCellSize: CGSize(
+                                            width: cellWidth,
+                                            height: NexusConversationMetric
+                                                .messageMediaGridCellHeight
+                                        )
+                                    )
+                                    .transition(
+                                        reduceMotion
+                                            ? .opacity
+                                            : .scale(scale: 0.96)
+                                                .combined(with: .opacity)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: gridWidth, alignment: .leading)
+                }
+                .frame(
+                    maxWidth: NexusConversationMetric
+                        .messageMediaGridMaximumWidth
+                )
+                .frame(height: compactGridHeight)
+            } else {
+                ForEach(attachments) { attachment in
+                    MediaAttachmentCard(
+                        store: store,
+                        attachment: attachment,
+                        viewerTitle: viewerTitle,
+                        messageDate: messageDate,
+                        canDelete: canDelete,
+                        delete: delete,
+                        copy: copy
+                    )
+                }
+            }
+            if let caption, !caption.isEmpty {
+                Text(caption)
+                    .font(.body)
+                    .foregroundStyle(NexusColor.textPrimary)
+            }
+        }
+    }
+
+    private var compactGridRows: [[Int]] {
+        ConversationPresentation.compactMediaGridRows(
+            attachmentCount: attachments.count
+        )
+    }
+
+    private var compactGridHeight: CGFloat {
+        let rowCount = compactGridRows.count
+        guard rowCount > 0 else { return 0 }
+        return CGFloat(rowCount)
+            * NexusConversationMetric.messageMediaGridCellHeight
+            + CGFloat(rowCount - 1)
+                * NexusConversationMetric.messageMediaGridSpacing
+    }
+}
+
+private extension OrdinaryMediaPreparationPhase {
+    var motionIdentity: String {
+        switch self {
+        case .idle: "idle"
+        case .loading: "loading"
+        case .ready: "ready"
+        case .failed: "failed"
+        }
+    }
+}
+
+/// Cross-fades only the media card payload. Keeping the animation below the
+/// message row prevents image/video readiness from animating the whole chat.
+private struct OrdinaryMediaPhaseMotion<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let phase: OrdinaryMediaPreparationPhase
+    let content: Content
+
+    init(
+        phase: OrdinaryMediaPreparationPhase,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.phase = phase
+        self.content = content()
+    }
+
+    var body: some View {
+        ZStack {
+            content
+                .id(phase.motionIdentity)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.985).combined(with: .opacity)
+                )
+        }
+        .animation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
+            value: phase.motionIdentity
+        )
+    }
+}
+
+private struct MediaAttachmentCard: View {
+    @Environment(\.nexusMessageIsOutgoing) private var isOutgoing
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Bindable var store: MessagingStore
+    let attachment: MediaAttachment
+    let viewerTitle: String
+    let messageDate: Date
+    let canDelete: Bool
+    let delete: () -> Void
+    let copy: (String, String) -> String
+    let albumCellSize: CGSize?
+
+    @State private var requestedDocumentPreview = false
+    @State private var previewDocument: OrdinaryDocumentPreview?
+    @State private var imagePreview: OrdinaryImagePreview?
+
+    init(
+        store: MessagingStore,
+        attachment: MediaAttachment,
+        viewerTitle: String,
+        messageDate: Date,
+        canDelete: Bool,
+        delete: @escaping () -> Void,
+        copy: @escaping (String, String) -> String,
+        albumCellSize: CGSize? = nil
+    ) {
+        self.store = store
+        self.attachment = attachment
+        self.viewerTitle = viewerTitle
+        self.messageDate = messageDate
+        self.canDelete = canDelete
+        self.delete = delete
+        self.copy = copy
+        self.albumCellSize = albumCellSize
+    }
+
+    @ViewBuilder
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if attachment.isProtected || attachment.isViewOnce {
+                    Label {
+                        Text(attachment.isViewOnce
+                            ? copy("Одноразовое медиа", "View-once media")
+                            : copy("Защищённое медиа", "Protected media"))
+                            .font(.subheadline.weight(.semibold))
+                    } icon: {
+                        Image(systemName: "lock.shield.fill")
+                    }
+                    .foregroundStyle(NexusColor.warning)
+                    .padding(NexusSpacing.sm)
+                } else {
+                    switch attachment.kind {
+                    case .photo, .sticker:
+                        photo
+                    case .gif:
+                        if isVideoBackedGIF {
+                            video
+                        } else {
+                            photo
+                        }
+                    case .video, .videoNote:
+                        video
+                    case .voice, .audio:
+                        audio
+                    case .document:
+                        document
+                    default:
+                        generic(
+                            icon: icon,
+                            title: attachment.fileName ?? localizedKind
+                        )
+                    }
+                }
+            }
+            if !attachment.isProtected, !attachment.isViewOnce,
+               attachment.kind == .gif,
+               let attribution = gifAttribution
+            {
+                if attachment.isKlipyReference {
+                    Image("PoweredByKlipy")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 104, maxHeight: 22)
+                        .accessibilityLabel("Powered by KLIPY")
+                } else {
+                    Text(attribution)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .lineLimit(1)
+                        .accessibilityLabel(attribution)
+                }
+            }
+        }
+        .onAppear {
+            guard !attachment.isProtected, !attachment.isViewOnce,
+                  attachment.kind != .document
+            else { return }
+            store.prepareMedia(attachment)
+            if isVideoBackedGIF {
+                store.preparePoster(attachment)
+            }
+        }
+        .ordinaryImagePreview(item: $imagePreview) { preview in
+            OrdinaryImagePreviewSheet(
+                preview: preview,
+                store: store,
+                attachment: attachment,
+                canDelete: canDelete,
+                delete: delete,
+                copy: copy,
+                failure: { store.mediaPlaybackFailed(attachment) }
+            )
+        }
+    }
+
+    private var photo: some View {
+        let phase = store.mediaResourcePhase(for: attachment)
+        return OrdinaryMediaPhaseMotion(phase: phase) {
+            switch phase {
+            case let .ready(url):
+                Button {
+                    imagePreview = OrdinaryImagePreview(
+                        url: url,
+                        title: viewerTitle,
+                        date: messageDate
+                    )
+                } label: {
+                    photoSurface(url)
+                    .overlay(alignment: .bottomTrailing) {
+                        if albumCellSize == nil, attachment.kind != .sticker {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .padding(8)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .padding(8)
+                                .transition(reduceMotion ? .opacity : .scale)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(copy(
+                    "Открыть изображение",
+                    "Open image"
+                ))
+            case .idle, .loading:
+                mediaProgress(title: copy("Загружаем изображение…", "Loading image…"))
+            case let .failed(message):
+                mediaFailure(message)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func photoSurface(_ url: URL) -> some View {
+        if let albumCellSize {
+            remotePhoto(url)
+                .frame(
+                    width: albumCellSize.width,
+                    height: albumCellSize.height
+                )
+                .clipped()
+                .clipShape(RoundedRectangle(
+                    cornerRadius: 6,
+                    style: .continuous
+                ))
+        } else if attachment.kind == .sticker {
+            remotePhoto(url)
+                .frame(width: 220, height: 220)
+        } else {
+            remotePhoto(url)
+                .frame(
+                    minWidth: 180,
+                    idealWidth: 250,
+                    maxWidth: 290,
+                    minHeight: 160,
+                    maxHeight: 320
+                )
+                .clipShape(RoundedRectangle(
+                    cornerRadius: 16,
+                    style: .continuous
+                ))
+        }
+    }
+
+    @ViewBuilder
+    private func remotePhoto(_ url: URL) -> some View {
+        #if canImport(UIKit)
+        if attachment.kind == .gif, attachment.isKlipyReference {
+            NexusRemoteAnimatedImage(url: url, contentMode: .fill) { phase in
+                switch phase {
+                case .failure:
+                    imageFailure
+                case .loading:
+                    imageProgress
+                }
+            }
+        } else {
+            ordinaryRemotePhoto(url)
+        }
+        #else
+        ordinaryRemotePhoto(url)
+        #endif
+    }
+
+    @ViewBuilder
+    private func ordinaryRemotePhoto(_ url: URL) -> some View {
+        NexusRemoteImage(
+            url: url,
+            transaction: Transaction(
+                animation: reduceMotion ? nil : NexusMotion.quick
+            )
+        ) { phase in
+            switch phase {
+            case let .success(image):
+                if attachment.kind == .sticker {
+                    image.resizable().scaledToFit()
+                } else {
+                    image.resizable().scaledToFill()
+                }
+            case .failure:
+                imageFailure
+            case .empty:
+                imageProgress
+            }
+        }
+    }
+
+    private var imageFailure: some View {
+        generic(
+            icon: "photo.badge.exclamationmark",
+            title: copy(
+                "Не удалось загрузить изображение",
+                "Could not load image"
+            )
+        )
+        .onAppear { store.mediaPlaybackFailed(attachment) }
+    }
+
+    private var imageProgress: some View {
+        ZStack {
+            Color.primary.opacity(0.055)
+            ProgressView().tint(NexusColor.cyan)
+        }
+    }
+
+    private var gifAttribution: String? {
+        if let value = attachment.attribution?.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        ), !value.isEmpty {
+            return value
+        }
+        return attachment.isKlipyReference ? "Powered by KLIPY" : nil
+    }
+
+    private var video: some View {
+        let phase = store.mediaResourcePhase(for: attachment)
+        return OrdinaryMediaPhaseMotion(phase: phase) {
+            switch phase {
+            case let .ready(url):
+                NativeVideoAttachment(
+                    store: store,
+                    attachment: attachment,
+                    url: url,
+                    viewerTitle: viewerTitle,
+                    messageDate: messageDate,
+                    canDelete: canDelete,
+                    delete: delete,
+                    copy: copy,
+                    failure: { store.mediaPlaybackFailed(attachment) }
+                )
+                .environment(\.nexusVideoNotePresentation,
+                             attachment.kind == .videoNote)
+                .environment(\.nexusLoopingSilentVideoPresentation,
+                             attachment.kind == .gif)
+                // A stable asset can receive a newer immutable media-document
+                // revision without changing its playback URL. Recreate all
+                // player/poster state at that boundary so a frame from the
+                // losing revision cannot suppress the new poster.
+                .id([
+                    url.absoluteString,
+                    attachment.documentID ?? attachment.document?.id ?? "",
+                    String(
+                        attachment.documentRevision
+                            ?? attachment.document?.revision
+                            ?? 0
+                    ),
+                ].joined(separator: "#"))
+            case .idle, .loading:
+                mediaProgress(title: copy("Готовим видео…", "Preparing video…"))
+            case let .failed(message):
+                mediaFailure(message)
+            }
+        }
+    }
+
+    /// Backend handoff 0035 may represent a GIF as an MP4 media document for
+    /// efficient, looping playback. Treating that URL as a bitmap would show a
+    /// permanent decode error even though the receipt itself is valid.
+    private var isVideoBackedGIF: Bool {
+        guard attachment.kind == .gif else { return false }
+        if attachment.document?.primary?.mimeType
+            .lowercased().hasPrefix("video/") == true
+        {
+            return true
+        }
+        if attachment.mimeType?.lowercased().hasPrefix("video/") == true {
+            return true
+        }
+        return attachment.playbackURL?.pathExtension.lowercased() == "mp4"
+            || attachment.remoteURL?.pathExtension.lowercased() == "mp4"
+    }
+
+    private var audio: some View {
+        let phase = store.mediaResourcePhase(for: attachment)
+        return OrdinaryMediaPhaseMotion(phase: phase) {
+            switch phase {
+            case let .ready(url):
+                NativeAudioAttachment(
+                    url: url,
+                    duration: attachment.duration,
+                    isVoice: attachment.kind == .voice,
+                    title: attachment.kind == .voice
+                        ? copy("Голосовое сообщение", "Voice message")
+                        : attachment.fileName
+                            ?? copy("Аудио", "Audio"),
+                    failure: { store.mediaPlaybackFailed(attachment) }
+                )
+                .id(url)
+            case .idle, .loading:
+                mediaProgress(title: copy("Готовим аудио…", "Preparing audio…"))
+            case let .failed(message):
+                mediaFailure(message)
+            }
+        }
+    }
+
+    private var document: some View {
+        Button {
+            requestedDocumentPreview = true
+            if case let .ready(url) = store.documentResourcePhase(
+                for: attachment
+            ) {
+                previewDocument = OrdinaryDocumentPreview(url: url)
+            } else {
+                store.prepareDocument(attachment)
+            }
+        } label: {
+            ZStack(alignment: .trailing) {
+                generic(
+                    icon: "doc.fill",
+                    title: attachment.fileName ?? copy("Документ", "Document")
+                )
+                if documentIsLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(mediaAccent)
+                        .padding(.trailing, 4)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(documentIsLoading)
+        .accessibilityHint(copy(
+            "Скачать безопасную копию и открыть предпросмотр; поделиться можно в предпросмотре",
+            "Download and preview a safe copy; sharing is available in the preview"
+        ))
+        .onChange(of: store.documentResourcePhase(for: attachment)) {
+            _, value in
+            guard requestedDocumentPreview, case let .ready(url) = value
+            else { return }
+            requestedDocumentPreview = false
+            previewDocument = OrdinaryDocumentPreview(url: url)
+        }
+        .sheet(item: $previewDocument) { document in
+            OrdinaryDocumentPreviewSheet(document: document, copy: copy)
+        }
+    }
+
+    private var documentIsLoading: Bool {
+        if case .loading = store.documentResourcePhase(for: attachment) {
+            return true
+        }
+        return false
+    }
+
+    private func mediaProgress(title: String) -> some View {
+        HStack(spacing: NexusSpacing.sm) {
+            ProgressView().controlSize(.small).tint(NexusColor.cyan)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(NexusColor.textSecondary)
+        }
+        .frame(minHeight: 54)
+    }
+
+    private func mediaFailure(_: String) -> some View {
+        Button { store.retryMedia(attachment) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(NexusColor.warning)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        NexusColor.warning.opacity(0.14),
+                        in: Circle()
+                    )
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy(
+                        "Медиа недоступно",
+                        "Media unavailable"
+                    ))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NexusColor.textPrimary)
+
+                    Text(copy(
+                        "Нажмите, чтобы повторить",
+                        "Tap to try again"
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(NexusColor.textSecondary)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(
+                minWidth: 198,
+                maxWidth: 220,
+                minHeight: 58,
+                alignment: .leading
+            )
+            .background(
+                Color.primary.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel(copy(
+            "Медиа недоступно. Повторить загрузку",
+            "Media unavailable. Retry loading"
+        ))
+        .accessibilityHint(copy("Повторить загрузку", "Retry loading"))
+    }
+
+    private func generic(icon: String, title: String) -> some View {
+        HStack(spacing: NexusSpacing.sm) {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 45, height: 45)
+                .background(
+                    mediaIconFill,
+                    in: Circle()
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(mediaAccent)
+                    .lineLimit(2)
+                if let byteCount = attachment.byteCount {
+                    Text(ByteCountFormatter.string(
+                        fromByteCount: byteCount,
+                        countStyle: .file
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(mediaSecondary)
+                }
+            }
+        }
+        .padding(.vertical, 3)
+        .frame(minWidth: 198, maxWidth: 272, alignment: .leading)
+    }
+
+    private var mediaAccent: Color {
+        guard isOutgoing else {
+            return Color(red: 0, green: 139 / 255, blue: 1)
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.94)
+            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+    }
+
+    private var mediaSecondary: Color {
+        guard isOutgoing else { return NexusColor.textSecondary }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.68)
+            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+    }
+
+    private var mediaIconFill: Color {
+        if isOutgoing, colorScheme == .dark {
+            return Color.white.opacity(0.18)
+        }
+        return mediaAccent
+    }
+
+    private var localizedKind: String {
+        switch attachment.kind {
+        case .contact: copy("Контакт", "Contact")
+        case .location: copy("Геопозиция", "Location")
+        case .poll: copy("Опрос", "Poll")
+        case .checklist: copy("Список", "Checklist")
+        default: copy("Вложение", "Attachment")
+        }
+    }
+
+    private var icon: String {
+        switch attachment.kind {
+        case .contact: "person.crop.circle"
+        case .location: "location.fill"
+        case .poll: "chart.bar.fill"
+        case .checklist: "checklist"
+        default: "paperclip"
+        }
+    }
+}
+
+private struct NativeVideoAttachment: View {
+    @Bindable var store: MessagingStore
+    @State private var playbackURL: URL?
+    @State private var player: AVPlayer?
+    @State private var didFail = false
+    @State private var presentsViewer = false
+    @Environment(\.nexusVideoNotePresentation) private var isVideoNote
+    @Environment(\.nexusLoopingSilentVideoPresentation)
+    private var isLoopingSilentVideo
+    let attachment: MediaAttachment
+    let url: URL
+    let viewerTitle: String
+    let messageDate: Date
+    let canDelete: Bool
+    let delete: () -> Void
+    let copy: (String, String) -> String
+    let failure: () -> Void
+
+    init(
+        store: MessagingStore,
+        attachment: MediaAttachment,
+        url: URL,
+        viewerTitle: String,
+        messageDate: Date,
+        canDelete: Bool,
+        delete: @escaping () -> Void,
+        copy: @escaping (String, String) -> String,
+        failure: @escaping () -> Void
+    ) {
+        self.store = store
+        self.attachment = attachment
+        self.url = url
+        self.viewerTitle = viewerTitle
+        self.messageDate = messageDate
+        self.canDelete = canDelete
+        self.delete = delete
+        self.copy = copy
+        self.failure = failure
+    }
+
+    var body: some View {
+        content
+            .frame(
+                minWidth: isVideoNote ? 220 : 190,
+                idealWidth: isVideoNote ? 220 : 260,
+                maxWidth: isVideoNote ? 220 : 290,
+                minHeight: isVideoNote ? 220 : 170,
+                idealHeight: isVideoNote ? 220 : 210,
+                maxHeight: isVideoNote ? 220 : .infinity
+            )
+            .clipShape(isVideoNote
+                ? AnyShape(Circle())
+                : AnyShape(RoundedRectangle(
+                    cornerRadius: 16,
+                    style: .continuous
+                )))
+            .task(id: url) {
+                player?.pause()
+                playbackURL = nil
+                player = nil
+                didFail = false
+                do {
+                    let resolved = try await NexusPlaybackResourceResolver.shared
+                        .playbackURL(for: url)
+                    playbackURL = resolved
+                    let preparedPlayer = AVPlayer(url: resolved)
+                    preparedPlayer.isMuted = isLoopingSilentVideo
+                    player = preparedPlayer
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    didFail = true
+                    failure()
+                }
+            }
+            .ordinaryVideoPreview(isPresented: $presentsViewer) {
+                if let player, let playbackURL {
+                    OrdinaryVideoPreviewSheet(
+                        player: player,
+                        playbackURL: playbackURL,
+                        title: viewerTitle,
+                        date: messageDate,
+                        store: store,
+                        attachment: attachment,
+                        canDelete: canDelete,
+                        delete: delete,
+                        copy: copy,
+                        failure: failure
+                    )
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        Group {
+            if let playbackURL, let player {
+                if isVideoNote {
+                    PreparedVideoNoteAttachment(
+                        player: player,
+                        failure: failure
+                    )
+                } else if isLoopingSilentVideo {
+                    PreparedLoopingVideoAttachment(
+                        player: player,
+                        posterPhase: store.posterResourcePhase(
+                            for: attachment
+                        ),
+                        posterFailure: {
+                            store.posterPlaybackFailed(attachment)
+                        },
+                        failure: failure
+                    )
+                } else {
+                    ZStack(alignment: .topTrailing) {
+                        PreparedVideoAttachment(
+                            player: player,
+                            failure: failure
+                        )
+                        Button {
+                            player.pause()
+                            presentsViewer = true
+                        } label: {
+                            Image(systemName:
+                                "arrow.up.left.and.arrow.down.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 36, height: 36)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(8)
+                        .accessibilityLabel(copy(
+                            "Открыть видео",
+                            "Open video"
+                        ))
+                    }
+                    .id(playbackURL)
+                }
+            } else if didFail {
+                ContentUnavailableView(
+                    "Видео недоступно",
+                    systemImage: "video.slash"
+                )
+            } else {
+                ProgressView().tint(NexusColor.cyan)
+            }
+        }
+    }
+
+}
+
+private struct NexusVideoNotePresentationKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private struct NexusLoopingSilentVideoPresentationKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var nexusVideoNotePresentation: Bool {
+        get { self[NexusVideoNotePresentationKey.self] }
+        set { self[NexusVideoNotePresentationKey.self] = newValue }
+    }
+
+
+    var nexusLoopingSilentVideoPresentation: Bool {
+        get { self[NexusLoopingSilentVideoPresentationKey.self] }
+        set { self[NexusLoopingSilentVideoPresentationKey.self] = newValue }
+    }
+}
+
+private struct NexusMediaPlaybackCoordinatorKey: EnvironmentKey {
+    static let defaultValue: MediaPlaybackCoordinator? = nil
+}
+
+private extension EnvironmentValues {
+    var nexusMediaPlaybackCoordinator: MediaPlaybackCoordinator? {
+        get { self[NexusMediaPlaybackCoordinatorKey.self] }
+        set { self[NexusMediaPlaybackCoordinatorKey.self] = newValue }
+    }
+}
+
+private struct PreparedVideoAttachment: View {
+    @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
+    @State private var playbackToken: MediaPlaybackCoordinator.Token
+    let player: AVPlayer
+    let failure: () -> Void
+
+    init(player: AVPlayer, failure: @escaping () -> Void) {
+        self.player = player
+        _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
+        self.failure = failure
+    }
+
+    var body: some View {
+        VideoPlayer(player: player)
+            .onDisappear(perform: teardownPlayback)
+            .onReceive(
+                player.publisher(for: \.timeControlStatus).removeDuplicates()
+            ) { status in
+                switch status {
+                case .playing, .waitingToPlayAtSpecifiedRate:
+                    playbackCoordinator?.activate(playbackToken) {
+                        player.pause()
+                    }
+                case .paused:
+                    playbackCoordinator?.deactivate(playbackToken)
+                @unknown default:
+                    break
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(
+                for: .AVPlayerItemFailedToPlayToEndTime,
+                object: player.currentItem
+            )) { _ in reportFailure() }
+            .onReceive(NotificationCenter.default.publisher(
+                for: .AVPlayerItemNewErrorLogEntry,
+                object: player.currentItem
+            )) { _ in
+                if player.currentItem?.error != nil { reportFailure() }
+            }
+    }
+
+    private func teardownPlayback() {
+        player.pause()
+        playbackCoordinator?.deactivate(playbackToken)
+    }
+
+    private func reportFailure() {
+        teardownPlayback()
+        failure()
+    }
+}
+
+/// Renders MP4-backed GIF documents as silent, looping animation. Reduce
+/// Motion turns autoplay off and leaves an explicit play/pause target.
+private struct PreparedLoopingVideoAttachment: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let player: AVPlayer
+    let posterPhase: OrdinaryMediaPreparationPhase
+    let posterFailure: () -> Void
+    let failure: () -> Void
+    @State private var isPlaying = false
+    @State private var hasPresentedVideoFrame = false
+    @State private var posterDidSettle = false
+
+    var body: some View {
+        ZStack {
+            VideoPlayer(player: player)
+                .allowsHitTesting(false)
+
+            if !hasPresentedVideoFrame {
+                posterLayer
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
+            if reduceMotion, !isPlaying {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(Color.black.opacity(0.42), in: Circle())
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard reduceMotion, posterDidSettle else { return }
+            if isPlaying {
+                player.pause()
+            } else {
+                player.play()
+            }
+            isPlaying.toggle()
+        }
+        .onAppear {
+            player.isMuted = true
+            player.actionAtItemEnd = .none
+            synchronizePosterPhase(posterPhase)
+        }
+        .onDisappear {
+            player.pause()
+            isPlaying = false
+        }
+        .onReceive(
+            player.publisher(for: \.timeControlStatus).removeDuplicates()
+        ) { status in
+            switch status {
+            case .playing:
+                guard posterDidSettle else {
+                    // The player and poster resolve independently. Never let
+                    // an early playback transition hide a poster that has not
+                    // produced either decoded pixels or a terminal failure.
+                    player.pause()
+                    return
+                }
+                hasPresentedVideoFrame = true
+                isPlaying = true
+            case .paused:
+                isPlaying = false
+            case .waitingToPlayAtSpecifiedRate:
+                break
+            @unknown default:
+                break
+            }
+        }
+        .onChange(of: posterPhase) { _, newPhase in
+            synchronizePosterPhase(newPhase)
+        }
+        .onChange(of: reduceMotion) { _, isEnabled in
+            if isEnabled {
+                player.pause()
+            } else {
+                beginPlaybackAfterPosterPresentation()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemDidPlayToEndTime,
+            object: player.currentItem
+        )) { _ in
+            player.seek(to: .zero)
+            if !reduceMotion || isPlaying { player.play() }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemFailedToPlayToEndTime,
+            object: player.currentItem
+        )) { _ in failure() }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemNewErrorLogEntry,
+            object: player.currentItem
+        )) { _ in
+            if player.currentItem?.error != nil { failure() }
+        }
+        .accessibilityLabel("GIF")
+        .accessibilityHint(reduceMotion
+            ? (isPlaying
+                ? "Нажмите, чтобы поставить на паузу"
+                : "Нажмите, чтобы воспроизвести")
+            : "Воспроизводится без звука")
+    }
+
+    @ViewBuilder
+    private var posterLayer: some View {
+        switch posterPhase {
+        case let .ready(url):
+            NexusRemoteImage(url: url) { phase in
+                switch phase {
+                case let .success(image):
+                    image.resizable().scaledToFill()
+                        .onAppear(perform: posterDecoded)
+                case .empty:
+                    loadingPoster
+                case .failure:
+                    Color.black.opacity(0.08)
+                        .onAppear(perform: posterFailure)
+                }
+            }
+        case .failed:
+            Color.black.opacity(0.08)
+                .onAppear(perform: posterTerminallyUnavailable)
+        case .idle, .loading:
+            loadingPoster
+        }
+    }
+
+    private var loadingPoster: some View {
+        ZStack {
+            Color.black.opacity(0.08)
+            ProgressView().tint(.white)
+        }
+    }
+
+    private func synchronizePosterPhase(
+        _ phase: OrdinaryMediaPreparationPhase
+    ) {
+        switch phase {
+        case .failed:
+            posterTerminallyUnavailable()
+        case .idle, .loading, .ready:
+            // `.ready` means the signed poster resource was resolved; actual
+            // image decode still has to call `posterDecoded` below.
+            posterDidSettle = false
+            hasPresentedVideoFrame = false
+            player.pause()
+            isPlaying = false
+        }
+    }
+
+    private func posterDecoded() {
+        posterDidSettle = true
+        beginPlaybackAfterPosterPresentation()
+    }
+
+    private func posterTerminallyUnavailable() {
+        posterDidSettle = true
+        beginPlaybackAfterPosterPresentation()
+    }
+
+    private func beginPlaybackAfterPosterPresentation() {
+        guard posterDidSettle, !reduceMotion else { return }
+        // Yield one main-actor turn so SwiftUI can commit the decoded poster
+        // before AVPlayer is allowed to replace it with its first frame.
+        Task { @MainActor in
+            await Task.yield()
+            guard posterDidSettle, !reduceMotion else { return }
+            player.play()
+            isPlaying = true
+        }
+    }
+}
+
+private struct PreparedVideoNoteAttachment: View {
+    @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let player: AVPlayer
+    @State private var isPlaying = false
+    @State private var isMuted = true
+    @State private var progress = 0.0
+    @State private var timeObserver: Any?
+    @State private var playbackToken: MediaPlaybackCoordinator.Token
+    let failure: () -> Void
+
+    init(player: AVPlayer, failure: @escaping () -> Void) {
+        self.player = player
+        _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
+        self.failure = failure
+    }
+
+    var body: some View {
+        ZStack {
+            VideoPlayer(player: player)
+                .aspectRatio(1, contentMode: .fill)
+                // Native playback chrome is rectangular and can win the tap
+                // arena. The circular parent owns playback; the dedicated
+                // mute control below stays independently interactive.
+                .allowsHitTesting(false)
+
+            Circle()
+                .fill(Color.black.opacity(isPlaying ? 0 : 0.18))
+                .allowsHitTesting(false)
+
+            if !isPlaying {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.black.opacity(0.34), in: Circle())
+                    .transition(.scale.combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
+
+            VStack {
+                Spacer(minLength: 0)
+                Button {
+                    isMuted.toggle()
+                    player.isMuted = isMuted
+                } label: {
+                    Image(systemName: isMuted
+                        ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 25, height: 25)
+                        .background(Color.black.opacity(0.40), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isMuted
+                    ? "Включить звук" : "Выключить звук")
+                .padding(.bottom, 6)
+            }
+
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(
+                    Color.white.opacity(0.94),
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .padding(4)
+                .allowsHitTesting(false)
+        }
+        .contentShape(Circle())
+        .onTapGesture(perform: togglePlayback)
+        .animation(reduceMotion ? nil : NexusMotion.quick, value: isPlaying)
+        .animation(reduceMotion ? nil : NexusMotion.quick, value: isMuted)
+        .onAppear {
+            player.isMuted = isMuted
+            beginObserving()
+        }
+        .onDisappear(perform: teardownPlayback)
+        .onReceive(
+            player.publisher(for: \.timeControlStatus).removeDuplicates()
+        ) { status in
+            switch status {
+            case .playing, .waitingToPlayAtSpecifiedRate:
+                playbackCoordinator?.activate(playbackToken) {
+                    player.pause()
+                    isPlaying = false
+                }
+                isPlaying = true
+            case .paused:
+                if player.currentItem?.status == .readyToPlay {
+                    isPlaying = false
+                }
+                playbackCoordinator?.deactivate(playbackToken)
+            @unknown default:
+                break
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemDidPlayToEndTime,
+            object: player.currentItem
+        )) { _ in
+            player.seek(to: .zero)
+            progress = 0
+            isPlaying = false
+            playbackCoordinator?.deactivate(playbackToken)
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemFailedToPlayToEndTime,
+            object: player.currentItem
+        )) { _ in
+            isPlaying = false
+            playbackCoordinator?.deactivate(playbackToken)
+            failure()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemNewErrorLogEntry,
+            object: player.currentItem
+        )) { _ in
+            guard player.currentItem?.error != nil else { return }
+            isPlaying = false
+            playbackCoordinator?.deactivate(playbackToken)
+            failure()
+        }
+        .accessibilityLabel("Видеокружок")
+        .accessibilityHint(isPlaying
+            ? "Нажмите, чтобы поставить на паузу"
+            : "Нажмите, чтобы воспроизвести")
+    }
+
+    private func togglePlayback() {
+        if isPlaying {
+            player.pause()
+            playbackCoordinator?.deactivate(playbackToken)
+            isPlaying = false
+        } else {
+            playbackCoordinator?.activate(playbackToken) {
+                player.pause()
+                isPlaying = false
+            }
+            player.play()
+            isPlaying = true
+        }
+    }
+
+    private func beginObserving() {
+        guard timeObserver == nil else { return }
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            Task { @MainActor in
+                guard let duration = player.currentItem?.duration.seconds,
+                      duration.isFinite, duration > 0,
+                      time.seconds.isFinite
+                else { return }
+                progress = min(1, max(0, time.seconds / duration))
+            }
+        }
+    }
+
+    private func stopObserving() {
+        guard let timeObserver else { return }
+        player.removeTimeObserver(timeObserver)
+        self.timeObserver = nil
+    }
+
+    private func teardownPlayback() {
+        player.pause()
+        isPlaying = false
+        playbackCoordinator?.deactivate(playbackToken)
+        stopObserving()
+    }
+}
+
+private struct NativeAudioAttachment: View {
+    @State private var playbackURL: URL?
+    @State private var didFail = false
+    let url: URL
+    let duration: Duration?
+    let isVoice: Bool
+    let title: String
+    let failure: () -> Void
+
+    init(
+        url: URL,
+        duration: Duration?,
+        isVoice: Bool,
+        title: String,
+        failure: @escaping () -> Void
+    ) {
+        self.url = url
+        self.duration = duration
+        self.isVoice = isVoice
+        self.title = title
+        self.failure = failure
+    }
+
+    var body: some View {
+        Group {
+            if let playbackURL {
+                PreparedAudioAttachment(
+                    url: playbackURL,
+                    duration: duration,
+                    isVoice: isVoice,
+                    title: title,
+                    failure: failure
+                )
+            } else {
+                HStack(spacing: NexusSpacing.sm) {
+                    ProgressView().controlSize(.small).tint(NexusColor.cyan)
+                    Text(didFail ? "Аудио недоступно" : "Готовим аудио…")
+                        .font(.caption)
+                        .foregroundStyle(NexusColor.textSecondary)
+                }
+            }
+        }
+        .task(id: url) {
+            playbackURL = nil
+            didFail = false
+            do {
+                playbackURL = try await NexusPlaybackResourceResolver.shared
+                    .playbackURL(for: url)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                didFail = true
+                failure()
+            }
+        }
+    }
+}
+
+private struct PreparedAudioAttachment: View {
+    @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
+    @Environment(\.nexusMessageIsOutgoing) private var isOutgoing
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var player: AVPlayer
+    @State private var isPlaying = false
+    @State private var positionSeconds = 0.0
+    @State private var measuredDurationSeconds = 0.0
+    @State private var playbackRate: Float = 1
+    @State private var timeObserver: Any?
+    @State private var isSeeking = false
+    @State private var playbackToken: MediaPlaybackCoordinator.Token
+    let duration: Duration?
+    let isVoice: Bool
+    let title: String
+    let failure: () -> Void
+
+    init(
+        url: URL,
+        duration: Duration?,
+        isVoice: Bool,
+        title: String,
+        failure: @escaping () -> Void
+    ) {
+        _player = State(initialValue: AVPlayer(url: url))
+        _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
+        self.duration = duration
+        self.isVoice = isVoice
+        self.title = title
+        self.failure = failure
+    }
+
+    var body: some View {
+        HStack(spacing: isVoice ? 10 : 9) {
+            playButton
+            if isVoice {
+                voiceDetails
+            } else {
+                audioDetails
+            }
+        }
+        .padding(.vertical, isVoice ? 0 : 2)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88),
+            value: isPlaying
+        )
+        .animation(
+            reduceMotion ? nil : NexusMotion.quick,
+            value: playbackRate
+        )
+        .onAppear(perform: beginObserving)
+        .onDisappear(perform: teardownPlayback)
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemDidPlayToEndTime,
+            object: player.currentItem
+        )) { _ in
+            isPlaying = false
+            positionSeconds = 0
+            player.seek(to: .zero)
+            playbackCoordinator?.deactivate(playbackToken)
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemFailedToPlayToEndTime,
+            object: player.currentItem
+        )) { _ in
+            isPlaying = false
+            playbackCoordinator?.deactivate(playbackToken)
+            failure()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemNewErrorLogEntry,
+            object: player.currentItem
+        )) { _ in
+            guard player.currentItem?.error != nil else { return }
+            isPlaying = false
+            playbackCoordinator?.deactivate(playbackToken)
+            failure()
+        }
+    }
+
+    private var playButton: some View {
+        Button {
+            togglePlayback()
+        } label: {
+            ZStack {
+                if isVoice {
+                    Circle().fill(playButtonFill)
+                } else {
+                    Circle()
+                        .stroke(voiceInactiveColor.opacity(0.56), lineWidth: 3)
+                    Circle()
+                        .trim(from: 0, to: playbackProgress)
+                        .stroke(
+                            voiceAccentColor,
+                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                    Circle().fill(playButtonFill).padding(4)
+                }
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.headline)
+                    .foregroundStyle(playButtonGlyph)
+                    .contentTransition(
+                        reduceMotion ? .identity : .symbolEffect(.replace)
+                    )
+            }
+            .frame(
+                width: isVoice ? 45 : 44,
+                height: isVoice ? 45 : 44
+            )
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isPlaying ? "Пауза" : "Воспроизвести")
+    }
+
+    private var voiceDetails: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                seekableWaveform
+                    .frame(width: 170, height: 30)
+                Spacer(minLength: 0)
+                playbackRateButton
+            }
+            .frame(height: 30)
+
+            HStack(spacing: 4) {
+                Text(Self.format(seconds: positionSeconds))
+                    .monospacedDigit()
+                Circle()
+                    .fill(voiceAccentColor)
+                    .frame(width: 3, height: 3)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 11, weight: .regular))
+            .foregroundStyle(voiceSecondaryColor)
+            .frame(height: 14)
+        }
+        .frame(width: 221, height: 45)
+    }
+
+    private var audioDetails: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: NexusSpacing.xs) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                playbackRateButton
+            }
+
+            seekableWaveform.frame(height: 25)
+
+            HStack {
+                Text(Self.format(seconds: positionSeconds))
+                Spacer(minLength: 0)
+                Text(Self.format(seconds: totalDurationSeconds))
+            }
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(voiceSecondaryColor)
+        }
+        .frame(minWidth: 148, idealWidth: 204, maxWidth: 226)
+    }
+
+    private var seekableWaveform: some View {
+        ZStack {
+            AudioWaveformProgress(
+                progress: playbackProgress,
+                activeColor: voiceAccentColor,
+                inactiveColor: voiceInactiveColor
+            )
+            Slider(
+                value: Binding(
+                    get: { positionSeconds },
+                    set: { positionSeconds = $0 }
+                ),
+                in: 0...max(totalDurationSeconds, 0.01),
+                onEditingChanged: seekChanged
+            )
+            .tint(.clear)
+            .opacity(0.015)
+            .disabled(totalDurationSeconds <= 0)
+        }
+    }
+
+    private var playbackRateButton: some View {
+        Button(action: advancePlaybackRate) {
+            if isVoice {
+                Text(Self.rateLabel(playbackRate))
+                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    .foregroundStyle(voiceAccentColor)
+                    .frame(width: 30, height: 30)
+                    .background(
+                        playbackRateBackground,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+            } else {
+                Text(Self.rateLabel(playbackRate))
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .foregroundStyle(voiceAccentColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(playbackRateBackground, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .stroke(
+                                voiceAccentColor.opacity(0.18),
+                                lineWidth: 0.5
+                            )
+                    }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Скорость воспроизведения")
+    }
+
+    private var voiceAccentColor: Color {
+        guard isOutgoing else {
+            return Color(red: 0, green: 139 / 255, blue: 1)
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.92)
+            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+    }
+
+    private var voiceInactiveColor: Color {
+        guard isOutgoing else { return Color.primary.opacity(0.18) }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.34)
+            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+                .opacity(0.72)
+    }
+
+    private var voiceSecondaryColor: Color {
+        guard isOutgoing else { return NexusColor.textSecondary }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.68)
+            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+    }
+
+    private var playButtonFill: Color {
+        guard isOutgoing else {
+            return Color(red: 0, green: 139 / 255, blue: 1)
+        }
+        return colorScheme == .dark
+            ? .white
+            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+    }
+
+    private var playButtonGlyph: Color {
+        guard isOutgoing, colorScheme == .dark else { return .white }
+        return Color(red: 0.43, green: 0.28, blue: 0.94)
+    }
+
+    private var playbackRateBackground: Color {
+        guard isOutgoing else { return voiceAccentColor.opacity(0.13) }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.16)
+            : voiceAccentColor.opacity(0.13)
+    }
+
+    private var totalDurationSeconds: Double {
+        if let duration {
+            return max(0, Double(duration.components.seconds))
+        }
+        return measuredDurationSeconds
+    }
+
+    private var playbackProgress: Double {
+        guard totalDurationSeconds > 0 else { return 0 }
+        return min(1, max(0, positionSeconds / totalDurationSeconds))
+    }
+
+    private func togglePlayback() {
+        if isPlaying {
+            player.pause()
+            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                isPlaying = false
+            }
+            playbackCoordinator?.deactivate(playbackToken)
+        } else {
+            if totalDurationSeconds > 0,
+               positionSeconds >= totalDurationSeconds - 0.05
+            {
+                positionSeconds = 0
+                player.seek(to: .zero)
+            }
+            playbackCoordinator?.activate(playbackToken) {
+                player.pause()
+                withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                    isPlaying = false
+                }
+            }
+            player.playImmediately(atRate: playbackRate)
+            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                isPlaying = true
+            }
+        }
+    }
+
+    private func advancePlaybackRate() {
+        let available: [Float] = [1, 1.5, 2]
+        let index = available.firstIndex(of: playbackRate) ?? 0
+        withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+            playbackRate = available[(index + 1) % available.count]
+        }
+        if isPlaying { player.rate = playbackRate }
+    }
+
+    private func seekChanged(_ editing: Bool) {
+        isSeeking = editing
+        guard !editing else { return }
+        player.seek(
+            to: CMTime(seconds: positionSeconds, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+    }
+
+    private func beginObserving() {
+        guard timeObserver == nil else { return }
+        if let seconds = player.currentItem?.duration.seconds,
+           seconds.isFinite, seconds > 0
+        {
+            measuredDurationSeconds = seconds
+        }
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            Task { @MainActor in
+                guard !isSeeking else { return }
+                let seconds = time.seconds
+                if seconds.isFinite { positionSeconds = max(0, seconds) }
+                if let itemSeconds = player.currentItem?.duration.seconds,
+                   itemSeconds.isFinite, itemSeconds > 0
+                {
+                    measuredDurationSeconds = itemSeconds
+                }
+            }
+        }
+    }
+
+    private func stopObserving() {
+        guard let timeObserver else { return }
+        player.removeTimeObserver(timeObserver)
+        self.timeObserver = nil
+    }
+
+    private func teardownPlayback() {
+        player.pause()
+        isPlaying = false
+        playbackCoordinator?.deactivate(playbackToken)
+        stopObserving()
+    }
+
+    private static func rateLabel(_ value: Float) -> String {
+        value == 1 ? "1×" : String(format: "%.1f×", value)
+    }
+
+    private static func format(seconds value: Double) -> String {
+        let seconds = max(0, Int(value.rounded(.down)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+private struct AudioWaveformProgress: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let progress: Double
+    let activeColor: Color
+    let inactiveColor: Color
+
+    private let heights: [CGFloat] = [
+        0.30, 0.56, 0.82, 0.46, 0.70, 0.95, 0.62, 0.38,
+        0.76, 0.52, 0.88, 0.42, 0.68, 1.00, 0.58, 0.34,
+        0.64, 0.86, 0.48, 0.72, 0.40, 0.92, 0.60, 0.32,
+        0.78, 0.54, 0.96, 0.44, 0.66, 0.84, 0.50, 0.36,
+    ]
+
+    var body: some View {
+        GeometryReader { proxy in
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(Array(heights.enumerated()), id: \.offset) {
+                    index, height in
+                    Capsule()
+                        .fill(Double(index) / Double(heights.count) <= progress
+                            ? activeColor
+                            : inactiveColor)
+                        .frame(
+                            width: max(
+                                2,
+                                (proxy.size.width
+                                    - CGFloat(heights.count - 1) * 2)
+                                    / CGFloat(heights.count)
+                            ),
+                            height: max(4, proxy.size.height * height)
+                        )
+                }
+            }
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: .infinity,
+                alignment: .center
+            )
+        }
+        .animation(
+            reduceMotion ? nil : .linear(duration: 0.1),
+            value: progress
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+private struct OrdinaryDocumentPreview: Identifiable, Equatable {
+    let url: URL
+    var id: URL { url }
+}
+
+private struct OrdinaryImagePreview: Identifiable, Equatable {
+    let url: URL
+    let title: String
+    let date: Date
+    var id: URL { url }
+}
+
+private struct OrdinaryImagePreviewSheet: View {
+    let preview: OrdinaryImagePreview
+    @Bindable var store: MessagingStore
+    let attachment: MediaAttachment
+    let canDelete: Bool
+    let delete: () -> Void
+    let copy: (String, String) -> String
+    let failure: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var settledScale: CGFloat = 1
+    @GestureState private var liveScale: CGFloat = 1
+    @State private var settledOffset: CGSize = .zero
+    @GestureState private var liveOffset: CGSize = .zero
+    @State private var didReportFailure = false
+
+    private var scale: CGFloat {
+        min(5, max(1, settledScale * liveScale))
+    }
+
+    private var offset: CGSize {
+        guard scale > 1.01 else { return .zero }
+        return CGSize(
+            width: settledOffset.width + liveOffset.width,
+            height: settledOffset.height + liveOffset.height
+        )
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            NexusRemoteImage(
+                url: preview.url,
+                transaction: Transaction(
+                    animation: reduceMotion ? nil : NexusMotion.quick
+                )
+            ) { phase in
+                switch phase {
+                case let .success(image):
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .scaleEffect(scale)
+                        .offset(offset)
+                        .contentShape(Rectangle())
+                        .gesture(zoomGesture.simultaneously(with: panGesture))
+                        .onTapGesture(count: 2, perform: toggleZoom)
+                case .failure:
+                    ContentUnavailableView(
+                        copy("Изображение недоступно", "Image unavailable"),
+                        systemImage: "photo.badge.exclamationmark"
+                    )
+                    .foregroundStyle(.white)
+                    .onAppear {
+                        guard !didReportFailure else { return }
+                        didReportFailure = true
+                        failure()
+                    }
+                case .empty:
+                    ProgressView().controlSize(.large).tint(.white)
+                }
+            }
+            .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                OrdinaryMediaViewerHeader(
+                    title: preview.title,
+                    date: preview.date,
+                    copy: copy,
+                    close: { dismiss() }
+                )
+
+                Spacer(minLength: 0)
+
+                OrdinaryMediaThumbnailRail(url: preview.url)
+
+                OrdinaryMediaViewerActionBar(
+                    store: store,
+                    attachment: attachment,
+                    previewURL: preview.url,
+                    canDelete: canDelete,
+                    copy: copy,
+                    delete: {
+                        dismiss()
+                        delete()
+                    }
+                )
+            }
+            .foregroundStyle(.white)
+        }
+    }
+
+    private var zoomGesture: some Gesture {
+        MagnifyGesture()
+            .updating($liveScale) { value, state, _ in
+                state = value.magnification
+            }
+            .onEnded { value in
+                settledScale = min(
+                    5,
+                    max(1, settledScale * value.magnification)
+                )
+                if settledScale <= 1.01 {
+                    settledScale = 1
+                    settledOffset = .zero
+                }
+            }
+    }
+
+    private var panGesture: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .updating($liveOffset) { value, state, _ in
+                guard scale > 1.01 else { return }
+                state = value.translation
+            }
+            .onEnded { value in
+                guard scale > 1.01 else {
+                    settledOffset = .zero
+                    return
+                }
+                settledOffset.width += value.translation.width
+                settledOffset.height += value.translation.height
+            }
+    }
+
+    private func toggleZoom() {
+        withAnimation(reduceMotion ? nil : NexusMotion.standard) {
+            if settledScale > 1.01 {
+                settledScale = 1
+                settledOffset = .zero
+            } else {
+                settledScale = 2.5
+            }
+        }
+    }
+}
+
+/// Native, single-player full-screen video viewer for Figma `6971:29611`.
+/// The same AVPlayer instance remains attached to the inline and expanded
+/// surfaces, so opening the viewer never creates duplicate playback sessions.
+private struct OrdinaryVideoPreviewSheet: View {
+    let player: AVPlayer
+    let playbackURL: URL
+    let title: String
+    let date: Date
+    @Bindable var store: MessagingStore
+    let attachment: MediaAttachment
+    let canDelete: Bool
+    let delete: () -> Void
+    let copy: (String, String) -> String
+    let failure: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
+    @State private var playbackToken = MediaPlaybackCoordinator.Token()
+    @State private var isPlaying = false
+    @State private var currentSeconds = 0.0
+    @State private var durationSeconds = 0.0
+    @State private var isSeeking = false
+    @State private var timeObserver: Any?
+    @State private var didReportFailure = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VideoPlayer(player: player)
+                .ignoresSafeArea()
+                .accessibilityLabel(copy("Видео", "Video"))
+
+            VStack(spacing: 0) {
+                OrdinaryMediaViewerHeader(
+                    title: title,
+                    date: date,
+                    copy: copy,
+                    close: close
+                )
+
+                Spacer(minLength: 0)
+
+                playbackControls
+
+                Spacer(minLength: 0)
+
+                OrdinaryMediaThumbnailRail(url: playbackURL)
+                playbackSlider
+                OrdinaryMediaViewerActionBar(
+                    store: store,
+                    attachment: attachment,
+                    previewURL: playbackURL,
+                    canDelete: canDelete,
+                    copy: copy,
+                    delete: {
+                        close()
+                        delete()
+                    }
+                )
+            }
+        }
+        .onAppear(perform: beginObserving)
+        .onDisappear(perform: teardown)
+        .onReceive(
+            player.publisher(for: \.timeControlStatus).removeDuplicates()
+        ) { status in
+            isPlaying = status == .playing
+            switch status {
+            case .playing, .waitingToPlayAtSpecifiedRate:
+                playbackCoordinator?.activate(playbackToken) {
+                    player.pause()
+                }
+            case .paused:
+                playbackCoordinator?.deactivate(playbackToken)
+            @unknown default:
+                break
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemFailedToPlayToEndTime,
+            object: player.currentItem
+        )) { _ in reportFailureOnce() }
+        .animation(reduceMotion ? nil : NexusMotion.quick, value: isPlaying)
+    }
+
+    private var playbackControls: some View {
+        HStack(spacing: 28) {
+            mediaControlButton(size: 64) {
+                Image(systemName: "gobackward.15")
+                    .font(.system(size: 27, weight: .medium))
+            } action: {
+                seek(by: -15)
+            }
+            .accessibilityLabel(copy("Назад на 15 секунд", "Back 15 seconds"))
+
+            mediaControlButton(size: 92) {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 38, weight: .bold))
+                    .contentTransition(reduceMotion
+                        ? .identity : .symbolEffect(.replace))
+            } action: {
+                if isPlaying { player.pause() } else { player.play() }
+            }
+            .accessibilityLabel(isPlaying
+                ? copy("Пауза", "Pause") : copy("Воспроизвести", "Play"))
+
+            mediaControlButton(size: 64) {
+                Image(systemName: "goforward.15")
+                    .font(.system(size: 27, weight: .medium))
+            } action: {
+                seek(by: 15)
+            }
+            .accessibilityLabel(copy(
+                "Вперёд на 15 секунд",
+                "Forward 15 seconds"
+            ))
+        }
+        .foregroundStyle(.white)
+    }
+
+    private func mediaControlButton<Label: View>(
+        size: CGFloat,
+        @ViewBuilder label: () -> Label,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .frame(width: size, height: size)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay {
+                    Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var playbackSlider: some View {
+        HStack(spacing: 10) {
+            Text(Self.duration(currentSeconds))
+                .frame(width: 46, alignment: .leading)
+            Slider(
+                value: $currentSeconds,
+                in: 0...max(0.1, durationSeconds),
+                onEditingChanged: { editing in
+                    isSeeking = editing
+                    guard !editing else { return }
+                    player.seek(
+                        to: CMTime(
+                            seconds: currentSeconds,
+                            preferredTimescale: 600
+                        ),
+                        toleranceBefore: .zero,
+                        toleranceAfter: .zero
+                    )
+                }
+            )
+            .tint(.white)
+            Text("−" + Self.duration(max(0, durationSeconds - currentSeconds)))
+                .frame(width: 46, alignment: .trailing)
+        }
+        .font(.system(size: 13, weight: .medium).monospacedDigit())
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .frame(height: 42)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay {
+            Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+        }
+        .padding(.horizontal, 28)
+        .frame(height: 58)
+    }
+
+    private func beginObserving() {
+        guard timeObserver == nil else { return }
+        updateDuration()
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+            queue: .main
+        ) { time in
+            Task { @MainActor in
+                guard !isSeeking else { return }
+                if time.seconds.isFinite {
+                    currentSeconds = max(0, time.seconds)
+                }
+                updateDuration()
+            }
+        }
+    }
+
+    private func updateDuration() {
+        guard let value = player.currentItem?.duration.seconds,
+              value.isFinite, value > 0
+        else { return }
+        durationSeconds = value
+    }
+
+    private func seek(by delta: Double) {
+        updateDuration()
+        let destination = min(
+            durationSeconds,
+            max(0, player.currentTime().seconds + delta)
+        )
+        player.seek(
+            to: CMTime(seconds: destination, preferredTimescale: 600),
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        )
+    }
+
+    private func close() {
+        player.pause()
+        dismiss()
+    }
+
+    private func reportFailureOnce() {
+        guard !didReportFailure else { return }
+        didReportFailure = true
+        failure()
+    }
+
+    private func teardown() {
+        player.pause()
+        playbackCoordinator?.deactivate(playbackToken)
+        guard let timeObserver else { return }
+        player.removeTimeObserver(timeObserver)
+        self.timeObserver = nil
+    }
+
+    private static func duration(_ seconds: Double) -> String {
+        let value = max(0, Int(seconds.rounded(.down)))
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+private struct OrdinaryMediaViewerHeader: View {
+    let title: String
+    let date: Date
+    let copy: (String, String) -> String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            viewerButton(systemName: "chevron.left", action: close)
+                .accessibilityLabel(copy("Закрыть", "Close"))
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 0) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(height: 18)
+                    .lineLimit(1)
+                Text(date.formatted(
+                    .dateTime.month(.abbreviated).day().hour().minute()
+                ))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .frame(height: 14)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .frame(height: 44)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay {
+                Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            Spacer(minLength: 0)
+
+            Menu {
+                Button {
+                    NativeMessageClipboard.write(title)
+                } label: {
+                    Label(copy("Скопировать название", "Copy title"),
+                          systemImage: "doc.on.doc")
+                }
+                Button(action: close) {
+                    Label(copy("Закрыть", "Close"), systemImage: "xmark")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copy("Ещё", "More"))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 16)
+        .frame(height: 54)
+    }
+
+    private func viewerButton(
+        systemName: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 44, height: 44)
+                .background(.ultraThinMaterial, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct OrdinaryMediaThumbnailRail: View {
+    let url: URL
+
+    var body: some View {
+        NexusRemoteImage(url: url) { phase in
+            switch phase {
+            case let .success(image):
+                image.resizable().scaledToFill()
+            case .empty, .failure:
+                Color.white.opacity(0.12)
+            }
+        }
+        .frame(width: 30, height: 30)
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .stroke(Color.white, lineWidth: 1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 46)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct OrdinaryMediaViewerActionBar: View {
+    @Bindable var store: MessagingStore
+    let attachment: MediaAttachment
+    let previewURL: URL
+    let canDelete: Bool
+    let copy: (String, String) -> String
+    let delete: () -> Void
+
+    @State private var pendingSave = false
+    @State private var saveStatus: String?
+
+    private var localShareURL: URL? {
+        guard case let .ready(url) = store.shareResourcePhase(
+            for: attachment
+        ) else { return nil }
+        return try? OrdinaryMediaLocalFilePolicy.validateShareable(url)
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            HStack(spacing: 0) {
+                shareControl
+                Spacer(minLength: 0)
+                saveControl
+                Spacer(minLength: 0)
+                mediaActionButton(
+                    systemName: "trash",
+                    label: copy("Удалить", "Delete"),
+                    isDestructive: true,
+                    enabled: canDelete,
+                    action: delete
+                )
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 4)
+
+            if let saveStatus {
+                Text(saveStatus)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .offset(y: -38)
+                    .transition(.opacity)
+            }
+        }
+        .frame(height: 74, alignment: .top)
+        .onChange(of: store.shareResourcePhase(for: attachment)) {
+            _, phase in
+            guard pendingSave, case let .ready(url) = phase else { return }
+            pendingSave = false
+            saveToPhotos(url)
+        }
+    }
+
+    @ViewBuilder
+    private var shareControl: some View {
+        if let localShareURL {
+            ShareLink(item: localShareURL) {
+                mediaActionGlyph(systemName: "arrowshape.turn.up.right")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(copy("Поделиться", "Share"))
+        } else if case .loading = store.shareResourcePhase(for: attachment) {
+            ProgressView()
+                .tint(.white)
+                .frame(width: 42, height: 42)
+                .background(.ultraThinMaterial, in: Circle())
+                .accessibilityLabel(copy(
+                    "Готовим безопасную копию",
+                    "Preparing a safe copy"
+                ))
+        } else {
+            mediaActionButton(
+                systemName: "arrowshape.turn.up.right",
+                label: copy("Подготовить к отправке", "Prepare to share"),
+                isDestructive: false,
+                enabled: NexusMediaViewerPolicy.ordinary(
+                    attachment: attachment
+                ).canShare
+            ) {
+                store.prepareMediaForSharing(attachment)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var saveControl: some View {
+        if case .loading = store.shareResourcePhase(for: attachment),
+           pendingSave
+        {
+            ProgressView()
+                .tint(.white)
+                .frame(width: 42, height: 42)
+                .background(.ultraThinMaterial, in: Circle())
+                .accessibilityLabel(copy("Сохраняем", "Saving"))
+        } else {
+            mediaActionButton(
+                systemName: "square.and.arrow.down",
+                label: copy("Сохранить", "Save"),
+                isDestructive: false,
+                enabled: NexusMediaViewerPolicy.ordinary(
+                    attachment: attachment
+                ).canSaveToPhotos
+            ) {
+                if let localShareURL {
+                    saveToPhotos(localShareURL)
+                } else {
+                    pendingSave = true
+                    store.prepareMediaForSharing(attachment)
+                }
+            }
+        }
+    }
+
+    private func mediaActionButton(
+        systemName: String,
+        label: String,
+        isDestructive: Bool,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            mediaActionGlyph(
+                systemName: systemName,
+                isDestructive: isDestructive
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+
+    private func mediaActionGlyph(
+        systemName: String,
+        isDestructive: Bool = false
+    ) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 20, weight: .medium))
+            .foregroundStyle(isDestructive ? Color.red : Color.white)
+            .frame(width: 42, height: 42)
+            .background(.ultraThinMaterial, in: Circle())
+            .overlay {
+                Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+            }
+            .contentShape(Circle())
+    }
+
+    private func saveToPhotos(_ url: URL) {
+        Task { @MainActor in
+            do {
+                try await NativePhotoLibrarySaver.save(
+                    url: url,
+                    kind: attachment.kind
+                )
+                saveStatus = copy("Сохранено", "Saved")
+            } catch {
+                saveStatus = copy(
+                    "Не удалось сохранить",
+                    "Could not save"
+                )
+            }
+            try? await Task.sleep(for: .seconds(1.6))
+            saveStatus = nil
+        }
+    }
+}
+
+private enum NativePhotoLibrarySaver {
+    enum SaveError: Error { case unavailable, denied, unsupported }
+
+    @MainActor
+    static func save(url: URL, kind: MediaKind) async throws {
+        _ = try OrdinaryMediaLocalFilePolicy.validateShareable(url)
+#if canImport(Photos)
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            throw SaveError.denied
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+            switch kind {
+            case .photo, .gif:
+                guard PHAssetChangeRequest
+                    .creationRequestForAssetFromImage(atFileURL: url) != nil
+                else { return }
+            case .video:
+                guard PHAssetChangeRequest
+                    .creationRequestForAssetFromVideo(atFileURL: url) != nil
+                else { return }
+            default:
+                break
+            }
+        }
+#else
+        _ = kind
+        throw SaveError.unavailable
+#endif
+    }
+}
+
+#if canImport(QuickLook) && canImport(UIKit)
+private struct OrdinaryDocumentPreviewSheet: UIViewControllerRepresentable {
+    let document: OrdinaryDocumentPreview
+    let copy: (String, String) -> String
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: document.url) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        controller.navigationItem.title = copy("Документ", "Document")
+        return controller
+    }
+
+    func updateUIViewController(
+        _ controller: QLPreviewController,
+        context: Context
+    ) {
+        context.coordinator.url = document.url
+        controller.reloadData()
+    }
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(
+            in controller: QLPreviewController
+        ) -> Int {
+            _ = controller
+            return 1
+        }
+        func previewController(
+            _ controller: QLPreviewController,
+            previewItemAt index: Int
+        ) -> QLPreviewItem {
+            _ = controller
+            _ = index
+            return url as NSURL
+        }
+    }
+}
+#else
+private struct OrdinaryDocumentPreviewSheet: View {
+    let document: OrdinaryDocumentPreview
+    let copy: (String, String) -> String
+
+    var body: some View {
+        VStack(spacing: NexusSpacing.md) {
+            Image(systemName: "doc.fill").font(.largeTitle)
+            Text(document.url.lastPathComponent)
+            ShareLink(item: document.url) {
+                Label(copy("Поделиться", "Share"), systemImage: "square.and.arrow.up")
+            }
+        }
+        .padding(NexusSpacing.lg)
+    }
+}
+#endif
+
+private extension View {
+    @ViewBuilder
+    func videoNoteRecorderPresentation<Content: View>(
+        isPresented: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+#if os(macOS)
+        sheet(isPresented: isPresented, content: content)
+#else
+        fullScreenCover(isPresented: isPresented, content: content)
+#endif
+    }
+
+    @ViewBuilder
+    func ordinaryImagePreview<Content: View>(
+        item: Binding<OrdinaryImagePreview?>,
+        @ViewBuilder content: @escaping (OrdinaryImagePreview) -> Content
+    ) -> some View {
+#if os(macOS)
+        sheet(item: item, content: content)
+#else
+        fullScreenCover(item: item, content: content)
+#endif
+    }
+
+    @ViewBuilder
+    func ordinaryVideoPreview<Content: View>(
+        isPresented: Binding<Bool>,
+        @ViewBuilder content: @escaping () -> Content
+    ) -> some View {
+#if os(macOS)
+        sheet(isPresented: isPresented, content: content)
+#else
+        fullScreenCover(isPresented: isPresented, content: content)
+#endif
+    }
+
+    @ViewBuilder
+    func nexusPreviewStatusBarHidden() -> some View {
+#if os(iOS)
+        statusBarHidden(true)
+#else
+        self
+#endif
+    }
+}

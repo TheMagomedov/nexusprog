@@ -1136,6 +1136,137 @@ struct NexusCommunitiesTests {
     )
   }
 
+  @Test("Add-contact resolver keeps feedback states truthful")
+  func addContactSearchPresentation() {
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "",
+        isSearching: false,
+        hasResults: false,
+        hasError: false,
+        hasCompletionNotice: false
+      ) == .guidance(remaining: 2)
+    )
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "Я",
+        isSearching: false,
+        hasResults: false,
+        hasError: false,
+        hasCompletionNotice: false
+      ) == .guidance(remaining: 1)
+    )
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "Ян",
+        isSearching: true,
+        hasResults: false,
+        hasError: false,
+        hasCompletionNotice: false
+      ) == .loading
+    )
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "@alice",
+        isSearching: false,
+        hasResults: true,
+        hasError: true,
+        hasCompletionNotice: true
+      ) == .results
+    )
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "peer-42",
+        isSearching: false,
+        hasResults: false,
+        hasError: false,
+        hasCompletionNotice: true
+      ) == .success
+    )
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "missing",
+        isSearching: false,
+        hasResults: false,
+        hasError: true,
+        hasCompletionNotice: false
+      ) == .failure
+    )
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "loading",
+        isSearching: true,
+        hasResults: false,
+        hasError: true,
+        hasCompletionNotice: true
+      ) == .loading
+    )
+    #expect(
+      AddContactSearchPresentation.resolve(
+        query: "failure",
+        isSearching: false,
+        hasResults: false,
+        hasError: true,
+        hasCompletionNotice: true
+      ) == .failure
+    )
+  }
+
+  @Test("Latest user search and clear reject late stale responses")
+  @MainActor
+  func latestUserSearchGenerationWins() async {
+    let client = SuspendedUserSearchHTTPClient()
+    let store = NexusCommunitiesStore(
+      currentUserID: "me",
+      api: LiveNexusCommunitiesAPI(client: client)
+    )
+
+    store.searchUsers("старый")
+    #expect(store.isSearchingUsers)
+    #expect(store.userSearchResults.isEmpty)
+    await client.waitForRequest(query: "старый")
+
+    store.searchUsers("новый")
+    #expect(store.isSearchingUsers)
+    #expect(store.userSearchResults.isEmpty)
+    await client.waitForRequest(query: "новый")
+
+    await client.resolve(
+      query: "новый",
+      response: response(
+        #"{"users":[{"id":"new","display_name":"Новый"}]}"#
+      )
+    )
+    #expect(await eventually {
+      !store.isSearchingUsers
+        && store.userSearchResults.map(\.id) == ["new"]
+    })
+
+    await client.resolve(
+      query: "старый",
+      response: response(
+        #"{"users":[{"id":"old","display_name":"Старый"}]}"#
+      )
+    )
+    try? await Task.sleep(for: .milliseconds(20))
+    #expect(store.userSearchResults.map(\.id) == ["new"])
+
+    store.searchUsers("очистить")
+    #expect(store.isSearchingUsers)
+    await client.waitForRequest(query: "очистить")
+
+    store.clearUserSearch()
+    await client.resolve(
+      query: "очистить",
+      response: response(
+        #"{"users":[{"id":"late","display_name":"Запоздалый"}]}"#
+      )
+    )
+    try? await Task.sleep(for: .milliseconds(20))
+    #expect(!store.isSearchingUsers)
+    #expect(store.userSearchResults.isEmpty)
+  }
+
   @Test("Creation validation trims, de-duplicates and excludes self")
   func creationValidation() throws {
     let value = try CommunityCreationDraft(
@@ -1354,6 +1485,36 @@ private actor GateCommunitiesHTTPClient: NexusHTTPClient {
     isSuspended = false
     let continuation = pendingResponse
     pendingResponse = nil
+    continuation?.resume(returning: response)
+  }
+}
+
+private actor SuspendedUserSearchHTTPClient: NexusHTTPClient {
+  private var arrivedQueries = Set<String>()
+  private var pendingResponses:
+    [String: CheckedContinuation<HTTPResponse, Never>] = [:]
+  private var arrivalWaiters:
+    [String: [CheckedContinuation<Void, Never>]] = [:]
+
+  func send(_ request: APIRequest) async throws -> HTTPResponse {
+    let query = request.query.first(where: { $0.name == "q" })?.value ?? ""
+    arrivedQueries.insert(query)
+    let waiters = arrivalWaiters.removeValue(forKey: query) ?? []
+    for waiter in waiters { waiter.resume() }
+    return await withCheckedContinuation { continuation in
+      pendingResponses[query] = continuation
+    }
+  }
+
+  func waitForRequest(query: String) async {
+    if arrivedQueries.contains(query) { return }
+    await withCheckedContinuation { continuation in
+      arrivalWaiters[query, default: []].append(continuation)
+    }
+  }
+
+  func resolve(query: String, response: HTTPResponse) {
+    let continuation = pendingResponses.removeValue(forKey: query)
     continuation?.resume(returning: response)
   }
 }

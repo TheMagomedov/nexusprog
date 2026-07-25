@@ -103,21 +103,21 @@ private struct TimelineMessageInsertionMotion: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(isPresented ? 1 : 0)
+            .opacity(isPresented || reduceMotion ? 1 : 0)
             .offset(
-                x: isPresented || reduceMotion ? 0 : (isOutgoing ? 18 : -18),
-                y: isPresented || reduceMotion ? 0 : 5
+                x: isPresented || reduceMotion ? 0 : (isOutgoing ? 14 : -14),
+                y: isPresented || reduceMotion ? 0 : 3
             )
-            .scaleEffect(isPresented || reduceMotion ? 1 : 0.985)
+            .scaleEffect(isPresented || reduceMotion ? 1 : 0.97)
             .onAppear {
                 guard hasPendingInsertionAnimation else {
                     isPresented = true
                     return
                 }
                 hasPendingInsertionAnimation = false
-                withAnimation(
-                    NexusLiquidMotion.present(reduceMotion: reduceMotion)
-                ) {
+                withAnimation(reduceMotion
+                    ? nil
+                    : .spring(response: 0.27, dampingFraction: 0.88)) {
                     isPresented = true
                 }
             }
@@ -133,6 +133,13 @@ private struct ConversationTimelineMessageFramesPreferenceKey: PreferenceKey {
     ) {
         value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
+}
+
+private struct ConversationReplyPresentation {
+    let author: String
+    let preview: String
+    let thumbnailURL: URL?
+    let targetMessageID: String?
 }
 
 /// Geometry alone is not proof of user exposure: a mounted SwiftUI hierarchy
@@ -195,6 +202,7 @@ public struct NexusConversationView: View {
     @State private var showsMessageSearch = false
     @State private var searchText = ""
     @State private var requestedMessageID: String?
+    @State private var highlightedMessageID: String?
     @State private var callErrorMessage: String?
     @State private var isStartingCall = false
     @State private var captureMachine = ComposerCaptureStateMachine()
@@ -275,6 +283,7 @@ public struct NexusConversationView: View {
                 // controls, allowing messages to travel underneath them while
                 // scrolling instead of being clipped by opaque chrome.
                 timeline
+                    .simultaneousGesture(wideAreaBackGesture)
 
                 conversationChrome
             }
@@ -478,7 +487,7 @@ public struct NexusConversationView: View {
                 copy: copy,
                 select: { message in
                     store.selectSearchResult(message)
-                    requestedMessageID = message.id
+                    requestMessageFocus(message.id)
                     showsMessageSearch = false
                 }
             )
@@ -1128,8 +1137,18 @@ public struct NexusConversationView: View {
             )
             .padding(.vertical, NexusConversationMetric.toolbarTitleVerticalInset)
             .frame(height: NexusConversationMetric.toolbarContentHeight)
+            .background(
+                conversationChromeMaterialTint,
+                in: Capsule(style: .continuous)
+            )
         }
         .contentShape(Capsule(style: .continuous))
+    }
+
+    private var conversationChromeMaterialTint: Color {
+        colorScheme == .dark
+            ? Color.black.opacity(0.16)
+            : Color.black.opacity(0.045)
     }
 
     private var subtitleColor: Color {
@@ -1361,14 +1380,21 @@ public struct NexusConversationView: View {
                         ) { index, message in
                             let previous = index > 0
                                 ? store.messages[index - 1] : nil
-                            let next = index + 1 < store.messages.count
-                                ? store.messages[index + 1] : nil
-                            let beginsGroup = previous.map {
-                                !isSameMessageGroup($0, message)
-                            } ?? true
-                            let endsGroup = next.map {
-                                !isSameMessageGroup(message, $0)
-                            } ?? true
+                            let groupPresentation =
+                                ConversationMessageGrouping.standard
+                                    .presentation(
+                                        at: index,
+                                        in: store.messages
+                                    )
+                                ?? ConversationMessageGroupPresentation(
+                                    position: .single,
+                                    spacingBefore: 0,
+                                    showsSenderName: !message.isOutgoing,
+                                    showsAvatar: !message.isOutgoing,
+                                    showsTail: true
+                                )
+                            let beginsGroup =
+                                groupPresentation.position.beginsGroup
 
                             if previous == nil || !Calendar.current.isDate(
                                 previous?.createdAt ?? message.createdAt,
@@ -1382,60 +1408,93 @@ public struct NexusConversationView: View {
                             }
 
                             let metadata = store.actionMetadata(for: message)
+                            let replyPresentation = replyPresentation(
+                                for: message
+                            )
                             HStack(alignment: .bottom, spacing: 2) {
                                 if messageSelection.isActive {
                                     selectionControl(for: message)
                                         .transition(.opacity)
                                 }
                                 SwipeToReplyBubble(
-                                    enabled: !messageSelection.isActive
-                                        && store.canReply(to: message),
-                                    reply: { store.beginReply(to: message) }
-                                ) {
-                                    MessageBubble(
-                                        store: store,
-                                        message: message,
-                                        conversationTitle: title,
-                                        senderPresentation: store
-                                            .senderPresentation(for: message),
-                                        showsSenderIdentity: store
-                                            .displaysSenderIdentity,
-                                        metadata: metadata,
-                                        beginsGroup: beginsGroup,
-                                        endsGroup: endsGroup,
-                                        replyPreview: replyPreview(for: message),
-                                        canReply: store.canReply(to: message),
-                                        canEdit: store.canEdit(message),
-                                        canReact: store.canReact(to: message),
-                                        canPin: store.canPin(message),
-                                        canForward: store.canForward(message),
-                                        exportPayload: store.exportPayload(
-                                            for: message
-                                        ),
-                                        isActionPending: message.messageID.map {
-                                            store.pendingActionMessageIDs.contains($0)
-                                        } ?? false,
-                                        copy: copy,
-                                        retry: { retryMessage(message) },
-                                        reply: { store.beginReply(to: message) },
-                                        edit: { editingMessage = message },
-                                        react: { store.toggleReaction($0, on: message) },
-                                        togglePin: { store.togglePin(message) },
-                                        forward: { store.beginForward(message) },
-                                        delete: { deletingMessage = message },
-                                        presentContext: {
-                                            guard !messageSelection.isActive else {
+                                        enabled: !messageSelection.isActive
+                                            && store.canReply(to: message),
+                                        reply: { store.beginReply(to: message) }
+                                    ) {
+                                        MessageBubble(
+                                            store: store,
+                                            message: message,
+                                            conversationTitle: title,
+                                            senderPresentation: store
+                                                .senderPresentation(for: message),
+                                            showsSenderIdentity: store
+                                                .displaysSenderIdentity,
+                                            metadata: metadata,
+                                            beginsGroup: beginsGroup,
+                                            showsSenderNameInGroup:
+                                                groupPresentation.showsSenderName,
+                                            showsAvatarInGroup:
+                                                groupPresentation.showsAvatar,
+                                            showsTail:
+                                                groupPresentation.showsTail,
+                                            replyPreview:
+                                                replyPresentation?.preview,
+                                            replyAuthor:
+                                                replyPresentation?.author,
+                                            replyThumbnailURL:
+                                                replyPresentation?.thumbnailURL,
+                                            replyCanOpen:
+                                                replyPresentation?
+                                                    .targetMessageID != nil,
+                                            isHighlighted:
+                                                highlightedMessageID == message.id,
+                                            canReply: store.canReply(to: message),
+                                            canEdit: store.canEdit(message),
+                                            canReact: store.canReact(to: message),
+                                            canPin: store.canPin(message),
+                                            canForward: store.canForward(message),
+                                            exportPayload: store.exportPayload(
+                                                for: message
+                                            ),
+                                            isActionPending: message.messageID.map {
+                                                store.pendingActionMessageIDs.contains($0)
+                                            } ?? false,
+                                            copy: copy,
+                                            retry: { retryMessage(message) },
+                                            openReply: {
+                                                guard let targetID =
+                                                    replyPresentation?
+                                                        .targetMessageID
+                                                else { return }
+                                                requestMessageFocus(targetID)
+                                            },
+                                            reply: {
+                                                store.beginReply(to: message)
+                                            },
+                                            edit: { editingMessage = message },
+                                            react: {
+                                                store.toggleReaction($0, on: message)
+                                            },
+                                            togglePin: {
+                                                store.togglePin(message)
+                                            },
+                                            forward: {
+                                                store.beginForward(message)
+                                            },
+                                            delete: { deletingMessage = message },
+                                            presentContext: {
+                                                guard !messageSelection.isActive else {
+                                                    return
+                                                }
+                                                presentMessageContext(message)
+                                            }
+                                        )
+                                        .onTapGesture {
+                                            guard messageSelection.isActive else {
                                                 return
                                             }
-                                            presentMessageContext(message)
+                                            messageSelection.toggle(message)
                                         }
-                                    )
-                                    .onTapGesture {
-                                        guard messageSelection.isActive else {
-                                            return
-                                        }
-                                        messageSelection.toggle(message)
-                                    }
                                 }
                                 .frame(
                                     maxWidth: .infinity,
@@ -1457,7 +1516,7 @@ public struct NexusConversationView: View {
                             // before the next sender/day group.
                             .padding(
                                 .bottom,
-                                endsGroup
+                                groupPresentation.position.endsGroup
                                     ? NexusConversationMetric.messageSectionSpacing
                                     : NexusConversationMetric.messageGroupSpacing
                             )
@@ -1626,10 +1685,6 @@ public struct NexusConversationView: View {
         return message.createdAt >= latestKnownTimelineDate
     }
 
-    private func isSameMessageGroup(_ lhs: Message, _ rhs: Message) -> Bool {
-        ConversationPresentation.messagesBelongToSameGroup(lhs, rhs)
-    }
-
     private var timelineTopClearance: CGFloat {
         timelineClearance.top
     }
@@ -1687,6 +1742,28 @@ public struct NexusConversationView: View {
         let nearBottom = timelineBottomY <= timelineViewportHeight + 96
         isTimelineNearBottom = nearBottom
         if nearBottom { hasUnseenIncomingMessage = false }
+    }
+
+    private var wideAreaBackGesture: some Gesture {
+        DragGesture(
+            minimumDistance:
+                ConversationWideAreaBackGesturePolicy.minimumDragDistance
+        )
+        .onEnded { value in
+            guard ConversationWideAreaBackGesturePolicy.shouldDismiss(
+                startLocation: value.startLocation,
+                translation: value.translation,
+                predictedEndTranslation: value.predictedEndTranslation,
+                isEnabled: permitsWideAreaBackGesture
+            ) else { return }
+            dismiss()
+        }
+    }
+
+    private var permitsWideAreaBackGesture: Bool {
+        !conversationIsLocallyObscured
+            && !messageSelection.isActive
+            && accessoryMachine.surface != .emojiFull
     }
 
     /// Geometry preferences are emitted only by materialized LazyVStack rows.
@@ -1754,24 +1831,83 @@ public struct NexusConversationView: View {
     }
 
     private func replyPreview(for message: Message) -> String? {
+        replyPresentation(for: message)?.preview
+    }
+
+    private func replyPresentation(
+        for message: Message
+    ) -> ConversationReplyPresentation? {
         guard let replyID = message.replyToMessageID else { return nil }
         guard let source = store.messages.first(where: {
             $0.messageID == replyID
         }) else {
-            return copy("Исходное сообщение", "Original message")
+            return ConversationReplyPresentation(
+                author: copy("Ответ", "Reply"),
+                preview: copy("Исходное сообщение", "Original message"),
+                thumbnailURL: nil,
+                targetMessageID: nil
+            )
         }
+        let preview: String
+        let thumbnailURL: URL?
         switch source.content {
         case let .text(text), let .system(text):
-            return text
+            preview = text
+            thumbnailURL = nil
         case let .media(caption, attachments):
-            return caption?.isEmpty == false
-                ? caption
-                : attachments.first?.fileName
+            if let caption, !caption.isEmpty {
+                preview = caption
+            } else {
+                preview = attachments.first?.fileName
                     ?? copy("Медиа", "Media")
+            }
+            thumbnailURL = attachments.first(where: {
+                !$0.isProtected
+                    && !$0.isViewOnce
+                    && [.photo, .video, .videoNote, .gif, .sticker]
+                        .contains($0.kind)
+            }).flatMap {
+                $0.thumbnailURL
+                    ?? $0.posterURL
+                    ?? $0.remoteURL
+            }
         case .deleted:
-            return copy("Сообщение удалено", "Message deleted")
+            preview = copy("Сообщение удалено", "Message deleted")
+            thumbnailURL = nil
         case .unsupported:
-            return copy("Сообщение", "Message")
+            preview = copy("Сообщение", "Message")
+            thumbnailURL = nil
+        }
+        let snapshotName = source.senderDisplayName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let directoryName = store.senderPresentation(for: source)?
+            .displayName?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let author = source.isOutgoing
+            ? copy("Вы", "You")
+            : [snapshotName, directoryName]
+                .compactMap { $0 }
+                .first(where: { !$0.isEmpty })
+                ?? copy("Участник", "Member")
+
+        return ConversationReplyPresentation(
+            author: author,
+            preview: preview,
+            thumbnailURL: thumbnailURL,
+            targetMessageID: source.id
+        )
+    }
+
+    private func requestMessageFocus(_ messageID: String) {
+        requestedMessageID = messageID
+        highlightedMessageID = messageID
+
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.15))
+            guard highlightedMessageID == messageID else { return }
+            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                highlightedMessageID = nil
+            }
         }
     }
 
@@ -1967,6 +2103,10 @@ public struct NexusConversationView: View {
                                 maxWidth: .infinity,
                                 minHeight: NexusConversationMetric.writeBarContentHeight,
                                 maxHeight: NexusConversationMetric.writeBarContentHeight
+                            )
+                            .background(
+                                conversationChromeMaterialTint,
+                                in: Capsule(style: .continuous)
                             )
                         }
                         .transition(.opacity)
@@ -2781,7 +2921,7 @@ private struct ConversationDateSeparator: View {
             .font(.caption2.weight(.semibold))
             .foregroundStyle(NexusColor.textSecondary)
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .frame(minHeight: 28)
             .background(.thinMaterial, in: Capsule(style: .continuous))
             .overlay {
                 Capsule(style: .continuous)
@@ -2799,61 +2939,6 @@ private struct ConversationDateSeparator: View {
             return copy("Вчера", "Yesterday")
         }
         return date.formatted(.dateTime.day().month(.wide))
-    }
-}
-
-private struct NexusMessageBubbleShape: Shape {
-    let isOutgoing: Bool
-    let beginsGroup: Bool
-    let endsGroup: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let tailWidth: CGFloat = endsGroup ? 6 : 0
-        let bodyRect = CGRect(
-            x: isOutgoing ? 0 : tailWidth,
-            y: 0,
-            width: max(0, rect.width - tailWidth),
-            height: rect.height
-        )
-        let rounded = isOutgoing
-            ? UnevenRoundedRectangle(
-                topLeadingRadius: 17,
-                bottomLeadingRadius: 17,
-                bottomTrailingRadius: endsGroup ? 5 : 8,
-                topTrailingRadius: beginsGroup ? 17 : 8,
-                style: .continuous
-            )
-            : UnevenRoundedRectangle(
-                topLeadingRadius: beginsGroup ? 17 : 8,
-                bottomLeadingRadius: endsGroup ? 5 : 8,
-                bottomTrailingRadius: 17,
-                topTrailingRadius: 17,
-                style: .continuous
-            )
-
-        var path = Path()
-        path.addPath(rounded.path(in: bodyRect))
-
-        guard endsGroup, rect.height > 12 else { return path }
-        var tail = Path()
-        if isOutgoing {
-            tail.move(to: CGPoint(x: bodyRect.maxX - 8, y: bodyRect.maxY - 10))
-            tail.addQuadCurve(
-                to: CGPoint(x: rect.maxX, y: rect.maxY - 1),
-                control: CGPoint(x: bodyRect.maxX - 1, y: bodyRect.maxY - 2)
-            )
-            tail.addLine(to: CGPoint(x: bodyRect.maxX - 8, y: bodyRect.maxY))
-        } else {
-            tail.move(to: CGPoint(x: bodyRect.minX + 8, y: bodyRect.maxY - 10))
-            tail.addQuadCurve(
-                to: CGPoint(x: rect.minX, y: rect.maxY - 1),
-                control: CGPoint(x: bodyRect.minX + 1, y: bodyRect.maxY - 2)
-            )
-            tail.addLine(to: CGPoint(x: bodyRect.minX + 8, y: bodyRect.maxY))
-        }
-        tail.closeSubpath()
-        path.addPath(tail)
-        return path
     }
 }
 
@@ -2905,6 +2990,8 @@ private struct MessageWidthCappedLayout: Layout {
 
 private struct MessageBubble: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: MessagingStore
     let message: Message
@@ -2913,8 +3000,14 @@ private struct MessageBubble: View {
     let showsSenderIdentity: Bool
     let metadata: MessageActionMetadata
     let beginsGroup: Bool
-    let endsGroup: Bool
+    let showsSenderNameInGroup: Bool
+    let showsAvatarInGroup: Bool
+    let showsTail: Bool
     let replyPreview: String?
+    let replyAuthor: String?
+    let replyThumbnailURL: URL?
+    let replyCanOpen: Bool
+    let isHighlighted: Bool
     let canReply: Bool
     let canEdit: Bool
     let canReact: Bool
@@ -2924,6 +3017,7 @@ private struct MessageBubble: View {
     let isActionPending: Bool
     let copy: (String, String) -> String
     let retry: () -> Void
+    let openReply: () -> Void
     let reply: () -> Void
     let edit: () -> Void
     let react: (String) -> Void
@@ -2935,31 +3029,77 @@ private struct MessageBubble: View {
     private var reactions: [MessageReaction] { metadata.reactions }
 
     var body: some View {
-        HStack(
-            alignment: .bottom,
-            spacing: NexusConversationMetric.messageBubbleSpacing
-        ) {
-            if showsSenderIdentity, !message.isOutgoing {
-                senderAvatar
-                    .opacity(endsGroup ? 1 : 0)
-                    .accessibilityHidden(!endsGroup)
+        VStack(spacing: reactions.isEmpty ? 0 : -14) {
+            HStack(
+                alignment: .bottom,
+                spacing: NexusConversationMetric.messageBubbleSpacing
+            ) {
+                if messageSupportsSenderIdentity {
+                    senderAvatar
+                        .opacity(showsAvatarInGroup ? 1 : 0)
+                        .accessibilityHidden(!showsAvatarInGroup)
+                }
+                if message.isOutgoing {
+                    Spacer(
+                        minLength: NexusConversationMetric
+                            .messageOppositeSideMinimumInset
+                    )
+                }
+                messageSurface
+                if !message.isOutgoing {
+                    Spacer(minLength: messageSupportsSenderIdentity
+                        ? NexusConversationMetric.groupIncomingTrailingInset
+                        : NexusConversationMetric
+                            .messageOppositeSideMinimumInset)
+                }
             }
-            if message.isOutgoing {
-                Spacer(
-                    minLength: NexusConversationMetric
-                        .messageOppositeSideMinimumInset
-                )
-            }
-            messageSurface
-            if !message.isOutgoing {
-                Spacer(minLength: showsSenderIdentity
-                    ? NexusConversationMetric.groupIncomingTrailingInset
-                    : NexusConversationMetric.messageOppositeSideMinimumInset)
+
+            if !reactions.isEmpty {
+                HStack(
+                    spacing: NexusConversationMetric.messageBubbleSpacing
+                ) {
+                    if messageSupportsSenderIdentity {
+                        Color.clear
+                            .frame(
+                                width: NexusConversationMetric
+                                    .groupSenderAvatarSize
+                            )
+                            .accessibilityHidden(true)
+                    }
+                    if message.isOutgoing {
+                        Spacer(
+                            minLength: NexusConversationMetric
+                                .messageOppositeSideMinimumInset
+                        )
+                    }
+                    ReactionBar(
+                        reactions: reactions,
+                        isOutgoing: message.isOutgoing,
+                        isToggleEnabled: canReact && !isActionPending,
+                        palette: reactionBarPalette,
+                        onToggle: { reaction in
+                            guard canReact, !isActionPending else { return }
+                            react(reaction.emoji)
+                        },
+                        onLongPress: { _ in presentContext() }
+                    )
+                    .frame(
+                        maxWidth:
+                            NexusConversationMetric.messageMaximumWidth
+                    )
+                    if !message.isOutgoing {
+                        Spacer(minLength: messageSupportsSenderIdentity
+                            ? NexusConversationMetric
+                                .groupIncomingTrailingInset
+                            : NexusConversationMetric
+                                .messageOppositeSideMinimumInset)
+                    }
+                }
             }
         }
         .padding(
             .leading,
-            showsSenderIdentity && !message.isOutgoing
+            messageSupportsSenderIdentity
                 ? NexusConversationMetric.groupSenderLeadingInset
                 : 0
         )
@@ -2967,30 +3107,6 @@ private struct MessageBubble: View {
             maxWidth: .infinity,
             alignment: message.isOutgoing ? .trailing : .leading
         )
-        .overlay(alignment: message.isOutgoing ? .bottomTrailing : .bottomLeading) {
-            if !reactions.isEmpty {
-                HStack(spacing: 3) {
-                    ForEach(reactions.prefix(4)) { reaction in
-                        Button {
-                            withAnimation(messageMotion) {
-                                react(reaction.emoji)
-                            }
-                        } label: {
-                            MessageReactionChip(reaction: reaction)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canReact || isActionPending)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .scale(scale: 0.82).combined(with: .opacity)
-                        )
-                    }
-                }
-                .offset(y: 13)
-            }
-        }
-        .padding(.bottom, reactions.isEmpty ? 0 : 13)
         .animation(messageMotion, value: reactions)
         .animation(messageMotion, value: message.deliveryState.rawValue)
         .animation(messageMotion, value: isActionPending)
@@ -3025,67 +3141,73 @@ private struct MessageBubble: View {
     private var regularMessageSurface: some View {
         MessageWidthCappedLayout(
             maximumWidth: NexusConversationMetric.messageMaximumWidth
-                - NexusConversationMetric.messageContentHorizontalInset * 2
+                - regularSurfaceLeadingInset
+                - regularSurfaceTrailingInset
         ) {
             VStack(alignment: .leading, spacing: 4) {
-                if showsSenderIdentity,
-                   !message.isOutgoing,
-                   beginsGroup
+                if messageSupportsSenderIdentity,
+                   showsSenderNameInGroup
                 {
                     senderIdentity
                 }
                 if metadata.isForwarded {
-                    Label(
-                        copy("Пересланное сообщение", "Forwarded message"),
-                        systemImage: "arrowshape.turn.up.right.fill"
+                    ForwardedMessageHeader(
+                        prefix: copy(
+                            "Пересланное сообщение",
+                            "Forwarded message"
+                        ),
+                        accentColor: palette.replyAccent,
+                        secondaryColor: palette.secondaryText
                     )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(message.isOutgoing
-                        ? outgoingAccent : NexusColor.electricBlue)
                 }
                 if let replyPreview {
-                    HStack(spacing: 6) {
-                        Capsule()
-                            .fill(message.isOutgoing
-                                ? outgoingAccent
-                                : NexusColor.electricBlue)
-                            .frame(width: 3, height: 30)
-                        Text(replyPreview)
-                            .font(.caption)
-                            .foregroundStyle(message.isOutgoing
-                                ? outgoingSecondary
-                                : NexusColor.textSecondary)
-                            .lineLimit(2)
-                    }
+                    ReplyPreviewView(
+                        author: replyAuthor ?? copy("Ответ", "Reply"),
+                        preview: replyPreview,
+                        thumbnailURL: replyThumbnailURL,
+                        accentColor: palette.replyAccent,
+                        authorColor: palette.replyAccent,
+                        textColor: palette.secondaryText,
+                        thumbnailPlaceholderColor:
+                            palette.reactionBackground,
+                        thumbnailIconColor: palette.secondaryText,
+                        accessibilityHint: copy(
+                            "Открыть исходное сообщение",
+                            "Open original message"
+                        ),
+                        onTap: replyCanOpen ? openReply : nil
+                    )
                 }
                 messageContentAndFooter
             }
         }
         .environment(\.nexusMessageIsOutgoing, message.isOutgoing)
-        .padding(
-            .horizontal,
-            NexusConversationMetric.messageContentHorizontalInset
-        )
-        .padding(.top, NexusConversationMetric.messageContentTopInset)
-        .padding(.bottom, NexusConversationMetric.messageContentBottomInset)
+        .padding(.leading, regularSurfaceLeadingInset)
+        .padding(.trailing, regularSurfaceTrailingInset)
+        .padding(.top, regularSurfaceTopInset)
+        .padding(.bottom, regularSurfaceBottomInset)
         .background { bubbleBackground }
         .clipShape(bubbleShape)
         .overlay {
+            if isHighlighted {
+                bubbleShape
+                    .fill(palette.accent.opacity(0.13))
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
             bubbleShape.stroke(
-                colorScheme == .dark
-                    ? (message.isOutgoing
-                        ? Color.white.opacity(0.055)
-                        : Color.white.opacity(0.045))
-                    : Color.clear,
+                palette.separatorBackground,
                 lineWidth: 0.5
             )
         }
         .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.14 : 0.075),
-            radius: colorScheme == .dark ? 2 : 1,
+            color: Color.black.opacity(colorScheme == .dark ? 0.12 : 0.065),
+            radius: 1,
             x: 0,
             y: 1
         )
+        .animation(messageMotion, value: isHighlighted)
         .overlay(alignment: .bottomLeading) {
             if isActionPending {
                 ProgressView()
@@ -3105,6 +3227,54 @@ private struct MessageBubble: View {
                 .standaloneCircularVideoNote(in: message.content)
         else { return nil }
         return attachment
+    }
+
+    private var usesEdgeToEdgeMedia: Bool {
+        guard metadata.structuredContent == nil,
+              !metadata.isForwarded,
+              replyPreview == nil,
+              !showsSenderNameInGroup,
+              case let .media(_, attachments) = message.content,
+              !attachments.isEmpty
+        else { return false }
+
+        return attachments.allSatisfy {
+            !$0.isProtected
+                && !$0.isViewOnce
+                && [.photo, .video, .videoNote, .gif].contains($0.kind)
+        }
+    }
+
+    private var regularSurfaceHorizontalInset: CGFloat {
+        usesEdgeToEdgeMedia
+            ? 3
+            : NexusConversationMetric.messageContentHorizontalInset
+    }
+
+    private var regularSurfaceLeadingInset: CGFloat {
+        regularSurfaceHorizontalInset
+            + (!message.isOutgoing && showsTail
+                ? NexusMessageMetrics.tailWidth
+                : 0)
+    }
+
+    private var regularSurfaceTrailingInset: CGFloat {
+        regularSurfaceHorizontalInset
+            + (message.isOutgoing && showsTail
+                ? NexusMessageMetrics.tailWidth
+                : 0)
+    }
+
+    private var regularSurfaceTopInset: CGFloat {
+        usesEdgeToEdgeMedia
+            ? 3
+            : NexusConversationMetric.messageContentTopInset
+    }
+
+    private var regularSurfaceBottomInset: CGFloat {
+        usesEdgeToEdgeMedia
+            ? 4
+            : NexusConversationMetric.messageContentBottomInset
     }
 
     private var standaloneStickerAttachment: MediaAttachment? {
@@ -3199,7 +3369,7 @@ private struct MessageBubble: View {
             delete: delete,
             copy: copy
         )
-        .frame(width: 220, height: 220)
+        .frame(width: 184, height: 184)
         .overlay(alignment: .bottomTrailing) {
             videoNoteFooter
                 .offset(x: -2, y: -2)
@@ -3273,25 +3443,15 @@ private struct MessageBubble: View {
     private var senderIdentity: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(senderDisplayName)
-                .font(.system(
-                    size: NexusConversationMetric.groupSenderNameSize,
-                    weight: .regular
-                ))
-                .frame(
-                    height: NexusConversationMetric.groupSenderNameLineHeight
-                )
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(senderAccent)
                 .lineLimit(1)
             if let badge = senderBadge {
                 Text(badge)
-                    .font(.system(
-                        size: NexusConversationMetric.groupRoleSize,
-                        weight: .regular
-                    ))
-                    .frame(height: NexusConversationMetric.groupRoleLineHeight)
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(senderBadgeAccent)
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
+                    .padding(.vertical, 2)
                     .background(
                         senderBadgeAccent.opacity(0.12),
                         in: Capsule()
@@ -3359,10 +3519,20 @@ private struct MessageBubble: View {
     }
 
     private var senderAccent: Color {
-        // The visible sender-name variants in group screen `6965:20347` use
-        // RGB 0/136/255. The backend contract currently has no author-color
-        // field, so do not invent a pseudo-random color from a user ID.
-        Color(red: 0, green: 136 / 255, blue: 1)
+        let colors: [Color] = [
+            NexusColor.electricBlue,
+            Color(red: 0.50, green: 0.34, blue: 0.96),
+            Color(red: 0.02, green: 0.58, blue: 0.52),
+            Color(red: 0.91, green: 0.39, blue: 0.22),
+            Color(red: 0.86, green: 0.28, blue: 0.55),
+            Color(red: 0.12, green: 0.56, blue: 0.72),
+        ]
+        var hash: UInt64 = 1_469_598_103_934_665_603
+        for scalar in message.senderID.rawValue.unicodeScalars {
+            hash ^= UInt64(scalar.value)
+            hash &*= 1_099_511_628_211
+        }
+        return colors[Int(hash % UInt64(colors.count))]
     }
 
     private var senderBadgeAccent: Color {
@@ -3391,6 +3561,12 @@ private struct MessageBubble: View {
                     footer.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
+        } else if usesMediaOverlayFooter {
+            content
+                .overlay(alignment: .bottomTrailing) {
+                    mediaOverlayFooter
+                        .padding(6)
+                }
         } else {
             content
             footer.frame(maxWidth: .infinity, alignment: .trailing)
@@ -3398,10 +3574,13 @@ private struct MessageBubble: View {
     }
 
     private func messageText(_ text: String) -> some View {
-        Text(text)
-            .font(NexusConversationTypography.message)
+        MessageRichTextView(
+            text: text,
+            textColor: messageTextColor,
+            linkColor: palette.accent,
+            font: NexusConversationTypography.message
+        )
             .lineSpacing(1)
-            .foregroundStyle(messageTextColor)
     }
 
     private var footer: some View {
@@ -3413,42 +3592,80 @@ private struct MessageBubble: View {
             if message.editedAt != nil {
                 Text(copy("изм.", "edited"))
             }
-            Text(message.createdAt.formatted(date: .omitted, time: .shortened))
-                .monospacedDigit()
-            if message.isOutgoing {
-                deliveryState
-                    .transition(reduceMotion
-                        ? .opacity
-                        : .scale(scale: 0.78).combined(with: .opacity))
-            }
+            MessageMetaView(
+                timestamp: message.createdAt,
+                deliveryState: message.deliveryState,
+                isOutgoing: message.isOutgoing,
+                timestampColor: footerColor,
+                statusColor: footerColor,
+                readStatusColor: readReceiptColor,
+                errorColor: NexusColor.danger,
+                labels: deliveryStatusLabels,
+                onRetry: retry
+            )
         }
         .font(NexusConversationTypography.metadata)
         .foregroundStyle(footerColor)
         .fixedSize(horizontal: true, vertical: true)
+        .padding(.horizontal, usesEdgeToEdgeMedia ? 7 : 0)
+    }
+
+    private var mediaOverlayFooter: some View {
+        HStack(spacing: 3) {
+            if metadata.isPinned {
+                Image(systemName: "pin.fill")
+                    .accessibilityLabel(copy("Закреплено", "Pinned"))
+            }
+            if message.editedAt != nil {
+                Text(copy("изм.", "edited"))
+            }
+            MessageMetaView(
+                timestamp: message.createdAt,
+                deliveryState: message.deliveryState,
+                isOutgoing: message.isOutgoing,
+                timestampColor: .white,
+                statusColor: .white.opacity(0.90),
+                readStatusColor: palette.accent,
+                errorColor: NexusColor.danger,
+                labels: deliveryStatusLabels,
+                onRetry: retry
+            )
+        }
+        .font(.caption2)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .frame(minHeight: 19)
+        .background(Color.black.opacity(0.46), in: Capsule())
+    }
+
+    private var usesMediaOverlayFooter: Bool {
+        guard metadata.structuredContent == nil,
+              !metadata.isForwarded,
+              replyPreview == nil,
+              case let .media(caption, attachments) = message.content,
+              caption?.trimmingCharacters(
+                in: .whitespacesAndNewlines
+              ).isEmpty != false,
+              !attachments.isEmpty
+        else { return false }
+
+        return attachments.allSatisfy {
+            !$0.isProtected
+                && !$0.isViewOnce
+                && [.photo, .video, .gif].contains($0.kind)
+        }
     }
 
     private var messageTextColor: Color {
-        if message.isOutgoing, colorScheme == .dark { return .white }
-        return NexusColor.textPrimary
+        palette.primaryText(for: messageDirection)
     }
 
     private var footerColor: Color {
-        guard message.isOutgoing else { return NexusColor.textSecondary }
-        return colorScheme == .dark
-            ? Color(red: 0.68, green: 0.82, blue: 0.91)
-            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+        palette.metadataText
     }
 
     private var outgoingAccent: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.90)
-            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
-    }
-
-    private var outgoingSecondary: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.72)
-            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+        palette.replyAccent
     }
 
     private var messageMotion: Animation? {
@@ -3457,41 +3674,47 @@ private struct MessageBubble: View {
 
     @ViewBuilder
     private var bubbleBackground: some View {
-        if message.isOutgoing {
-            if colorScheme == .dark {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.16, green: 0.35, blue: 0.27),
-                        Color(red: 0.10, green: 0.27, blue: 0.20),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            } else {
-                // Figma outgoing bubble fill from `6965:20368`.
-                Color(red: 239 / 255, green: 254 / 255, blue: 221 / 255)
-            }
-        } else {
-            if colorScheme == .dark {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.18, green: 0.15, blue: 0.21),
-                        Color(red: 0.115, green: 0.12, blue: 0.15),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            } else {
-                Color.white
-            }
-        }
+        palette.bubble(for: messageDirection)
     }
 
     private var bubbleShape: NexusMessageBubbleShape {
         NexusMessageBubbleShape(
             isOutgoing: message.isOutgoing,
             beginsGroup: beginsGroup,
-            endsGroup: endsGroup
+            endsGroup: showsTail,
+            layoutDirection: layoutDirection
+        )
+    }
+
+    private var messageSupportsSenderIdentity: Bool {
+        guard showsSenderIdentity, !message.isOutgoing else { return false }
+        switch message.content {
+        case .text, .media:
+            return true
+        case .system, .deleted, .unsupported:
+            return false
+        }
+    }
+
+    private var messageDirection: NexusMessageBubbleDirection {
+        message.isOutgoing ? .outgoing : .incoming
+    }
+
+    private var palette: NexusMessagePalette {
+        .resolved(
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
+    }
+
+    private var reactionBarPalette: ReactionBarPalette {
+        ReactionBarPalette(
+            foreground: palette.primaryText(for: messageDirection),
+            selectedForeground: palette.accent,
+            background: palette.reactionBackground,
+            selectedBackground: palette.reactionSelectedBackground,
+            border: palette.separatorBackground,
+            selectedBorder: palette.accent.opacity(0.36)
         )
     }
 
@@ -3581,111 +3804,35 @@ private struct MessageBubble: View {
 
     @ViewBuilder
     private var deliveryState: some View {
-        let presentation = ConversationPresentation.deliveryIndicator(
-            for: message.deliveryState
+        MessageDeliveryStatusView(
+            state: message.deliveryState,
+            tintColor: footerColor,
+            readTintColor: readReceiptColor,
+            errorColor: NexusColor.danger,
+            labels: deliveryStatusLabels,
+            onRetry: retry
         )
-        ZStack {
-            switch presentation.kind {
-            case .pending:
-                Image(systemName: "clock")
-                    .font(.system(size: 9, weight: .medium))
-                    .accessibilityLabel(copy("В очереди", "Queued"))
-            case .submitting:
-                ProgressView()
-                    .controlSize(.mini)
-                    .scaleEffect(0.68)
-                    .frame(width: 12, height: 12)
-                    .accessibilityLabel(copy("Отправляется", "Sending"))
-            case .accepted:
-                Image(systemName: "checkmark")
-                    .font(.system(size: 9, weight: .semibold))
-                    .accessibilityLabel(copy("Отправлено", "Sent"))
-            case .delivered:
-                DeliveryCheckmarks(color: footerColor)
-                    .accessibilityLabel(copy("Доставлено", "Delivered"))
-            case .read:
-                DeliveryCheckmarks(color: readReceiptColor)
-                    .accessibilityLabel(copy("Прочитано", "Read"))
-            case .retry:
-                Button(action: retry) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(NexusColor.danger)
-                        .frame(width: 18, height: 18)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel(copy("Повторить отправку", "Retry send"))
-            case .hidden:
-                EmptyView()
-            }
-        }
-        .id(message.deliveryState.rawValue)
-        .transition(
-            reduceMotion
-                ? .opacity
-                : .scale(scale: 0.82).combined(with: .opacity)
+    }
+
+    private var deliveryStatusLabels: MessageDeliveryStatusLabels {
+        MessageDeliveryStatusLabels(
+            pending: copy("В очереди", "Queued"),
+            sending: copy("Отправляется", "Sending"),
+            sent: copy("Отправлено", "Sent"),
+            delivered: copy("Доставлено", "Delivered"),
+            read: copy("Прочитано", "Read"),
+            retry: copy("Повторить отправку", "Retry send")
         )
     }
 
     private var readReceiptColor: Color {
-        // The verified message matrix keeps time and both receipt ticks in one
-        // adaptive bubble accent. Delivered/read remain distinguishable to
-        // VoiceOver through their explicit labels, without inventing a blue
-        // transport state that is absent from the supplied reference.
-        footerColor
-    }
-}
-
-private struct MessageReactionChip: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let reaction: MessageReaction
-
-    var body: some View {
-        HStack(spacing: 3) {
-            Text(reaction.emoji)
-                .font(.system(size: 13))
-            if reaction.count > 1 {
-                Text(reaction.count.formatted())
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .contentTransition(
-                        reduceMotion ? .identity : .numericText()
-                    )
-            }
-        }
-        .foregroundStyle(reaction.isMine
-            ? NexusColor.electricBlue : NexusColor.textPrimary)
-        .padding(.horizontal, 8)
-        .frame(minHeight: 27)
-        .background(
-            reaction.isMine
-                ? NexusColor.electricBlue.opacity(0.18)
-                : Color.primary.opacity(0.09),
-            in: Capsule(style: .continuous)
-        )
-        .overlay {
-            Capsule(style: .continuous)
-                .stroke(
-                    reaction.isMine
-                        ? NexusColor.electricBlue.opacity(0.34)
-                        : Color.primary.opacity(0.10),
-                    lineWidth: 0.5
-                )
-        }
-        .contentShape(Capsule(style: .continuous))
-        .animation(
-            reduceMotion ? nil : NexusMotion.quick,
-            value: reaction.count
-        )
-        .animation(
-            reduceMotion ? nil : NexusMotion.quick,
-            value: reaction.isMine
-        )
+        palette.accent
     }
 }
 
 private struct MessageContextOverlay: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -3895,22 +4042,21 @@ private struct MessageContextOverlay: View {
             }
             .foregroundStyle(previewSecondary)
         }
-        .padding(.horizontal, 11)
+        .padding(
+            .leading,
+            11 + (message.isOutgoing ? 0 : NexusMessageMetrics.tailWidth)
+        )
+        .padding(
+            .trailing,
+            11 + (message.isOutgoing ? NexusMessageMetrics.tailWidth : 0)
+        )
         .padding(.vertical, 8)
         .frame(maxWidth: 310, alignment: .leading)
         .background { previewBackground }
-        .clipShape(NexusMessageBubbleShape(
-            isOutgoing: message.isOutgoing,
-            beginsGroup: true,
-            endsGroup: true
-        ))
+        .clipShape(previewShape)
         .overlay {
-            NexusMessageBubbleShape(
-                isOutgoing: message.isOutgoing,
-                beginsGroup: true,
-                endsGroup: true
-            )
-            .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+            previewShape
+                .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
         }
         .shadow(color: Color.black.opacity(0.18), radius: 18, y: 8)
         .nexusEntrance(offset: 9, delay: 0.035)
@@ -4096,6 +4242,15 @@ private struct MessageContextOverlay: View {
         }
     }
 
+    private var previewShape: NexusMessageBubbleShape {
+        NexusMessageBubbleShape(
+            isOutgoing: message.isOutgoing,
+            beginsGroup: true,
+            endsGroup: true,
+            layoutDirection: layoutDirection
+        )
+    }
+
     private var previewIcon: String? {
         switch message.content {
         case .text:
@@ -4118,63 +4273,86 @@ private struct MessageContextOverlay: View {
     }
 }
 
-private struct DeliveryCheckmarks: View {
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: -5) {
-            Image(systemName: "checkmark")
-            Image(systemName: "checkmark")
-        }
-        .font(.system(size: 9, weight: .semibold))
-        .foregroundStyle(color)
-        .frame(width: 13, height: 12)
-        .accessibilityElement(children: .ignore)
-    }
-}
-
 private struct SwipeToReplyBubble<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let enabled: Bool
     let reply: () -> Void
     @ViewBuilder let content: () -> Content
 
-    @GestureState private var dragOffset: CGFloat = 0
+    @State private var dragOffset: CGFloat = 0
+    @State private var crossedThreshold = false
 
     var body: some View {
-        ZStack(alignment: .leading) {
+        ZStack(alignment: replyIconAlignment) {
             Image(systemName: "arrowshape.turn.up.left.fill")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(NexusColor.cyan)
                 .frame(width: 42, height: 42)
-                .opacity(min(1, horizontalOffset / 42))
+                .scaleEffect(x: -1, y: 1)
+                .scaleEffect(crossedThreshold ? 1 : 0.88)
+                .opacity(min(1, abs(dragOffset) / 42))
                 .accessibilityHidden(true)
             content()
-                .offset(x: horizontalOffset)
+                .offset(x: dragOffset)
         }
         .contentShape(Rectangle())
         .simultaneousGesture(
-            DragGesture(minimumDistance: 18)
-                .updating($dragOffset) { value, state, _ in
-                    guard enabled,
-                          value.translation.width > 0,
-                          abs(value.translation.width)
-                            > abs(value.translation.height) * 1.25
-                    else { return }
-                    state = min(72, value.translation.width)
+            DragGesture(
+                minimumDistance:
+                    ConversationSwipeToReplyPolicy.minimumDragDistance
+            )
+                .onChanged { value in
+                    dragOffset =
+                        ConversationSwipeToReplyPolicy.dragOffset(
+                            for: value.translation,
+                            isEnabled: enabled
+                        )
+                    let isOverThreshold =
+                        ConversationSwipeToReplyPolicy.shouldReply(
+                            for: value.translation,
+                            isEnabled: enabled
+                        )
+                    if isOverThreshold, !crossedThreshold {
+                        crossedThreshold = true
+                        triggerReplyHaptic()
+                    } else if !isOverThreshold || dragOffset == 0 {
+                        crossedThreshold = false
+                    }
                 }
                 .onEnded { value in
+                    let shouldReply =
+                        ConversationSwipeToReplyPolicy.shouldReply(
+                            for: value.translation,
+                            isEnabled: enabled
+                        )
+
+                    withAnimation(
+                        reduceMotion
+                            ? nil
+                            : .spring(
+                                response: 0.26,
+                                dampingFraction: 0.84
+                            )
+                    ) {
+                        dragOffset = 0
+                        crossedThreshold = false
+                    }
+
                     guard enabled,
-                          value.translation.width >= 54,
-                          abs(value.translation.width)
-                            > abs(value.translation.height) * 1.25
+                          shouldReply
                     else { return }
                     reply()
                 }
         )
     }
 
-    private var horizontalOffset: CGFloat {
-        max(0, min(72, dragOffset))
+    private let replyIconAlignment: Alignment = .trailing
+
+    private func triggerReplyHaptic() {
+        #if canImport(UIKit)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
     }
 }
 
@@ -4499,8 +4677,8 @@ private struct ForwardMessageSheet: View {
 }
 
 private struct StructuredMessageContent: View {
-    @Environment(\.nexusMessageIsOutgoing) private var isOutgoing
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let content: MessageStructuredContent
     let copy: (String, String) -> String
 
@@ -4720,42 +4898,30 @@ private struct StructuredMessageContent: View {
     }
 
     private var structuredAccent: Color {
-        guard isOutgoing else {
-            return Color(red: 0, green: 139 / 255, blue: 1)
-        }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.92)
-            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+        structuredPalette.accent
     }
 
     private var structuredSecondary: Color {
-        guard isOutgoing else { return NexusColor.textSecondary }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.68)
-            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+        structuredPalette.secondaryText
     }
 
     private var contactPanelBackground: Color {
-        if colorScheme == .dark {
-            return Color.white.opacity(isOutgoing ? 0.12 : 0.08)
-        }
-        return isOutgoing
-            ? Color(red: 225 / 255, green: 247 / 255, blue: 202 / 255)
-            : Color(red: 229 / 255, green: 243 / 255, blue: 1)
+        structuredPalette.reactionBackground
     }
 
     private var contactDivider: Color {
-        if colorScheme == .dark { return Color.white.opacity(0.10) }
-        return isOutgoing
-            ? Color(red: 215 / 255, green: 236 / 255, blue: 193 / 255)
-            : Color(red: 219 / 255, green: 232 / 255, blue: 243 / 255)
+        structuredPalette.separatorBackground
     }
 
     private var contactSecondary: Color {
-        guard isOutgoing else { return Color(red: 0.30, green: 0.30, blue: 0.32) }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.70)
-            : Color(red: 0.25, green: 0.42, blue: 0.25)
+        structuredPalette.secondaryText
+    }
+
+    private var structuredPalette: NexusMessagePalette {
+        .resolved(
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
     }
 
     private func mapURL(_ location: MessageLocationCard) -> URL {
@@ -6484,6 +6650,9 @@ private struct NativeCameraPreview: View {
 
 private struct MediaMessageContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.nexusMessageIsOutgoing) private var isOutgoing
     @Bindable var store: MessagingStore
     let caption: String?
     let attachments: [MediaAttachment]
@@ -6494,7 +6663,7 @@ private struct MediaMessageContent: View {
     let copy: (String, String) -> String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+        VStack(alignment: .leading, spacing: 5) {
             if ConversationPresentation.usesCompactMediaGrid(attachments) {
                 GeometryReader { proxy in
                     let gridWidth = min(
@@ -6534,7 +6703,11 @@ private struct MediaMessageContent: View {
                                             width: cellWidth,
                                             height: NexusConversationMetric
                                                 .messageMediaGridCellHeight
-                                        )
+                                        ),
+                                        albumOverflowCount:
+                                            index == compactGridRows.last?.last
+                                                ? compactGridOverflowCount
+                                                : 0
                                     )
                                     .transition(
                                         reduceMotion
@@ -6567,11 +6740,36 @@ private struct MediaMessageContent: View {
                 }
             }
             if let caption, !caption.isEmpty {
-                Text(caption)
-                    .font(.body)
-                    .foregroundStyle(NexusColor.textPrimary)
+                MessageRichTextView(
+                    text: caption,
+                    textColor: mediaPalette.primaryText(
+                        for: mediaDirection
+                    ),
+                    linkColor: mediaPalette.accent
+                )
+                .padding(.horizontal, usesEdgeVisualLayout ? 7 : 0)
+                .padding(.bottom, usesEdgeVisualLayout ? 2 : 0)
             }
         }
+    }
+
+    private var usesEdgeVisualLayout: Bool {
+        !attachments.isEmpty && attachments.allSatisfy {
+            !$0.isProtected
+                && !$0.isViewOnce
+                && [.photo, .video, .videoNote, .gif].contains($0.kind)
+        }
+    }
+
+    private var mediaDirection: NexusMessageBubbleDirection {
+        isOutgoing ? .outgoing : .incoming
+    }
+
+    private var mediaPalette: NexusMessagePalette {
+        .resolved(
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
     }
 
     private var compactGridRows: [[Int]] {
@@ -6587,6 +6785,10 @@ private struct MediaMessageContent: View {
             * NexusConversationMetric.messageMediaGridCellHeight
             + CGFloat(rowCount - 1)
                 * NexusConversationMetric.messageMediaGridSpacing
+    }
+
+    private var compactGridOverflowCount: Int {
+        max(0, attachments.count - compactGridRows.flatMap { $0 }.count)
     }
 }
 
@@ -6638,6 +6840,7 @@ private struct MediaAttachmentCard: View {
     @Environment(\.nexusMessageIsOutgoing) private var isOutgoing
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Bindable var store: MessagingStore
     let attachment: MediaAttachment
     let viewerTitle: String
@@ -6646,6 +6849,7 @@ private struct MediaAttachmentCard: View {
     let delete: () -> Void
     let copy: (String, String) -> String
     let albumCellSize: CGSize?
+    let albumOverflowCount: Int
 
     @State private var requestedDocumentPreview = false
     @State private var previewDocument: OrdinaryDocumentPreview?
@@ -6659,7 +6863,8 @@ private struct MediaAttachmentCard: View {
         canDelete: Bool,
         delete: @escaping () -> Void,
         copy: @escaping (String, String) -> String,
-        albumCellSize: CGSize? = nil
+        albumCellSize: CGSize? = nil,
+        albumOverflowCount: Int = 0
     ) {
         self.store = store
         self.attachment = attachment
@@ -6669,6 +6874,7 @@ private struct MediaAttachmentCard: View {
         self.delete = delete
         self.copy = copy
         self.albumCellSize = albumCellSize
+        self.albumOverflowCount = max(0, albumOverflowCount)
     }
 
     @ViewBuilder
@@ -6764,17 +6970,6 @@ private struct MediaAttachmentCard: View {
                     )
                 } label: {
                     photoSurface(url)
-                    .overlay(alignment: .bottomTrailing) {
-                        if albumCellSize == nil, attachment.kind != .sticker {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(8)
-                                .background(.ultraThinMaterial, in: Circle())
-                                .padding(8)
-                                .transition(reduceMotion ? .opacity : .scale)
-                        }
-                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(copy(
@@ -6799,12 +6994,26 @@ private struct MediaAttachmentCard: View {
                 )
                 .clipped()
                 .clipShape(RoundedRectangle(
-                    cornerRadius: 6,
+                    cornerRadius: 4,
                     style: .continuous
                 ))
+                .overlay {
+                    if albumOverflowCount > 0 {
+                        ZStack {
+                            Color.black.opacity(0.48)
+                            Text("+\(albumOverflowCount)")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .monospacedDigit()
+                        }
+                        .accessibilityLabel(
+                            "\(albumOverflowCount) more attachments"
+                        )
+                    }
+                }
         } else if attachment.kind == .sticker {
             remotePhoto(url)
-                .frame(width: 220, height: 220)
+                .frame(width: 184, height: 184)
         } else {
             remotePhoto(url)
                 .frame(
@@ -6956,6 +7165,7 @@ private struct MediaAttachmentCard: View {
             case let .ready(url):
                 NativeAudioAttachment(
                     url: url,
+                    waveformKey: attachment.assetID.rawValue,
                     duration: attachment.duration,
                     isVoice: attachment.kind == .voice,
                     title: attachment.kind == .voice
@@ -7092,7 +7302,7 @@ private struct MediaAttachmentCard: View {
             Image(systemName: icon)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.white)
-                .frame(width: 45, height: 45)
+                .frame(width: 42, height: 42)
                 .background(
                     mediaIconFill,
                     in: Circle()
@@ -7113,30 +7323,28 @@ private struct MediaAttachmentCard: View {
             }
         }
         .padding(.vertical, 3)
-        .frame(minWidth: 198, maxWidth: 272, alignment: .leading)
+        .frame(minWidth: 184, maxWidth: 264, alignment: .leading)
     }
 
     private var mediaAccent: Color {
-        guard isOutgoing else {
-            return Color(red: 0, green: 139 / 255, blue: 1)
-        }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.94)
-            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+        mediaPalette.accent
     }
 
     private var mediaSecondary: Color {
-        guard isOutgoing else { return NexusColor.textSecondary }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.68)
-            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+        mediaPalette.secondaryText
     }
 
     private var mediaIconFill: Color {
-        if isOutgoing, colorScheme == .dark {
-            return Color.white.opacity(0.18)
-        }
-        return mediaAccent
+        isOutgoing && colorScheme == .dark
+            ? mediaPalette.reactionBackground
+            : mediaAccent
+    }
+
+    private var mediaPalette: NexusMessagePalette {
+        .resolved(
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
     }
 
     private var localizedKind: String {
@@ -7203,12 +7411,12 @@ private struct NativeVideoAttachment: View {
     var body: some View {
         content
             .frame(
-                minWidth: isVideoNote ? 220 : 190,
-                idealWidth: isVideoNote ? 220 : 260,
-                maxWidth: isVideoNote ? 220 : 290,
-                minHeight: isVideoNote ? 220 : 170,
-                idealHeight: isVideoNote ? 220 : 210,
-                maxHeight: isVideoNote ? 220 : .infinity
+                minWidth: isVideoNote ? 200 : 190,
+                idealWidth: isVideoNote ? 200 : 260,
+                maxWidth: isVideoNote ? 200 : 290,
+                minHeight: isVideoNote ? 200 : 170,
+                idealHeight: isVideoNote ? 200 : 210,
+                maxHeight: isVideoNote ? 200 : .infinity
             )
             .clipShape(isVideoNote
                 ? AnyShape(Circle())
@@ -7754,6 +7962,7 @@ private struct NativeAudioAttachment: View {
     @State private var playbackURL: URL?
     @State private var didFail = false
     let url: URL
+    let waveformKey: String
     let duration: Duration?
     let isVoice: Bool
     let title: String
@@ -7761,12 +7970,14 @@ private struct NativeAudioAttachment: View {
 
     init(
         url: URL,
+        waveformKey: String,
         duration: Duration?,
         isVoice: Bool,
         title: String,
         failure: @escaping () -> Void
     ) {
         self.url = url
+        self.waveformKey = waveformKey
         self.duration = duration
         self.isVoice = isVoice
         self.title = title
@@ -7778,6 +7989,7 @@ private struct NativeAudioAttachment: View {
             if let playbackURL {
                 PreparedAudioAttachment(
                     url: playbackURL,
+                    waveformKey: waveformKey,
                     duration: duration,
                     isVoice: isVoice,
                     title: title,
@@ -7811,9 +8023,9 @@ private struct NativeAudioAttachment: View {
 
 private struct PreparedAudioAttachment: View {
     @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
-    @Environment(\.nexusMessageIsOutgoing) private var isOutgoing
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var player: AVPlayer
     @State private var isPlaying = false
     @State private var positionSeconds = 0.0
@@ -7823,12 +8035,14 @@ private struct PreparedAudioAttachment: View {
     @State private var isSeeking = false
     @State private var playbackToken: MediaPlaybackCoordinator.Token
     let duration: Duration?
+    let waveformKey: String
     let isVoice: Bool
     let title: String
     let failure: () -> Void
 
     init(
         url: URL,
+        waveformKey: String,
         duration: Duration?,
         isVoice: Bool,
         title: String,
@@ -7837,6 +8051,7 @@ private struct PreparedAudioAttachment: View {
         _player = State(initialValue: AVPlayer(url: url))
         _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
         self.duration = duration
+        self.waveformKey = waveformKey
         self.isVoice = isVoice
         self.title = title
         self.failure = failure
@@ -7917,8 +8132,8 @@ private struct PreparedAudioAttachment: View {
                     )
             }
             .frame(
-                width: isVoice ? 45 : 44,
-                height: isVoice ? 45 : 44
+                width: isVoice ? 40 : 44,
+                height: isVoice ? 40 : 44
             )
             .contentShape(Circle())
         }
@@ -7930,7 +8145,7 @@ private struct PreparedAudioAttachment: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 seekableWaveform
-                    .frame(width: 170, height: 30)
+                    .frame(width: 154, height: 29)
                 Spacer(minLength: 0)
                 playbackRateButton
             }
@@ -7948,7 +8163,7 @@ private struct PreparedAudioAttachment: View {
             .foregroundStyle(voiceSecondaryColor)
             .frame(height: 14)
         }
-        .frame(width: 221, height: 45)
+        .frame(width: 204, height: 42)
     }
 
     private var audioDetails: some View {
@@ -7977,6 +8192,7 @@ private struct PreparedAudioAttachment: View {
     private var seekableWaveform: some View {
         ZStack {
             AudioWaveformProgress(
+                key: waveformKey,
                 progress: playbackProgress,
                 activeColor: voiceAccentColor,
                 inactiveColor: voiceInactiveColor
@@ -8027,48 +8243,36 @@ private struct PreparedAudioAttachment: View {
     }
 
     private var voiceAccentColor: Color {
-        guard isOutgoing else {
-            return Color(red: 0, green: 139 / 255, blue: 1)
-        }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.92)
-            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+        voicePalette.accent
     }
 
     private var voiceInactiveColor: Color {
-        guard isOutgoing else { return Color.primary.opacity(0.18) }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.34)
-            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
-                .opacity(0.72)
+        voicePalette.separatorBackground.opacity(
+            colorScheme == .dark ? 1 : 0.82
+        )
     }
 
     private var voiceSecondaryColor: Color {
-        guard isOutgoing else { return NexusColor.textSecondary }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.68)
-            : Color(red: 158 / 255, green: 219 / 255, blue: 78 / 255)
+        voicePalette.metadataText
     }
 
     private var playButtonFill: Color {
-        guard isOutgoing else {
-            return Color(red: 0, green: 139 / 255, blue: 1)
-        }
-        return colorScheme == .dark
-            ? .white
-            : Color(red: 103 / 255, green: 185 / 255, blue: 31 / 255)
+        voicePalette.accent
     }
 
     private var playButtonGlyph: Color {
-        guard isOutgoing, colorScheme == .dark else { return .white }
-        return Color(red: 0.43, green: 0.28, blue: 0.94)
+        .white
     }
 
     private var playbackRateBackground: Color {
-        guard isOutgoing else { return voiceAccentColor.opacity(0.13) }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.16)
-            : voiceAccentColor.opacity(0.13)
+        voicePalette.reactionBackground
+    }
+
+    private var voicePalette: NexusMessagePalette {
+        .resolved(
+            colorScheme: colorScheme,
+            contrast: colorSchemeContrast
+        )
     }
 
     private var totalDurationSeconds: Double {
@@ -8182,12 +8386,19 @@ private struct AudioWaveformProgress: View {
     let activeColor: Color
     let inactiveColor: Color
 
-    private let heights: [CGFloat] = [
-        0.30, 0.56, 0.82, 0.46, 0.70, 0.95, 0.62, 0.38,
-        0.76, 0.52, 0.88, 0.42, 0.68, 1.00, 0.58, 0.34,
-        0.64, 0.86, 0.48, 0.72, 0.40, 0.92, 0.60, 0.32,
-        0.78, 0.54, 0.96, 0.44, 0.66, 0.84, 0.50, 0.36,
-    ]
+    private let heights: [CGFloat]
+
+    init(
+        key: String,
+        progress: Double,
+        activeColor: Color,
+        inactiveColor: Color
+    ) {
+        self.progress = progress
+        self.activeColor = activeColor
+        self.inactiveColor = inactiveColor
+        heights = Self.deterministicHeights(for: key)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -8220,6 +8431,24 @@ private struct AudioWaveformProgress: View {
             value: progress
         )
         .accessibilityHidden(true)
+    }
+
+    private static func deterministicHeights(
+        for key: String
+    ) -> [CGFloat] {
+        var state: UInt64 = 1_469_598_103_934_665_603
+        for scalar in key.unicodeScalars {
+            state ^= UInt64(scalar.value)
+            state &*= 1_099_511_628_211
+        }
+
+        return (0..<32).map { _ in
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            let normalized = CGFloat(state % 1_000) / 999
+            return 0.28 + normalized * 0.72
+        }
     }
 }
 

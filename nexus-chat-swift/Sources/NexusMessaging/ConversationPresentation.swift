@@ -62,8 +62,86 @@ struct ConversationChromePolicy: Equatable, Sendable {
     let isBounded: Bool
 }
 
+/// Physical swipe policy shared by every message bubble.
+///
+/// Reply is deliberately trailing-to-leading on the shipped left-to-right
+/// interface, regardless of message ownership. This keeps the opposite
+/// leading-to-trailing direction exclusively available for chat navigation.
+struct ConversationSwipeToReplyPolicy: Equatable, Sendable {
+    static let minimumDragDistance: CGFloat = 18
+    static let triggerDistance: CGFloat = 54
+    static let maximumOffset: CGFloat = 72
+    static let horizontalDominance: CGFloat = 1.25
+
+    static func dragOffset(
+        for translation: CGSize,
+        isEnabled: Bool
+    ) -> CGFloat {
+        guard isEnabled,
+              let amount = leftwardAmount(for: translation)
+        else { return 0 }
+        return -min(maximumOffset, amount)
+    }
+
+    static func shouldReply(
+        for translation: CGSize,
+        isEnabled: Bool
+    ) -> Bool {
+        guard isEnabled,
+              let amount = leftwardAmount(for: translation)
+        else { return false }
+        return amount >= triggerDistance
+    }
+
+    private static func leftwardAmount(
+        for translation: CGSize
+    ) -> CGFloat? {
+        guard translation.width.isFinite,
+              translation.height.isFinite,
+              translation.width < 0,
+              abs(translation.width)
+                > abs(translation.height) * horizontalDominance
+        else { return nil }
+        return -translation.width
+    }
+}
+
+/// Wide-area fallback for a conversation's leading-to-trailing back gesture.
+///
+/// The system edge recognizer keeps ownership of the first few points. A
+/// horizontal drag that starts inside the timeline can also dismiss the chat,
+/// while vertical scrolling and the opposite reply direction remain untouched.
+struct ConversationWideAreaBackGesturePolicy: Equatable, Sendable {
+    static let minimumDragDistance: CGFloat = 22
+    static let systemEdgeExclusion: CGFloat = 24
+    static let completionDistance: CGFloat = 88
+    static let projectedCompletionDistance: CGFloat = 132
+    static let horizontalDominance: CGFloat = 1.25
+
+    static func shouldDismiss(
+        startLocation: CGPoint,
+        translation: CGSize,
+        predictedEndTranslation: CGSize,
+        isEnabled: Bool
+    ) -> Bool {
+        guard isEnabled,
+              startLocation.x.isFinite,
+              startLocation.x >= systemEdgeExclusion,
+              translation.width.isFinite,
+              translation.height.isFinite,
+              predictedEndTranslation.width.isFinite,
+              translation.width > 0,
+              translation.width
+                > abs(translation.height) * horizontalDominance
+        else { return false }
+
+        return translation.width >= completionDistance
+            || predictedEndTranslation.width >= projectedCompletionDistance
+    }
+}
+
 enum ConversationPresentation {
-    private static let videoNoteReferenceDiameter: CGFloat = 220
+    private static let videoNoteReferenceDiameter: CGFloat = 200
     private static let videoNoteReferenceEdgeInset: CGFloat = 8
 
     static func messagesBelongToSameGroup(
@@ -71,10 +149,7 @@ enum ConversationPresentation {
         _ rhs: Message,
         calendar: Calendar = .current
     ) -> Bool {
-        lhs.senderID == rhs.senderID
-            && lhs.isOutgoing == rhs.isOutgoing
-            && calendar.isDate(lhs.createdAt, inSameDayAs: rhs.createdAt)
-            && abs(rhs.createdAt.timeIntervalSince(lhs.createdAt)) < 300
+        ConversationMessageGrouping(calendar: calendar).canGroup(lhs, rhs)
     }
 
     static func unavailableContentKind(
@@ -92,13 +167,17 @@ enum ConversationPresentation {
         }
     }
 
-    /// Photo/GIF albums use the compact two-column renderer from the Figma
-    /// message matrix. Other attachment combinations keep their dedicated
-    /// renderer so audio playback, documents and video-note geometry are not
-    /// accidentally compressed into a gallery cell.
+    /// Photo/GIF albums use the compact two-column renderer from the message
+    /// matrix. Other attachment combinations keep their dedicated renderer so
+    /// audio playback, documents and video-note geometry are not accidentally
+    /// compressed into a gallery cell.
     static func usesCompactMediaGrid(
         _ attachments: [MediaAttachment]
     ) -> Bool {
+        // The compact renderer intentionally exposes at most four cells.
+        // Larger albums stay in the ordinary list until the product has a
+        // real album viewer; a visual "+N" overlay alone would make those
+        // hidden attachments impossible to open.
         guard (2...4).contains(attachments.count) else { return false }
         return attachments.allSatisfy { attachment in
             !attachment.isProtected
@@ -222,9 +301,9 @@ enum ConversationPresentation {
         }
     }
 
-    /// Figma video-note frames use a 220-point circle inside a 402-point
-    /// timeline with an 8-point edge inset. The reference diameter is retained
-    /// on regular phones and shrinks only when a narrow container cannot fit it.
+    /// Circular video notes keep a compact 200-point silhouette inside a
+    /// regular phone timeline with an 8-point edge inset. The diameter shrinks
+    /// only when a narrow container cannot fit it.
     static func circularVideoNoteLayout(
         containerWidth: CGFloat,
         isOutgoing: Bool

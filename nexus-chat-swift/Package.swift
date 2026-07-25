@@ -119,6 +119,9 @@ let package = Package(
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
                 "NexusDesignSystem", "NexusSettings",
+            ],
+            resources: [
+                .process("Resources"),
             ]
         ),
         .target(

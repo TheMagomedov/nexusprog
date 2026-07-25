@@ -195,19 +195,58 @@ enum ChatListInteractionContract {
 /// user pulls content down and positive after scrolling the list upward.
 enum ChatListStoryRailPolicy {
     static let fullExpansionDistance: CGFloat = 78
+    static let fullCollapseDistance: CGFloat = 78
     static let settleThreshold: CGFloat = 0.52
-    static let collapseOffset: CGFloat = 18
+    static let collapseSettleDistance: CGFloat = 18
 
     static func expansionProgress(for offset: CGFloat) -> CGFloat {
         min(1, max(0, -offset / fullExpansionDistance))
     }
 
-    static func shouldExpand(progress: CGFloat) -> Bool {
-        progress >= settleThreshold
+    static func collapseProgress(for offset: CGFloat) -> CGFloat {
+        min(
+            1,
+            max(0, 1 - (max(0, offset) / fullCollapseDistance))
+        )
     }
 
-    static func shouldCollapse(for offset: CGFloat) -> Bool {
-        offset >= collapseOffset
+    static func progress(
+        for offset: CGFloat,
+        restingExpanded: Bool
+    ) -> CGFloat {
+        restingExpanded
+            ? collapseProgress(for: offset)
+            : expansionProgress(for: offset)
+    }
+
+    /// Native `List` geometry returns to zero while its top rubber band
+    /// settles. Preserve the furthest pull reached before that recovery so
+    /// release can commit the interaction instead of snapping the rail shut.
+    static func settlementProgress(
+        currentProgress: CGFloat,
+        peakPullProgress: CGFloat,
+        wasExpanded: Bool
+    ) -> CGFloat {
+        let boundedCurrent = min(1, max(0, currentProgress))
+        guard !wasExpanded else { return boundedCurrent }
+        let boundedPeak = min(1, max(0, peakPullProgress))
+        return max(boundedCurrent, boundedPeak)
+    }
+
+    /// Opening requires a deliberate pull, while an already-open rail yields
+    /// after a short upward scroll, matching the directional Telegram gesture.
+    static func shouldSettleExpanded(
+        progress: CGFloat,
+        wasExpanded: Bool
+    ) -> Bool {
+        let boundedProgress = min(1, max(0, progress))
+        if wasExpanded {
+            let collapseThreshold = collapseProgress(
+                for: collapseSettleDistance
+            )
+            return boundedProgress > collapseThreshold
+        }
+        return boundedProgress >= settleThreshold
     }
 }
 

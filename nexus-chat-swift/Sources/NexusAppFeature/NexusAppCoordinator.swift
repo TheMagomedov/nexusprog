@@ -1136,17 +1136,36 @@ public final class NexusAppCoordinator {
     public func storiesStore(for userID: UserID) -> NexusStoriesStore {
         let accountID = AccountID(userID.rawValue)
         if let existing = storyStores[accountID] { return existing }
+        let api: any NexusStoriesAPI
+        #if DEBUG
+        if isDevelopmentPreview {
+            api = DevelopmentPreviewStoriesAPI(
+                currentUserID: userID.rawValue
+            )
+        } else {
+            let scopedClient = AccountScopedHTTPClient(
+                base: client,
+                accountID: accountID
+            )
+            api = LiveNexusStoriesAPI(
+                client: scopedClient,
+                mediaBaseURL: AppEnvironment.production.restBaseURL
+            )
+        }
+        #else
         let scopedClient = AccountScopedHTTPClient(
             base: client,
             accountID: accountID
         )
+        api = LiveNexusStoriesAPI(
+            client: scopedClient,
+            mediaBaseURL: AppEnvironment.production.restBaseURL
+        )
+        #endif
         let storyRoute = rollout.route(for: .nativeStoriesV1)
         let store = NexusStoriesStore(
             currentUserID: userID.rawValue,
-            api: LiveNexusStoriesAPI(
-                client: scopedClient,
-                mediaBaseURL: AppEnvironment.production.restBaseURL
-            ),
+            api: api,
             publishingCapabilities: StoryPublishingCapabilities(
                 allowsTextStories:
                     storyRoute == .native || storyRoute == .canary

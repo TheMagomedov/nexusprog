@@ -2,6 +2,7 @@
 import Foundation
 import NexusCommunities
 import NexusDomain
+import NexusStories
 import Testing
 @testable import NexusAppFeature
 
@@ -144,6 +145,60 @@ struct DevelopmentPreviewPersistenceTests {
                 id: DevelopmentPreviewCommunitiesAPI.communityID,
                 forEveryone: false
             )
+        }
+    }
+
+    @Test("Story rail fixture is deterministic and network-free")
+    @MainActor
+    func storyRailFixture() async throws {
+        let currentUserID = "preview-current-user"
+        let firstAPI = DevelopmentPreviewStoriesAPI(
+            currentUserID: currentUserID
+        )
+        let secondAPI = DevelopmentPreviewStoriesAPI(
+            currentUserID: currentUserID
+        )
+
+        let firstPage = try await firstAPI.fetchActiveStories(
+            limit: 250,
+            cursor: nil
+        )
+        let secondPage = try await secondAPI.fetchActiveStories(
+            limit: 250,
+            cursor: nil
+        )
+
+        #expect(firstPage == secondPage)
+        #expect(firstPage.nextCursor == nil)
+        #expect(firstPage.groups.map(\.displayTitle) == [
+            "Nexus Preview", "16Bit Team", "Dog", "Pepe", "Cat",
+        ])
+        #expect(firstPage.groups.first?.owner?.id == currentUserID)
+        #expect(firstPage.groups.flatMap(\.stories).allSatisfy {
+            $0.mediaKind == .text && $0.backgroundColor != nil
+        })
+
+        let store = NexusStoriesStore(
+            currentUserID: currentUserID,
+            api: firstAPI,
+            now: { firstPage.serverTime }
+        )
+        await store.load()
+
+        #expect(store.phase == .content)
+        #expect(store.groups.count == 5)
+        #expect(store.ownGroup?.owner?.id == currentUserID)
+        #expect(store.groups.dropFirst().allSatisfy { $0.hasUnviewed })
+    }
+
+    @Test("Story preview mutations fail closed")
+    func storyPreviewMutationFailsClosed() async {
+        let api = DevelopmentPreviewStoriesAPI(
+            currentUserID: "preview-current-user"
+        )
+
+        await #expect(throws: DevelopmentPreviewStoriesError.readOnly) {
+            try await api.markViewed(storyID: "preview-story-dog")
         }
     }
 }

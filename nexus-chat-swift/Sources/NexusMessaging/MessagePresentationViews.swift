@@ -1,0 +1,867 @@
+import Foundation
+import NexusDesignSystem
+import NexusDomain
+import SwiftUI
+
+/// Text renderer for message bodies that keeps detection work outside
+/// `body` and preserves the system's Dynamic Type and link-opening behavior.
+struct MessageRichTextView: View {
+    private let text: String
+    private let attributedText: AttributedString
+    private let textColor: Color
+    private let linkColor: Color
+    private let font: Font
+    private let onOpenURL: ((URL) -> OpenURLAction.Result)?
+
+    init(
+        text: String,
+        textColor: Color,
+        linkColor: Color,
+        font: Font = .body,
+        onOpenURL: ((URL) -> OpenURLAction.Result)? = nil
+    ) {
+        self.text = text
+        attributedText = MessageDetectedText.attributedString(for: text)
+        self.textColor = textColor
+        self.linkColor = linkColor
+        self.font = font
+        self.onOpenURL = onOpenURL
+    }
+
+    var body: some View {
+        Text(attributedText)
+            .font(font)
+            .foregroundStyle(textColor)
+            .tint(linkColor)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .environment(
+                \.openURL,
+                OpenURLAction { url in
+                    onOpenURL?(url) ?? .systemAction
+                }
+            )
+            .accessibilityLabel(text)
+    }
+}
+
+/// Compact in-bubble reference to the message being replied to.
+struct ReplyPreviewView: View {
+    let author: String
+    let preview: String
+    let thumbnailURL: URL?
+    let accentColor: Color
+    let authorColor: Color
+    let textColor: Color
+    let thumbnailPlaceholderColor: Color
+    let thumbnailIconColor: Color
+    let accessibilityHint: String
+    let onTap: (() -> Void)?
+
+    init(
+        author: String,
+        preview: String,
+        thumbnailURL: URL? = nil,
+        accentColor: Color,
+        authorColor: Color,
+        textColor: Color,
+        thumbnailPlaceholderColor: Color,
+        thumbnailIconColor: Color,
+        accessibilityHint: String =
+            MessagePresentationCopy.openOriginalMessage,
+        onTap: (() -> Void)?
+    ) {
+        self.author = author
+        self.preview = preview
+        self.thumbnailURL = thumbnailURL
+        self.accentColor = accentColor
+        self.authorColor = authorColor
+        self.textColor = textColor
+        self.thumbnailPlaceholderColor = thumbnailPlaceholderColor
+        self.thumbnailIconColor = thumbnailIconColor
+        self.accessibilityHint = accessibilityHint
+        self.onTap = onTap
+    }
+
+    @ViewBuilder
+    var body: some View {
+        if let onTap {
+            Button(action: onTap) {
+                previewContent
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(author), \(preview)")
+            .accessibilityHint(accessibilityHint)
+        } else {
+            previewContent
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(author), \(preview)")
+        }
+    }
+
+    private var previewContent: some View {
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(author)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(authorColor)
+                    .lineLimit(1)
+                Text(preview)
+                    .font(.caption)
+                    .foregroundStyle(textColor)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+
+            if let thumbnailURL {
+                thumbnail(url: thumbnailURL)
+            }
+        }
+        .padding(.leading, 9)
+        .overlay(alignment: .leading) {
+            Capsule(style: .continuous)
+                .fill(accentColor)
+                .frame(width: 3)
+                .frame(maxHeight: .infinity)
+                .padding(.vertical, 1)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func thumbnail(url: URL) -> some View {
+        NexusRemoteImage(url: url) { phase in
+            switch phase {
+            case let .success(image):
+                image
+                    .resizable()
+                    .scaledToFill()
+            case .empty, .failure:
+                thumbnailPlaceholderColor
+                    .overlay {
+                        Image(systemName: "photo")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(thumbnailIconColor)
+                    }
+            }
+        }
+        .frame(width: 34, height: 34)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Lightweight forwarding attribution that sits above message content.
+struct ForwardedMessageHeader: View {
+    let prefix: String
+    let sourceName: String?
+    let accentColor: Color
+    let secondaryColor: Color
+
+    init(
+        prefix: String = MessagePresentationCopy.forwardedFrom,
+        sourceName: String? = nil,
+        accentColor: Color,
+        secondaryColor: Color
+    ) {
+        self.prefix = prefix
+        self.sourceName = sourceName
+        self.accentColor = accentColor
+        self.secondaryColor = secondaryColor
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: "arrowshape.turn.up.right.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(accentColor)
+
+            forwardedLabel
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            sourceName.map { "\(prefix) \($0)" } ?? prefix
+        )
+    }
+
+    @ViewBuilder
+    private var forwardedLabel: some View {
+        if let sourceName, !sourceName.isEmpty {
+            (
+                Text(prefix + " ")
+                    .foregroundColor(secondaryColor)
+                + Text(sourceName)
+                    .foregroundColor(accentColor)
+                    .fontWeight(.semibold)
+            )
+            .font(.caption)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+        } else {
+            Text(prefix)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(accentColor)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+        }
+    }
+}
+
+/// Timestamp and outgoing transport state kept on one compact baseline.
+struct MessageMetaView: View {
+    let timestamp: Date
+    let deliveryState: MessageDeliveryState
+    let isOutgoing: Bool
+    let timestampColor: Color
+    let statusColor: Color
+    let readStatusColor: Color
+    let errorColor: Color
+    let labels: MessageDeliveryStatusLabels
+    let onRetry: () -> Void
+
+    init(
+        timestamp: Date,
+        deliveryState: MessageDeliveryState,
+        isOutgoing: Bool,
+        timestampColor: Color,
+        statusColor: Color,
+        readStatusColor: Color,
+        errorColor: Color,
+        labels: MessageDeliveryStatusLabels = .localized,
+        onRetry: @escaping () -> Void
+    ) {
+        self.timestamp = timestamp
+        self.deliveryState = deliveryState
+        self.isOutgoing = isOutgoing
+        self.timestampColor = timestampColor
+        self.statusColor = statusColor
+        self.readStatusColor = readStatusColor
+        self.errorColor = errorColor
+        self.labels = labels
+        self.onRetry = onRetry
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 3) {
+            Text(timestamp, style: .time)
+                .font(.caption2.weight(.regular))
+                .foregroundStyle(timestampColor)
+                .monospacedDigit()
+
+            if isOutgoing {
+                MessageDeliveryStatusView(
+                    state: deliveryState,
+                    tintColor: statusColor,
+                    readTintColor: readStatusColor,
+                    errorColor: errorColor,
+                    labels: labels,
+                    onRetry: onRetry
+                )
+            }
+        }
+        .fixedSize(horizontal: true, vertical: true)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// Compact delivery state with an interactive retry failure state.
+struct MessageDeliveryStatusView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let state: MessageDeliveryState
+    let tintColor: Color
+    let readTintColor: Color
+    let errorColor: Color
+    let labels: MessageDeliveryStatusLabels
+    let onRetry: () -> Void
+
+    init(
+        state: MessageDeliveryState,
+        tintColor: Color,
+        readTintColor: Color,
+        errorColor: Color,
+        labels: MessageDeliveryStatusLabels = .localized,
+        onRetry: @escaping () -> Void
+    ) {
+        self.state = state
+        self.tintColor = tintColor
+        self.readTintColor = readTintColor
+        self.errorColor = errorColor
+        self.labels = labels
+        self.onRetry = onRetry
+    }
+
+    var body: some View {
+        let presentation = ConversationPresentation.deliveryIndicator(
+            for: state
+        )
+
+        ZStack {
+            switch presentation.kind {
+            case .pending:
+                Image(systemName: "clock")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(tintColor)
+                    .frame(width: 13, height: 11)
+                    .accessibilityLabel(labels.pending)
+            case .submitting:
+                Image(systemName: "arrow.up.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(tintColor)
+                    .frame(width: 13, height: 11)
+                    .accessibilityLabel(labels.sending)
+            case .accepted, .delivered, .read:
+                MessageDeliveryCheckmarks(
+                    count: presentation.checkmarkCount,
+                    color: presentation.isReadTinted
+                        ? readTintColor
+                        : tintColor
+                )
+                .accessibilityLabel(
+                    labels.label(for: presentation.kind)
+                )
+            case .retry:
+                Button(action: onRetry) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(errorColor)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!presentation.isRetryInteractive)
+                .accessibilityLabel(labels.retry)
+            case .hidden:
+                EmptyView()
+            }
+        }
+        .id(state.rawValue)
+        .transition(
+            reduceMotion
+                ? .opacity
+                : .scale(scale: 0.82).combined(with: .opacity)
+        )
+        .animation(
+            reduceMotion
+                ? nil
+                : .spring(response: 0.24, dampingFraction: 0.86),
+            value: state.rawValue
+        )
+    }
+}
+
+struct MessageDeliveryStatusLabels: Equatable, Sendable {
+    let pending: String
+    let sending: String
+    let sent: String
+    let delivered: String
+    let read: String
+    let retry: String
+
+    static var localized: MessageDeliveryStatusLabels {
+        if MessagePresentationCopy.usesRussian {
+            MessageDeliveryStatusLabels(
+                pending: "В очереди",
+                sending: "Отправляется",
+                sent: "Отправлено",
+                delivered: "Доставлено",
+                read: "Прочитано",
+                retry: "Повторить отправку"
+            )
+        } else {
+            MessageDeliveryStatusLabels(
+                pending: "Queued",
+                sending: "Sending",
+                sent: "Sent",
+                delivered: "Delivered",
+                read: "Read",
+                retry: "Retry send"
+            )
+        }
+    }
+
+    func label(
+        for kind: ConversationDeliveryIndicatorKind
+    ) -> String {
+        switch kind {
+        case .pending:
+            pending
+        case .submitting:
+            sending
+        case .accepted:
+            sent
+        case .delivered:
+            delivered
+        case .read:
+            read
+        case .retry:
+            retry
+        case .hidden:
+            ""
+        }
+    }
+}
+
+struct ReactionBarPalette {
+    let foreground: Color
+    let selectedForeground: Color
+    let background: Color
+    let selectedBackground: Color
+    let border: Color
+    let selectedBorder: Color
+}
+
+/// Compact reaction chips that wrap without per-row geometry readers.
+struct ReactionBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
+
+    let reactions: [MessageReaction]
+    let isOutgoing: Bool
+    let isToggleEnabled: Bool
+    let palette: ReactionBarPalette
+    let onToggle: (MessageReaction) -> Void
+    let onLongPress: (MessageReaction) -> Void
+
+    private var visibleReactions: [MessageReaction] {
+        reactions.filter { $0.count > 0 }
+    }
+
+    var body: some View {
+        MessageReactionWrappingLayout(
+            horizontalSpacing: 4,
+            verticalSpacing: 4,
+            alignment: isOutgoing ? .trailing : .leading
+        ) {
+            ForEach(visibleReactions) { reaction in
+                reactionChip(reaction)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .scale(scale: 0.86)
+                                .combined(with: .opacity)
+                    )
+            }
+        }
+        .animation(reactionAnimation, value: visibleReactions)
+        .frame(
+            maxWidth: .infinity,
+            alignment: isOutgoing ? .trailing : .leading
+        )
+        .accessibilityElement(children: .contain)
+    }
+
+    private func reactionChip(_ reaction: MessageReaction) -> some View {
+        HStack(spacing: 3) {
+            Text(reaction.emoji)
+                .font(.system(size: 13))
+            Text(reaction.count.formatted())
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .contentTransition(
+                    reduceMotion ? .identity : .numericText()
+                )
+        }
+        .foregroundStyle(
+            reaction.isMine
+                ? palette.selectedForeground
+                : palette.foreground
+        )
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(
+            reaction.isMine
+                ? palette.selectedBackground
+                : palette.background,
+            in: Capsule(style: .continuous)
+        )
+        .overlay {
+            Capsule(style: .continuous)
+                .stroke(
+                    reaction.isMine
+                        ? palette.selectedBorder
+                        : palette.border,
+                    lineWidth: 0.5
+                )
+        }
+        .contentShape(Capsule(style: .continuous))
+        .gesture(reactionGesture(for: reaction))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(reaction.emoji), \(reaction.count.formatted())"
+        )
+        .accessibilityValue(
+            reaction.isMine
+                ? MessagePresentationCopy.selected(locale: locale)
+                : ""
+        )
+        .accessibilityAddTraits(
+            reaction.isMine
+                ? [.isButton, .isSelected]
+                : .isButton
+        )
+        .disabled(!isToggleEnabled)
+        .accessibilityAction {
+            guard isToggleEnabled else { return }
+            toggle(reaction)
+        }
+        .accessibilityAction(
+            named: Text(MessagePresentationCopy.reactionDetails(locale: locale))
+        ) {
+            guard isToggleEnabled else { return }
+            onLongPress(reaction)
+        }
+    }
+
+    private func reactionGesture(
+        for reaction: MessageReaction
+    ) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.36)
+            .exclusively(before: TapGesture())
+            .onEnded { result in
+                guard isToggleEnabled else { return }
+                switch result {
+                case .first(true):
+                    onLongPress(reaction)
+                case .second:
+                    toggle(reaction)
+                case .first(false):
+                    break
+                }
+            }
+    }
+
+    private func toggle(_ reaction: MessageReaction) {
+        guard isToggleEnabled else { return }
+        withAnimation(reactionAnimation) {
+            onToggle(reaction)
+        }
+    }
+
+    private var reactionAnimation: Animation? {
+        reduceMotion
+            ? nil
+            : .spring(response: 0.24, dampingFraction: 0.84)
+    }
+}
+
+private struct MessageDeliveryCheckmarks: View {
+    let count: Int
+    let color: Color
+
+    var body: some View {
+        let visibleCount = min(max(count, 0), 2)
+
+        MessageDeliveryCheckmarkShape(count: visibleCount)
+            .stroke(
+                color,
+                style: StrokeStyle(
+                    lineWidth: 1.05,
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            .frame(width: 13, height: 7)
+            .frame(width: 13, height: 11)
+            .offset(y: 0.5)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+    }
+}
+
+/// Two slim, overlapping vector ticks matching the Nexus read-receipt glyph.
+/// The drawing stays sharp at every display scale and does not rely on a text
+/// glyph whose spacing can change between iOS versions.
+private struct MessageDeliveryCheckmarkShape: Shape {
+    let count: Int
+
+    func path(in rect: CGRect) -> Path {
+        guard count > 0, rect.width > 0, rect.height > 0 else {
+            return Path()
+        }
+
+        let scaleX = rect.width / 13
+        let scaleY = rect.height / 7
+
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(
+                x: rect.minX + x * scaleX,
+                y: rect.minY + y * scaleY
+            )
+        }
+
+        var path = Path()
+
+        if count == 2 {
+            path.move(to: point(0.6, 3.4))
+            path.addLine(to: point(2.55, 5.4))
+            path.addLine(to: point(7.4, 0.65))
+        }
+
+        path.move(to: point(5.45, 3.4))
+        path.addLine(to: point(7.4, 5.4))
+        path.addLine(to: point(12.35, 0.65))
+
+        return path
+    }
+}
+
+private enum MessageReactionLayoutAlignment {
+    case leading
+    case trailing
+}
+
+private struct MessageReactionWrappingLayout: Layout {
+    let horizontalSpacing: CGFloat
+    let verticalSpacing: CGFloat
+    let alignment: MessageReactionLayoutAlignment
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let availableWidth = finiteWidth(proposal.width)
+        let rows = rows(for: subviews, availableWidth: availableWidth)
+        let width = rows.map(\.width).max() ?? 0
+        let contentHeight = rows.reduce(CGFloat.zero) {
+            $0 + $1.height
+        }
+        let spacingHeight = CGFloat(max(0, rows.count - 1))
+            * verticalSpacing
+
+        return CGSize(
+            width: availableWidth.isFinite
+                ? min(width, availableWidth)
+                : width,
+            height: contentHeight + spacingHeight
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let rows = rows(
+            for: subviews,
+            availableWidth: max(0, bounds.width)
+        )
+        var y = bounds.minY
+
+        for row in rows {
+            var x: CGFloat
+            switch alignment {
+            case .leading:
+                x = bounds.minX
+            case .trailing:
+                x = bounds.maxX - row.width
+            }
+
+            for item in row.items {
+                subviews[item.index].place(
+                    at: CGPoint(
+                        x: x,
+                        y: y + (row.height - item.size.height) / 2
+                    ),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(item.size)
+                )
+                x += item.size.width + horizontalSpacing
+            }
+            y += row.height + verticalSpacing
+        }
+    }
+
+    private func rows(
+        for subviews: Subviews,
+        availableWidth: CGFloat
+    ) -> [MessageReactionLayoutRow] {
+        var result: [MessageReactionLayoutRow] = []
+        var current = MessageReactionLayoutRow()
+
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let proposedWidth = current.items.isEmpty
+                ? size.width
+                : current.width + horizontalSpacing + size.width
+
+            if !current.items.isEmpty,
+               availableWidth.isFinite,
+               proposedWidth > availableWidth
+            {
+                result.append(current)
+                current = MessageReactionLayoutRow()
+            }
+
+            current.append(
+                MessageReactionLayoutItem(index: index, size: size),
+                horizontalSpacing: horizontalSpacing
+            )
+        }
+
+        if !current.items.isEmpty {
+            result.append(current)
+        }
+        return result
+    }
+
+    private func finiteWidth(_ proposedWidth: CGFloat?) -> CGFloat {
+        guard let proposedWidth, proposedWidth.isFinite else {
+            return .infinity
+        }
+        return max(0, proposedWidth)
+    }
+}
+
+private struct MessageReactionLayoutItem {
+    let index: Int
+    let size: CGSize
+}
+
+private struct MessageReactionLayoutRow {
+    private(set) var items: [MessageReactionLayoutItem] = []
+    private(set) var width: CGFloat = 0
+    private(set) var height: CGFloat = 0
+
+    mutating func append(
+        _ item: MessageReactionLayoutItem,
+        horizontalSpacing: CGFloat
+    ) {
+        if !items.isEmpty {
+            width += horizontalSpacing
+        }
+        items.append(item)
+        width += item.size.width
+        height = max(height, item.size.height)
+    }
+}
+
+private enum MessageDetectedText {
+    static func attributedString(for text: String) -> AttributedString {
+        var attributed = AttributedString(text)
+
+        for match in MessageDataDetector.shared.matches(in: text) {
+            guard
+                let sourceRange = Range(match.range, in: text),
+                let lowerBound = AttributedString.Index(
+                    sourceRange.lowerBound,
+                    within: attributed
+                ),
+                let upperBound = AttributedString.Index(
+                    sourceRange.upperBound,
+                    within: attributed
+                )
+            else {
+                continue
+            }
+            attributed[lowerBound..<upperBound].link = match.url
+        }
+        return attributed
+    }
+}
+
+private struct MessageDetectedLink: Sendable {
+    let range: NSRange
+    let url: URL
+}
+
+/// `NSDataDetector` is serialized behind a lock and its bounded result cache
+/// avoids repeating Foundation parsing as SwiftUI recreates visible rows.
+private final class MessageDataDetector: @unchecked Sendable {
+    static let shared = MessageDataDetector()
+
+    private static let maximumCacheEntries = 512
+
+    private let detector: NSDataDetector?
+    private let lock = NSLock()
+    private var cache: [String: [MessageDetectedLink]] = [:]
+    private var insertionOrder: [String] = []
+
+    private init() {
+        let types = NSTextCheckingResult.CheckingType.link.rawValue
+            | NSTextCheckingResult.CheckingType.phoneNumber.rawValue
+        detector = try? NSDataDetector(types: types)
+    }
+
+    func matches(in text: String) -> [MessageDetectedLink] {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if let cached = cache[text] {
+            return cached
+        }
+
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = detector?.matches(
+            in: text,
+            options: [],
+            range: fullRange
+        ).compactMap { result -> MessageDetectedLink? in
+            let url: URL?
+            switch result.resultType {
+            case .link:
+                url = result.url
+            case .phoneNumber:
+                url = result.phoneNumber.flatMap(Self.phoneURL)
+            default:
+                url = nil
+            }
+            guard let url else { return nil }
+            return MessageDetectedLink(range: result.range, url: url)
+        } ?? []
+
+        cache[text] = matches
+        insertionOrder.append(text)
+        trimCacheIfNeeded()
+        return matches
+    }
+
+    private static func phoneURL(_ value: String) -> URL? {
+        let canonical = value.filter {
+            $0.isWholeNumber || $0 == "+"
+        }
+        guard canonical.contains(where: \.isWholeNumber) else {
+            return nil
+        }
+        return URL(string: "tel:\(canonical)")
+    }
+
+    private func trimCacheIfNeeded() {
+        let overflow = insertionOrder.count - Self.maximumCacheEntries
+        guard overflow > 0 else { return }
+
+        for key in insertionOrder.prefix(overflow) {
+            cache.removeValue(forKey: key)
+        }
+        insertionOrder.removeFirst(overflow)
+    }
+}
+
+private enum MessagePresentationCopy {
+    static var usesRussian: Bool {
+        usesRussian(locale: .current)
+    }
+
+    static func usesRussian(locale: Locale) -> Bool {
+        locale.language.languageCode?.identifier == "ru"
+    }
+
+    static var forwardedFrom: String {
+        usesRussian ? "Переслано от" : "Forwarded from"
+    }
+
+    static var openOriginalMessage: String {
+        usesRussian
+            ? "Открыть исходное сообщение"
+            : "Open original message"
+    }
+
+    static func selected(locale: Locale) -> String {
+        usesRussian(locale: locale) ? "Выбрано" : "Selected"
+    }
+
+    static func reactionDetails(locale: Locale) -> String {
+        usesRussian(locale: locale) ? "Кто отреагировал" : "Who reacted"
+    }
+}

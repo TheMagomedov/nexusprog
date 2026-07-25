@@ -57,23 +57,33 @@ public enum NexusConversationMetric {
     public static let attachmentHeaderHeight: CGFloat = 70
     public static let attachmentToolbarHeight: CGFloat = 103
 
-    /// Eight points keep bubble tails, strokes and shadows inside the viewport
-    /// while preserving the compact Telegram-like alignment of the handoff.
-    public static let messageHorizontalInset: CGFloat = 8
-    public static let messageMaximumWidth: CGFloat = 310
-    public static let messageOppositeSideMinimumInset: CGFloat = 58
-    public static let messageBubbleSpacing: CGFloat = 4
-    /// The regular surface owns a ten-point content gutter. SwiftUI's
-    /// unconstrained HStack measurement can paint that gutter outside the
-    /// reported frame, so the row reserves it together with its edge inset.
-    public static let messageRegularSurfaceEdgeOffset: CGFloat = 18
-    public static let messageContentHorizontalInset: CGFloat = 10
-    public static let messageContentTopInset: CGFloat = 7
-    public static let messageContentBottomInset: CGFloat = 5
-    public static let messageGroupSpacing: CGFloat = 2
-    public static let messageSectionSpacing: CGFloat = 6
-    public static let messageMediaGridMaximumWidth: CGFloat = 286
-    public static let messageMediaGridCellHeight: CGFloat = 142
+    /// Keeps bubble tails, strokes and shadows visibly clear of the viewport.
+    /// Twelve points are still compact, but prevent personal-chat bubbles from
+    /// appearing glued to either screen edge.
+    public static let messageHorizontalInset =
+        NexusMessageMetrics.screenEdgeInset
+    /// Keeps a regular bubble close to 77% of a 390 pt iPhone viewport.
+    /// Media can use the full width while short text still reports its ideal
+    /// width and remains tightly fitted.
+    public static let messageMaximumWidth =
+        NexusMessageMetrics.maximumBubbleWidth
+    public static let messageOppositeSideMinimumInset: CGFloat = 56
+    public static let messageBubbleSpacing: CGFloat = 3
+    /// Compensates for the bubble's content gutter painting outside the
+    /// width reported by SwiftUI's stack measurement.
+    public static let messageRegularSurfaceEdgeOffset: CGFloat = 12
+    public static let messageContentHorizontalInset =
+        NexusMessageMetrics.contentHorizontalPadding
+    public static let messageContentTopInset =
+        NexusMessageMetrics.contentVerticalPadding
+    public static let messageContentBottomInset =
+        NexusMessageMetrics.contentVerticalPadding
+    public static let messageGroupSpacing =
+        NexusMessageMetrics.sameGroupSpacing
+    public static let messageSectionSpacing =
+        NexusMessageMetrics.differentGroupSpacing
+    public static let messageMediaGridMaximumWidth: CGFloat = 296
+    public static let messageMediaGridCellHeight: CGFloat = 136
     public static let messageMediaGridSpacing: CGFloat = 2
 
     /// Group-message run geometry exported from `6965:20347`.
@@ -100,6 +110,6 @@ public enum NexusConversationTypography {
         size: NexusConversationMetric.toolbarSubtitleSize,
         weight: .medium
     )
-    public static let message = Font.system(size: 17, weight: .regular)
-    public static let metadata = Font.system(size: 11, weight: .regular)
+    public static let message = Font.body
+    public static let metadata = Font.caption2
 }

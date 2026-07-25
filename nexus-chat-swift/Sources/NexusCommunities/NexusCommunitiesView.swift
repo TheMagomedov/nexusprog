@@ -4409,50 +4409,51 @@ private extension CommunitiesGlassTextField where Accessory == EmptyView {
 }
 
 struct AddContactView: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var colorScheme
   @Bindable var store: NexusCommunitiesStore
   @State private var query = ""
+  @FocusState private var searchFocused: Bool
 
   var body: some View {
     NavigationStack {
       ZStack {
         canvasBackground.ignoresSafeArea()
         VStack(spacing: 0) {
-          CommunitiesGlassModalHeader(
-            title: "Добавить контакт",
-            cancel: { dismiss() },
-            done: { dismiss() }
-          )
+          modalHeader
 
           ScrollView {
-            LazyVStack(spacing: NexusSpacing.md) {
-              CommunitiesGlassTextField(
-                title: "Имя, @username или ID",
-                systemImage: "person.badge.plus",
-                text: $query,
-                kind: .username
-              ) {
-                if store.isSearchingUsers {
-                  ProgressView().controlSize(.small)
-                }
-              }
-              .submitLabel(.search)
+            LazyVStack(spacing: NexusSpacing.sm) {
+              searchField
 
-              if let message = store.errorMessage {
+              if let message = store.errorMessage,
+                searchPresentation != .failure
+              {
                 CommunitiesFeedbackBanner(
                   message: message,
                   tone: .error,
                   dismiss: store.dismissMessages
                 )
+              } else if let message = store.noticeMessage,
+                !store.userSearchResults.isEmpty
+              {
+                CommunitiesFeedbackBanner(
+                  message: message,
+                  tone: .success,
+                  dismiss: store.dismissMessages
+                )
               }
 
               searchContent
+                .id(searchPresentation)
+                .transition(searchTransition)
             }
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, NexusSpacing.md)
-            .padding(.top, NexusSpacing.sm)
+            .padding(.top, NexusSpacing.xxs)
             .padding(.bottom, NexusSpacing.xl)
           }
           .scrollDismissesKeyboard(.interactively)
@@ -4460,57 +4461,398 @@ struct AddContactView: View {
       }
       .modifier(CommunitiesHiddenNavigationBar())
     }
-    .onAppear { store.clearUserSearch() }
-    .onChange(of: query) { _, value in store.searchUsers(value) }
-    .onDisappear { store.clearUserSearch() }
+    .onAppear {
+      store.clearUserSearch()
+      store.dismissMessages()
+      Task { @MainActor in
+        await Task.yield()
+        searchFocused = true
+      }
+    }
+    .onChange(of: query) { oldValue, value in
+      if oldValue != value { store.dismissMessages() }
+      store.searchUsers(value)
+    }
+    .onDisappear {
+      store.clearUserSearch()
+      store.dismissMessages()
+    }
+    .animation(
+      NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+      value: searchPresentation
+    )
+    .animation(
+      NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+      value: store.userSearchResults.map(\.id)
+    )
+  }
+
+  private var modalHeader: some View {
+    ZStack {
+      HStack {
+        Button { dismiss() } label: {
+          NexusLiquidOrb {
+            Image(systemName: "xmark")
+              .font(.system(size: 20, weight: .medium))
+              .frame(
+                width: NexusControlMetric.iconButton,
+                height: NexusControlMetric.iconButton
+              )
+              .contentShape(Circle())
+          }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel("Закрыть")
+        .accessibilityIdentifier("add-contact-close")
+
+        Spacer(minLength: 0)
+      }
+
+      Text("Добавить контакт")
+        .font(.title3.weight(.semibold))
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+        .minimumScaleFactor(0.78)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 72)
+        .allowsHitTesting(false)
+        .accessibilityAddTraits(.isHeader)
+    }
+    .padding(.horizontal, NexusSpacing.md)
+    .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 76 : 68)
+  }
+
+  private var searchField: some View {
+    NexusLiquidCapsule(isInteractive: true) {
+      HStack(spacing: 10) {
+        Image(systemName: "magnifyingglass")
+          .font(.system(size: 18, weight: .regular))
+          .foregroundStyle(NexusColor.textSecondary)
+          .accessibilityHidden(true)
+
+        TextField("Имя, @username или ID", text: $query)
+          .font(.body)
+          .focused($searchFocused)
+          .submitLabel(.search)
+          .autocorrectionDisabled()
+          #if os(iOS)
+          .textInputAutocapitalization(.never)
+          #endif
+          .accessibilityLabel("Поиск контактов")
+          .accessibilityHint("Введите минимум 2 символа имени, username или ID")
+          .accessibilityIdentifier("add-contact-search-field")
+
+        if store.isSearchingUsers {
+          ProgressView()
+            .controlSize(.small)
+            .tint(NexusColor.electricBlue)
+            .accessibilityLabel("Идёт поиск")
+        }
+
+        if !query.isEmpty {
+          Button {
+            query = ""
+            searchFocused = true
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+              .foregroundStyle(NexusColor.textSecondary)
+              .frame(
+                width: NexusControlMetric.minimumTouch,
+                height: NexusControlMetric.minimumTouch
+              )
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Очистить поиск")
+          .accessibilityIdentifier("add-contact-search-clear")
+        }
+      }
+      .padding(.leading, 18)
+      .padding(.trailing, 8)
+      .frame(minHeight: 54)
+    }
   }
 
   @ViewBuilder
   private var searchContent: some View {
-    let clean = UserSearchNormalizer.normalize(query)
-    if clean.count < 2 {
-      CommunitiesStatusView(
-        systemImage: "textformat.abc",
-        title: "Введите хотя бы 2 символа",
-        detail: "Поиск выполняется по актуальным данным сервера"
+    switch searchPresentation {
+    case .guidance(let remaining):
+      AddContactSearchStatus(
+        systemImage: "person.crop.circle.badge.plus",
+        title: remaining == 2
+          ? "Найдите человека"
+          : "Введите ещё один символ",
+        detail: remaining == 2
+          ? "По имени, @username или ID"
+          : "Для поиска нужно минимум 2 символа"
       )
-    } else if store.isSearchingUsers, store.userSearchResults.isEmpty {
-      CommunitiesStatusView(
-        systemImage: "person.2",
+    case .loading:
+      AddContactSearchStatus(
+        systemImage: "magnifyingglass",
         title: "Ищем пользователей",
-        detail: "Это займёт несколько секунд",
+        detail: "Проверяем актуальные данные сервера",
         showsProgress: true
       )
-    } else if store.userSearchResults.isEmpty {
-      CommunitiesStatusView(
+    case .failure:
+      AddContactSearchStatus(
+        systemImage: "wifi.exclamationmark",
+        title: "Поиск не выполнен",
+        detail: store.errorMessage
+          ?? "Проверьте соединение и измените запрос"
+      )
+    case .empty:
+      AddContactSearchStatus(
         systemImage: "person.crop.circle.badge.questionmark",
         title: "Никого не нашли",
-        detail: "Проверьте имя, username или ID"
+        detail: "Проверьте написание имени, username или ID"
       )
-    } else {
-      ForEach(store.userSearchResults) { user in
-        UserSearchRow(
-          user: user,
-          status: contactStatus(for: user),
-          isBusy: store.busyUserIDs.contains(user.id)
-        ) {
-          Task { await store.addContact(user) }
-        }
+    case .success:
+      AddContactSearchStatus(
+        systemImage: "checkmark",
+        title: store.noticeMessage ?? "Контакт добавлен",
+        detail: "Можно закрыть окно или продолжить поиск",
+        tone: NexusColor.success
+      )
+    case .results:
+      AddContactSearchResults(
+        users: store.userSearchResults,
+        contacts: store.contacts,
+        busyUserIDs: store.busyUserIDs
+      ) { user in
+        Task { await store.addContact(user) }
       }
     }
   }
 
-  private func contactStatus(for user: CommunityUser) -> UserSearchRow.Status {
-    if store.contacts.contains(where: { $0.id == user.id }) {
-      return .completed("В контактах")
-    }
-    return .action("Добавить", "person.badge.plus")
+  private var searchPresentation: AddContactSearchPresentation {
+    AddContactSearchPresentation.resolve(
+      query: query,
+      isSearching: store.isSearchingUsers,
+      hasResults: !store.userSearchResults.isEmpty,
+      hasError: store.errorMessage != nil,
+      hasCompletionNotice: store.noticeMessage != nil
+    )
+  }
+
+  private var searchTransition: AnyTransition {
+    reduceMotion
+      ? .identity
+      : .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
   }
 
   private var canvasBackground: Color {
     colorScheme == .dark
       ? NexusColor.ink
       : Color(red: 0.96, green: 0.97, blue: 0.99)
+  }
+}
+
+enum AddContactSearchPresentation: Hashable {
+  case guidance(remaining: Int)
+  case loading
+  case failure
+  case empty
+  case success
+  case results
+
+  static func resolve(
+    query: String,
+    isSearching: Bool,
+    hasResults: Bool,
+    hasError: Bool,
+    hasCompletionNotice: Bool
+  ) -> Self {
+    let length = UserSearchNormalizer.normalize(query).count
+    guard length >= 2 else {
+      return .guidance(remaining: max(1, 2 - length))
+    }
+    if hasResults { return .results }
+    if isSearching { return .loading }
+    if hasError { return .failure }
+    if hasCompletionNotice { return .success }
+    return .empty
+  }
+}
+
+private struct AddContactSearchStatus: View {
+  let systemImage: String
+  let title: String
+  let detail: String
+  var showsProgress = false
+  var tone = NexusColor.electricBlue
+
+  var body: some View {
+    VStack(spacing: 10) {
+      ZStack {
+        Circle()
+          .fill(tone.opacity(0.12))
+        if showsProgress {
+          ProgressView()
+            .controlSize(.regular)
+            .tint(tone)
+            .accessibilityLabel("Загрузка")
+        } else {
+          Image(systemName: systemImage)
+            .font(.system(size: 25, weight: .medium))
+            .foregroundStyle(tone)
+            .accessibilityHidden(true)
+        }
+      }
+      .frame(width: 56, height: 56)
+
+      Text(title)
+        .font(.headline)
+        .multilineTextAlignment(.center)
+
+      Text(detail)
+        .font(.subheadline)
+        .foregroundStyle(NexusColor.textSecondary)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.horizontal, NexusSpacing.lg)
+    .padding(.top, NexusSpacing.xl)
+    .padding(.bottom, NexusSpacing.lg)
+    .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("add-contact-search-status")
+  }
+}
+
+private struct AddContactSearchResults: View {
+  let users: [CommunityUser]
+  let contacts: [CommunityUser]
+  let busyUserIDs: Set<String>
+  let add: (CommunityUser) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+      Text("РЕЗУЛЬТАТЫ")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(NexusColor.textSecondary)
+        .padding(.horizontal, NexusSpacing.xs)
+        .accessibilityLabel("Результаты поиска: \(users.count)")
+
+      NexusLiquidPanel(cornerRadius: 24) {
+        LazyVStack(spacing: 0) {
+          ForEach(Array(users.enumerated()), id: \.element.id) { index, user in
+            AddContactSearchResultRow(
+              user: user,
+              isContact: contacts.contains(where: { $0.id == user.id }),
+              isBusy: busyUserIDs.contains(user.id),
+              add: { add(user) }
+            )
+            if index < users.count - 1 {
+              Divider()
+                .overlay(NexusColor.separator)
+                .padding(.leading, 76)
+            }
+          }
+        }
+      }
+    }
+    .accessibilityIdentifier("add-contact-search-results")
+  }
+}
+
+private struct AddContactSearchResultRow: View {
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  let user: CommunityUser
+  let isContact: Bool
+  let isBusy: Bool
+  let add: () -> Void
+
+  @ViewBuilder
+  var body: some View {
+    if dynamicTypeSize.isAccessibilitySize {
+      VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+        HStack(spacing: NexusSpacing.sm) {
+          avatar
+          identity
+        }
+        actionControl
+          .frame(maxWidth: .infinity, alignment: .trailing)
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, NexusSpacing.xs)
+      .frame(minHeight: 88)
+      .contentShape(Rectangle())
+      .accessibilityElement(children: .contain)
+    } else {
+      HStack(spacing: NexusSpacing.sm) {
+        avatar
+        identity
+        Spacer(minLength: NexusSpacing.xs)
+        actionControl
+      }
+      .padding(.horizontal, 14)
+      .frame(minHeight: 66)
+      .contentShape(Rectangle())
+      .accessibilityElement(children: .contain)
+    }
+  }
+
+  private var avatar: some View {
+    CommunitiesAvatar(
+      url: user.avatarURL,
+      title: user.resolvedName,
+      systemImage: "person.fill",
+      isOnline: user.isOnline,
+      size: 48
+    )
+  }
+
+  private var identity: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(user.resolvedName)
+        .font(.body.weight(.semibold))
+        .foregroundStyle(NexusColor.textPrimary)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+      Text(user.usernameLabel ?? (user.isOnline ? "в сети" : "Пользователь Nexus"))
+        .font(.subheadline)
+        .foregroundStyle(
+          user.usernameLabel == nil && user.isOnline
+            ? NexusColor.electricBlue
+            : NexusColor.textSecondary
+        )
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder
+  private var actionControl: some View {
+    if isBusy {
+      ProgressView()
+        .controlSize(.small)
+        .frame(
+          width: NexusControlMetric.minimumTouch,
+          height: NexusControlMetric.minimumTouch
+        )
+        .accessibilityLabel("Добавляем \(user.resolvedName)")
+    } else if isContact {
+      Label("В контактах", systemImage: "checkmark.circle.fill")
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(NexusColor.success)
+        .frame(minHeight: NexusControlMetric.minimumTouch)
+        .accessibilityLabel("Уже в контактах")
+    } else {
+      Button(action: add) {
+        ViewThatFits(in: .horizontal) {
+          Text("Добавить")
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+          Image(systemName: "plus")
+            .font(.system(size: 16, weight: .bold))
+            .frame(width: NexusControlMetric.minimumTouch)
+        }
+        .frame(minHeight: NexusControlMetric.minimumTouch)
+        .foregroundStyle(.white)
+        .background(NexusColor.electricBlue, in: Capsule())
+      }
+      .buttonStyle(NexusLiquidPressStyle())
+      .accessibilityLabel("Добавить \(user.resolvedName) в контакты")
+    }
   }
 }
 

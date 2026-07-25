@@ -12,6 +12,8 @@ final class ChatListPresentationTests: XCTestCase {
         XCTAssertEqual(ChatListFigmaMetrics.horizontalInset, 16)
         XCTAssertEqual(ChatListFigmaMetrics.compactStoriesWidth, 60)
         XCTAssertEqual(ChatListFigmaMetrics.compactStoriesHeight, 32)
+        XCTAssertEqual(ChatListFigmaMetrics.compactStoriesTitleSpacing, 4)
+        XCTAssertEqual(ChatListFigmaMetrics.compactTitleCenteringTravel, 32)
         XCTAssertEqual(ChatListFigmaMetrics.editToolbarHeight, 74)
         XCTAssertGreaterThanOrEqual(
             ChatListFigmaMetrics.headerControlTouchTarget,
@@ -144,11 +146,56 @@ final class ChatListPresentationTests: XCTestCase {
         XCTAssertEqual(ChatListStoryRailPolicy.expansionProgress(for: -200), 1)
     }
 
-    func testStoryRailSettlesAndCollapsesAtStableThresholds() {
-        XCTAssertFalse(ChatListStoryRailPolicy.shouldExpand(progress: 0.51))
-        XCTAssertTrue(ChatListStoryRailPolicy.shouldExpand(progress: 0.52))
-        XCTAssertFalse(ChatListStoryRailPolicy.shouldCollapse(for: 17.9))
-        XCTAssertTrue(ChatListStoryRailPolicy.shouldCollapse(for: 18))
+    func testExpandedStoryRailUsesBoundedContinuousCollapseProgress() {
+        XCTAssertEqual(ChatListStoryRailPolicy.collapseProgress(for: -30), 1)
+        XCTAssertEqual(ChatListStoryRailPolicy.collapseProgress(for: 0), 1)
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.collapseProgress(for: 39),
+            0.5,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(ChatListStoryRailPolicy.collapseProgress(for: 78), 0)
+        XCTAssertEqual(ChatListStoryRailPolicy.collapseProgress(for: 200), 0)
+    }
+
+    func testStoryRailSettlesWithStableHysteresis() {
+        XCTAssertFalse(ChatListStoryRailPolicy.shouldSettleExpanded(
+            progress: 0.51,
+            wasExpanded: false
+        ))
+        XCTAssertTrue(ChatListStoryRailPolicy.shouldSettleExpanded(
+            progress: 0.52,
+            wasExpanded: false
+        ))
+        XCTAssertTrue(ChatListStoryRailPolicy.shouldSettleExpanded(
+            progress: ChatListStoryRailPolicy.collapseProgress(for: 17.9),
+            wasExpanded: true
+        ))
+        XCTAssertFalse(ChatListStoryRailPolicy.shouldSettleExpanded(
+            progress: ChatListStoryRailPolicy.collapseProgress(for: 18),
+            wasExpanded: true
+        ))
+    }
+
+    func testStoryRailSettlementRetainsPeakPullAcrossNativeBounce() {
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.settlementProgress(
+                currentProgress: 0,
+                peakPullProgress: 0.74,
+                wasExpanded: false
+            ),
+            0.74,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.settlementProgress(
+                currentProgress: 0.66,
+                peakPullProgress: 1,
+                wasExpanded: true
+            ),
+            0.66,
+            accuracy: 0.0001
+        )
     }
 
     func testHeaderActionsAndCompactCopyNeverAliasOrTruncateSemantics() {

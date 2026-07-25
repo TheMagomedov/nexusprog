@@ -2,6 +2,10 @@ import NexusDesignSystem
 import NexusDomain
 import SwiftUI
 
+#if os(iOS)
+import UIKit
+#endif
+
 public struct ChatListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
@@ -24,6 +28,7 @@ public struct ChatListView: View {
     @State private var isSearchPresented: Bool
     @State private var isStoryRailExpanded = false
     @State private var storyPullProgress: CGFloat = 0
+    @State private var storyPullPeakProgress: CGFloat = 0
     @State private var isEditingChats = false
     @State private var selectedChatIDs = Set<ChatID>()
     @State private var searchCategory = ChatListSearchCategory.chats
@@ -63,6 +68,23 @@ public struct ChatListView: View {
         ZStack {
             chatListBackground.ignoresSafeArea()
             List {
+                #if os(iOS)
+                if header != nil {
+                    ChatListStoryPanProbe(
+                        enabled: store.scope == .inbox
+                            && !isSearchPresented
+                            && !isEditingChats,
+                        restingExpanded: isStoryRailExpanded,
+                        offsetChanged: updateStoryRail,
+                        scrollingSettled: settleStoryRail
+                    )
+                    .frame(height: 0)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .accessibilityHidden(true)
+                }
+                #endif
+
                 if !isSearchPresented, shouldShowAuxiliarySection {
                     if store.isShowingCachedFallback {
                         connectionNotice
@@ -103,19 +125,15 @@ public struct ChatListView: View {
                     content
                 }
             }
+            .accessibilityIdentifier("chat-list-scroll")
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 0)
             .modifier(ChatListSectionSpacingModifier())
             .scrollContentBackground(.hidden)
+            // Stories must remain pull-expandable even when a short inbox
+            // does not fill the viewport.
+            .scrollBounceBehavior(.always, axes: .vertical)
             .scrollDismissesKeyboard(.interactively)
-            .modifier(ChatListStoryPullModifier(
-                enabled: header != nil
-                    && store.scope == .inbox
-                    && !isSearchPresented
-                    && !isEditingChats,
-                offsetChanged: updateStoryRail,
-                scrollingSettled: settleStoryRail
-            ))
         }
         // Give inbox and archive independent native large-title hosts. Search
         // deliberately keeps the same identity: replacing the entire List on
@@ -235,12 +253,16 @@ public struct ChatListView: View {
                     trailingHeaderControls
                 }
 
-                HStack(spacing: 4) {
-                    if shouldRenderCompactStories, let header {
+                HStack(spacing: ChatListFigmaMetrics.compactStoriesTitleSpacing) {
+                    if shouldRenderStories, let header {
                         header
                             .environment(
                                 \.nexusTopChromeSlotPresentation,
                                 .compact
+                            )
+                            .environment(
+                                \.nexusTopChromeSlotIsActive,
+                                storyVisualExpansionProgress < 0.5
                             )
                             .frame(
                                 width: ChatListFigmaMetrics.compactStoriesWidth,
@@ -255,6 +277,14 @@ public struct ChatListView: View {
                             .allowsHitTesting(
                                 storyVisualExpansionProgress < 0.5
                             )
+                            .accessibilityHidden(
+                                storyVisualExpansionProgress >= 0.5
+                            )
+                            .accessibilityIdentifier(
+                                storyVisualExpansionProgress < 0.5
+                                    ? "chat-list-stories-compact"
+                                    : "chat-list-stories-compact-inactive"
+                            )
                     }
                     Text(isEditingChats && !selectedChatIDs.isEmpty
                         ? "Выбрано \(selectedChatIDs.count)"
@@ -267,19 +297,31 @@ public struct ChatListView: View {
                             reduceMotion ? nil : NexusMotion.quick,
                             value: selectedChatIDs.count
                         )
+                        .offset(
+                            x: shouldRenderStories
+                                ? -ChatListFigmaMetrics
+                                    .compactTitleCenteringTravel
+                                    * storyVisualExpansionProgress
+                                : 0
+                        )
                         .allowsHitTesting(false)
                         .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("chat-list-title")
                 }
                 .accessibilityElement(children: .contain)
             }
             .frame(height: ChatListFigmaMetrics.titleBarHeight)
             .padding(.horizontal, ChatListFigmaMetrics.horizontalInset)
 
-            if shouldRenderExpandedStories, let header {
+            if shouldRenderStories, let header {
                 header
                     .environment(
                         \.nexusTopChromeSlotPresentation,
                         .expanded
+                    )
+                    .environment(
+                        \.nexusTopChromeSlotIsActive,
+                        storyVisualExpansionProgress >= 0.5
                     )
                     .frame(
                         height: ChatListFigmaMetrics.expandedStoriesHeight
@@ -293,7 +335,15 @@ public struct ChatListView: View {
                         y: 0.92 + (storyVisualExpansionProgress * 0.08),
                         anchor: .top
                     )
-                    .allowsHitTesting(storyVisualExpansionProgress > 0.92)
+                    .allowsHitTesting(storyVisualExpansionProgress >= 0.5)
+                    .accessibilityHidden(
+                        storyVisualExpansionProgress < 0.5
+                    )
+                    .accessibilityIdentifier(
+                        storyVisualExpansionProgress >= 0.5
+                            ? "chat-list-stories-expanded"
+                            : "chat-list-stories-expanded-inactive"
+                    )
             }
 
             if shouldShowFilters {
@@ -306,10 +356,8 @@ public struct ChatListView: View {
             }
         }
         .background {
-            topChromeBackground.opacity(reduceTransparency ? 1 : 0.97)
-        }
-        .overlay(alignment: .bottom) {
-            Divider().opacity(0.28)
+            topChromeBackground
+                .ignoresSafeArea(edges: .top)
         }
     }
 
@@ -514,35 +562,43 @@ public struct ChatListView: View {
 
     private func updateStoryRail(_ offset: CGFloat) {
         guard header != nil, !isSearchPresented else { return }
-        if isStoryRailExpanded {
-            if ChatListStoryRailPolicy.shouldCollapse(for: offset) {
-                withAnimation(reduceMotion ? nil : NexusLiquidMotion.morph(
-                    reduceMotion: false
-                )) {
-                    isStoryRailExpanded = false
-                    storyPullProgress = 0
-                }
-            }
-            return
-        }
-        storyPullProgress = ChatListStoryRailPolicy.expansionProgress(
-            for: offset
+        // Keep both directions interactive. Pulling down grows the rail from
+        // zero; once open, scrolling into the list removes the same height
+        // continuously instead of waiting for a threshold and snapping shut.
+        let progress = ChatListStoryRailPolicy.progress(
+            for: offset,
+            restingExpanded: isStoryRailExpanded
         )
+        storyPullProgress = progress
+        if !isStoryRailExpanded {
+            storyPullPeakProgress = max(storyPullPeakProgress, progress)
+        }
     }
 
-    private func settleStoryRail() {
+    private func settleStoryRail(_ offset: CGFloat) {
         guard header != nil, !isSearchPresented else { return }
-        let shouldExpand = ChatListStoryRailPolicy.shouldExpand(
-            progress: storyPullProgress
+        let currentProgress = ChatListStoryRailPolicy.progress(
+            for: offset,
+            restingExpanded: isStoryRailExpanded
         )
+        let releaseProgress = ChatListStoryRailPolicy.settlementProgress(
+            currentProgress: currentProgress,
+            peakPullProgress: storyPullPeakProgress,
+            wasExpanded: isStoryRailExpanded
+        )
+        let settlesExpanded = ChatListStoryRailPolicy.shouldSettleExpanded(
+            progress: releaseProgress,
+            wasExpanded: isStoryRailExpanded
+        )
+        storyPullPeakProgress = 0
         withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
-            isStoryRailExpanded = shouldExpand || isStoryRailExpanded
-            storyPullProgress = isStoryRailExpanded ? 1 : 0
+            isStoryRailExpanded = settlesExpanded
+            storyPullProgress = settlesExpanded ? 1 : 0
         }
     }
 
     private var storyExpansionProgress: CGFloat {
-        isStoryRailExpanded ? 1 : storyPullProgress
+        storyPullProgress
     }
 
     /// Keep the pull threshold available with Reduce Motion while avoiding a
@@ -551,19 +607,11 @@ public struct ChatListView: View {
         reduceMotion ? (isStoryRailExpanded ? 1 : 0) : storyExpansionProgress
     }
 
-    private var shouldRenderExpandedStories: Bool {
+    private var shouldRenderStories: Bool {
         header != nil
-            && storyVisualExpansionProgress > 0.001
             && store.scope == .inbox
             && !isSearchPresented
             && store.searchQuery.isEmpty
-    }
-
-    private var shouldRenderCompactStories: Bool {
-        header != nil
-            && !isSearchPresented
-            && store.searchQuery.isEmpty
-            && storyVisualExpansionProgress < 0.999
     }
 
     private var shouldShowFilters: Bool {
@@ -1400,9 +1448,9 @@ public struct ChatListView: View {
                     }
                 }
             }
-            .listRowBackground(
-                chat.isPinned ? pinnedSurfaceColor : chatListBackground
-            )
+            // The pin icon carries the state. Keeping every inbox row on the
+            // same canvas avoids a full-width highlighted strip at the top.
+            .listRowBackground(chatListBackground)
             .listRowSeparator(.hidden)
             .listRowInsets(ChatListFigmaMetrics.rowInsets)
             .accessibilityHint(
@@ -2007,6 +2055,12 @@ enum ChatListFigmaMetrics {
     static let horizontalInset: CGFloat = 16
     static let compactStoriesWidth: CGFloat = 60
     static let compactStoriesHeight: CGFloat = 32
+    static let compactStoriesTitleSpacing: CGFloat = 4
+    /// The compact story stack and title are centered as one group. When the
+    /// rail expands, remove half of the stack-plus-spacing width so the title
+    /// lands on the exact screen center and can travel back with the same pull.
+    static let compactTitleCenteringTravel: CGFloat =
+        (compactStoriesWidth + compactStoriesTitleSpacing) / 2
     static let editToolbarHeight: CGFloat = 74
     static let headerControlTouchTarget: CGFloat = 44
     static let headerActionClusterSpacing: CGFloat = 4
@@ -2182,49 +2236,212 @@ private struct ChatListSectionSpacingModifier: ViewModifier {
     }
 }
 
-/// Uses native scroll geometry on iOS 18+ so pull distance remains tied to the
-/// actual scroll container and never relies on an invisible hit-testing
-/// overlay. Older supported systems use a simultaneous drag recognizer so the
-/// List keeps ownership of scrolling, row taps and native swipe actions.
-private struct ChatListStoryPullModifier: ViewModifier {
+#if os(iOS)
+/// Observes the `List`'s existing native pan recognizer instead of installing
+/// a competing SwiftUI gesture. Native scrolling, row taps and swipe actions
+/// keep their normal ownership while short lists still expose pull distance.
+private struct ChatListStoryPanProbe: UIViewRepresentable {
     let enabled: Bool
-    let offsetChanged: (CGFloat) -> Void
-    let scrollingSettled: () -> Void
+    let restingExpanded: Bool
+    let offsetChanged: @MainActor (CGFloat) -> Void
+    let scrollingSettled: @MainActor (CGFloat) -> Void
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                    geometry.contentOffset.y + geometry.contentInsets.top
-                } action: { _, offset in
-                    guard enabled else { return }
-                    offsetChanged(offset)
-                }
-                .onScrollPhaseChange { _, phase in
-                    guard enabled, phase == .idle else { return }
-                    scrollingSettled()
-                }
-        } else {
-            content
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 12, coordinateSpace: .local)
-                        .onChanged { value in
-                            guard enabled else { return }
-                            offsetChanged(-value.translation.height)
-                        }
-                        .onEnded { _ in
-                            guard enabled else { return }
-                            scrollingSettled()
-                        }
-                )
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            enabled: enabled,
+            restingExpanded: restingExpanded,
+            offsetChanged: offsetChanged,
+            scrollingSettled: scrollingSettled
+        )
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.isUserInteractionEnabled = false
+        view.onHierarchyChange = { [weak coordinator = context.coordinator]
+            view in
+            coordinator?.attach(from: view)
         }
-        #else
-        content
-        #endif
+        return view
+    }
+
+    func updateUIView(_ view: ProbeView, context: Context) {
+        context.coordinator.update(
+            enabled: enabled,
+            restingExpanded: restingExpanded,
+            offsetChanged: offsetChanged,
+            scrollingSettled: scrollingSettled
+        )
+        context.coordinator.attach(from: view)
+    }
+
+    static func dismantleUIView(
+        _ view: ProbeView,
+        coordinator: Coordinator
+    ) {
+        view.onHierarchyChange = nil
+        coordinator.detach()
+    }
+
+    final class ProbeView: UIView {
+        var onHierarchyChange: ((UIView) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onHierarchyChange?(self)
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onHierarchyChange?(self)
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        private weak var scrollView: UIScrollView?
+        private var enabled: Bool
+        private var restingExpanded: Bool
+        private var offsetChanged: @MainActor (CGFloat) -> Void
+        private var scrollingSettled: @MainActor (CGFloat) -> Void
+
+        private var startedAtTop = false
+        private var acceptedVerticalDirection = false
+        private var rejectedDirection = false
+        private var startOffset: CGFloat = 0
+        private var lastEffectiveOffset: CGFloat = 0
+
+        init(
+            enabled: Bool,
+            restingExpanded: Bool,
+            offsetChanged: @escaping @MainActor (CGFloat) -> Void,
+            scrollingSettled: @escaping @MainActor (CGFloat) -> Void
+        ) {
+            self.enabled = enabled
+            self.restingExpanded = restingExpanded
+            self.offsetChanged = offsetChanged
+            self.scrollingSettled = scrollingSettled
+        }
+
+        func update(
+            enabled: Bool,
+            restingExpanded: Bool,
+            offsetChanged: @escaping @MainActor (CGFloat) -> Void,
+            scrollingSettled: @escaping @MainActor (CGFloat) -> Void
+        ) {
+            self.enabled = enabled
+            self.restingExpanded = restingExpanded
+            self.offsetChanged = offsetChanged
+            self.scrollingSettled = scrollingSettled
+            if enabled {
+                scrollView?.alwaysBounceVertical = true
+            } else {
+                resetInteraction()
+            }
+        }
+
+        func attach(from view: UIView) {
+            var ancestor = view.superview
+            while let current = ancestor {
+                if let candidate = current as? UIScrollView {
+                    guard scrollView !== candidate else {
+                        if enabled {
+                            candidate.alwaysBounceVertical = true
+                        }
+                        return
+                    }
+                    detach()
+                    scrollView = candidate
+                    candidate.alwaysBounceVertical = true
+                    candidate.panGestureRecognizer.addTarget(
+                        self,
+                        action: #selector(handlePan(_:))
+                    )
+                    return
+                }
+                ancestor = current.superview
+            }
+        }
+
+        func detach() {
+            scrollView?.panGestureRecognizer.removeTarget(
+                self,
+                action: #selector(handlePan(_:))
+            )
+            scrollView = nil
+            resetInteraction()
+        }
+
+        @objc
+        private func handlePan(_ pan: UIPanGestureRecognizer) {
+            guard enabled, let scrollView else {
+                resetInteraction()
+                return
+            }
+
+            let nativeOffset = scrollView.contentOffset.y
+                + scrollView.adjustedContentInset.top
+
+            switch pan.state {
+            case .began:
+                startOffset = nativeOffset
+                lastEffectiveOffset = nativeOffset
+                startedAtTop = nativeOffset <= 1
+                acceptedVerticalDirection = false
+                rejectedDirection = false
+
+            case .changed:
+                guard !rejectedDirection else { return }
+                let translation = pan.translation(in: scrollView)
+                if !acceptedVerticalDirection {
+                    guard abs(translation.y) >= 4 else { return }
+                    guard abs(translation.y) > abs(translation.x) else {
+                        rejectedDirection = true
+                        return
+                    }
+                    acceptedVerticalDirection = true
+                }
+
+                let translatedOffset = startOffset - translation.y
+                let isCollapsing = translatedOffset > startOffset
+                guard startedAtTop || (restingExpanded && isCollapsing) else {
+                    return
+                }
+
+                let effectiveOffset =
+                    translatedOffset < startOffset
+                        ? min(nativeOffset, translatedOffset)
+                        : max(nativeOffset, translatedOffset)
+                lastEffectiveOffset = effectiveOffset
+                offsetChanged(effectiveOffset)
+
+            case .ended, .cancelled, .failed:
+                let isCollapsing = lastEffectiveOffset > startOffset
+                let acceptedInteraction =
+                    acceptedVerticalDirection
+                        && (startedAtTop
+                            || (restingExpanded && isCollapsing))
+                let releaseOffset = lastEffectiveOffset
+                resetInteraction()
+                if acceptedInteraction {
+                    scrollingSettled(releaseOffset)
+                }
+
+            default:
+                break
+            }
+        }
+
+        private func resetInteraction() {
+            startedAtTop = false
+            acceptedVerticalDirection = false
+            rejectedDirection = false
+            startOffset = 0
+            lastEffectiveOffset = 0
+        }
     }
 }
+#endif
 
 private struct ChatListSearchInputModifier: ViewModifier {
     @ViewBuilder

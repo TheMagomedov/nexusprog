@@ -47,6 +47,37 @@ struct ConversationPresentationTests {
         ))
     }
 
+    @Test("Legacy grouping facade shares the canonical safety boundaries")
+    func groupingFacadeUsesCanonicalPolicy() {
+        let createdAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let first = message(
+            sender: "peer",
+            outgoing: false,
+            createdAt: createdAt
+        )
+        let anotherChat = message(
+            sender: "peer",
+            outgoing: false,
+            createdAt: createdAt.addingTimeInterval(10),
+            chatID: "another-chat"
+        )
+        let system = message(
+            sender: "peer",
+            outgoing: false,
+            createdAt: createdAt.addingTimeInterval(10),
+            content: .system("Member joined")
+        )
+
+        #expect(!ConversationPresentation.messagesBelongToSameGroup(
+            first,
+            anotherChat
+        ))
+        #expect(!ConversationPresentation.messagesBelongToSameGroup(
+            first,
+            system
+        ))
+    }
+
     @Test("Unavailable backend types map to localized visual categories")
     func unavailableContentCategoryNeverLeaksRawMediaType() {
         #expect(ConversationPresentation.unavailableContentKind(for: "media") == .media)
@@ -71,11 +102,18 @@ struct ConversationPresentationTests {
             ),
             MediaAttachment(assetID: AssetID("photo-c"), kind: .photo),
         ]
+        let oversizedAlbum = (0..<5).map { index in
+            MediaAttachment(
+                assetID: AssetID("photo-\(index)"),
+                kind: .photo
+            )
+        }
 
         #expect(ConversationPresentation.usesCompactMediaGrid(photos))
         #expect(!ConversationPresentation.usesCompactMediaGrid([photos[0]]))
         #expect(!ConversationPresentation.usesCompactMediaGrid(mixed))
         #expect(!ConversationPresentation.usesCompactMediaGrid(protected))
+        #expect(!ConversationPresentation.usesCompactMediaGrid(oversizedAlbum))
     }
 
     @Test("Compact media albums keep the reference reading order")
@@ -203,7 +241,7 @@ struct ConversationPresentationTests {
         ).kind == .hidden)
     }
 
-    @Test("Circular video notes preserve 220 point reference geometry")
+    @Test("Circular video notes preserve compact 200 point geometry")
     func circularVideoNoteReferenceAndNarrowGeometry() {
         let incoming = ConversationPresentation.circularVideoNoteLayout(
             containerWidth: 402,
@@ -223,14 +261,14 @@ struct ConversationPresentationTests {
         )
 
         #expect(incoming == ConversationCircularVideoNoteLayout(
-            diameter: 220,
+            diameter: 200,
             edgeInset: 8,
             leadingOffset: 8
         ))
         #expect(outgoing == ConversationCircularVideoNoteLayout(
-            diameter: 220,
+            diameter: 200,
             edgeInset: 8,
-            leadingOffset: 174
+            leadingOffset: 194
         ))
         #expect(narrow == ConversationCircularVideoNoteLayout(
             diameter: 164,
@@ -274,18 +312,103 @@ struct ConversationPresentationTests {
         #expect(emoji.isBounded)
     }
 
+    @Test("Reply swipe is physically right to left for every message")
+    func replySwipeDirectionAndThresholdAreStable() {
+        #expect(ConversationSwipeToReplyPolicy.shouldReply(
+            for: CGSize(width: -54, height: 0),
+            isEnabled: true
+        ))
+        #expect(!ConversationSwipeToReplyPolicy.shouldReply(
+            for: CGSize(width: -53.9, height: 0),
+            isEnabled: true
+        ))
+        #expect(!ConversationSwipeToReplyPolicy.shouldReply(
+            for: CGSize(width: 100, height: 0),
+            isEnabled: true
+        ))
+        #expect(!ConversationSwipeToReplyPolicy.shouldReply(
+            for: CGSize(width: -80, height: 65),
+            isEnabled: true
+        ))
+        #expect(!ConversationSwipeToReplyPolicy.shouldReply(
+            for: CGSize(width: -80, height: 0),
+            isEnabled: false
+        ))
+
+        #expect(ConversationSwipeToReplyPolicy.dragOffset(
+            for: CGSize(width: -140, height: 0),
+            isEnabled: true
+        ) == -72)
+        #expect(ConversationSwipeToReplyPolicy.dragOffset(
+            for: CGSize(width: 140, height: 0),
+            isEnabled: true
+        ) == 0)
+        #expect(ConversationSwipeToReplyPolicy.dragOffset(
+            for: CGSize(width: -.infinity, height: 0),
+            isEnabled: true
+        ) == 0)
+        #expect(ConversationSwipeToReplyPolicy.dragOffset(
+            for: CGSize(width: -.nan, height: 0),
+            isEnabled: true
+        ) == 0)
+    }
+
+    @Test("Wide-area back accepts only an intentional left-to-right drag")
+    func wideAreaBackGestureKeepsScrollAndReplyDirectionsIndependent() {
+        let centerStart = CGPoint(x: 180, y: 360)
+
+        #expect(ConversationWideAreaBackGesturePolicy.shouldDismiss(
+            startLocation: centerStart,
+            translation: CGSize(width: 88, height: 0),
+            predictedEndTranslation: CGSize(width: 90, height: 0),
+            isEnabled: true
+        ))
+        #expect(ConversationWideAreaBackGesturePolicy.shouldDismiss(
+            startLocation: centerStart,
+            translation: CGSize(width: 48, height: 0),
+            predictedEndTranslation: CGSize(width: 150, height: 0),
+            isEnabled: true
+        ))
+        #expect(!ConversationWideAreaBackGesturePolicy.shouldDismiss(
+            startLocation: centerStart,
+            translation: CGSize(width: -120, height: 0),
+            predictedEndTranslation: CGSize(width: -180, height: 0),
+            isEnabled: true
+        ))
+        #expect(!ConversationWideAreaBackGesturePolicy.shouldDismiss(
+            startLocation: centerStart,
+            translation: CGSize(width: 100, height: 90),
+            predictedEndTranslation: CGSize(width: 160, height: 120),
+            isEnabled: true
+        ))
+        #expect(!ConversationWideAreaBackGesturePolicy.shouldDismiss(
+            startLocation: CGPoint(x: 12, y: 360),
+            translation: CGSize(width: 120, height: 0),
+            predictedEndTranslation: CGSize(width: 160, height: 0),
+            isEnabled: true
+        ))
+        #expect(!ConversationWideAreaBackGesturePolicy.shouldDismiss(
+            startLocation: centerStart,
+            translation: CGSize(width: 120, height: 0),
+            predictedEndTranslation: CGSize(width: 160, height: 0),
+            isEnabled: false
+        ))
+    }
+
     private func message(
         sender: String,
         outgoing: Bool,
-        createdAt: Date
+        createdAt: Date,
+        chatID: String = "chat",
+        content: MessageContent = .text("text")
     ) -> Message {
         Message(
             accountID: AccountID("account"),
-            chatID: ChatID("chat"),
+            chatID: ChatID(chatID),
             messageID: MessageID(UUID().uuidString),
             clientMessageID: ClientMessageID(UUID().uuidString),
             senderID: UserID(sender),
-            content: .text("text"),
+            content: content,
             createdAt: createdAt,
             deliveryState: .accepted,
             isOutgoing: outgoing

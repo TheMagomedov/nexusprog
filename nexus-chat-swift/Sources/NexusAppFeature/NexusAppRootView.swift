@@ -523,6 +523,7 @@ private struct NexusAuthenticatedShell: View {
     @State private var appLockGate = AppLockStartupGateState()
     @State private var showsNewMessageComposer = false
     @State private var storyComposerRequest = 0
+    @State private var showsLogoutConfirmation = false
 
     var body: some View {
         newMessagePresentation(rootSurface)
@@ -1049,6 +1050,7 @@ private struct NexusAuthenticatedShell: View {
                     // not a cosmetic view update. Reset all destination-local
                     // state and run `store.start()` for the replacement store.
                     .id(route.id)
+                    .nexusSystemInteractivePopGesture()
 #if os(iOS)
                     .toolbar(.hidden, for: .navigationBar)
                     .toolbar(.hidden, for: .tabBar)
@@ -1375,7 +1377,9 @@ private struct NexusAuthenticatedShell: View {
                         .padding(.leading, 62)
                 }
 
-                Button(action: logout) {
+                Button {
+                    showsLogoutConfirmation = true
+                } label: {
                     footerRow(
                         title: "Выйти",
                         icon: "rectangle.portrait.and.arrow.right",
@@ -1383,8 +1387,20 @@ private struct NexusAuthenticatedShell: View {
                     )
                 }
                 .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityHint(
+                    "Показывает подтверждение перед выходом из аккаунта"
+                )
             }
             .padding(.horizontal, NexusSpacing.sm)
+        }
+        .alert(
+            "Выйти из аккаунта?",
+            isPresented: $showsLogoutConfirmation
+        ) {
+            Button("Выйти", role: .destructive, action: logout)
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Вы точно хотите выйти из аккаунта на этом устройстве?")
         }
     }
 

@@ -35,28 +35,47 @@ struct NexusMessagingMetricsTests {
             + NexusConversationMetric.messageBubbleSpacing
 
         #expect(occupiedWidth <= NexusConversationMetric.referenceWidth)
-        #expect(NexusConversationMetric.messageHorizontalInset >= 8)
+        #expect(NexusConversationMetric.messageHorizontalInset >= 12)
+        #expect(
+            NexusConversationMetric.messageHorizontalInset
+                == NexusMessageMetrics.screenEdgeInset
+        )
+        #expect(
+            NexusConversationMetric.messageMaximumWidth
+                == NexusMessageMetrics.maximumBubbleWidth
+        )
     }
 
     @Test("Media geometry fits inside the regular message bubble")
     func mediaFitsBubbleContentWidth() {
-        let availableContentWidth =
+        let availableTextWidth =
             NexusConversationMetric.messageMaximumWidth
             - NexusConversationMetric.messageContentHorizontalInset * 2
 
-        #expect(availableContentWidth >= 290)
+        #expect((290...305).contains(
+            NexusConversationMetric.messageMaximumWidth
+        ))
+        #expect(availableTextWidth >= 270)
         #expect(
             NexusConversationMetric.messageMediaGridMaximumWidth
-                <= availableContentWidth
+                <= NexusConversationMetric.messageMaximumWidth - 6
         )
         #expect(NexusConversationMetric.messageMediaGridCellHeight > 0)
         #expect(NexusConversationMetric.messageMediaGridSpacing >= 2)
-        #expect(
-            NexusConversationMetric.messageRegularSurfaceEdgeOffset
-                >= NexusConversationMetric.messageHorizontalInset
-                    + NexusConversationMetric.messageContentHorizontalInset
-        )
+        #expect(NexusConversationMetric.messageRegularSurfaceEdgeOffset == 12)
         #expect(NexusConversationMetric.messageContentTopInset >= 6)
         #expect(NexusConversationMetric.messageContentBottomInset >= 5)
+        #expect(
+            NexusConversationMetric.messageContentHorizontalInset
+                == NexusMessageMetrics.contentHorizontalPadding
+        )
+        #expect(
+            NexusConversationMetric.messageGroupSpacing
+                == NexusMessageMetrics.sameGroupSpacing
+        )
+        #expect(
+            NexusConversationMetric.messageSectionSpacing
+                == NexusMessageMetrics.differentGroupSpacing
+        )
     }
 }

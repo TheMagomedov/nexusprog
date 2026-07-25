@@ -4,11 +4,6 @@ import NexusSettings
 import Observation
 import SwiftUI
 
-#if canImport(PhotosUI)
-  import PhotosUI
-  import UniformTypeIdentifiers
-#endif
-
 #if canImport(UIKit)
   import UIKit
 #elseif canImport(AppKit)
@@ -33,6 +28,12 @@ enum ProfileSettingsFigmaMetrics {
   static let groupSpacing: CGFloat = 24
   static let firstGroupTopInset: CGFloat = 16
   static let groupRowCounts = [2, 1, 1, 1, 4, 6, 3, 3]
+  static let heroExpansionPullDistance: CGFloat = 112
+  static let heroExpansionSettleThreshold: CGFloat = 0.52
+
+  static var heroCollapseDistance: CGFloat {
+    expandedHeroHeight - regularHeroHeight
+  }
 
   static func groupHeight(rowCount: Int) -> CGFloat {
     CGFloat(max(0, rowCount)) * rowHeight
@@ -40,6 +41,49 @@ enum ProfileSettingsFigmaMetrics {
 
   static func compactThreshold(heroHeight: CGFloat) -> CGFloat {
     max(0, heroHeight - compactHeaderHeight)
+  }
+
+  static func heroExpansionProgress(
+    scrollOffset: CGFloat,
+    restingExpanded: Bool
+  ) -> CGFloat {
+    let rawProgress: CGFloat
+    if restingExpanded {
+      rawProgress = 1 - max(0, scrollOffset) / heroCollapseDistance
+    } else {
+      rawProgress = max(0, -scrollOffset) / heroExpansionPullDistance
+    }
+    return min(1, max(0, rawProgress))
+  }
+
+  static func heroHeight(expansionProgress: CGFloat) -> CGFloat {
+    let boundedProgress = min(1, max(0, expansionProgress))
+    return regularHeroHeight
+      + (expandedHeroHeight - regularHeroHeight) * boundedProgress
+  }
+
+  static func resolvedHeroExpansionProgress(
+    progress: CGFloat,
+    restingExpanded: Bool,
+    reduceMotion: Bool,
+    accessibilitySize: Bool
+  ) -> CGFloat {
+    guard !accessibilitySize else { return 0 }
+    let boundedProgress = min(1, max(0, progress))
+    guard reduceMotion else { return boundedProgress }
+    return restingExpanded && boundedProgress > 0 ? 1 : 0
+  }
+
+  static func shouldExpandOnRelease(progress: CGFloat) -> Bool {
+    min(1, max(0, progress)) >= heroExpansionSettleThreshold
+  }
+
+  static func heroScrollCompensation(
+    scrollOffset: CGFloat,
+    expansionActive: Bool
+  ) -> CGFloat {
+    guard expansionActive else { return 0 }
+    return min(heroCollapseDistance, max(0, scrollOffset))
   }
 }
 
@@ -54,11 +98,10 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
 
   @State private var showsExpandedHero = false
   @State private var showsEditor = false
+  @State private var showsAvatarPicker = false
   @State private var scrollOffset: CGFloat = 0
-
-  #if canImport(PhotosUI)
-    @State private var avatarSelection: PhotosPickerItem?
-  #endif
+  @State private var heroExpansionProgress: CGFloat = 0
+  @State private var heroSettleTarget: Bool?
 
   init(
     store: ProfileStore,
@@ -81,9 +124,11 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         ScrollView {
           LazyVStack(spacing: 0) {
             profileState(safeAreaTop: geometry.safeAreaInsets.top)
+              .offset(y: heroScrollCompensation)
 
             if store.profile != nil {
               settingsContent
+                .padding(.top, heroScrollCompensation)
             }
           }
           .padding(.bottom, 24)
@@ -99,10 +144,17 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         .coordinateSpace(name: "nexus-settings-scroll")
         .ignoresSafeArea(edges: .top)
         .scrollIndicators(.hidden)
-        .refreshable { await refreshAll() }
         .onPreferenceChange(SettingsScrollOffsetPreferenceKey.self) { minY in
-          scrollOffset = max(0, -minY)
+          let contentOffset = -minY
+          scrollOffset = max(0, contentOffset)
+          updateHeroExpansion(for: contentOffset)
         }
+        .modifier(
+          SettingsHeroScrollSettleModifier(
+            enabled: !dynamicTypeSize.isAccessibilitySize,
+            settle: settleHeroExpansion
+          )
+        )
 
         if let profile = store.profile {
           compactHeader(profile, safeAreaTop: geometry.safeAreaInsets.top)
@@ -120,11 +172,17 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       .presentationDetents([.large])
       .presentationDragIndicator(.visible)
     }
-    .task {
-      if store.profilePhase == .idle { store.loadProfile() }
-      if store.photoPhase == .idle { store.loadProfilePhotos() }
-      if store.entitlementsPhase == .idle { store.loadEntitlements() }
-      if store.sessionsPhase == .idle { store.loadSessions() }
+    .sheet(isPresented: $showsAvatarPicker) {
+      ProfileAvatarPickerView(store: store)
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+    .task { await refreshAll() }
+    .onChange(of: dynamicTypeSize) { _, newSize in
+      guard newSize.isAccessibilitySize else { return }
+      showsExpandedHero = false
+      heroExpansionProgress = 0
+      heroSettleTarget = nil
     }
   }
 
@@ -135,15 +193,11 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         store: store,
         profile: profile,
         hasPlus: store.entitlements?.hasPlus == true,
-        isExpanded: showsExpandedHero,
+        expansionProgress: resolvedHeroExpansionProgress,
         safeAreaTop: safeAreaTop,
         edit: { showsEditor = true },
-        toggleExpansion: {
-          guard !dynamicTypeSize.isAccessibilitySize else { return }
-          withAnimation(reduceMotion ? nil : NexusMotion.standard) {
-            showsExpandedHero.toggle()
-          }
-        }
+        expand: expandHero,
+        collapse: collapseHero
       )
       .frame(height: heroHeight)
       .accessibilityIdentifier("settings.profile.hero")
@@ -160,9 +214,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
   private var settingsContent: some View {
     LazyVStack(spacing: ProfileSettingsFigmaMetrics.groupSpacing) {
       messageNotice
-      #if canImport(PhotosUI)
-        statusAndPhotoGroup
-      #endif
+      statusAndPhotoGroup
       ownProfileGroup
       accountToolsGroup
       preferencesGroup
@@ -174,11 +226,13 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
     .padding(.top, ProfileSettingsFigmaMetrics.firstGroupTopInset)
   }
 
-  #if canImport(PhotosUI)
-    private var statusAndPhotoGroup: some View {
+  private var statusAndPhotoGroup: some View {
     let isBusy = store.isProfileMutationRunning
     return FigmaSettingsGroup {
-      PhotosPicker(selection: $avatarSelection, matching: .images) {
+      Button {
+        store.clearMessages()
+        showsAvatarPicker = true
+      } label: {
         FigmaSettingsRow(
           title: "Изменить фото профиля",
           systemImage: "camera",
@@ -190,13 +244,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       }
       .settingsRowButtonStyle()
       .disabled(isBusy)
-      .onChange(of: avatarSelection) { _, item in
-        guard let item else { return }
-        Task { await importAvatar(item) }
-      }
+      .accessibilityIdentifier("settings.profile.change-avatar")
     }
   }
-  #endif
 
   private var ownProfileGroup: some View {
     FigmaSettingsGroup {
@@ -391,9 +441,25 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
   }
 
   private var heroHeight: CGFloat {
-    showsExpandedHero && !dynamicTypeSize.isAccessibilitySize
-      ? ProfileSettingsFigmaMetrics.expandedHeroHeight
-      : ProfileSettingsFigmaMetrics.regularHeroHeight
+    ProfileSettingsFigmaMetrics.heroHeight(
+      expansionProgress: resolvedHeroExpansionProgress
+    )
+  }
+
+  private var resolvedHeroExpansionProgress: CGFloat {
+    ProfileSettingsFigmaMetrics.resolvedHeroExpansionProgress(
+      progress: heroExpansionProgress,
+      restingExpanded: showsExpandedHero,
+      reduceMotion: reduceMotion,
+      accessibilitySize: dynamicTypeSize.isAccessibilitySize
+    )
+  }
+
+  private var heroScrollCompensation: CGFloat {
+    ProfileSettingsFigmaMetrics.heroScrollCompensation(
+      scrollOffset: scrollOffset,
+      expansionActive: showsExpandedHero
+    )
   }
 
   private var compactHeaderOpacity: Double {
@@ -428,94 +494,158 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
     await store.waitForSessionOperation()
   }
 
-  #if canImport(PhotosUI)
-    @MainActor
-    private func importAvatar(_ item: PhotosPickerItem) async {
-      defer { avatarSelection = nil }
-      do {
-        guard let data = try await item.loadTransferable(type: Data.self) else {
-          throw ProfileRemoteError.malformedResponse
-        }
-        let mediaType = avatarMediaType(item.supportedContentTypes)
-        store.uploadAvatar(
-          try AvatarUpload(
-            data: data,
-            fileName: "avatar.\(mediaType.preferredFileExtension)",
-            mediaType: mediaType
-          )
-        )
-      } catch {
-        store.presentLocalError(
-          (error as? LocalizedError)?.errorDescription
-            ?? "Не удалось прочитать выбранное изображение"
-        )
-      }
+  private func expandHero() {
+    guard !dynamicTypeSize.isAccessibilitySize else { return }
+    heroSettleTarget = nil
+    withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+      showsExpandedHero = true
+      heroExpansionProgress = 1
+    }
+  }
+
+  private func collapseHero() {
+    guard !dynamicTypeSize.isAccessibilitySize else { return }
+    heroSettleTarget = nil
+    withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+      showsExpandedHero = false
+      heroExpansionProgress = 0
+    }
+  }
+
+  private func updateHeroExpansion(for contentOffset: CGFloat) {
+    guard !dynamicTypeSize.isAccessibilitySize else {
+      showsExpandedHero = false
+      heroExpansionProgress = 0
+      heroSettleTarget = nil
+      return
     }
 
-    private func avatarMediaType(_ contentTypes: [UTType]) -> AvatarMediaType {
-      if contentTypes.contains(where: { $0.conforms(to: .png) }) { return .png }
-      if contentTypes.contains(where: { $0.conforms(to: .gif) }) { return .gif }
-      if contentTypes.contains(where: {
-        $0.identifier == "org.webmproject.webp"
-          || $0.identifier == "public.webp"
-      }) { return .webp }
-      return .jpeg
+    if heroSettleTarget != nil {
+      if contentOffset >= -0.5 {
+        heroSettleTarget = nil
+      }
+      return
     }
-  #endif
+
+    let progress = ProfileSettingsFigmaMetrics.heroExpansionProgress(
+      scrollOffset: contentOffset,
+      restingExpanded: showsExpandedHero
+    )
+    heroExpansionProgress = progress
+  }
+
+  private func settleHeroExpansion() {
+    guard !dynamicTypeSize.isAccessibilitySize, !showsExpandedHero else {
+      return
+    }
+    let expands = ProfileSettingsFigmaMetrics.shouldExpandOnRelease(
+      progress: heroExpansionProgress
+    )
+    heroSettleTarget = expands
+    withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+      showsExpandedHero = expands
+      heroExpansionProgress = expands ? 1 : 0
+    }
+  }
 }
 
 private struct SettingsProfileHero: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Bindable var store: ProfileStore
   let profile: UserProfile
   let hasPlus: Bool
-  let isExpanded: Bool
+  let expansionProgress: CGFloat
   let safeAreaTop: CGFloat
   let edit: () -> Void
-  let toggleExpansion: () -> Void
+  let expand: () -> Void
+  let collapse: () -> Void
 
   var body: some View {
-    ZStack {
-      if isExpanded {
+    GeometryReader { geometry in
+      ZStack {
+        SettingsNexusProfileBackdrop()
+          .opacity(1 - boundedExpansionProgress)
+
         expandedBackdrop
+          .frame(width: geometry.size.width, height: geometry.size.height)
+          .clipped()
+          .scaleEffect(
+            reduceMotion ? 1 : 1.04 - 0.04 * boundedExpansionProgress
+          )
+          .opacity(boundedExpansionProgress)
+
         LinearGradient(
           colors: [.clear, .black.opacity(0.08), .black.opacity(0.78)],
           startPoint: .top,
           endPoint: .bottom
         )
-      } else {
-        SettingsNexusProfileBackdrop()
-      }
+        .opacity(boundedExpansionProgress)
 
-      VStack(spacing: 0) {
-        headerControls
-          .padding(.top, safeAreaTop)
+        collapsedContent
+          .opacity(1 - boundedExpansionProgress)
+          .scaleEffect(
+            reduceMotion ? 1 : 1 - 0.04 * boundedExpansionProgress,
+            anchor: .bottom
+          )
+          .offset(
+            y: reduceMotion ? 0 : -10 * boundedExpansionProgress
+          )
+          .allowsHitTesting(boundedExpansionProgress < 0.5)
+          .accessibilityHidden(boundedExpansionProgress >= 0.5)
 
-        if isExpanded {
+        VStack(spacing: 0) {
+          Color.clear.frame(
+            height: safeAreaTop + ProfileSettingsFigmaMetrics.headerOrbSize
+          )
           Spacer(minLength: 20)
           identity(foreground: .white, centered: false)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 14)
-        } else {
-          Spacer(minLength: 4)
-          Button(action: toggleExpansion) {
-            ProfileAvatar(
-              url: profile.avatarURL,
-              displayName: profile.displayName,
-              size: 104
-            )
-            .overlay(Circle().stroke(.white.opacity(0.82), lineWidth: 2))
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Развернуть фотографию профиля")
-          .accessibilityHint("Показывает фотографию на весь заголовок")
-          Spacer(minLength: 7)
-          identity(foreground: .white, centered: true)
-            .padding(.bottom, 12)
+            .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
+            .padding(.bottom, 18)
         }
+        .opacity(boundedExpansionProgress)
+        .offset(
+          y: reduceMotion ? 0 : 12 * (1 - boundedExpansionProgress)
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(boundedExpansionProgress < 0.5)
+
+        headerControls
+          .padding(.top, safeAreaTop)
+          .frame(maxHeight: .infinity, alignment: .top)
       }
+      .clipped()
+      .contentShape(Rectangle())
     }
-    .clipped()
-    .contentShape(Rectangle())
+    .modifier(
+      SettingsHeroCollapseAccessibilityModifier(
+        enabled: boundedExpansionProgress > 0.92,
+        collapse: collapse
+      )
+    )
+  }
+
+  private var collapsedContent: some View {
+    VStack(spacing: 0) {
+      Color.clear.frame(
+        height: safeAreaTop + ProfileSettingsFigmaMetrics.headerOrbSize
+      )
+      Spacer(minLength: 4)
+      Button(action: expand) {
+        ProfileAvatar(
+          url: profile.avatarURL,
+          displayName: profile.displayName,
+          size: 104
+        )
+        .overlay(Circle().stroke(.white.opacity(0.82), lineWidth: 2))
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Развернуть фотографию профиля")
+      .accessibilityHint("Показывает фотографию на весь заголовок")
+      Spacer(minLength: 7)
+      identity(foreground: .white, centered: true)
+        .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
+        .padding(.bottom, 12)
+    }
   }
 
   private var headerControls: some View {
@@ -546,25 +676,56 @@ private struct SettingsProfileHero: View {
     foreground: Color,
     centered: Bool
   ) -> some View {
-    VStack(alignment: centered ? .center : .leading, spacing: 1) {
+    let horizontalAlignment: HorizontalAlignment = centered ? .center : .leading
+    let frameAlignment: Alignment = centered ? .center : .leading
+    let textAlignment: TextAlignment = centered ? .center : .leading
+
+    return VStack(alignment: horizontalAlignment, spacing: 2) {
       SettingsProfileTitle(
         name: profile.displayName,
         hasPlus: hasPlus,
         foregroundColor: foreground,
         fontSize: 28
       )
-      HStack(spacing: 8) {
-        Text(profile.email)
-          .lineLimit(1)
-        Text("•")
-        Text("@\(profile.username)")
-          .lineLimit(1)
-      }
+
+      accountIdentity(centered: centered)
       .font(.system(size: 15, weight: .medium))
       .foregroundStyle(foreground.opacity(0.96))
-      .minimumScaleFactor(0.72)
+      .allowsTightening(true)
+      .multilineTextAlignment(textAlignment)
+      .frame(maxWidth: .infinity, alignment: frameAlignment)
     }
-    .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+    .frame(maxWidth: .infinity, alignment: frameAlignment)
+  }
+
+  @ViewBuilder
+  private func accountIdentity(centered: Bool) -> some View {
+    if centered {
+      Text(accountSummary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.56)
+    } else {
+      ViewThatFits(in: .horizontal) {
+        Text(accountSummary)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+
+        Text(accountSummary)
+          .lineLimit(2)
+          .minimumScaleFactor(0.72)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  private var boundedExpansionProgress: CGFloat {
+    min(1, max(0, expansionProgress))
+  }
+
+  private var accountSummary: String {
+    [profile.email, profile.username.isEmpty ? "" : "@\(profile.username)"]
+      .filter { !$0.isEmpty }
+      .joined(separator: "  •  ")
   }
 
   @ViewBuilder
@@ -986,6 +1147,57 @@ private struct SettingsScrollOffsetPreferenceKey: PreferenceKey {
   static let defaultValue: CGFloat = 0
   static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
     value = nextValue()
+  }
+}
+
+private struct SettingsHeroScrollSettleModifier: ViewModifier {
+  let enabled: Bool
+  let settle: () -> Void
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      if #available(iOS 18.0, *) {
+        content.onScrollPhaseChange { oldPhase, newPhase in
+          guard enabled,
+            oldPhase == .interacting,
+            newPhase != .interacting
+          else { return }
+          settle()
+        }
+      } else {
+        legacyBody(content)
+      }
+    #else
+      legacyBody(content)
+    #endif
+  }
+
+  private func legacyBody(_ content: Content) -> some View {
+    content.simultaneousGesture(
+      DragGesture(minimumDistance: 4)
+        .onEnded { _ in
+          guard enabled else { return }
+          settle()
+        }
+    )
+  }
+}
+
+private struct SettingsHeroCollapseAccessibilityModifier: ViewModifier {
+  let enabled: Bool
+  let collapse: () -> Void
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if enabled {
+      content.accessibilityAction(
+        named: Text("Свернуть фотографию профиля"),
+        collapse
+      )
+    } else {
+      content
+    }
   }
 }
 

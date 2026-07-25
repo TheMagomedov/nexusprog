@@ -6,6 +6,7 @@ import NexusCommunities
 import NexusDomain
 import NexusMessaging
 import NexusPersistence
+import NexusStories
 
 actor DevelopmentPreviewCallHistoryService: CallHistoryServing {
     func history(limit _: Int) async throws -> [CallHistoryRecord] { [] }
@@ -618,6 +619,194 @@ actor DevelopmentPreviewCommunitiesAPI: NexusCommunitiesAPI {
                 displayName: "Giraffe"
             ),
         ]
+    }
+}
+
+enum DevelopmentPreviewStoriesError: Error, Equatable {
+    case readOnly
+}
+
+/// Deterministic, network-free stories for simulator screenshots and UI tests.
+/// Read operations mirror the server-shaped contract while every mutation
+/// remains fail-closed, so preview interactions can never be mistaken for
+/// persisted production state.
+actor DevelopmentPreviewStoriesAPI: NexusStoriesAPI {
+    private static let fixtureTime = Date(
+        timeIntervalSince1970: 1_784_976_000
+    )
+    private static let fixtureExpiry = Date(
+        timeIntervalSince1970: 2_082_844_800
+    )
+
+    private let currentUserID: String
+
+    init(currentUserID: String) {
+        self.currentUserID = currentUserID
+    }
+
+    func fetchActiveStories(
+        limit: Int,
+        cursor: String?
+    ) async throws -> StoryPage {
+        guard (1...500).contains(limit) else {
+            throw StoriesContractError.invalidDraft("limit")
+        }
+        _ = cursor
+        return StoryPage(
+            groups: Array(groups.prefix(limit)),
+            nextCursor: nil,
+            serverTime: Self.fixtureTime
+        )
+    }
+
+    func fetchStories(userID: String) async throws -> StoryGroup {
+        let cleanID = userID.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard !cleanID.isEmpty else {
+            throw StoriesContractError.invalidIdentifier
+        }
+        guard let group = groups.first(where: {
+            $0.owner?.id == cleanID || $0.channel?.id == cleanID
+        }) else {
+            throw StoriesContractError.invalidIdentifier
+        }
+        return group
+    }
+
+    func createStory(_ draft: StoryCreateDraft) async throws -> StoryItem {
+        _ = draft
+        throw DevelopmentPreviewStoriesError.readOnly
+    }
+
+    func uploadStoryMedia(
+        fileURL: URL,
+        mimeType: String
+    ) async throws -> URL {
+        _ = fileURL
+        _ = mimeType
+        throw DevelopmentPreviewStoriesError.readOnly
+    }
+
+    func markViewed(storyID: String) async throws {
+        _ = storyID
+        throw DevelopmentPreviewStoriesError.readOnly
+    }
+
+    func setReaction(
+        storyID: String,
+        emoji: String
+    ) async throws -> StoryItem {
+        _ = storyID
+        _ = emoji
+        throw DevelopmentPreviewStoriesError.readOnly
+    }
+
+    func deleteReaction(storyID: String) async throws -> StoryItem {
+        _ = storyID
+        throw DevelopmentPreviewStoriesError.readOnly
+    }
+
+    func reply(storyID: String, text: String) async throws {
+        _ = storyID
+        _ = text
+        throw DevelopmentPreviewStoriesError.readOnly
+    }
+
+    func deleteStory(storyID: String) async throws {
+        _ = storyID
+        throw DevelopmentPreviewStoriesError.readOnly
+    }
+
+    private var groups: [StoryGroup] {
+        [
+            group(
+                ownerID: currentUserID,
+                username: "nexus",
+                title: "Nexus Preview",
+                storyID: "preview-story-own",
+                caption: "Создаём новый Nexus",
+                color: "#3178F6",
+                offset: 0,
+                viewed: true
+            ),
+            group(
+                ownerID: "preview-16bit-team",
+                username: "16bit",
+                title: "16Bit Team",
+                storyID: "preview-story-16bit",
+                caption: "Сегодня в прямом эфире",
+                color: "#FF375F",
+                offset: -60,
+                viewed: false
+            ),
+            group(
+                ownerID: "preview-dog",
+                username: "dog",
+                title: "Dog",
+                storyID: "preview-story-dog",
+                caption: "SwiftUI выглядит отлично",
+                color: "#00B96B",
+                offset: -120,
+                viewed: false
+            ),
+            group(
+                ownerID: "preview-pepe",
+                username: "pepe",
+                title: "Pepe",
+                storyID: "preview-story-pepe",
+                caption: "Готовим следующий релиз",
+                color: "#7C5CFC",
+                offset: -180,
+                viewed: false
+            ),
+            group(
+                ownerID: "preview-cat",
+                username: "cat",
+                title: "Cat",
+                storyID: "preview-story-cat",
+                caption: "Новые анимации уже здесь",
+                color: "#FF7A00",
+                offset: -240,
+                viewed: false
+            ),
+        ]
+    }
+
+    private func group(
+        ownerID: String,
+        username: String,
+        title: String,
+        storyID: String,
+        caption: String,
+        color: String,
+        offset: TimeInterval,
+        viewed: Bool
+    ) -> StoryGroup {
+        let createdAt = Self.fixtureTime.addingTimeInterval(offset)
+        let story = StoryItem(
+            id: storyID,
+            userID: ownerID,
+            mediaKind: .text,
+            caption: caption,
+            backgroundColor: color,
+            createdAt: createdAt,
+            expiresAt: Self.fixtureExpiry,
+            viewedByMe: viewed,
+            viewsCount: viewed ? 128 : 24,
+            reactionsCount: viewed ? 11 : 3,
+            reactionCounts: viewed ? ["🔥": 7, "❤️": 4] : ["🔥": 3]
+        )
+        return StoryGroup(
+            owner: StoryOwnerSummary(
+                id: ownerID,
+                username: username,
+                displayName: title
+            ),
+            sourceType: "user",
+            stories: [story],
+            latestAt: createdAt
+        )
     }
 }
 #endif

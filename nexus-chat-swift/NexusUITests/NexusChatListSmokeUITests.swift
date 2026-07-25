@@ -73,6 +73,165 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
     }
 
+    func testStoriesPullOpenHoldAndCollapseWithNativeListScrolling() {
+        continueAfterFailure = false
+        let app = makePreviewApplication()
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let compact = app.descendants(matching: .any)
+            .matching(identifier: "chat-list-stories-compact")
+            .firstMatch
+        let expanded = app.descendants(matching: .any)
+            .matching(identifier: "chat-list-stories-expanded")
+            .firstMatch
+        XCTAssertTrue(
+            compact.waitForExistence(timeout: 10),
+            "Chats must start with the compact stories projection"
+        )
+        XCTAssertFalse(expanded.exists)
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        let title = app.descendants(matching: .any)
+            .matching(identifier: "chat-list-title")
+            .firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            title.frame.midX,
+            window.frame.midX + 32,
+            accuracy: 4,
+            "Compact stories must keep the title beside their 60 pt stack"
+        )
+
+        let list = app.collectionViews["chat-list-scroll"]
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let pullStart = list.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
+        )
+        let pullEnd = list.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70)
+        )
+        pullStart.press(
+            forDuration: 0.15,
+            thenDragTo: pullEnd,
+            withVelocity: .slow,
+            thenHoldForDuration: 0.8
+        )
+
+        XCTAssertTrue(
+            expanded.waitForExistence(timeout: 5),
+            "A deliberate pull at the top must reveal the expanded story rail"
+        )
+        XCTAssertTrue(compact.waitForNonExistence(timeout: 3))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        XCTAssertTrue(
+            expanded.exists,
+            "The rail must stay expanded after the List rubber-band settles"
+        )
+        XCTAssertFalse(compact.exists)
+        XCTAssertEqual(
+            title.frame.midX,
+            window.frame.midX,
+            accuracy: 4,
+            "Expanded stories must place the Chats title on screen center"
+        )
+
+        list.swipeUp(velocity: .fast)
+
+        XCTAssertTrue(
+            compact.waitForExistence(timeout: 5),
+            "Scrolling into chats must restore the compact stories projection"
+        )
+        XCTAssertTrue(expanded.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(
+            title.frame.midX,
+            window.frame.midX + 32,
+            accuracy: 4,
+            "Collapsing stories must return the title beside the compact stack"
+        )
+
+        let alexandra = row(id: "preview-alexandra", in: app)
+        XCTAssertTrue(alexandra.waitForExistence(timeout: 5))
+        XCTAssertTrue(
+            alexandra.isHittable,
+            "Story gestures must not leave an overlay above chat rows"
+        )
+    }
+
+    func testConversationUsesWideAreaBackSwipe() {
+        continueAfterFailure = false
+        let app = makePreviewApplication()
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let alexandra = row(id: "preview-alexandra", in: app)
+        XCTAssertTrue(alexandra.waitForExistence(timeout: 10))
+        XCTAssertTrue(alexandra.isHittable)
+        alexandra.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
+        ).tap()
+        assertConversationToolbar(
+            title: "Александра",
+            in: app,
+            timeout: 8
+        )
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+
+        // The conversation-wide fallback starts well inside the timeline.
+        // UIKit's native interactive recognizer still owns the screen edge.
+        window.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.46, dy: 0.38)
+        ).press(
+            forDuration: 0.05,
+            thenDragTo: window.coordinate(
+                withNormalizedOffset: CGVector(dx: 0.90, dy: 0.38)
+            )
+        )
+
+        XCTAssertTrue(
+            alexandra.waitForExistence(timeout: 8),
+            "A completed center-content swipe must return to the chat list"
+        )
+    }
+
+    func testMessageReplySwipeIsRightToLeft() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-chat"]
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let message = app.staticTexts.matching(
+            NSPredicate(
+                format: "label BEGINSWITH %@",
+                "Привет! Нативная версия Nexus"
+            )
+        ).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+
+        message.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)
+        ).press(
+            forDuration: 0.05,
+            thenDragTo: message.coordinate(
+                withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5)
+            )
+        )
+
+        XCTAssertTrue(
+            app.buttons["Отменить ответ"].waitForExistence(timeout: 5),
+            "A right-to-left message swipe must open the reply composer"
+        )
+        XCTAssertTrue(
+            app.buttons["Назад"].exists,
+            "A reply swipe must keep the conversation open"
+        )
+    }
+
     func testComposeButtonOpensRecipientChooser() {
         continueAfterFailure = false
         let app = makePreviewApplication()
@@ -90,6 +249,46 @@ final class NexusChatListSmokeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Создать группу"].exists)
         XCTAssertTrue(app.buttons["Создать контакт"].exists)
         XCTAssertTrue(app.buttons["Создать канал"].exists)
+    }
+
+    func testAddContactSearchUsesCompactGuidanceAndClearControl() {
+        continueAfterFailure = false
+        let app = makePreviewApplication()
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let compose = app.buttons["Написать сообщение"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 10))
+        XCTAssertTrue(compose.isHittable)
+        compose.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
+        ).tap()
+
+        let createContact = app.buttons["Создать контакт"]
+        XCTAssertTrue(createContact.waitForExistence(timeout: 8))
+        createContact.tap()
+
+        let field = app.textFields["add-contact-search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Найдите человека"].exists)
+
+        field.tap()
+        field.typeText("Я")
+        XCTAssertTrue(
+            app.staticTexts["Введите ещё один символ"]
+                .waitForExistence(timeout: 5)
+        )
+
+        let clear = app.buttons["add-contact-search-clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+
+        XCTAssertEqual(field.value as? String, "Имя, @username или ID")
+        XCTAssertTrue(
+            app.staticTexts["Найдите человека"]
+                .waitForExistence(timeout: 5)
+        )
     }
 
     func testDetachedSearchSecondTapReturnsToChats() {

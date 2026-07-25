@@ -19,6 +19,7 @@ import AppKit
 
 public struct NexusStoryStrip: View {
     @Environment(\.nexusTopChromeSlotPresentation) private var presentation
+    @Environment(\.nexusTopChromeSlotIsActive) private var isActiveProjection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable private var store: NexusStoriesStore
     private let currentUser: StoryOwnerSummary?
@@ -50,14 +51,15 @@ public struct NexusStoryStrip: View {
                 NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
                 value: presentationMotionKey
             )
-            .task {
+            .task(id: isActiveProjection) {
+                guard isActiveProjection else { return }
                 if store.phase == .idle { await store.load() }
             }
             .sheet(isPresented: $showsComposer) {
                 NexusStoryComposer(store: store)
             }
             .onChange(of: composerRequest) { oldValue, newValue in
-                guard newValue > oldValue else { return }
+                guard isActiveProjection, newValue > oldValue else { return }
                 showsComposer = true
             }
         )

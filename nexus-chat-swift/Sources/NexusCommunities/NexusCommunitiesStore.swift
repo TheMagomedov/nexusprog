@@ -44,6 +44,7 @@ public final class NexusCommunitiesStore {
   @ObservationIgnored private var loadTask: Task<Void, Never>?
   @ObservationIgnored private var searchTask: Task<Void, Never>?
   @ObservationIgnored private var userSearchTask: Task<Void, Never>?
+  @ObservationIgnored private var userSearchGeneration = UUID()
   @ObservationIgnored private var generation = UUID()
 
   public init(
@@ -121,6 +122,7 @@ public final class NexusCommunitiesStore {
     searchTask = nil
     userSearchTask?.cancel()
     userSearchTask = nil
+    userSearchGeneration = UUID()
     isRefreshing = false
     isSearching = false
     isSearchingUsers = false
@@ -151,37 +153,61 @@ public final class NexusCommunitiesStore {
 
   public func searchUsers(_ value: String) {
     userSearchTask?.cancel()
+    userSearchTask = nil
+    let requestGeneration = UUID()
+    userSearchGeneration = requestGeneration
     errorMessage = nil
+    noticeMessage = nil
     let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
     guard UserSearchNormalizer.normalize(query).count >= 2 else {
       userSearchResults = []
       isSearchingUsers = false
       return
     }
+    // Clear the previous query immediately so a slow response can never make
+    // unrelated people look like matches for the text currently on screen.
+    // The loading flag also starts before the debounce, avoiding a brief
+    // "nothing found" state while the user is still typing.
+    userSearchResults = []
+    isSearchingUsers = true
     userSearchTask = Task { [weak self] in
       do {
         try await Task.sleep(for: .milliseconds(300))
-        guard let self, !Task.isCancelled else { return }
-        self.isSearchingUsers = true
+        guard let self, !Task.isCancelled,
+          self.userSearchGeneration == requestGeneration
+        else { return }
         let users = try await self.api.searchUsers(query: query, limit: 20)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled,
+          self.userSearchGeneration == requestGeneration
+        else { return }
         self.userSearchResults = users.filter {
           $0.id != self.currentUserID
         }
         self.isSearchingUsers = false
         self.errorMessage = nil
+        self.userSearchTask = nil
       } catch is CancellationError {
-        self?.isSearchingUsers = false
+        guard let self,
+          self.userSearchGeneration == requestGeneration
+        else { return }
+        self.isSearchingUsers = false
+        self.userSearchTask = nil
       } catch {
-        self?.userSearchResults = []
-        self?.isSearchingUsers = false
-        self?.errorMessage = Self.message(for: error)
+        guard let self,
+          self.userSearchGeneration == requestGeneration
+        else { return }
+        self.userSearchResults = []
+        self.isSearchingUsers = false
+        self.errorMessage = Self.message(for: error)
+        self.userSearchTask = nil
       }
     }
   }
 
   public func clearUserSearch() {
     userSearchTask?.cancel()
+    userSearchTask = nil
+    userSearchGeneration = UUID()
     userSearchResults = []
     isSearchingUsers = false
   }

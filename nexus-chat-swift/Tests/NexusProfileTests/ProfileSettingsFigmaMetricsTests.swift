@@ -43,11 +43,136 @@ struct ProfileSettingsFigmaMetricsTests {
     #expect(ProfileSettingsFigmaMetrics.groupHeight(rowCount: -1) == 0)
   }
 
+  @Test("Profile hero follows pull and scroll with bounded progress")
+  func heroInteractiveProgress() {
+    #expect(
+      ProfileSettingsFigmaMetrics.heroExpansionProgress(
+        scrollOffset: 20,
+        restingExpanded: false
+      ) == 0
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.heroExpansionProgress(
+        scrollOffset: -56,
+        restingExpanded: false
+      ) == 0.5
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.heroExpansionProgress(
+        scrollOffset: -200,
+        restingExpanded: false
+      ) == 1
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.heroExpansionProgress(
+        scrollOffset: 98,
+        restingExpanded: true
+      ) == 0.5
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.heroExpansionProgress(
+        scrollOffset: 300,
+        restingExpanded: true
+      ) == 0
+    )
+  }
+
+  @Test("Profile hero height interpolates and settles at stable bounds")
+  func heroInterpolatedHeightAndSettle() {
+    #expect(ProfileSettingsFigmaMetrics.heroHeight(expansionProgress: -1) == 268)
+    #expect(ProfileSettingsFigmaMetrics.heroHeight(expansionProgress: 0.5) == 366)
+    #expect(ProfileSettingsFigmaMetrics.heroHeight(expansionProgress: 2) == 464)
+    #expect(
+      !ProfileSettingsFigmaMetrics.shouldExpandOnRelease(progress: 0.51)
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.shouldExpandOnRelease(progress: 0.52)
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.heroScrollCompensation(
+        scrollOffset: 98,
+        expansionActive: true
+      ) == 98
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.heroScrollCompensation(
+        scrollOffset: 300,
+        expansionActive: true
+      ) == 196
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.heroScrollCompensation(
+        scrollOffset: 98,
+        expansionActive: false
+      ) == 0
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.resolvedHeroExpansionProgress(
+        progress: 0.5,
+        restingExpanded: false,
+        reduceMotion: false,
+        accessibilitySize: false
+      ) == 0.5
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.resolvedHeroExpansionProgress(
+        progress: 0.5,
+        restingExpanded: false,
+        reduceMotion: true,
+        accessibilitySize: false
+      ) == 0
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.resolvedHeroExpansionProgress(
+        progress: 0.5,
+        restingExpanded: true,
+        reduceMotion: true,
+        accessibilitySize: false
+      ) == 1
+    )
+    #expect(
+      ProfileSettingsFigmaMetrics.resolvedHeroExpansionProgress(
+        progress: 1,
+        restingExpanded: true,
+        reduceMotion: false,
+        accessibilitySize: true
+      ) == 0
+    )
+  }
+
   @Test("Compact editor controls preserve complete labels and touch targets")
   func compactEditorGeometry() {
     #expect(ProfileEditorMetrics.navigationButtonMinWidth >= 88)
     #expect(ProfileEditorMetrics.avatarSize == 116)
     #expect(ProfileEditorMetrics.groupRadius == 26)
     #expect(ProfileEditorMetrics.rowMinHeight >= 44)
+    #expect(ProfileAvatarPickerMetrics.regularAvatarSize >= 44)
+    #expect(
+      ProfileAvatarPickerMetrics.accessibilityAvatarSize
+        >= ProfileAvatarPickerMetrics.regularAvatarSize
+    )
+    #expect(
+      ProfileAvatarPickerMetrics.regularMinimumCellWidth
+        > ProfileAvatarPickerMetrics.regularAvatarSize
+    )
+  }
+
+  @Test("Every suggested Nexi avatar is unique and packaged as a valid upload")
+  func suggestedAvatarResources() throws {
+    let avatars = ProfileSuggestedAvatar.all
+
+    #expect(avatars.count == 55)
+    #expect(Set(avatars.map(\.id)).count == avatars.count)
+    #expect(Set(avatars.map(\.resourceName)).count == avatars.count)
+    #expect(avatars.allSatisfy { !$0.title.isEmpty })
+
+    for avatar in avatars {
+      #expect(avatar.resourceURL() != nil, "Missing \(avatar.resourceName)")
+      let upload = try avatar.makeUpload()
+      #expect(!upload.data.isEmpty)
+      #expect(upload.data.count <= AvatarUpload.maximumByteCount)
+      #expect(upload.fileName == "nexi_\(avatar.id).png")
+      #expect(upload.mediaType == .png)
+    }
   }
 }

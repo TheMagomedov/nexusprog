@@ -312,6 +312,11 @@ public struct MediaDocument: Codable, Equatable, Sendable, Identifiable {
 }
 
 public struct MediaAttachment: Codable, Equatable, Sendable, Identifiable {
+    /// A message bubble only needs approximately one sample per rendered bar.
+    /// Keeping the bound in the domain model makes remote and cached payloads
+    /// obey the same memory/persistence contract.
+    public static let maximumWaveformSamples = 120
+
     public var id: AssetID { assetID }
     public let assetID: AssetID
     public let kind: MediaKind
@@ -321,6 +326,7 @@ public struct MediaAttachment: Codable, Equatable, Sendable, Identifiable {
     public let mimeType: String?
     public let byteCount: Int64?
     public let duration: Duration?
+    public let waveformSamples: [Double]
     public let isProtected: Bool
     public let isViewOnce: Bool
     /// Provider metadata is presentation/provenance only. It is not used as a
@@ -344,6 +350,7 @@ public struct MediaAttachment: Codable, Equatable, Sendable, Identifiable {
         mimeType: String? = nil,
         byteCount: Int64? = nil,
         duration: Duration? = nil,
+        waveformSamples: [Double] = [],
         isProtected: Bool = false,
         isViewOnce: Bool = false,
         provider: String? = nil,
@@ -364,6 +371,8 @@ public struct MediaAttachment: Codable, Equatable, Sendable, Identifiable {
         self.mimeType = mimeType
         self.byteCount = byteCount
         self.duration = duration
+        self.waveformSamples = kind == .voice
+            ? Self.normalizedWaveformSamples(waveformSamples) : []
         self.isProtected = isProtected
         self.isViewOnce = isViewOnce
         self.provider = provider
@@ -375,6 +384,85 @@ public struct MediaAttachment: Codable, Equatable, Sendable, Identifiable {
         self.posterURL = posterURL
         self.legacyURL = legacyURL
         self.delivery = delivery
+    }
+
+    /// Clamps amplitudes into the visual 0...1 range and peak-compacts long
+    /// recordings. Peak buckets preserve short consonants and taps that would
+    /// disappear with averaging.
+    public static func normalizedWaveformSamples(
+        _ samples: [Double]
+    ) -> [Double] {
+        let normalized = samples.compactMap { sample -> Double? in
+            guard sample.isFinite else { return nil }
+            return min(1, max(0, sample))
+        }
+        guard normalized.count > maximumWaveformSamples else {
+            return normalized
+        }
+
+        let samplesPerBucket = Double(normalized.count)
+            / Double(maximumWaveformSamples)
+        return (0..<maximumWaveformSamples).map { bucket in
+            let start = Int(
+                (Double(bucket) * samplesPerBucket).rounded(.down)
+            )
+            let proposedEnd = Int(
+                (Double(bucket + 1) * samplesPerBucket).rounded(.up)
+            )
+            let end = min(
+                normalized.count,
+                max(start + 1, proposedEnd)
+            )
+            return normalized[start..<end].max() ?? 0
+        }
+    }
+
+    /// Timeline refreshes and realtime receipts may omit optional voice
+    /// presentation metadata even when an earlier accepted projection carried
+    /// it. Preserve only missing waveform/duration values for the same logical
+    /// asset; every URL, protection bit, document and server field remains
+    /// authoritative from the incoming attachment.
+    public func preservingSparseVoiceMetadata(
+        from cached: MediaAttachment,
+        assumingSameLogicalAsset: Bool = false
+    ) -> MediaAttachment {
+        guard (assetID == cached.assetID || assumingSameLogicalAsset),
+              (kind == .voice || kind == .audio),
+              (cached.kind == .voice || cached.kind == .audio)
+        else { return self }
+
+        let resolvedKind: MediaKind = cached.kind == .voice && kind == .audio
+            ? .voice : kind
+        let resolvedDuration = duration ?? cached.duration
+        let resolvedWaveform = waveformSamples.isEmpty
+            ? cached.waveformSamples : waveformSamples
+        guard resolvedKind != kind
+                || resolvedDuration != duration
+                || resolvedWaveform != waveformSamples
+        else { return self }
+
+        return MediaAttachment(
+            assetID: assetID,
+            kind: resolvedKind,
+            remoteURL: remoteURL,
+            thumbnailURL: thumbnailURL,
+            fileName: fileName,
+            mimeType: mimeType,
+            byteCount: byteCount,
+            duration: resolvedDuration,
+            waveformSamples: resolvedWaveform,
+            isProtected: isProtected,
+            isViewOnce: isViewOnce,
+            provider: provider,
+            attribution: attribution,
+            documentID: documentID,
+            documentRevision: documentRevision,
+            document: document,
+            playbackURL: playbackURL,
+            posterURL: posterURL,
+            legacyURL: legacyURL,
+            delivery: delivery
+        )
     }
 
     public var isKlipyReference: Bool {
@@ -409,6 +497,7 @@ public struct MediaAttachment: Codable, Equatable, Sendable, Identifiable {
             mimeType: playback?.mimeType,
             byteCount: playback?.byteSize,
             duration: replacementDuration,
+            waveformSamples: waveformSamples,
             isProtected: isProtected,
             isViewOnce: isViewOnce,
             provider: provider,
@@ -421,6 +510,99 @@ public struct MediaAttachment: Codable, Equatable, Sendable, Identifiable {
             legacyURL: nil,
             delivery: delivery
         )
+    }
+
+    /// The legacy cache shape predates `waveformSamples`. Decode the original
+    /// projection first, then read the additive field fail-closed so old rows
+    /// and malformed optional metadata remain loadable.
+    public init(from decoder: Decoder) throws {
+        let storage = try CodableStorage(from: decoder)
+        let container = try decoder.container(
+            keyedBy: WaveformCodingKeys.self
+        )
+        let samples = (
+            try? container.decode(
+                [Double].self,
+                forKey: .waveformSamples
+            )
+        ) ?? []
+        self.init(
+            assetID: storage.assetID,
+            kind: storage.kind,
+            remoteURL: storage.remoteURL,
+            thumbnailURL: storage.thumbnailURL,
+            fileName: storage.fileName,
+            mimeType: storage.mimeType,
+            byteCount: storage.byteCount,
+            duration: storage.duration,
+            waveformSamples: samples,
+            isProtected: storage.isProtected,
+            isViewOnce: storage.isViewOnce,
+            provider: storage.provider,
+            attribution: storage.attribution,
+            documentID: storage.documentID,
+            documentRevision: storage.documentRevision,
+            document: storage.document,
+            playbackURL: storage.playbackURL,
+            posterURL: storage.posterURL,
+            legacyURL: storage.legacyURL,
+            delivery: storage.delivery
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try CodableStorage(self).encode(to: encoder)
+        guard !waveformSamples.isEmpty else { return }
+        var container = encoder.container(keyedBy: WaveformCodingKeys.self)
+        try container.encode(waveformSamples, forKey: .waveformSamples)
+    }
+
+    private enum WaveformCodingKeys: String, CodingKey {
+        case waveformSamples
+    }
+
+    private struct CodableStorage: Codable {
+        let assetID: AssetID
+        let kind: MediaKind
+        let remoteURL: URL?
+        let thumbnailURL: URL?
+        let fileName: String?
+        let mimeType: String?
+        let byteCount: Int64?
+        let duration: Duration?
+        let isProtected: Bool
+        let isViewOnce: Bool
+        let provider: String?
+        let attribution: String?
+        let documentID: String?
+        let documentRevision: Int64?
+        let document: MediaDocument?
+        let playbackURL: URL?
+        let posterURL: URL?
+        let legacyURL: URL?
+        let delivery: String?
+
+        init(_ attachment: MediaAttachment) {
+            assetID = attachment.assetID
+            kind = attachment.kind
+            remoteURL = attachment.remoteURL
+            thumbnailURL = attachment.thumbnailURL
+            fileName = attachment.fileName
+            mimeType = attachment.mimeType
+            byteCount = attachment.byteCount
+            duration = attachment.duration
+            isProtected = attachment.isProtected
+            isViewOnce = attachment.isViewOnce
+            provider = attachment.provider
+            attribution = attachment.attribution
+            documentID = attachment.documentID
+            documentRevision = attachment.documentRevision
+            document = attachment.document
+            playbackURL = attachment.playbackURL
+            posterURL = attachment.posterURL
+            legacyURL = attachment.legacyURL
+            delivery = attachment.delivery
+        }
     }
 }
 
@@ -729,19 +911,73 @@ public extension Message {
               case let .media(_, cachedAttachments) = cached.content
         else { return self }
 
+        func isVoiceLike(_ attachment: MediaAttachment) -> Bool {
+            attachment.kind == .voice || attachment.kind == .audio
+        }
+
+        func canonicalURLs(
+            _ attachment: MediaAttachment
+        ) -> Set<URL> {
+            Set([
+                attachment.remoteURL,
+                attachment.playbackURL,
+                attachment.legacyURL,
+            ].compactMap { $0 })
+        }
+
+        func cachedAttachment(
+            matching incoming: MediaAttachment
+        ) -> MediaAttachment? {
+            if let exact = cachedAttachments.first(where: {
+                $0.assetID == incoming.assetID
+            }) {
+                return exact
+            }
+
+            let incomingURLs = canonicalURLs(incoming)
+            if isVoiceLike(incoming),
+               !incomingURLs.isEmpty,
+               let sameResource = cachedAttachments.first(where: {
+                   isVoiceLike($0)
+                       && !canonicalURLs($0).isDisjoint(
+                           with: incomingURLs
+                       )
+               })
+            {
+                return sameResource
+            }
+
+            if incomingAttachments.count == 1,
+               cachedAttachments.count == 1,
+               let onlyCached = cachedAttachments.first,
+               isVoiceLike(incoming),
+               isVoiceLike(onlyCached)
+            {
+                return onlyCached
+            }
+            return nil
+        }
+
         var result = self
         let merged = incomingAttachments.map { incoming in
-            guard let incomingDocumentID = incoming.documentID
-                    ?? incoming.document?.id,
-                  let current = cachedAttachments.first(where: {
-                      $0.assetID == incoming.assetID
-                          && ($0.documentID == incomingDocumentID
-                              || $0.document?.id == incomingDocumentID)
-                  })
+            guard let current = cachedAttachment(matching: incoming)
             else { return incoming }
+            let enriched = incoming.preservingSparseVoiceMetadata(
+                from: current,
+                // `cachedAttachment(matching:)` has already established
+                // exact ID, canonical voice URL, or single-voice equivalence.
+                // Keep the server's new asset ID while retaining optional
+                // presentation metadata from the local upload.
+                assumingSameLogicalAsset: true
+            )
+            guard let incomingDocumentID = enriched.documentID
+                    ?? enriched.document?.id,
+                  current.documentID == incomingDocumentID
+                    || current.document?.id == incomingDocumentID
+            else { return enriched }
             let incomingRevision = max(
-                incoming.documentRevision ?? 0,
-                incoming.document?.revision ?? 0
+                enriched.documentRevision ?? 0,
+                enriched.document?.revision ?? 0
             )
             let currentRevision = max(
                 current.documentRevision ?? 0,
@@ -751,10 +987,10 @@ public extension Message {
                     || (preservingConflictingEqualRevision
                         && currentRevision == incomingRevision
                         && current.document != nil
-                        && current.document != incoming.document)
-            else { return incoming }
+                        && current.document != enriched.document)
+            else { return enriched }
             if let currentDocument = current.document {
-                return incoming.replacingMediaDocument(
+                return enriched.replacingMediaDocument(
                     with: currentDocument
                 )
             }

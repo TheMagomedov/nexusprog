@@ -279,12 +279,14 @@ private final class ConversationTimelineFrameCoalescer {
 private enum ConversationChromeMeasurementSample {
     case composerHeight(CGFloat)
     case replyHeight(CGFloat?)
+    case pinnedHeight(CGFloat?)
     case timelineBottomY(CGFloat)
 }
 
 private struct ConversationChromeMeasurementSnapshot {
     var composerHeight: CGFloat?
     var replyHeight: CGFloat?
+    var pinnedHeight: CGFloat?
     var timelineBottomY: CGFloat?
 }
 
@@ -311,6 +313,11 @@ private final class ConversationChromeMeasurementCoalescer {
                 guard height.isFinite, height > 0 else { return }
             }
             latest.replyHeight = height
+        case let .pinnedHeight(height):
+            if let height {
+                guard height.isFinite, height > 0 else { return }
+            }
+            latest.pinnedHeight = height
         case let .timelineBottomY(value):
             guard value.isFinite else { return }
             latest.timelineBottomY = value
@@ -400,6 +407,8 @@ public struct NexusConversationView: View {
     @ScaledMetric(relativeTo: .caption)
     private var scaledReplyPanelHeight =
         NexusConversationMetric.writeBarReplyHeight
+    @ScaledMetric(relativeTo: .caption)
+    private var scaledPinnedBannerHeight: CGFloat = 51
 
     @State private var mediaPlaybackCoordinator = MediaPlaybackCoordinator()
     @State private var pendingAttachment: PendingFileAttachment?
@@ -432,6 +441,7 @@ public struct NexusConversationView: View {
     @State private var finishVoiceAfterStart = false
     @State private var captureDragState = ComposerCaptureDragState()
     @State private var captureHaptics = CaptureHapticEngine()
+    @State private var messageHaptics = MessageInteractionHapticEngine()
     @State private var contextMessage: Message?
     @State private var messageSelection = NexusMessageSelectionState()
     @State private var showsSelectionDeleteConfirmation = false
@@ -443,11 +453,10 @@ public struct NexusConversationView: View {
     @State private var chromeMeasurementCoalescer =
         ConversationChromeMeasurementCoalescer()
     @State private var isTimelineNearBottom = true
-    @State private var hasUnseenIncomingMessage = false
+    @State private var unseenMessages = ConversationUnseenMessagesState()
     @State private var isConversationPresented = false
     @State private var hasSeededTimelineMotion = false
     @State private var knownTimelineMessageIDs: Set<ClientMessageID> = []
-    @State private var latestKnownTimelineDate: Date?
     @State private var reactionBurstMessageID: String?
     @State private var reactionBurstEmoji: String?
     @State private var reactionBurstGeneration: UInt64 = 0
@@ -455,6 +464,7 @@ public struct NexusConversationView: View {
         NexusConversationMetric.writeBarContentHeight
     @State private var measuredReplyPanelHeight =
         NexusConversationMetric.writeBarReplyHeight
+    @State private var measuredPinnedBannerHeight: CGFloat = 51
     @Namespace private var composerActionNamespace
     @FocusState private var isComposerFocused: Bool
 #if canImport(PhotosUI)
@@ -596,6 +606,7 @@ public struct NexusConversationView: View {
         .onAppear {
             captureScenePhase = scenePhase
             isConversationPresented = true
+            messageHaptics.prepare()
             seedTimelineMotionIfPossible()
             store.activatePresentation()
             markVisibleIncomingRead(timelineMessageFrames)
@@ -631,8 +642,17 @@ public struct NexusConversationView: View {
             guard !isObscured else { return }
             markVisibleIncomingRead(timelineMessageFrames)
         }
-        .onChange(of: store.messageIdentities) { _, identifiers in
+        .onChange(of: store.messageIdentities) {
+            previousIdentifiers,
+            identifiers in
+            registerNewUnseenIncomingMessages(
+                previousIdentifiers: previousIdentifiers,
+                currentIdentifiers: identifiers
+            )
             messageSelection.reconcile(with: store.messages)
+            unseenMessages.reconcile(
+                availableMessageIDs: Set(store.messages.map(\.id))
+            )
             reconcileTimelineMotion(with: identifiers)
         }
         .onChange(of: store.phase) { _, phase in
@@ -853,6 +873,7 @@ public struct NexusConversationView: View {
             } else {
                 header
                 statusBanner
+                pinnedMessageBanner
             }
 
             Spacer(minLength: 0)
@@ -884,6 +905,10 @@ public struct NexusConversationView: View {
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: messageSelection.isActive
+        )
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: currentPinnedMessage?.id
         )
         .background(Color.clear.allowsHitTesting(false))
     }
@@ -1453,11 +1478,12 @@ public struct NexusConversationView: View {
                 }
                 .frame(height: NexusConversationMetric.toolbarTitleLineHeight)
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                    ConversationLiveSubtitle(subtitle: subtitle)
                         .font(NexusConversationTypography.toolbarSubtitle)
                         .frame(height: NexusConversationMetric.toolbarSubtitleLineHeight)
                         .foregroundStyle(subtitleColor)
                         .lineLimit(1)
+                        .contentTransition(.opacity)
                 }
             }
             .padding(
@@ -1495,9 +1521,11 @@ public struct NexusConversationView: View {
     }
 
     private var subtitleColor: Color {
-        guard let subtitle else { return NexusColor.textSecondary }
-        let normalized = subtitle.lowercased()
-        if normalized.contains("онлайн") || normalized.contains("online") {
+        let kind = ConversationLiveStatusPolicy.kind(for: subtitle)
+        if kind == .online
+            || kind == .typing
+            || kind == .recordingVoice
+        {
             return NexusColor.electricBlue
         }
         return NexusColor.textSecondary
@@ -1669,6 +1697,148 @@ public struct NexusConversationView: View {
     }
 
     @ViewBuilder
+    private var pinnedMessageBanner: some View {
+        if let message = currentPinnedMessage {
+            Button {
+                messageHaptics.play(.navigation)
+                requestMessageFocus(message.id)
+            } label: {
+                HStack(spacing: 10) {
+                    Capsule(style: .continuous)
+                        .fill(NexusColor.electricBlue)
+                        .frame(width: 3, height: 32)
+
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(NexusColor.electricBlue)
+                        .frame(width: 20, height: 32)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(copy(
+                                "Закреплённое сообщение",
+                                "Pinned message"
+                            ))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NexusColor.electricBlue)
+                            .lineLimit(1)
+
+                            if pinnedMessageCount > 1 {
+                                Text("· \(pinnedMessageCount)")
+                                    .font(.caption2.monospacedDigit().weight(
+                                        .semibold
+                                    ))
+                                    .foregroundStyle(NexusColor.textSecondary)
+                                    .contentTransition(
+                                        reduceMotion
+                                            ? .identity : .numericText()
+                                    )
+                            }
+                        }
+                        Text(pinnedMessagePreview(message))
+                            .font(.caption)
+                            .foregroundStyle(NexusColor.textPrimary.opacity(0.84))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .frame(width: 24, height: 32)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 10)
+                .frame(
+                    minHeight: max(46, scaledPinnedBannerHeight - 5)
+                )
+                .background(
+                    conversationChromeMaterialTint,
+                    in: RoundedRectangle(
+                        cornerRadius: NexusRadius.compact,
+                        style: .continuous
+                    )
+                )
+                .contentShape(RoundedRectangle(
+                    cornerRadius: NexusRadius.compact,
+                    style: .continuous
+                ))
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .padding(.horizontal, 8)
+            .padding(.top, 5)
+            .background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onChange(
+                            of: geometry.size.height,
+                            initial: true
+                        ) { _, height in
+                            submitChromeMeasurement(.pinnedHeight(height))
+                        }
+                }
+            }
+            .transition(
+                reduceMotion
+                    ? .opacity
+                    : .move(edge: .top)
+                        .combined(with: .opacity)
+                        .combined(with: .scale(scale: 0.985))
+            )
+            .accessibilityIdentifier("pinned-message-banner")
+            .accessibilityLabel(
+                pinnedMessageCount > 1
+                    ? copy(
+                        "Закреплённых сообщений: \(pinnedMessageCount). "
+                            + pinnedMessagePreview(message),
+                        "Pinned messages: \(pinnedMessageCount). "
+                            + pinnedMessagePreview(message)
+                    )
+                    : copy(
+                        "Закреплённое сообщение. "
+                            + pinnedMessagePreview(message),
+                        "Pinned message. "
+                            + pinnedMessagePreview(message)
+                    )
+            )
+            .accessibilityHint(copy(
+                "Перейти к закреплённому сообщению",
+                "Jump to the pinned message"
+            ))
+        }
+    }
+
+    private var currentPinnedMessage: Message? {
+        store.messages.last { store.isPinned($0) }
+    }
+
+    private var pinnedMessageCount: Int {
+        store.messages.reduce(into: 0) { count, message in
+            if store.isPinned(message) { count += 1 }
+        }
+    }
+
+    private func pinnedMessagePreview(_ message: Message) -> String {
+        switch message.content {
+        case let .text(text), let .system(text):
+            return text
+        case let .media(caption, attachments):
+            let trimmed = caption?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmed.isEmpty { return trimmed }
+            return attachments.first?.fileName ?? copy("Медиа", "Media")
+        case .deleted:
+            return copy("Сообщение удалено", "Message deleted")
+        case .unsupported:
+            return copy(
+                "Неподдерживаемое сообщение",
+                "Unsupported message"
+            )
+        }
+    }
+
+    @ViewBuilder
     private var timeline: some View {
         switch store.phase {
         case .idle where store.messages.isEmpty,
@@ -1703,6 +1873,10 @@ public struct NexusConversationView: View {
                         // viewport itself continues beneath the glass controls.
                         Color.clear
                             .frame(height: timelineTopClearance)
+                            .animation(
+                                reduceMotion ? nil : NexusMotion.quick,
+                                value: timelineTopClearance
+                            )
                             .allowsHitTesting(false)
 
                         if store.hasMore {
@@ -1752,6 +1926,19 @@ public struct NexusConversationView: View {
                                     copy: copy
                                 )
                                 .padding(.vertical, 10)
+                            }
+
+                            if unseenMessages.firstMessageID == message.id {
+                                ConversationUnreadSeparator(
+                                    count: unseenMessages.count,
+                                    copy: copy
+                                )
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .move(edge: .bottom)
+                                            .combined(with: .opacity)
+                                )
                             }
 
                             let metadata = store.actionMetadata(for: message)
@@ -1958,10 +2145,9 @@ public struct NexusConversationView: View {
                     else { return }
                     if isTimelineNearBottom || newest.isOutgoing {
                         withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                            unseenMessages.markCaughtUp()
                             proxy.scrollTo("timeline-bottom", anchor: .bottom)
                         }
-                    } else if !newest.isOutgoing {
-                        hasUnseenIncomingMessage = true
                     }
                     scrollToInitialMessageIfAvailable(proxy)
                 }
@@ -1976,34 +2162,116 @@ public struct NexusConversationView: View {
                     scrollToInitialMessageIfAvailable(proxy)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    if hasUnseenIncomingMessage && !isTimelineNearBottom {
-                        Button {
-                            withAnimation(
-                                reduceMotion ? nil : NexusMotion.quick
-                            ) {
-                                proxy.scrollTo(
-                                    "timeline-bottom",
-                                    anchor: .bottom
-                                )
+                    Group {
+                        if !isTimelineNearBottom {
+                            Button {
+                                messageHaptics.play(.navigation)
+                                withAnimation(
+                                    reduceMotion ? nil : NexusMotion.quick
+                                ) {
+                                    unseenMessages.markCaughtUp()
+                                    proxy.scrollTo(
+                                        "timeline-bottom",
+                                        anchor: .bottom
+                                    )
+                                }
+                            } label: {
+                                ZStack(alignment: .topTrailing) {
+                                    Image(systemName: "arrow.down")
+                                        .font(.system(
+                                            size: 17,
+                                            weight: .semibold
+                                        ))
+                                        .foregroundStyle(
+                                            NexusColor.textPrimary
+                                        )
+                                        .frame(width: 46, height: 46)
+                                        .background(
+                                            .ultraThinMaterial,
+                                            in: Circle()
+                                        )
+                                        .overlay {
+                                            Circle().stroke(
+                                                Color.primary.opacity(0.10),
+                                                lineWidth: 0.5
+                                            )
+                                        }
+
+                                    if !unseenMessages.isEmpty {
+                                        Text(unseenMessages.count > 99
+                                            ? "99+"
+                                            : unseenMessages.count.formatted())
+                                            .font(.system(
+                                                size: 10,
+                                                weight: .bold
+                                            ).monospacedDigit())
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 5)
+                                            .frame(
+                                                minWidth: 19,
+                                                minHeight: 19
+                                            )
+                                            .background(
+                                                NexusColor.electricBlue,
+                                                in: Capsule()
+                                            )
+                                            .overlay {
+                                                Capsule().stroke(
+                                                    Color.white.opacity(0.72),
+                                                    lineWidth: 1
+                                                )
+                                            }
+                                            .offset(x: 5, y: -4)
+                                            .contentTransition(
+                                                reduceMotion
+                                                    ? .identity : .numericText()
+                                            )
+                                            .accessibilityHidden(true)
+                                    }
+                                }
                             }
-                        } label: {
-                            Label(
-                                copy("Новое сообщение", "New message"),
-                                systemImage: "arrow.down"
+                            .buttonStyle(NexusLiquidPressStyle())
+                            .padding(.trailing, 16)
+                            .padding(
+                                .bottom,
+                                timelineBottomClearance + 10
                             )
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 40)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .scale(
+                                        scale: 0.86,
+                                        anchor: .bottomTrailing
+                                    ).combined(with: .opacity)
+                            )
+                            .accessibilityIdentifier(
+                                "conversation-scroll-to-bottom"
+                            )
+                            .accessibilityLabel(
+                                unseenMessages.isEmpty
+                                    ? copy(
+                                        "Перейти к последнему сообщению",
+                                        "Jump to the latest message"
+                                    )
+                                    : copy(
+                                        "Новых сообщений: \(unseenMessages.count)",
+                                        "New messages: \(unseenMessages.count)"
+                                    )
+                            )
+                            .accessibilityHint(copy(
+                                "Перейти к последнему сообщению",
+                                "Jump to the latest message"
+                            ))
                         }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, timelineBottomClearance + 10)
-                        .accessibilityHint(copy(
-                            "Перейти к последнему сообщению",
-                            "Jump to the latest message"
-                        ))
                     }
+                    .animation(
+                        reduceMotion ? nil : NexusMotion.quick,
+                        value: isTimelineNearBottom
+                    )
+                    .animation(
+                        reduceMotion ? nil : NexusMotion.quick,
+                        value: unseenMessages.count
+                    )
                 }
             }
         }
@@ -2013,8 +2281,48 @@ public struct NexusConversationView: View {
         guard !hasSeededTimelineMotion else { return }
         guard !store.messages.isEmpty || store.phase == .empty else { return }
         knownTimelineMessageIDs = Set(store.messages.map(\.clientMessageID))
-        latestKnownTimelineDate = store.messages.map(\.createdAt).max()
         hasSeededTimelineMotion = true
+    }
+
+    private func registerNewUnseenIncomingMessages(
+        previousIdentifiers: [ClientMessageID],
+        currentIdentifiers: [ClientMessageID]
+    ) {
+        guard !isTimelineNearBottom,
+              !previousIdentifiers.isEmpty
+        else { return }
+
+        let previousSet = Set(previousIdentifiers)
+        guard let firstExistingAnchor = currentIdentifiers.firstIndex(
+            where: previousSet.contains
+        ) else { return }
+        // Pagination inserts rows before the first previously loaded message.
+        // Any new identity at or after that anchor belongs to the current
+        // timeline even when its wall clock differs from the server clock.
+        let appendedSet = Set(
+            currentIdentifiers[firstExistingAnchor...]
+                .filter { !previousSet.contains($0) }
+        )
+        guard !appendedSet.isEmpty else { return }
+
+        let appendedIncoming = store.messages
+            .filter {
+                appendedSet.contains($0.clientMessageID)
+                    && !$0.isOutgoing
+                    && $0.deliveryState != .deleted
+            }
+            .sorted(by: timelineMessageIsEarlier)
+        guard !appendedIncoming.isEmpty else { return }
+
+        withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+            for message in appendedIncoming {
+                unseenMessages.register(
+                    messageID: message.id,
+                    isIncoming: true,
+                    isNearBottom: false
+                )
+            }
+        }
     }
 
     private func reconcileTimelineMotion(
@@ -2023,24 +2331,25 @@ public struct NexusConversationView: View {
         guard hasSeededTimelineMotion else {
             guard !identifiers.isEmpty else { return }
             knownTimelineMessageIDs = Set(identifiers)
-            latestKnownTimelineDate = store.messages.map(\.createdAt).max()
             hasSeededTimelineMotion = true
             return
         }
         knownTimelineMessageIDs = Set(identifiers)
-        if let latest = store.messages.map(\.createdAt).max() {
-            latestKnownTimelineDate = max(latestKnownTimelineDate ?? latest, latest)
-        }
     }
 
     private func shouldAnimateTimelineInsertion(_ message: Message) -> Bool {
         guard hasSeededTimelineMotion,
               !knownTimelineMessageIDs.contains(message.clientMessageID)
         else { return false }
-        guard let latestKnownTimelineDate else { return true }
         // Loading an older page can insert dozens of rows at once. Animate
-        // only live/appended messages so scrolling and pagination stay stable.
-        return message.createdAt >= latestKnownTimelineDate
+        // only rows at/after the first known row. This is sequence-position
+        // based, so clock skew cannot suppress a live insertion.
+        guard let firstKnownIndex = store.messages.firstIndex(where: {
+            knownTimelineMessageIDs.contains($0.clientMessageID)
+        }), let messageIndex = store.messages.firstIndex(where: {
+            $0.clientMessageID == message.clientMessageID
+        }) else { return true }
+        return messageIndex >= firstKnownIndex
     }
 
     private var timelineTopClearance: CGFloat {
@@ -2070,6 +2379,12 @@ public struct NexusConversationView: View {
             topComponents: [
                 NexusConversationMetric.toolbarHeight,
                 showsConversationStatusBanner ? 68 : 0,
+                currentPinnedMessage == nil
+                    ? 0
+                    : max(
+                        scaledPinnedBannerHeight,
+                        measuredPinnedBannerHeight
+                    ),
             ],
             bottomComponents: bottomComponents
         )
@@ -2102,8 +2417,10 @@ public struct NexusConversationView: View {
         if isTimelineNearBottom != nearBottom {
             isTimelineNearBottom = nearBottom
         }
-        if nearBottom, hasUnseenIncomingMessage {
-            hasUnseenIncomingMessage = false
+        if nearBottom, !unseenMessages.isEmpty {
+            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                unseenMessages.markCaughtUp()
+            }
         }
     }
 
@@ -2904,6 +3221,9 @@ public struct NexusConversationView: View {
             if let height = snapshot.replyHeight {
                 updateMeasuredReplyPanelHeight(height)
             }
+            if let height = snapshot.pinnedHeight {
+                updateMeasuredPinnedBannerHeight(height)
+            }
             if let bottomY = snapshot.timelineBottomY,
                abs(bottomY - timelineBottomY) > 0.5
             {
@@ -2927,6 +3247,14 @@ public struct NexusConversationView: View {
         guard abs(normalized - measuredReplyPanelHeight) > 0.5
         else { return }
         measuredReplyPanelHeight = normalized
+    }
+
+    private func updateMeasuredPinnedBannerHeight(_ height: CGFloat) {
+        guard height.isFinite, height > 0 else { return }
+        let normalized = (height * 2).rounded() / 2
+        guard abs(normalized - measuredPinnedBannerHeight) > 0.5
+        else { return }
+        measuredPinnedBannerHeight = normalized
     }
 
     private var showsComposerSendButton: Bool {
@@ -3541,6 +3869,8 @@ public struct NexusConversationView: View {
     }
 
     private func sendComposerContent() {
+        guard canSendComposerContent else { return }
+        messageHaptics.play(.messageSent)
         guard let pendingAttachment else {
             store.send()
             return
@@ -3814,6 +4144,125 @@ private struct FigmaAffineRadialGradient: View {
     }
 }
 
+private struct ConversationLiveSubtitle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let subtitle: String
+
+    private var kind: ConversationLiveStatusKind {
+        ConversationLiveStatusPolicy.kind(for: subtitle)
+    }
+
+    private var baseText: String {
+        guard kind == .typing || kind == .recordingVoice else {
+            return subtitle
+        }
+        return subtitle.trimmingCharacters(
+            in: CharacterSet(charactersIn: " .…")
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if kind == .online {
+                Circle()
+                    .fill(NexusColor.electricBlue)
+                    .frame(width: 5, height: 5)
+                    .accessibilityHidden(true)
+            }
+
+            Text(baseText)
+
+            switch kind {
+            case .typing:
+                ConversationTypingDots(reduceMotion: reduceMotion)
+            case .recordingVoice:
+                ConversationRecordingWave(reduceMotion: reduceMotion)
+            case .regular, .online:
+                EmptyView()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(subtitle)
+    }
+}
+
+private struct ConversationTypingDots: View {
+    let reduceMotion: Bool
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                dots(activeIndex: nil)
+            } else {
+                PhaseAnimator([0, 1, 2]) { index in
+                    dots(activeIndex: index)
+                } animation: { _ in
+                    .easeInOut(duration: 0.30)
+                }
+            }
+        }
+        .frame(width: 18, height: 10)
+        .accessibilityHidden(true)
+    }
+
+    private func dots(activeIndex: Int?) -> some View {
+        HStack(spacing: 2) {
+            ForEach(0..<3, id: \.self) { index in
+                Circle()
+                    .fill(NexusColor.electricBlue)
+                    .frame(width: 3, height: 3)
+                    .offset(y: activeIndex == index ? -2 : 0)
+                    .opacity(activeIndex == nil || activeIndex == index
+                        ? 1 : 0.46)
+            }
+        }
+    }
+}
+
+private struct ConversationRecordingWave: View {
+    let reduceMotion: Bool
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                bars(expanded: false)
+            } else {
+                PhaseAnimator([false, true]) { expanded in
+                    bars(expanded: expanded)
+                } animation: { _ in
+                    .easeInOut(duration: 0.44)
+                }
+            }
+        }
+        .frame(width: 19, height: 10)
+        .accessibilityHidden(true)
+    }
+
+    private func bars(expanded: Bool) -> some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<4, id: \.self) { index in
+                Capsule(style: .continuous)
+                    .fill(NexusColor.electricBlue)
+                    .frame(
+                        width: 2,
+                        height: barHeight(
+                            at: index,
+                            expanded: expanded
+                        )
+                    )
+            }
+        }
+    }
+
+    private func barHeight(at index: Int, expanded: Bool) -> CGFloat {
+        let compact: [CGFloat] = [4, 7, 5, 8]
+        let tall: [CGFloat] = [8, 4, 9, 5]
+        return (expanded ? tall : compact)[index]
+    }
+}
+
 private struct ConversationDateSeparator: View {
     let date: Date
     let copy: (String, String) -> String
@@ -3841,6 +4290,48 @@ private struct ConversationDateSeparator: View {
             return copy("Вчера", "Yesterday")
         }
         return date.formatted(.dateTime.day().month(.wide))
+    }
+}
+
+private struct ConversationUnreadSeparator: View {
+    let count: Int
+    let copy: (String, String) -> String
+
+    var body: some View {
+        HStack(spacing: 9) {
+            separatorLine
+            Text(copy(
+                "Непрочитанные · \(count)",
+                "Unread · \(count)"
+            ))
+            .font(.caption2.monospacedDigit().weight(.bold))
+            .foregroundStyle(NexusColor.electricBlue)
+            .padding(.horizontal, 9)
+            .frame(minHeight: 26)
+            .background(
+                NexusColor.electricBlue.opacity(0.10),
+                in: Capsule(style: .continuous)
+            )
+            .overlay {
+                Capsule(style: .continuous)
+                    .stroke(
+                        NexusColor.electricBlue.opacity(0.24),
+                        lineWidth: 0.5
+                    )
+            }
+            separatorLine
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("conversation-unread-separator")
+    }
+
+    private var separatorLine: some View {
+        Capsule(style: .continuous)
+            .fill(NexusColor.electricBlue.opacity(0.28))
+            .frame(maxWidth: .infinity)
+            .frame(height: 1)
     }
 }
 
@@ -3932,6 +4423,7 @@ private struct MessageBubble: View {
     let reactionBurstGeneration: UInt64
 
     @State private var isPressingForContext = false
+    @State private var haptics = MessageInteractionHapticEngine()
 
     private var reactions: [MessageReaction] { metadata.reactions }
 
@@ -4029,6 +4521,7 @@ private struct MessageBubble: View {
             maximumDistance: 18,
             perform: {
                 isPressingForContext = false
+                haptics.play(.contextOpened)
                 presentContext()
             },
             onPressingChanged: { isPressing in
@@ -4793,6 +5286,7 @@ private struct MessageContextOverlay: View {
     let select: () -> Void
 
     @State private var showsExtendedReactions = false
+    @State private var haptics = MessageInteractionHapticEngine()
 
     private let quickReactions = ["😀", "👋", "🤝", "🥰", "🐵", "❤️", "🥳"]
     private let extendedReactions = ["👍", "🔥", "😂", "😮", "😢", "🎉", "🤔"]
@@ -4882,6 +5376,7 @@ private struct MessageContextOverlay: View {
                     id: \.element
                 ) { index, emoji in
                     Button {
+                        haptics.play(reactionHapticEvent(for: emoji))
                         react(emoji)
                     } label: {
                         Text(emoji)
@@ -4952,6 +5447,7 @@ private struct MessageContextOverlay: View {
                     id: \.element
                 ) { index, emoji in
                     Button {
+                        haptics.play(reactionHapticEvent(for: emoji))
                         react(emoji)
                     } label: {
                         Text(emoji)
@@ -4980,6 +5476,19 @@ private struct MessageContextOverlay: View {
         }
         .nexusEntrance(offset: 6, delay: 0.025)
         .accessibilityElement(children: .contain)
+    }
+
+    private func reactionHapticEvent(
+        for emoji: String
+    ) -> MessageInteractionHapticEvent {
+        guard let reaction = metadata.reactions.first(where: {
+            $0.emoji == emoji
+        }) else {
+            return .reactionAdded
+        }
+        return MessageInteractionHapticPolicy.reactionToggle(
+            for: reaction
+        )
     }
 
     private var preview: some View {
@@ -5269,6 +5778,7 @@ private struct SwipeToReplyBubble<Content: View>: View {
     @State private var dragOffset: CGFloat = 0
     @State private var crossedThreshold = false
     @State private var hasEmittedThresholdHaptic = false
+    @State private var haptics = MessageInteractionHapticEngine()
 
     var body: some View {
         ZStack(alignment: replyIconAlignment) {
@@ -5307,7 +5817,7 @@ private struct SwipeToReplyBubble<Content: View>: View {
                         )
                     if isOverThreshold, !hasEmittedThresholdHaptic {
                         hasEmittedThresholdHaptic = true
-                        triggerReplyHaptic()
+                        haptics.play(.replyTriggered)
                     }
                     crossedThreshold = isOverThreshold
                 }
@@ -5362,11 +5872,6 @@ private struct SwipeToReplyBubble<Content: View>: View {
         )
     }
 
-    private func triggerReplyHaptic() {
-        #if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        #endif
-    }
 }
 
 private struct ReplyComposerPanel: View {
@@ -5628,7 +6133,10 @@ private struct MessageSearchSheet: View {
                     List(store.searchResults) { message in
                         Button { select(message) } label: {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(preview(message))
+                                ConversationHighlightedSearchText(
+                                    text: preview(message),
+                                    query: query
+                                )
                                     .font(.body)
                                     .foregroundStyle(NexusColor.textPrimary)
                                     .lineLimit(3)
@@ -5683,6 +6191,33 @@ private struct MessageSearchSheet: View {
         case .deleted: copy("Сообщение удалено", "Message deleted")
         case .unsupported: copy("Сообщение", "Message")
         }
+    }
+}
+
+private struct ConversationHighlightedSearchText: View {
+    let text: String
+    let query: String
+
+    var body: some View {
+        Text(attributedText)
+            .accessibilityLabel(text)
+    }
+
+    private var attributedText: AttributedString {
+        var value = AttributedString()
+        for segment in ConversationSearchHighlightPolicy.segments(
+            in: text,
+            matching: query
+        ) {
+            var part = AttributedString(segment.text)
+            if segment.isMatch {
+                part.foregroundColor = NexusColor.electricBlue
+                part.backgroundColor = NexusColor.electricBlue.opacity(0.14)
+                part.font = .body.weight(.semibold)
+            }
+            value.append(part)
+        }
+        return value
     }
 }
 
@@ -8784,6 +9319,34 @@ private struct MediaMessageContent: View {
                         }
                     }
                     .frame(width: gridWidth, alignment: .leading)
+                    .overlay(alignment: .topLeading) {
+                        if attachments.count > 4 {
+                            Label(
+                                attachments.count.formatted(),
+                                systemImage: "photo.on.rectangle.angled"
+                            )
+                            .font(.caption2.monospacedDigit().weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 26)
+                            .background(
+                                Color.black.opacity(0.58),
+                                in: Capsule(style: .continuous)
+                            )
+                            .overlay {
+                                Capsule(style: .continuous)
+                                    .stroke(
+                                        Color.white.opacity(0.24),
+                                        lineWidth: 0.5
+                                    )
+                            }
+                            .padding(7)
+                            .accessibilityLabel(copy(
+                                "Фотографий: \(attachments.count)",
+                                "Photos: \(attachments.count)"
+                            ))
+                        }
+                    }
                 }
                 .frame(
                     maxWidth: NexusConversationMetric
@@ -8918,6 +9481,7 @@ private struct MediaAttachmentCard: View {
     @State private var requestedDocumentPreview = false
     @State private var previewDocument: OrdinaryDocumentPreview?
     @State private var imagePreview: OrdinaryImagePreview?
+    @Namespace private var mediaViewerTransitionNamespace
 
     init(
         store: MessagingStore,
@@ -9018,6 +9582,10 @@ private struct MediaAttachmentCard: View {
                 copy: copy,
                 failure: { store.mediaPlaybackFailed(attachment) }
             )
+            .nexusMediaZoomTransition(
+                sourceID: attachment.assetID,
+                namespace: mediaViewerTransitionNamespace
+            )
         }
     }
 
@@ -9034,6 +9602,10 @@ private struct MediaAttachmentCard: View {
                     )
                 } label: {
                     photoSurface(url)
+                        .nexusMediaTransitionSource(
+                            sourceID: attachment.assetID,
+                            namespace: mediaViewerTransitionNamespace
+                        )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(copy(
@@ -9230,6 +9802,7 @@ private struct MediaAttachmentCard: View {
                 NativeAudioAttachment(
                     url: url,
                     waveformKey: attachment.assetID.rawValue,
+                    waveformSamples: attachment.waveformSamples,
                     duration: attachment.duration,
                     isVoice: attachment.kind == .voice,
                     title: attachment.kind == .voice
@@ -9296,69 +9869,195 @@ private struct MediaAttachmentCard: View {
         return false
     }
 
+    @ViewBuilder
     private func mediaProgress(title: String) -> some View {
-        HStack(spacing: NexusSpacing.sm) {
-            ProgressView().controlSize(.small).tint(NexusColor.cyan)
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(NexusColor.textSecondary)
-        }
-        .frame(minHeight: 54)
-    }
+        if mediaUsesVisualSkeleton {
+            visualMediaFootprint {
+                ZStack(alignment: .bottom) {
+                    mediaVisualShape
+                        .fill(Color.primary.opacity(
+                            colorScheme == .dark ? 0.11 : 0.065
+                        ))
 
-    private func mediaFailure(_: String) -> some View {
-        Button { store.retryMedia(attachment) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(NexusColor.warning)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        NexusColor.warning.opacity(0.14),
-                        in: Circle()
-                    )
+                    ProgressView()
+                        .controlSize(.regular)
+                        .tint(NexusColor.cyan)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(copy(
-                        "Медиа недоступно",
-                        "Media unavailable"
-                    ))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(NexusColor.textPrimary)
-
-                    Text(copy(
-                        "Нажмите, чтобы повторить",
-                        "Tap to try again"
-                    ))
+                    Text(title)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(.thinMaterial, in: Capsule())
+                        .padding(.bottom, 9)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            HStack(spacing: NexusSpacing.sm) {
+                ProgressView().controlSize(.small).tint(NexusColor.cyan)
+                Text(title)
                     .font(.caption)
                     .foregroundStyle(NexusColor.textSecondary)
-                }
-
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(
-                minWidth: 198,
-                maxWidth: 220,
-                minHeight: 58,
-                alignment: .leading
-            )
-            .background(
-                Color.primary.opacity(0.07),
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
-            }
+            .frame(minHeight: 54)
         }
-        .buttonStyle(NexusLiquidPressStyle())
-        .accessibilityLabel(copy(
-            "Медиа недоступно. Повторить загрузку",
-            "Media unavailable. Retry loading"
+    }
+
+    private var mediaUsesVisualSkeleton: Bool {
+        [.photo, .video, .videoNote, .gif, .sticker]
+            .contains(attachment.kind)
+    }
+
+    private var mediaVisualShape: AnyShape {
+        if attachment.kind == .videoNote {
+            return AnyShape(Circle())
+        }
+        return AnyShape(RoundedRectangle(
+            cornerRadius: albumCellSize == nil
+                ? (attachment.kind == .sticker ? 24 : 16)
+                : 4,
+            style: .continuous
         ))
-        .accessibilityHint(copy("Повторить загрузку", "Retry loading"))
+    }
+
+    @ViewBuilder
+    private func visualMediaFootprint<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        if let albumCellSize {
+            content()
+                .frame(
+                    width: albumCellSize.width,
+                    height: albumCellSize.height
+                )
+                .clipShape(mediaVisualShape)
+        } else if attachment.kind == .videoNote {
+            content()
+                .frame(width: 200, height: 200)
+                .clipShape(Circle())
+        } else if attachment.kind == .sticker {
+            content()
+                .frame(width: 184, height: 184)
+                .clipShape(mediaVisualShape)
+        } else {
+            content()
+                .frame(
+                    minWidth: 190,
+                    idealWidth: 250,
+                    maxWidth: 290,
+                    minHeight: 160,
+                    idealHeight: 180,
+                    maxHeight: 210
+                )
+                .clipShape(mediaVisualShape)
+        }
+    }
+
+    @ViewBuilder
+    private func mediaFailure(_: String) -> some View {
+        if mediaUsesVisualSkeleton {
+            Button { store.retryMedia(attachment) } label: {
+                visualMediaFootprint {
+                    ZStack {
+                        mediaVisualShape
+                            .fill(Color.primary.opacity(
+                                colorScheme == .dark ? 0.12 : 0.075
+                            ))
+                        VStack(spacing: 7) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(NexusColor.warning)
+                                .frame(width: 42, height: 42)
+                                .background(
+                                    NexusColor.warning.opacity(0.14),
+                                    in: Circle()
+                                )
+                            Text(copy(
+                                "Повторить загрузку",
+                                "Retry loading"
+                            ))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(NexusColor.textPrimary)
+                            .lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(copy(
+                "Медиа недоступно. Повторить загрузку",
+                "Media unavailable. Retry loading"
+            ))
+            .accessibilityHint(copy(
+                "Повторно загружает вложение",
+                "Attempts to load the attachment again"
+            ))
+        } else {
+            Button { store.retryMedia(attachment) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(NexusColor.warning)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            NexusColor.warning.opacity(0.14),
+                            in: Circle()
+                        )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(copy(
+                            "Медиа недоступно",
+                            "Media unavailable"
+                        ))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NexusColor.textPrimary)
+
+                        Text(copy(
+                            "Нажмите, чтобы повторить",
+                            "Tap to try again"
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(NexusColor.textSecondary)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(
+                    minWidth: 198,
+                    maxWidth: 220,
+                    minHeight: 58,
+                    alignment: .leading
+                )
+                .background(
+                    Color.primary.opacity(0.07),
+                    in: RoundedRectangle(
+                        cornerRadius: 14,
+                        style: .continuous
+                    )
+                )
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: 14,
+                        style: .continuous
+                    )
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(copy(
+                "Медиа недоступно. Повторить загрузку",
+                "Media unavailable. Retry loading"
+            ))
+            .accessibilityHint(copy(
+                "Повторно загружает вложение",
+                "Attempts to load the attachment again"
+            ))
+        }
     }
 
     private func generic(icon: String, title: String) -> some View {
@@ -9438,6 +10137,7 @@ private struct NativeVideoAttachment: View {
     @State private var player: AVPlayer?
     @State private var didFail = false
     @State private var presentsViewer = false
+    @Namespace private var mediaViewerTransitionNamespace
     @Environment(\.nexusVideoNotePresentation) private var isVideoNote
     @Environment(\.nexusLoopingSilentVideoPresentation)
     private var isLoopingSilentVideo
@@ -9474,6 +10174,10 @@ private struct NativeVideoAttachment: View {
 
     var body: some View {
         content
+            .nexusMediaTransitionSource(
+                sourceID: attachment.assetID,
+                namespace: mediaViewerTransitionNamespace
+            )
             .frame(
                 minWidth: isVideoNote ? 200 : 190,
                 idealWidth: isVideoNote ? 200 : 260,
@@ -9521,6 +10225,10 @@ private struct NativeVideoAttachment: View {
                         delete: delete,
                         copy: copy,
                         failure: failure
+                    )
+                    .nexusMediaZoomTransition(
+                        sourceID: attachment.assetID,
+                        namespace: mediaViewerTransitionNamespace
                     )
                 }
             }
@@ -10039,6 +10747,7 @@ private struct NativeAudioAttachment: View {
     @State private var didFail = false
     let url: URL
     let waveformKey: String
+    let waveformSamples: [Double]
     let duration: Duration?
     let isVoice: Bool
     let title: String
@@ -10047,6 +10756,7 @@ private struct NativeAudioAttachment: View {
     init(
         url: URL,
         waveformKey: String,
+        waveformSamples: [Double],
         duration: Duration?,
         isVoice: Bool,
         title: String,
@@ -10054,6 +10764,7 @@ private struct NativeAudioAttachment: View {
     ) {
         self.url = url
         self.waveformKey = waveformKey
+        self.waveformSamples = waveformSamples
         self.duration = duration
         self.isVoice = isVoice
         self.title = title
@@ -10066,6 +10777,7 @@ private struct NativeAudioAttachment: View {
                 PreparedAudioAttachment(
                     url: playbackURL,
                     waveformKey: waveformKey,
+                    waveformSamples: waveformSamples,
                     duration: duration,
                     isVoice: isVoice,
                     title: title,
@@ -10102,6 +10814,7 @@ private struct PreparedAudioAttachment: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.locale) private var locale
     @State private var player: AVPlayer
     @State private var isPlaying = false
     @State private var positionSeconds = 0.0
@@ -10110,8 +10823,10 @@ private struct PreparedAudioAttachment: View {
     @State private var timeObserver: Any?
     @State private var isSeeking = false
     @State private var playbackToken: MediaPlaybackCoordinator.Token
+    @State private var haptics = MessageInteractionHapticEngine()
     let duration: Duration?
     let waveformKey: String
+    let waveformSamples: [Double]
     let isVoice: Bool
     let title: String
     let failure: () -> Void
@@ -10119,6 +10834,7 @@ private struct PreparedAudioAttachment: View {
     init(
         url: URL,
         waveformKey: String,
+        waveformSamples: [Double],
         duration: Duration?,
         isVoice: Bool,
         title: String,
@@ -10128,6 +10844,7 @@ private struct PreparedAudioAttachment: View {
         _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
         self.duration = duration
         self.waveformKey = waveformKey
+        self.waveformSamples = waveformSamples
         self.isVoice = isVoice
         self.title = title
         self.failure = failure
@@ -10211,10 +10928,15 @@ private struct PreparedAudioAttachment: View {
                 width: isVoice ? 40 : 44,
                 height: isVoice ? 40 : 44
             )
+            .frame(width: 44, height: 44)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isPlaying ? "Пауза" : "Воспроизвести")
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel(
+            isPlaying
+                ? localized("Пауза", "Pause")
+                : localized("Воспроизвести", "Play")
+        )
     }
 
     private var voiceDetails: some View {
@@ -10278,6 +11000,7 @@ private struct PreparedAudioAttachment: View {
         ZStack {
             AudioWaveformProgress(
                 key: waveformKey,
+                samples: waveformSamples,
                 progress: playbackProgress,
                 activeColor: voiceAccentColor,
                 inactiveColor: voiceInactiveColor
@@ -10329,8 +11052,17 @@ private struct PreparedAudioAttachment: View {
                     }
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Скорость воспроизведения")
+        // A 44 pt hit surface is collapsed back to the compact 30 pt layout
+        // footprint used by the voice bubble.
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        .padding(-7)
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel(localized(
+            "Скорость воспроизведения",
+            "Playback speed"
+        ))
+        .accessibilityValue(Self.rateLabel(playbackRate))
     }
 
     private var voiceAccentColor: Color {
@@ -10408,6 +11140,7 @@ private struct PreparedAudioAttachment: View {
     private func advancePlaybackRate() {
         let available: [Float] = [1, 1.5, 2]
         let index = available.firstIndex(of: playbackRate) ?? 0
+        haptics.play(.navigation)
         withAnimation(reduceMotion ? nil : NexusMotion.quick) {
             playbackRate = available[(index + 1) % available.count]
         }
@@ -10462,12 +11195,20 @@ private struct PreparedAudioAttachment: View {
     }
 
     private static func rateLabel(_ value: Float) -> String {
-        value == 1 ? "1×" : String(format: "%.1f×", value)
+        if value.rounded() == value {
+            return "\(Int(value))×"
+        }
+        return String(format: "%.1f×", value)
     }
 
     private static func format(seconds value: Double) -> String {
         let seconds = max(0, Int(value.rounded(.down)))
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    private func localized(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru"
+            ? russian : english
     }
 }
 
@@ -10481,6 +11222,7 @@ private struct AudioWaveformProgress: View {
 
     init(
         key: String,
+        samples: [Double],
         progress: Double,
         activeColor: Color,
         inactiveColor: Color
@@ -10488,7 +11230,10 @@ private struct AudioWaveformProgress: View {
         self.progress = progress
         self.activeColor = activeColor
         self.inactiveColor = inactiveColor
-        heights = Self.deterministicHeights(for: key)
+        heights = Self.renderedHeights(
+            samples: samples,
+            fallbackKey: key
+        )
     }
 
     var body: some View {
@@ -10541,6 +11286,33 @@ private struct AudioWaveformProgress: View {
             return 0.28 + normalized * 0.72
         }
     }
+
+    private static func renderedHeights(
+        samples: [Double],
+        fallbackKey: String
+    ) -> [CGFloat] {
+        guard !samples.isEmpty else {
+            return deterministicHeights(for: fallbackKey)
+        }
+
+        let targetCount = min(32, max(12, samples.count))
+        return (0..<targetCount).map { index in
+            let lower = Int(
+                (Double(index) * Double(samples.count)
+                    / Double(targetCount)).rounded(.down)
+            )
+            let proposedUpper = Int(
+                (Double(index + 1) * Double(samples.count)
+                    / Double(targetCount)).rounded(.up)
+            )
+            let upper = min(
+                samples.count,
+                max(lower + 1, proposedUpper)
+            )
+            let peak = samples[lower..<upper].max() ?? 0
+            return 0.20 + CGFloat(min(1, max(0, peak))) * 0.80
+        }
+    }
 }
 
 private struct OrdinaryDocumentPreview: Identifiable, Equatable {
@@ -10571,6 +11343,10 @@ private struct OrdinaryImagePreviewSheet: View {
     @State private var settledOffset: CGSize = .zero
     @GestureState private var liveOffset: CGSize = .zero
     @State private var didReportFailure = false
+    @State private var dismissTranslation = CGSize.zero
+    @State private var dismissGestureIsActive = false
+    @State private var dismissThresholdWasCrossed = false
+    @State private var haptics = MessageInteractionHapticEngine()
 
     private var scale: CGFloat {
         min(5, max(1, settledScale * liveScale))
@@ -10585,9 +11361,47 @@ private struct OrdinaryImagePreviewSheet: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geometry in
+            let presentation = ConversationMediaDismissPolicy.presentation(
+                for: dismissTranslation,
+                containerHeight: geometry.size.height
+            )
 
+            ZStack {
+                Color.black
+                    .opacity(presentation.backdropOpacity)
+                    .ignoresSafeArea()
+
+                imageViewerContent
+                    .scaleEffect(reduceMotion ? 1 : presentation.scale)
+                    .offset(y: presentation.offsetY)
+                    .clipShape(RoundedRectangle(
+                        cornerRadius: reduceMotion
+                            ? 0 : presentation.cornerRadius,
+                        style: .continuous
+                    ))
+                    .shadow(
+                        color: Color.black.opacity(
+                            reduceMotion ? 0 : Double(presentation.progress) * 0.30
+                        ),
+                        radius: reduceMotion ? 0 : 24,
+                        y: reduceMotion ? 0 : 12
+                    )
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                dismissGesture(containerHeight: geometry.size.height)
+            )
+        }
+        .presentationBackground(.clear)
+        .accessibilityHint(copy(
+            "Потяните вниз, чтобы закрыть",
+            "Pull down to close"
+        ))
+    }
+
+    private var imageViewerContent: some View {
+        ZStack {
             NexusRemoteImage(
                 url: preview.url,
                 transaction: Transaction(
@@ -10647,6 +11461,73 @@ private struct OrdinaryImagePreviewSheet: View {
             }
             .foregroundStyle(.white)
         }
+    }
+
+    private func dismissGesture(
+        containerHeight: CGFloat
+    ) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                guard scale <= 1.01 else { return }
+                if !dismissGestureIsActive {
+                    guard value.translation.height > 0,
+                          value.translation.height
+                            > abs(value.translation.width)
+                                * ConversationMediaDismissPolicy
+                                    .verticalDominance
+                    else { return }
+                    dismissGestureIsActive = true
+                }
+
+                dismissTranslation = CGSize(
+                    width: 0,
+                    height: max(0, value.translation.height)
+                )
+                let predicted = CGSize(
+                    width: 0,
+                    height: max(0, value.predictedEndTranslation.height)
+                )
+                let crossed = ConversationMediaDismissPolicy.shouldDismiss(
+                    translation: dismissTranslation,
+                    predictedEndTranslation: predicted
+                )
+                if crossed, !dismissThresholdWasCrossed {
+                    dismissThresholdWasCrossed = true
+                    haptics.play(.dismissThreshold)
+                } else if !crossed {
+                    dismissThresholdWasCrossed = false
+                }
+            }
+            .onEnded { value in
+                guard dismissGestureIsActive else { return }
+                dismissGestureIsActive = false
+                dismissThresholdWasCrossed = false
+                let translation = CGSize(
+                    width: 0,
+                    height: max(0, value.translation.height)
+                )
+                let predicted = CGSize(
+                    width: 0,
+                    height: max(0, value.predictedEndTranslation.height)
+                )
+                if ConversationMediaDismissPolicy.shouldDismiss(
+                    translation: translation,
+                    predictedEndTranslation: predicted
+                ) {
+                    dismiss()
+                } else {
+                    withAnimation(
+                        reduceMotion
+                            ? nil
+                            : .spring(
+                                response: 0.34,
+                                dampingFraction: 0.86
+                            )
+                    ) {
+                        dismissTranslation = .zero
+                    }
+                }
+            }
     }
 
     private var zoomGesture: some Gesture {
@@ -10719,11 +11600,73 @@ private struct OrdinaryVideoPreviewSheet: View {
     @State private var isSeeking = false
     @State private var timeObserver: Any?
     @State private var didReportFailure = false
+    @State private var dismissTranslation = CGSize.zero
+    @State private var dismissGestureIsActive = false
+    @State private var dismissThresholdWasCrossed = false
+    @State private var haptics = MessageInteractionHapticEngine()
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geometry in
+            let presentation = ConversationMediaDismissPolicy.presentation(
+                for: dismissTranslation,
+                containerHeight: geometry.size.height
+            )
 
+            ZStack {
+                Color.black
+                    .opacity(presentation.backdropOpacity)
+                    .ignoresSafeArea()
+
+                videoViewerContent
+                    .scaleEffect(reduceMotion ? 1 : presentation.scale)
+                    .offset(y: presentation.offsetY)
+                    .clipShape(RoundedRectangle(
+                        cornerRadius: reduceMotion
+                            ? 0 : presentation.cornerRadius,
+                        style: .continuous
+                    ))
+                    .shadow(
+                        color: Color.black.opacity(
+                            reduceMotion ? 0 : Double(presentation.progress) * 0.30
+                        ),
+                        radius: reduceMotion ? 0 : 24,
+                        y: reduceMotion ? 0 : 12
+                    )
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(dismissGesture)
+        }
+        .presentationBackground(.clear)
+        .onAppear(perform: beginObserving)
+        .onDisappear(perform: teardown)
+        .onReceive(
+            player.publisher(for: \.timeControlStatus).removeDuplicates()
+        ) { status in
+            isPlaying = status == .playing
+            switch status {
+            case .playing, .waitingToPlayAtSpecifiedRate:
+                playbackCoordinator?.activate(playbackToken) {
+                    player.pause()
+                }
+            case .paused:
+                playbackCoordinator?.deactivate(playbackToken)
+            @unknown default:
+                break
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: .AVPlayerItemFailedToPlayToEndTime,
+            object: player.currentItem
+        )) { _ in reportFailureOnce() }
+        .animation(reduceMotion ? nil : NexusMotion.quick, value: isPlaying)
+        .accessibilityHint(copy(
+            "Потяните вниз, чтобы закрыть",
+            "Pull down to close"
+        ))
+    }
+
+    private var videoViewerContent: some View {
+        ZStack {
             VideoPlayer(player: player)
                 .ignoresSafeArea()
                 .accessibilityLabel(copy("Видео", "Video"))
@@ -10757,28 +11700,70 @@ private struct OrdinaryVideoPreviewSheet: View {
                 )
             }
         }
-        .onAppear(perform: beginObserving)
-        .onDisappear(perform: teardown)
-        .onReceive(
-            player.publisher(for: \.timeControlStatus).removeDuplicates()
-        ) { status in
-            isPlaying = status == .playing
-            switch status {
-            case .playing, .waitingToPlayAtSpecifiedRate:
-                playbackCoordinator?.activate(playbackToken) {
-                    player.pause()
+    }
+
+    private var dismissGesture: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                if !dismissGestureIsActive {
+                    guard value.translation.height > 0,
+                          value.translation.height
+                            > abs(value.translation.width)
+                                * ConversationMediaDismissPolicy
+                                    .verticalDominance
+                    else { return }
+                    dismissGestureIsActive = true
                 }
-            case .paused:
-                playbackCoordinator?.deactivate(playbackToken)
-            @unknown default:
-                break
+
+                dismissTranslation = CGSize(
+                    width: 0,
+                    height: max(0, value.translation.height)
+                )
+                let predicted = CGSize(
+                    width: 0,
+                    height: max(0, value.predictedEndTranslation.height)
+                )
+                let crossed = ConversationMediaDismissPolicy.shouldDismiss(
+                    translation: dismissTranslation,
+                    predictedEndTranslation: predicted
+                )
+                if crossed, !dismissThresholdWasCrossed {
+                    dismissThresholdWasCrossed = true
+                    haptics.play(.dismissThreshold)
+                } else if !crossed {
+                    dismissThresholdWasCrossed = false
+                }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: .AVPlayerItemFailedToPlayToEndTime,
-            object: player.currentItem
-        )) { _ in reportFailureOnce() }
-        .animation(reduceMotion ? nil : NexusMotion.quick, value: isPlaying)
+            .onEnded { value in
+                guard dismissGestureIsActive else { return }
+                dismissGestureIsActive = false
+                dismissThresholdWasCrossed = false
+                let translation = CGSize(
+                    width: 0,
+                    height: max(0, value.translation.height)
+                )
+                let predicted = CGSize(
+                    width: 0,
+                    height: max(0, value.predictedEndTranslation.height)
+                )
+                if ConversationMediaDismissPolicy.shouldDismiss(
+                    translation: translation,
+                    predictedEndTranslation: predicted
+                ) {
+                    close()
+                } else {
+                    withAnimation(
+                        reduceMotion
+                            ? nil
+                            : .spring(
+                                response: 0.34,
+                                dampingFraction: 0.86
+                            )
+                    ) {
+                        dismissTranslation = .zero
+                    }
+                }
+            }
     }
 
     private var playbackControls: some View {
@@ -11297,7 +12282,84 @@ private struct OrdinaryDocumentPreviewSheet: View {
 }
 #endif
 
+private struct NexusMediaTransitionSourceModifier<ID: Hashable>:
+    ViewModifier
+{
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let sourceID: ID
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+#if os(iOS)
+        if !reduceMotion {
+            if #available(iOS 18.0, *) {
+                content.matchedTransitionSource(
+                    id: sourceID,
+                    in: namespace
+                )
+            } else {
+                content
+            }
+        } else {
+            content
+        }
+#else
+        content
+#endif
+    }
+}
+
+private struct NexusMediaZoomTransitionModifier<ID: Hashable>:
+    ViewModifier
+{
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let sourceID: ID
+    let namespace: Namespace.ID
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+#if os(iOS)
+        if !reduceMotion {
+            if #available(iOS 18.0, *) {
+                content.navigationTransition(
+                    .zoom(sourceID: sourceID, in: namespace)
+                )
+            } else {
+                content
+            }
+        } else {
+            content
+        }
+#else
+        content
+#endif
+    }
+}
+
 private extension View {
+    func nexusMediaTransitionSource<ID: Hashable>(
+        sourceID: ID,
+        namespace: Namespace.ID
+    ) -> some View {
+        modifier(NexusMediaTransitionSourceModifier(
+            sourceID: sourceID,
+            namespace: namespace
+        ))
+    }
+
+    func nexusMediaZoomTransition<ID: Hashable>(
+        sourceID: ID,
+        namespace: Namespace.ID
+    ) -> some View {
+        modifier(NexusMediaZoomTransitionModifier(
+            sourceID: sourceID,
+            namespace: namespace
+        ))
+    }
+
     @ViewBuilder
     func videoNoteRecorderPresentation<Content: View>(
         isPresented: Binding<Bool>,

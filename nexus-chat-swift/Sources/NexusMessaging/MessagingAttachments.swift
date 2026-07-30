@@ -7,7 +7,8 @@ import NexusDomain
 /// configure a different positive limit on the remote and repository.
 public enum MessagingAttachmentLimits {
     public static let maximumUploadBytes: Int64 = 100 * 1_024 * 1_024
-    public static let maximumWaveformSamples = 120
+    public static let maximumWaveformSamples =
+        MediaAttachment.maximumWaveformSamples
 }
 
 /// Resolves the account-specific upload ceiling immediately before an
@@ -399,7 +400,8 @@ struct ValidatedAttachmentMetadata: Sendable {
             fileName: fileName,
             mimeType: mimeType,
             byteCount: byteCount,
-            duration: durationSeconds.map { .seconds($0) }
+            duration: durationSeconds.map { .seconds($0) },
+            waveformSamples: waveformSamples
         )
     }
 }

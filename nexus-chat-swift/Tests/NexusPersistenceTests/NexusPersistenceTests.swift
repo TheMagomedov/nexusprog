@@ -38,6 +38,107 @@ struct NexusPersistenceTests {
         #expect(try await database.draft(accountID: accountID, chatID: chatID) == "Черновик")
     }
 
+    @Test("Voice waveform survives a bounded durable round trip")
+    func voiceWaveformRoundTrip() async throws {
+        let path = FileManager.default.temporaryDirectory
+            .appending(path: "voice-\(UUID().uuidString).sqlite").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let accountID = AccountID("voice-account")
+        let chatID = ChatID("voice-chat")
+        let attachment = MediaAttachment(
+            assetID: AssetID("voice-asset"),
+            kind: .voice,
+            remoteURL: URL(
+                string: "https://cdn.nexus.test/voice.m4a"
+            ),
+            duration: .seconds(12),
+            waveformSamples: (0..<480).map {
+                $0.isMultiple(of: 2) ? 0.2 : 0.8
+            }
+        )
+        let message = Message(
+            accountID: accountID,
+            chatID: chatID,
+            messageID: MessageID("voice-message"),
+            clientMessageID: ClientMessageID("voice-client"),
+            senderID: UserID("peer"),
+            content: .media(caption: nil, attachments: [attachment]),
+            createdAt: Date(timeIntervalSince1970: 12),
+            sequence: 1,
+            deliveryState: .accepted,
+            isOutgoing: false
+        )
+
+        let database = try NexusDatabase(path: path)
+        try await database.upsert([message])
+        let restored = try #require(try await database.messages(
+            accountID: accountID,
+            chatID: chatID,
+            beforeSequence: nil,
+            limit: 20
+        ).first)
+        guard case let .media(_, attachments) = restored.content else {
+            Issue.record("Expected persisted voice media")
+            return
+        }
+        #expect(
+            attachments.first?.waveformSamples
+                == attachment.waveformSamples
+        )
+        #expect(
+            attachments.first?.waveformSamples.count
+                == MediaAttachment.maximumWaveformSamples
+        )
+
+        let refreshedAttachment = MediaAttachment(
+            assetID: AssetID("voice-server-asset"),
+            kind: .audio,
+            remoteURL: URL(
+                string: "https://cdn.nexus.test/refreshed-voice.m4a"
+            )
+        )
+        let refreshed = Message(
+            accountID: accountID,
+            chatID: chatID,
+            messageID: message.messageID,
+            clientMessageID: message.clientMessageID,
+            senderID: message.senderID,
+            content: .media(
+                caption: nil,
+                attachments: [refreshedAttachment]
+            ),
+            createdAt: message.createdAt,
+            sequence: message.sequence,
+            version: 2,
+            deliveryState: .delivered,
+            isOutgoing: false
+        )
+        try await database.upsert([refreshed])
+        let mergedRefresh = try #require(try await database.messages(
+            accountID: accountID,
+            chatID: chatID,
+            beforeSequence: nil,
+            limit: 20
+        ).first)
+        guard case let .media(_, mergedAttachments) = mergedRefresh.content,
+              let mergedAttachment = mergedAttachments.first
+        else {
+            Issue.record("Expected refreshed voice media")
+            return
+        }
+        #expect(mergedAttachment.kind == .voice)
+        #expect(
+            mergedAttachment.assetID == AssetID("voice-server-asset")
+        )
+        #expect(mergedAttachment.remoteURL?.absoluteString
+            == "https://cdn.nexus.test/refreshed-voice.m4a")
+        #expect(mergedAttachment.duration == attachment.duration)
+        #expect(
+            mergedAttachment.waveformSamples
+                == attachment.waveformSamples
+        )
+    }
+
     @Test("Durable events reject duplicates and expose gaps")
     func durableAdmission() async throws {
         let path = FileManager.default.temporaryDirectory

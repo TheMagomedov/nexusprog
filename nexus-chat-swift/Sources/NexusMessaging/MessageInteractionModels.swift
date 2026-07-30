@@ -1,6 +1,27 @@
 import Foundation
 import NexusDomain
 
+/// Semantic events are resolved before reaching UIKit so interaction surfaces
+/// can share the same feedback and the choice remains unit-testable.
+enum MessageInteractionHapticEvent: Equatable, Sendable {
+    case reactionAdded
+    case reactionRemoved
+    case contextOpened
+    case retryRequested
+    case navigation
+    case dismissThreshold
+    case messageSent
+    case replyTriggered
+}
+
+enum MessageInteractionHapticPolicy {
+    static func reactionToggle(
+        for reaction: MessageReaction
+    ) -> MessageInteractionHapticEvent {
+        reaction.isMine ? .reactionRemoved : .reactionAdded
+    }
+}
+
 /// Stable, typed actions rendered by the Figma message context menu.
 ///
 /// Sources: `6967:23320` (recipient) and `6967:23898` (sender).

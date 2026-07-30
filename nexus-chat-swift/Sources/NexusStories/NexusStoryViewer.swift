@@ -35,8 +35,10 @@ public struct NexusStoryViewer: View {
     @State private var scrubIsActive = false
     @State private var scrubStartProgress = 0.0
     @State private var gestureIsActive = false
+    @State private var gestureAxis = StoryViewerGestureAxis.undetermined
     @State private var gestureTranslation = CGSize.zero
     @State private var gestureMaximumTravel: CGFloat = 0
+    @State private var pullThresholdIsArmed = false
     @State private var scrubHoldTask: Task<Void, Never>?
     @State private var seekRequest: StoryVideoSeekRequest?
     @State private var playbackRate = 1.0
@@ -57,11 +59,23 @@ public struct NexusStoryViewer: View {
     }
 
     public var body: some View {
-        ZStack {
-            Color.black.opacity(1 - pullProgress * 0.45).ignoresSafeArea()
-            GeometryReader { _ in
+        GeometryReader { geometry in
+            let pull = StoryViewerGestureResolver.pullPresentation(
+                translationY: pullOffset,
+                viewportHeight: geometry.size.height
+            )
+            ZStack {
+                Color.black
+                    .opacity(reduceMotion ? 1 : pull.backgroundOpacity)
+                    .ignoresSafeArea()
+
                 if let story = currentStory, let group = currentGroup {
-                    storyLayout(group: group, story: story)
+                    storyLayout(
+                        group: group,
+                        story: story,
+                        pull: pull,
+                        viewportHeight: geometry.size.height
+                    )
                 } else {
                     ContentUnavailableView(
                         "История недоступна",
@@ -70,27 +84,27 @@ public struct NexusStoryViewer: View {
                     )
                     .foregroundStyle(.white)
                 }
-            }
 
-            ForEach(reactionBursts) { burst in
-                StoryReactionBurstView(burst: burst) {
-                    withAnimation(
-                        NexusMotion.resolved(
-                            .quick,
-                            reduceMotion: reduceMotion
-                        )
-                    ) {
-                        reactionBursts.removeAll { $0.id == burst.id }
+                ForEach(reactionBursts) { burst in
+                    StoryReactionBurstView(burst: burst) {
+                        withAnimation(
+                            NexusMotion.resolved(
+                                .quick,
+                                reduceMotion: reduceMotion
+                            )
+                        ) {
+                            reactionBursts.removeAll { $0.id == burst.id }
+                        }
                     }
-                }
-                .padding(.trailing, 14)
-                .padding(.bottom, 64)
-                .transition(
-                    NexusMotion.popTransition(
-                        reduceMotion: reduceMotion,
-                        anchor: .bottomTrailing
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 64)
+                    .transition(
+                        NexusMotion.popTransition(
+                            reduceMotion: reduceMotion,
+                            anchor: .bottomTrailing
+                        )
                     )
-                )
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -232,13 +246,11 @@ public struct NexusStoryViewer: View {
             || scrubIsActive || !mediaIsReady || scenePhase != .active
     }
 
-    private var pullProgress: CGFloat {
-        min(1, max(0, pullOffset) / 260)
-    }
-
     private func storyLayout(
         group: StoryGroup,
-        story: StoryItem
+        story: StoryItem,
+        pull: StoryPullPresentation,
+        viewportHeight: CGFloat
     ) -> some View {
         let swipe = StoryViewerGestureResolver.presentation(
             translationX: reduceMotion ? 0 : gestureTranslation.width
@@ -262,7 +274,7 @@ public struct NexusStoryViewer: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .allowsHitTesting(false)
 
-                navigationLayer
+                navigationLayer(viewportHeight: viewportHeight)
                 swipeNavigationCue
                 storyChrome(group: group, story: story)
 
@@ -274,18 +286,24 @@ public struct NexusStoryViewer: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(
                 RoundedRectangle(
-                    cornerRadius: 14 + pullProgress * 16,
+                    cornerRadius: reduceMotion ? 14 : pull.cornerRadius,
                     style: .continuous
                 )
             )
             .overlay {
                 RoundedRectangle(
-                    cornerRadius: 14 + pullProgress * 16,
+                    cornerRadius: reduceMotion ? 14 : pull.cornerRadius,
                     style: .continuous
                 )
                 .stroke(.white.opacity(0.08), lineWidth: 0.5)
             }
-            .shadow(color: .black.opacity(0.34), radius: 18, y: 7)
+            .shadow(
+                color: .black.opacity(
+                    reduceMotion ? 0.34 : pull.shadowOpacity
+                ),
+                radius: reduceMotion ? 18 : pull.shadowRadius,
+                y: 7
+            )
             .accessibilityIdentifier("story-viewer-card")
 
             interactionBar(story)
@@ -297,7 +315,7 @@ public struct NexusStoryViewer: View {
         .padding(.top, 4)
         .padding(.bottom, 5)
         .scaleEffect(
-            (reduceMotion ? 1 : 1 - pullProgress * 0.055) * swipe.scale
+            (reduceMotion ? 1 : pull.scale) * swipe.scale
         )
         .rotation3DEffect(
             .degrees(swipe.rotationDegrees),
@@ -306,7 +324,7 @@ public struct NexusStoryViewer: View {
         )
         .offset(
             x: scrubIsActive ? 0 : swipe.xOffset,
-            y: max(0, pullOffset)
+            y: pull.displayedOffset
         )
         .animation(
             NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
@@ -388,8 +406,14 @@ public struct NexusStoryViewer: View {
         }
     }
 
-    private var navigationLayer: some View {
+    private func navigationLayer(
+        viewportHeight: CGFloat
+    ) -> some View {
         GeometryReader { proxy in
+            let viewportSize = CGSize(
+                width: proxy.size.width,
+                height: viewportHeight
+            )
             Color.clear
                 .contentShape(Rectangle())
             .padding(.top, 82)
@@ -397,10 +421,16 @@ public struct NexusStoryViewer: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        handleGestureChanged(value, width: proxy.size.width)
+                        handleGestureChanged(
+                            value,
+                            viewportSize: viewportSize
+                        )
                     }
                     .onEnded { value in
-                        handleGestureEnded(value, width: proxy.size.width)
+                        handleGestureEnded(
+                            value,
+                            viewportSize: viewportSize
+                        )
                     }
             )
             .accessibilityElement()
@@ -414,7 +444,7 @@ public struct NexusStoryViewer: View {
 
     private func handleGestureChanged(
         _ value: DragGesture.Value,
-        width: CGFloat
+        viewportSize: CGSize
     ) {
         guard !showsActionsMenu else { return }
         if !gestureIsActive {
@@ -422,6 +452,8 @@ public struct NexusStoryViewer: View {
             interactionIsPaused = true
             scrubStartProgress = progress
             gestureMaximumTravel = 0
+            gestureAxis = .undetermined
+            pullThresholdIsArmed = false
             haptics.prepare()
             scrubHoldTask?.cancel()
             scrubHoldTask = Task { @MainActor in
@@ -432,7 +464,8 @@ public struct NexusStoryViewer: View {
                 }
                 guard gestureIsActive,
                       gestureMaximumTravel < 18,
-                      pullOffset == 0
+                      pullOffset == 0,
+                      gestureAxis == .undetermined
                 else { return }
                 scrubIsActive = true
                 showsReactionTray = false
@@ -452,7 +485,7 @@ public struct NexusStoryViewer: View {
             progress = StoryViewerGestureResolver.scrubProgress(
                 startProgress: scrubStartProgress,
                 translationX: value.translation.width,
-                width: width
+                width: viewportSize.width
             )
             seekRequest = StoryVideoSeekRequest(progress: progress)
             gestureTranslation = .zero
@@ -466,23 +499,39 @@ public struct NexusStoryViewer: View {
             scrubHoldTask = nil
         }
 
-        if value.translation.height > 0,
-           abs(value.translation.height) > abs(value.translation.width)
-        {
+        gestureAxis = StoryViewerGestureResolver.lockedAxis(
+            current: gestureAxis,
+            translation: value.translation
+        )
+        switch gestureAxis {
+        case .vertical:
             pullOffset = value.translation.height
             gestureTranslation = .zero
-        } else {
+            let pull = StoryViewerGestureResolver.pullPresentation(
+                translationY: pullOffset,
+                viewportHeight: viewportSize.height
+            )
+            if pull.progress >= 1, !pullThresholdIsArmed {
+                pullThresholdIsArmed = true
+                haptics.play(.selection)
+            } else if pull.progress < 0.78 {
+                pullThresholdIsArmed = false
+            }
+        case .horizontal:
             pullOffset = 0
             gestureTranslation = CGSize(
                 width: value.translation.width,
                 height: 0
             )
+        case .undetermined:
+            pullOffset = 0
+            gestureTranslation = .zero
         }
     }
 
     private func handleGestureEnded(
         _ value: DragGesture.Value,
-        width: CGFloat
+        viewportSize: CGSize
     ) {
         scrubHoldTask?.cancel()
         scrubHoldTask = nil
@@ -511,20 +560,35 @@ public struct NexusStoryViewer: View {
             translation: value.translation,
             predictedEndTranslation: value.predictedEndTranslation,
             startX: value.startLocation.x,
-            width: width
+            width: viewportSize.width,
+            height: viewportSize.height,
+            lockedAxis: gestureAxis
         )
-        resetGestureState()
         switch decision {
         case .dismiss:
+            completeGestureForDismissal()
             haptics.play(.dismissed)
             dismiss()
         case .previous:
+            resetGestureState()
             previous()
         case .next:
+            resetGestureState()
             next()
         case .none:
+            resetGestureState()
             break
         }
+    }
+
+    private func completeGestureForDismissal() {
+        interactionIsPaused = true
+        scrubIsActive = false
+        gestureIsActive = false
+        gestureMaximumTravel = 0
+        gestureAxis = .undetermined
+        pullThresholdIsArmed = false
+        gestureTranslation = .zero
     }
 
     private func resetGestureState() {
@@ -532,6 +596,8 @@ public struct NexusStoryViewer: View {
         scrubIsActive = false
         gestureIsActive = false
         gestureMaximumTravel = 0
+        gestureAxis = .undetermined
+        pullThresholdIsArmed = false
         withAnimation(
             NexusLiquidMotion.morph(reduceMotion: reduceMotion)
         ) {
@@ -545,11 +611,18 @@ public struct NexusStoryViewer: View {
             progressSegments(group)
 
             if scrubIsActive {
-                Label(
-                    "Для перемотки проведите влево или вправо",
-                    systemImage: "arrow.left.and.right"
-                )
-                .font(.headline)
+                VStack(spacing: 6) {
+                    Label(
+                        "Для перемотки проведите влево или вправо",
+                        systemImage: "arrow.left.and.right"
+                    )
+                    .font(.headline)
+
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.74))
+                        .contentTransition(.numericText(value: progress))
+                }
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, NexusSpacing.md)
@@ -621,23 +694,43 @@ public struct NexusStoryViewer: View {
             ForEach(Array(group.stories.indices), id: \.self) { itemIndex in
                 let value = segmentProgress(itemIndex)
                 GeometryReader { proxy in
-                    Capsule()
-                        .fill(.white.opacity(0.30))
-                        .overlay(alignment: .leading) {
-                            Capsule()
+                    let fillWidth = proxy.size.width * value
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(.white.opacity(0.30))
+
+                        Capsule()
+                            .fill(.white)
+                            .frame(width: fillWidth)
+                            .shadow(
+                                color: .white.opacity(value > 0 ? 0.32 : 0),
+                                radius: 2
+                            )
+
+                        if scrubIsActive, itemIndex == index {
+                            Circle()
                                 .fill(.white)
-                                .frame(
-                                    width: proxy.size.width * value
-                                )
+                                .frame(width: 9, height: 9)
                                 .shadow(
-                                    color: .white.opacity(value > 0 ? 0.32 : 0),
-                                    radius: 2
+                                    color: .black.opacity(0.35),
+                                    radius: 2,
+                                    y: 1
+                                )
+                                .offset(
+                                    x: min(
+                                        max(0, fillWidth - 4.5),
+                                        max(0, proxy.size.width - 9)
+                                    )
                                 )
                         }
+                    }
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
                 }
-                .frame(height: 3)
+                .frame(height: scrubIsActive ? 9 : 3)
                 .animation(
-                    reduceMotion ? nil : .linear(duration: 0.055),
+                    scrubIsActive || reduceMotion
+                        ? nil : .linear(duration: 0.055),
                     value: value
                 )
             }
@@ -1392,6 +1485,12 @@ enum StoryNavigationDirection: Equatable {
     case backward
 }
 
+enum StoryViewerGestureAxis: Equatable {
+    case undetermined
+    case horizontal
+    case vertical
+}
+
 struct StorySwipePresentation: Equatable {
     let xOffset: CGFloat
     let scale: CGFloat
@@ -1401,6 +1500,26 @@ struct StorySwipePresentation: Equatable {
         xOffset: 0,
         scale: 1,
         rotationDegrees: 0
+    )
+}
+
+struct StoryPullPresentation: Equatable {
+    let displayedOffset: CGFloat
+    let progress: CGFloat
+    let scale: CGFloat
+    let cornerRadius: CGFloat
+    let backgroundOpacity: Double
+    let shadowOpacity: Double
+    let shadowRadius: CGFloat
+
+    static let identity = StoryPullPresentation(
+        displayedOffset: 0,
+        progress: 0,
+        scale: 1,
+        cornerRadius: 14,
+        backgroundOpacity: 1,
+        shadowOpacity: 0.34,
+        shadowRadius: 18
     )
 }
 
@@ -1423,6 +1542,66 @@ struct StoryVideoSeekRequest: Equatable {
 }
 
 enum StoryViewerGestureResolver {
+    static func lockedAxis(
+        current: StoryViewerGestureAxis,
+        translation: CGSize
+    ) -> StoryViewerGestureAxis {
+        guard current == .undetermined else { return current }
+        guard translation.width.isFinite,
+              translation.height.isFinite
+        else { return .undetermined }
+
+        let horizontal = abs(translation.width)
+        let vertical = abs(translation.height)
+        guard max(horizontal, vertical) >= 9 else {
+            return .undetermined
+        }
+        if vertical >= horizontal * 1.12 {
+            return .vertical
+        }
+        if horizontal >= vertical * 1.12 {
+            return .horizontal
+        }
+        if max(horizontal, vertical) >= 18 {
+            return vertical > horizontal ? .vertical : .horizontal
+        }
+        return .undetermined
+    }
+
+    static func pullPresentation(
+        translationY: CGFloat,
+        viewportHeight: CGFloat
+    ) -> StoryPullPresentation {
+        guard translationY.isFinite,
+              viewportHeight.isFinite,
+              viewportHeight > 0
+        else { return .identity }
+
+        let translation = max(0, translationY)
+        guard translation > 0 else { return .identity }
+
+        let threshold = dismissalDistance(viewportHeight: viewportHeight)
+        let linearLimit = threshold * 0.72
+        let displayedOffset: CGFloat
+        if translation <= linearLimit {
+            displayedOffset = translation * 0.92
+        } else {
+            displayedOffset = linearLimit * 0.92
+                + (translation - linearLimit) * 0.34
+        }
+        let progress = min(1, translation / threshold)
+
+        return StoryPullPresentation(
+            displayedOffset: min(viewportHeight * 0.42, displayedOffset),
+            progress: progress,
+            scale: 1 - progress * 0.052,
+            cornerRadius: 14 + progress * 18,
+            backgroundOpacity: 1 - Double(progress) * 0.46,
+            shadowOpacity: 0.34 - Double(progress) * 0.12,
+            shadowRadius: 18 + progress * 8
+        )
+    }
+
     static func presentation(
         translationX: CGFloat
     ) -> StorySwipePresentation {
@@ -1441,28 +1620,62 @@ enum StoryViewerGestureResolver {
         translation: CGSize,
         predictedEndTranslation: CGSize,
         startX: CGFloat,
-        width: CGFloat
+        width: CGFloat,
+        height: CGFloat = 844,
+        lockedAxis: StoryViewerGestureAxis = .undetermined
     ) -> StoryViewerNavigationDecision {
-        let vertical = max(translation.height, predictedEndTranslation.height)
-        if vertical > 92,
-           abs(vertical) > abs(predictedEndTranslation.width) {
-            return .dismiss
+        guard translation.width.isFinite,
+              translation.height.isFinite,
+              predictedEndTranslation.width.isFinite,
+              predictedEndTranslation.height.isFinite
+        else { return .none }
+
+        if lockedAxis != .horizontal {
+            let pull = max(0, translation.height)
+            let projectedPull = max(pull, predictedEndTranslation.height)
+            let verticalTravel = max(
+                abs(translation.height),
+                abs(predictedEndTranslation.height)
+            )
+            let horizontalTravel = max(
+                abs(translation.width),
+                abs(predictedEndTranslation.width)
+            )
+            let threshold = dismissalDistance(viewportHeight: height)
+            let distanceCommit = pull >= threshold
+            let velocityCommit = pull >= 22
+                && projectedPull >= threshold * 1.2
+            let keepsVerticalOwnership = lockedAxis == .vertical
+                || verticalTravel > horizontalTravel * 1.06
+            if keepsVerticalOwnership,
+               distanceCommit || velocityCommit
+            {
+                return .dismiss
+            }
         }
+        if lockedAxis == .vertical { return .none }
+
         let horizontal = abs(predictedEndTranslation.width)
             > abs(translation.width)
             ? predictedEndTranslation.width : translation.width
+        let competingVertical = max(
+            abs(translation.height),
+            abs(predictedEndTranslation.height)
+        )
         if horizontal > 64,
-           abs(horizontal) > abs(predictedEndTranslation.height) * 0.82
+           abs(horizontal) > competingVertical * 0.82
         {
             return .previous
         }
         if horizontal < -64,
-           abs(horizontal) > abs(predictedEndTranslation.height) * 0.82
+           abs(horizontal) > competingVertical * 0.82
         {
             return .next
         }
+        if lockedAxis == .horizontal { return .none }
+
         guard abs(translation.width) < 18, abs(translation.height) < 18,
-              width > 0
+              startX.isFinite, width.isFinite, width > 0
         else { return .none }
         return startX < width / 2 ? .previous : .next
     }
@@ -1472,13 +1685,25 @@ enum StoryViewerGestureResolver {
         translationX: CGFloat,
         width: CGFloat
     ) -> Double {
-        guard width > 0 else {
-            return min(1, max(0, startProgress))
+        let safeStart = startProgress.isFinite
+            ? min(1, max(0, startProgress)) : 0
+        guard translationX.isFinite,
+              width.isFinite,
+              width > 0
+        else {
+            return safeStart
         }
         return min(
             1,
-            max(0, startProgress + Double(translationX / width))
+            max(0, safeStart + Double(translationX / width))
         )
+    }
+
+    private static func dismissalDistance(
+        viewportHeight: CGFloat
+    ) -> CGFloat {
+        guard viewportHeight.isFinite, viewportHeight > 0 else { return 118 }
+        return min(136, max(104, viewportHeight * 0.14))
     }
 }
 

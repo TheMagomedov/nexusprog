@@ -3,6 +3,68 @@ import NexusDesignSystem
 import NexusDomain
 import SwiftUI
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Short, semantic feedback for direct message interactions.
+///
+/// Generators are created lazily and reused, matching the capture haptic
+/// infrastructure without coupling reaction and transport events to the
+/// recorder's state machine.
+@MainActor
+final class MessageInteractionHapticEngine {
+#if canImport(UIKit)
+    private var selectionGenerator: UISelectionFeedbackGenerator?
+    private var softGenerator: UIImpactFeedbackGenerator?
+    private var rigidGenerator: UIImpactFeedbackGenerator?
+    private var mediumGenerator: UIImpactFeedbackGenerator?
+#endif
+
+    func prepare() {
+#if canImport(UIKit)
+        let selection = selectionGenerator ?? UISelectionFeedbackGenerator()
+        let soft = softGenerator ?? UIImpactFeedbackGenerator(style: .soft)
+        let rigid = rigidGenerator ?? UIImpactFeedbackGenerator(style: .rigid)
+        let medium = mediumGenerator ?? UIImpactFeedbackGenerator(style: .medium)
+        selectionGenerator = selection
+        softGenerator = soft
+        rigidGenerator = rigid
+        mediumGenerator = medium
+        selection.prepare()
+        soft.prepare()
+        rigid.prepare()
+        medium.prepare()
+#endif
+    }
+
+    func play(_ event: MessageInteractionHapticEvent) {
+#if canImport(UIKit)
+        prepare()
+        switch event {
+        case .reactionAdded:
+            softGenerator?.impactOccurred(intensity: 0.72)
+        case .reactionRemoved:
+            selectionGenerator?.selectionChanged()
+        case .contextOpened:
+            rigidGenerator?.impactOccurred(intensity: 0.55)
+        case .retryRequested:
+            mediumGenerator?.impactOccurred(intensity: 0.58)
+        case .navigation:
+            selectionGenerator?.selectionChanged()
+        case .dismissThreshold:
+            rigidGenerator?.impactOccurred(intensity: 0.62)
+        case .messageSent:
+            softGenerator?.impactOccurred(intensity: 0.82)
+        case .replyTriggered:
+            rigidGenerator?.impactOccurred(intensity: 0.54)
+        }
+#else
+        _ = event
+#endif
+    }
+}
+
 /// Text renderer for message bodies that keeps detection work outside
 /// `body` and preserves the system's Dynamic Type and link-opening behavior.
 struct MessageRichTextView: View {
@@ -270,6 +332,7 @@ struct MessageMetaView: View {
 /// Compact delivery state with an interactive retry failure state.
 struct MessageDeliveryStatusView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var haptics = MessageInteractionHapticEngine()
 
     let state: MessageDeliveryState
     let tintColor: Color
@@ -324,20 +387,31 @@ struct MessageDeliveryStatusView: View {
                     labels.label(for: presentation.kind)
                 )
             case .retry:
-                Button(action: onRetry) {
+                Button {
+                    haptics.play(.retryRequested)
+                    onRetry()
+                } label: {
                     Image(systemName: "exclamationmark.circle.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(errorColor)
                         .frame(width: 18, height: 18)
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                // Preserve the compact transport glyph while exposing a
+                // full-size finger target around it.
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .padding(-13)
+                .buttonStyle(NexusLiquidPressStyle())
                 .disabled(!presentation.isRetryInteractive)
                 .accessibilityLabel(labels.retry)
             case .hidden:
                 EmptyView()
             }
         }
+        // Every transport state occupies one stable footprint, preventing the
+        // timestamp from shifting when an 18 pt retry control replaces a
+        // 13 pt clock or checkmark.
+        .frame(width: 18, height: 18)
         // Keep all checkmark states in the same identity so accepted →
         // delivered → read can morph in place. Other transport states still
         // replace one compact glyph with another.
@@ -438,6 +512,9 @@ struct ReactionBarPalette {
 struct ReactionBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
+    @ScaledMetric(relativeTo: .caption) private var scaledChipHeight = 28
+    @ScaledMetric(relativeTo: .caption) private var scaledHorizontalPadding = 8
+    @State private var haptics = MessageInteractionHapticEngine()
 
     let reactions: [MessageReaction]
     let isOutgoing: Bool
@@ -500,9 +577,58 @@ struct ReactionBar: View {
     }
 
     private func reactionChip(_ reaction: MessageReaction) -> some View {
+        reactionChipSurface(reaction)
+            // Keep the capsule itself compact while each wrapping-layout cell
+            // exposes a non-overlapping 44 × 44 pt finger target.
+            .padding(.vertical, reactionHitPadding)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Capsule(style: .continuous))
+            .gesture(reactionGesture(for: reaction))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(
+                "\(reaction.emoji), \(reaction.count.formatted())"
+            )
+            .accessibilityValue(
+                reaction.isMine
+                    ? MessagePresentationCopy.selected(locale: locale)
+                    : ""
+            )
+            .accessibilityHint(
+                MessagePresentationCopy.reactionToggleHint(
+                    isMine: reaction.isMine,
+                    locale: locale
+                )
+            )
+            .accessibilityAddTraits(
+                reaction.isMine
+                    ? [.isButton, .isSelected]
+                    : .isButton
+            )
+            .disabled(!isToggleEnabled)
+            .accessibilityAction {
+                guard isToggleEnabled else { return }
+                toggle(reaction)
+            }
+            .accessibilityAction(
+                named: Text(
+                    MessagePresentationCopy.reactionDetails(locale: locale)
+                )
+            ) {
+                guard isToggleEnabled else { return }
+                openDetails(for: reaction)
+            }
+    }
+
+    private var reactionHitPadding: CGFloat {
+        max(0, (44 - reactionChipHeight) / 2)
+    }
+
+    private func reactionChipSurface(
+        _ reaction: MessageReaction
+    ) -> some View {
         HStack(spacing: 3) {
             Text(reaction.emoji)
-                .font(.system(size: 13))
+                .font(.caption)
             Text(reaction.count.formatted())
                 .font(.caption2.monospacedDigit().weight(.semibold))
                 .contentTransition(
@@ -514,8 +640,8 @@ struct ReactionBar: View {
                 ? palette.selectedForeground
                 : palette.foreground
         )
-        .padding(.horizontal, 8)
-        .frame(height: 28)
+        .padding(.horizontal, reactionHorizontalPadding)
+        .frame(height: reactionChipHeight)
         .background(
             reaction.isMine
                 ? palette.selectedBackground
@@ -539,33 +665,6 @@ struct ReactionBar: View {
                     .accessibilityHidden(true)
             }
         }
-        .contentShape(Capsule(style: .continuous))
-        .gesture(reactionGesture(for: reaction))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            "\(reaction.emoji), \(reaction.count.formatted())"
-        )
-        .accessibilityValue(
-            reaction.isMine
-                ? MessagePresentationCopy.selected(locale: locale)
-                : ""
-        )
-        .accessibilityAddTraits(
-            reaction.isMine
-                ? [.isButton, .isSelected]
-                : .isButton
-        )
-        .disabled(!isToggleEnabled)
-        .accessibilityAction {
-            guard isToggleEnabled else { return }
-            toggle(reaction)
-        }
-        .accessibilityAction(
-            named: Text(MessagePresentationCopy.reactionDetails(locale: locale))
-        ) {
-            guard isToggleEnabled else { return }
-            onLongPress(reaction)
-        }
     }
 
     private func reactionGesture(
@@ -577,7 +676,7 @@ struct ReactionBar: View {
                 guard isToggleEnabled else { return }
                 switch result {
                 case .first(true):
-                    onLongPress(reaction)
+                    openDetails(for: reaction)
                 case .second:
                     toggle(reaction)
                 case .first(false):
@@ -588,15 +687,32 @@ struct ReactionBar: View {
 
     private func toggle(_ reaction: MessageReaction) {
         guard isToggleEnabled else { return }
+        haptics.play(
+            MessageInteractionHapticPolicy.reactionToggle(for: reaction)
+        )
         withAnimation(reactionAnimation) {
             onToggle(reaction)
         }
+    }
+
+    private func openDetails(for reaction: MessageReaction) {
+        guard isToggleEnabled else { return }
+        haptics.play(.contextOpened)
+        onLongPress(reaction)
     }
 
     private var reactionAnimation: Animation? {
         reduceMotion
             ? nil
             : .spring(response: 0.24, dampingFraction: 0.84)
+    }
+
+    private var reactionChipHeight: CGFloat {
+        min(44, max(28, scaledChipHeight))
+    }
+
+    private var reactionHorizontalPadding: CGFloat {
+        min(12, max(8, scaledHorizontalPadding))
     }
 }
 
@@ -987,5 +1103,15 @@ private enum MessagePresentationCopy {
 
     static func reactionDetails(locale: Locale) -> String {
         usesRussian(locale: locale) ? "Кто отреагировал" : "Who reacted"
+    }
+
+    static func reactionToggleHint(
+        isMine: Bool,
+        locale: Locale
+    ) -> String {
+        if usesRussian(locale: locale) {
+            return isMine ? "Убрать реакцию" : "Добавить реакцию"
+        }
+        return isMine ? "Remove reaction" : "Add reaction"
     }
 }

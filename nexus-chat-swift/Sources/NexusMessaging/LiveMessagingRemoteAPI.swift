@@ -607,19 +607,76 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         guard message.messageID != nil, message.sequence != nil else {
             throw NexusError.decoding
         }
-        // Some legacy receipts contain only the authoritative id/sequence.
-        // Preserve those fields while projecting the attachment we just sent.
-        if case .media = message.content {
+        let sentAttachment = metadata.mediaAttachment(
+            assetID: AssetID(clientMessageID.rawValue),
+            remoteURL: uploadedURL
+        )
+        // Receipts are authoritative for identity and resolved URLs, but some
+        // legacy servers echo a media object without the local voice waveform
+        // or duration. Merge only absent presentation metadata so an accepted
+        // receipt cannot erase the waveform that was just uploaded.
+        if case let .media(receiptCaption, receiptAttachments) = message.content {
+            let attachments: [MediaAttachment]
+            if receiptAttachments.isEmpty {
+                attachments = [sentAttachment]
+            } else {
+                attachments = receiptAttachments.enumerated().map {
+                    index,
+                    attachment in
+                    index == 0
+                        ? mergedSentAttachment(
+                            receipt: attachment,
+                            fallback: sentAttachment
+                        )
+                        : attachment
+                }
+            }
+            message.content = .media(
+                caption: receiptCaption
+                    ?? (metadata.caption.isEmpty ? nil : metadata.caption),
+                attachments: attachments
+            )
             return message
         }
+        // Some legacy receipts contain only the authoritative id/sequence.
+        // Preserve those fields while projecting the attachment we just sent.
         message.content = .media(
             caption: metadata.caption.isEmpty ? nil : metadata.caption,
-            attachments: [metadata.mediaAttachment(
-                assetID: AssetID(clientMessageID.rawValue),
-                remoteURL: uploadedURL
-            )]
+            attachments: [sentAttachment]
         )
         return message
+    }
+
+    private func mergedSentAttachment(
+        receipt: MediaAttachment,
+        fallback: MediaAttachment
+    ) -> MediaAttachment {
+        let preservesVoiceKind = fallback.kind == .voice
+            && (receipt.kind == .voice || receipt.kind == .audio)
+        return MediaAttachment(
+            assetID: receipt.assetID,
+            kind: preservesVoiceKind ? .voice : receipt.kind,
+            remoteURL: receipt.remoteURL ?? fallback.remoteURL,
+            thumbnailURL: receipt.thumbnailURL ?? fallback.thumbnailURL,
+            fileName: receipt.fileName ?? fallback.fileName,
+            mimeType: receipt.mimeType ?? fallback.mimeType,
+            byteCount: receipt.byteCount ?? fallback.byteCount,
+            duration: receipt.duration ?? fallback.duration,
+            waveformSamples: receipt.waveformSamples.isEmpty
+                ? fallback.waveformSamples : receipt.waveformSamples,
+            isProtected: receipt.isProtected,
+            isViewOnce: receipt.isViewOnce,
+            provider: receipt.provider ?? fallback.provider,
+            attribution: receipt.attribution ?? fallback.attribution,
+            documentID: receipt.documentID ?? fallback.documentID,
+            documentRevision:
+                receipt.documentRevision ?? fallback.documentRevision,
+            document: receipt.document ?? fallback.document,
+            playbackURL: receipt.playbackURL ?? fallback.playbackURL,
+            posterURL: receipt.posterURL ?? fallback.posterURL,
+            legacyURL: receipt.legacyURL ?? fallback.legacyURL,
+            delivery: receipt.delivery ?? fallback.delivery
+        )
     }
 
     private func decodeUploadedURL(_ body: Data) throws -> URL {
@@ -1423,6 +1480,8 @@ enum LegacyMessageCodec {
             mimeType: mime,
             byteCount: rawSize.flatMap { $0 >= 0 ? $0 : nil },
             duration: duration,
+            waveformSamples: kind == .voice
+                ? waveformSamples(in: value) : [],
             isProtected: boolean(
                 value,
                 ["protected", "protect_content", "encrypted"]
@@ -1811,6 +1870,26 @@ enum LegacyMessageCodec {
             }
         }
         return nil
+    }
+
+    private static func waveformSamples(
+        in value: [String: Any]
+    ) -> [Double] {
+        for key in [
+            "waveform", "waveform_samples", "waveformSamples", "amplitudes",
+        ] {
+            guard let raw = value[key] as? [Any] else { continue }
+            let samples = raw.compactMap { item -> Double? in
+                guard let number = item as? NSNumber,
+                      CFGetTypeID(number) != CFBooleanGetTypeID()
+                else {
+                    return nil
+                }
+                return number.doubleValue
+            }
+            return MediaAttachment.normalizedWaveformSamples(samples)
+        }
+        return []
     }
 
     private static func boolean(

@@ -202,6 +202,11 @@ enum ChatListStoryRailPolicy {
     static let firstStoryLaunchDistance: CGFloat = 92
     static let settleThreshold: CGFloat = 0.52
     static let collapseSettleDistance: CGFloat = 18
+    /// Expanding the safe-area story slot can leave UIKit's normalized
+    /// content offset around 30 pt until the next layout pass. Treat that
+    /// transient inset compensation as the visual top so an immediate second
+    /// pull is never ignored.
+    static let expandedTopTolerance: CGFloat = 36
 
     static func expansionProgress(for offset: CGFloat) -> CGFloat {
         min(1, max(0, -offset / fullExpansionDistance))
@@ -264,7 +269,7 @@ enum ChatListStoryRailPolicy {
     ) -> Bool {
         if normalizedOffset <= 1 { return true }
         guard restingExpanded else { return false }
-        return normalizedOffset <= collapseSettleDistance
+        return normalizedOffset <= expandedTopTolerance
     }
 
     static func gestureOffset(

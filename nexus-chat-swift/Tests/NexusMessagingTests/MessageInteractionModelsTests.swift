@@ -5,6 +5,16 @@ import Testing
 
 @Suite("Figma message interaction states")
 struct MessageInteractionModelsTests {
+    @Test("Reaction haptics distinguish add and remove")
+    func reactionHapticPolicyMatchesToggleDirection() {
+        #expect(MessageInteractionHapticPolicy.reactionToggle(
+            for: MessageReaction(emoji: "❤️", count: 3, isMine: false)
+        ) == .reactionAdded)
+        #expect(MessageInteractionHapticPolicy.reactionToggle(
+            for: MessageReaction(emoji: "❤️", count: 4, isMine: true)
+        ) == .reactionRemoved)
+    }
+
     @Test("Incoming and outgoing context actions keep Figma order")
     func typedContextActionsKeepFigmaOrder() {
         let incoming = NexusMessageContextCapabilities(

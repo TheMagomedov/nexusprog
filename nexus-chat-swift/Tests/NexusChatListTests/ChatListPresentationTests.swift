@@ -273,6 +273,15 @@ final class ChatListPresentationTests: XCTestCase {
                 restingExpanded: true
             )
         )
+        XCTAssertTrue(ChatListStoryRailPolicy.startsAtVisualTop(
+            normalizedOffset: 30,
+            restingExpanded: true
+        ))
+        XCTAssertFalse(ChatListStoryRailPolicy.startsAtVisualTop(
+            normalizedOffset:
+                ChatListStoryRailPolicy.expandedTopTolerance + 1,
+            restingExpanded: true
+        ))
     }
 
     func testStrongStoryPullHasASeparateViewerLaunchStage() {

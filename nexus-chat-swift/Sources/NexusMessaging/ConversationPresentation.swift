@@ -108,6 +108,211 @@ struct ConversationComposerLayoutPolicy: Equatable, Sendable {
     }
 }
 
+/// View-local bookkeeping for messages that arrive while the reader is away
+/// from the bottom of the timeline. Keeping ordered stable identities lets the
+/// view render both a numeric jump control and one deterministic unread seam.
+struct ConversationUnseenMessagesState: Equatable, Sendable {
+    private(set) var messageIDs: [String] = []
+
+    var count: Int { messageIDs.count }
+    var firstMessageID: String? { messageIDs.first }
+    var isEmpty: Bool { messageIDs.isEmpty }
+
+    mutating func register(
+        messageID: String,
+        isIncoming: Bool,
+        isNearBottom: Bool
+    ) {
+        guard isIncoming,
+              !isNearBottom,
+              !messageID.isEmpty,
+              !messageIDs.contains(messageID)
+        else { return }
+        messageIDs.append(messageID)
+    }
+
+    mutating func markCaughtUp() {
+        messageIDs.removeAll(keepingCapacity: false)
+    }
+
+    mutating func reconcile(availableMessageIDs: Set<String>) {
+        messageIDs.removeAll { !availableMessageIDs.contains($0) }
+    }
+}
+
+enum ConversationLiveStatusKind: Equatable, Sendable {
+    case regular
+    case online
+    case typing
+    case recordingVoice
+}
+
+/// Maps server/localized subtitle copy to a stable visual status without
+/// changing the actual accessibility label supplied by the host.
+enum ConversationLiveStatusPolicy {
+    static func kind(for subtitle: String?) -> ConversationLiveStatusKind {
+        guard let subtitle else { return .regular }
+        let normalized = subtitle
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard !normalized.isEmpty else { return .regular }
+
+        if normalized.contains("печатает")
+            || normalized.contains("typing")
+        {
+            return .typing
+        }
+        if normalized.contains("записывает")
+            || normalized.contains("recording voice")
+            || normalized.contains("recording audio")
+        {
+            return .recordingVoice
+        }
+        if normalized.contains("онлайн") || normalized.contains("online") {
+            return .online
+        }
+        return .regular
+    }
+}
+
+struct ConversationSearchTextSegment: Equatable, Sendable {
+    let text: String
+    let isMatch: Bool
+}
+
+/// Splits a search result into display segments so SwiftUI can emphasize every
+/// match without injecting markup or losing the original Unicode spelling.
+enum ConversationSearchHighlightPolicy {
+    static func segments(
+        in text: String,
+        matching query: String
+    ) -> [ConversationSearchTextSegment] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !needle.isEmpty else {
+            return text.isEmpty
+                ? []
+                : [ConversationSearchTextSegment(
+                    text: text,
+                    isMatch: false
+                )]
+        }
+
+        var result: [ConversationSearchTextSegment] = []
+        var cursor = text.startIndex
+        while cursor < text.endIndex,
+              let match = text.range(
+                  of: needle,
+                  options: [.caseInsensitive, .diacriticInsensitive],
+                  range: cursor..<text.endIndex
+              )
+        {
+            if cursor < match.lowerBound {
+                result.append(ConversationSearchTextSegment(
+                    text: String(text[cursor..<match.lowerBound]),
+                    isMatch: false
+                ))
+            }
+            result.append(ConversationSearchTextSegment(
+                text: String(text[match]),
+                isMatch: true
+            ))
+            cursor = match.upperBound
+        }
+        if cursor < text.endIndex {
+            result.append(ConversationSearchTextSegment(
+                text: String(text[cursor..<text.endIndex]),
+                isMatch: false
+            ))
+        }
+        return result.isEmpty
+            ? [ConversationSearchTextSegment(text: text, isMatch: false)]
+            : result
+    }
+}
+
+struct ConversationMediaDismissPresentation: Equatable, Sendable {
+    let offsetY: CGFloat
+    let progress: CGFloat
+    let scale: CGFloat
+    let cornerRadius: CGFloat
+    let backdropOpacity: Double
+}
+
+/// Interactive pull-down geometry shared by image and video viewers.
+///
+/// The first part follows the finger, then adds resistance so a long throw does
+/// not detach the media from the display. Completion also considers projected
+/// travel, making a short fast flick feel as responsive as a deliberate drag.
+enum ConversationMediaDismissPolicy {
+    static let completionDistance: CGFloat = 118
+    static let projectedCompletionDistance: CGFloat = 210
+    static let verticalDominance: CGFloat = 1.12
+    private static let resistanceStart: CGFloat = 84
+    private static let resistance: CGFloat = 0.42
+
+    static func presentation(
+        for translation: CGSize,
+        containerHeight: CGFloat
+    ) -> ConversationMediaDismissPresentation {
+        guard let downward = downwardAmount(for: translation) else {
+            return identityPresentation
+        }
+        let height = containerHeight.isFinite
+            ? max(1, containerHeight) : 1
+        let resisted = downward <= resistanceStart
+            ? downward
+            : resistanceStart
+                + (downward - resistanceStart) * resistance
+        let maximumOffset = min(310, height * 0.42)
+        let offset = min(maximumOffset, resisted)
+        let progress = min(1, offset / max(150, height * 0.26))
+
+        return ConversationMediaDismissPresentation(
+            offsetY: offset,
+            progress: progress,
+            scale: 1 - progress * 0.075,
+            cornerRadius: progress * 28,
+            backdropOpacity: 1 - Double(progress) * 0.58
+        )
+    }
+
+    static func shouldDismiss(
+        translation: CGSize,
+        predictedEndTranslation: CGSize
+    ) -> Bool {
+        guard let downward = downwardAmount(for: translation) else {
+            return false
+        }
+        let projected = downwardAmount(for: predictedEndTranslation) ?? 0
+        return downward >= completionDistance
+            || projected >= projectedCompletionDistance
+    }
+
+    private static var identityPresentation:
+        ConversationMediaDismissPresentation
+    {
+        ConversationMediaDismissPresentation(
+            offsetY: 0,
+            progress: 0,
+            scale: 1,
+            cornerRadius: 0,
+            backdropOpacity: 1
+        )
+    }
+
+    private static func downwardAmount(
+        for translation: CGSize
+    ) -> CGFloat? {
+        guard translation.width.isFinite,
+              translation.height.isFinite,
+              translation.height > 0,
+              translation.height
+                > abs(translation.width) * verticalDominance
+        else { return nil }
+        return translation.height
+    }
+}
+
 /// Physical swipe policy shared by every message bubble.
 ///
 /// Reply is deliberately trailing-to-leading on the shipped left-to-right
@@ -220,11 +425,10 @@ enum ConversationPresentation {
     static func usesCompactMediaGrid(
         _ attachments: [MediaAttachment]
     ) -> Bool {
-        // The compact renderer intentionally exposes at most four cells.
-        // Larger albums stay in the ordinary list until the product has a
-        // real album viewer; a visual "+N" overlay alone would make those
-        // hidden attachments impossible to open.
-        guard (2...4).contains(attachments.count) else { return false }
+        // Every attachment remains a real, tappable grid cell. The bounded
+        // upper limit prevents an unusually large backend payload from
+        // becoming one enormous bubble while covering normal messenger albums.
+        guard (2...10).contains(attachments.count) else { return false }
         return attachments.allSatisfy { attachment in
             !attachment.isProtected
                 && !attachment.isViewOnce
@@ -244,11 +448,28 @@ enum ConversationPresentation {
             [[0, 1]]
         case 3:
             [[0], [1, 2]]
-        case 4:
-            [[0, 1], [2, 3]]
+        case 4...10:
+            compactRows(for: attachmentCount)
         default:
             []
         }
+    }
+
+    private static func compactRows(for attachmentCount: Int) -> [[Int]] {
+        guard attachmentCount >= 4 else { return [] }
+        var result: [[Int]] = []
+        var index = 0
+        if !attachmentCount.isMultiple(of: 2) {
+            result.append([0])
+            index = 1
+        }
+        while index < attachmentCount {
+            result.append(
+                Array(index..<min(attachmentCount, index + 2))
+            )
+            index += 2
+        }
+        return result
     }
 
     /// Returns the only attachment that may bypass the ordinary message

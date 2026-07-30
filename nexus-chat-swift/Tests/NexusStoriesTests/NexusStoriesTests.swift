@@ -622,6 +622,114 @@ struct NexusStoriesTests {
         )
     }
 
+    @Test("Story viewer locks one gesture axis after the dead zone")
+    func viewerGestureAxisLock() {
+        #expect(
+            StoryViewerGestureResolver.lockedAxis(
+                current: .undetermined,
+                translation: CGSize(width: 5, height: 7)
+            ) == .undetermined
+        )
+        #expect(
+            StoryViewerGestureResolver.lockedAxis(
+                current: .undetermined,
+                translation: CGSize(width: 11, height: 28)
+            ) == .vertical
+        )
+        #expect(
+            StoryViewerGestureResolver.lockedAxis(
+                current: .vertical,
+                translation: CGSize(width: 140, height: 2)
+            ) == .vertical
+        )
+        #expect(
+            StoryViewerGestureResolver.lockedAxis(
+                current: .undetermined,
+                translation: CGSize(width: -32, height: 8)
+            ) == .horizontal
+        )
+    }
+
+    @Test("Story pull presentation follows with resistance and bounded depth")
+    func viewerPullPresentation() {
+        #expect(
+            StoryViewerGestureResolver.pullPresentation(
+                translationY: -.infinity,
+                viewportHeight: 844
+            ) == .identity
+        )
+        #expect(
+            StoryViewerGestureResolver.pullPresentation(
+                translationY: -40,
+                viewportHeight: 844
+            ) == .identity
+        )
+
+        let partial = StoryViewerGestureResolver.pullPresentation(
+            translationY: 60,
+            viewportHeight: 844
+        )
+        #expect(partial.displayedOffset > 0)
+        #expect(partial.displayedOffset < 60)
+        #expect(partial.progress > 0 && partial.progress < 1)
+        #expect(partial.scale < 1 && partial.scale > 0.948)
+        #expect(partial.cornerRadius > 14 && partial.cornerRadius < 32)
+        #expect(partial.backgroundOpacity < 1)
+
+        let extreme = StoryViewerGestureResolver.pullPresentation(
+            translationY: 2_000,
+            viewportHeight: 844
+        )
+        #expect(extreme.progress == 1)
+        #expect(extreme.displayedOffset <= 844 * 0.42)
+        #expect(abs(extreme.scale - 0.948) < 0.0001)
+        #expect(abs(extreme.backgroundOpacity - 0.54) < 0.0001)
+    }
+
+    @Test("Story dismissal accepts intentional velocity but rejects tiny flicks")
+    func viewerDismissalVelocity() {
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: CGSize(width: 4, height: 31),
+                predictedEndTranslation: CGSize(width: 8, height: 180),
+                startX: 180,
+                width: 390,
+                height: 844,
+                lockedAxis: .vertical
+            ) == .dismiss
+        )
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: CGSize(width: 2, height: 18),
+                predictedEndTranslation: CGSize(width: 5, height: 220),
+                startX: 180,
+                width: 390,
+                height: 844,
+                lockedAxis: .vertical
+            ) == .none
+        )
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: CGSize(width: 3, height: 82),
+                predictedEndTranslation: CGSize(width: 4, height: 96),
+                startX: 180,
+                width: 390,
+                height: 844,
+                lockedAxis: .vertical
+            ) == .none
+        )
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: CGSize(width: 20, height: 130),
+                predictedEndTranslation: CGSize(width: 200, height: 150),
+                startX: 180,
+                width: 390,
+                height: 844,
+                lockedAxis: .vertical
+            ) == .dismiss
+        )
+    }
+
     @Test("Story swipe presentation follows the finger with bounded depth")
     func viewerSwipePresentation() {
         #expect(

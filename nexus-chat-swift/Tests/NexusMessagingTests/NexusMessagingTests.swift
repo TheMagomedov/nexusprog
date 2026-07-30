@@ -373,13 +373,14 @@ struct NexusMessagingTests {
         ])
         let api = LiveMessagingRemoteAPI(client: client)
 
-        _ = try await api.sendAttachment(
+        let message = try await api.sendAttachment(
             context: messagingContext,
             draft: .file(MessagingFileAttachmentDraft(
                 kind: .voice,
                 localFileURL: localURL,
                 mimeType: "audio/m4a",
-                durationSeconds: 3
+                durationSeconds: 3,
+                waveformSamples: [0.1, 0.8, 0.4]
             )),
             clientMessageID: ClientMessageID("voice-operation")
         )
@@ -388,6 +389,69 @@ struct NexusMessagingTests {
         let value = try jsonObject(try #require(requests.last))
         #expect(value["is_voice"] as? Bool == true)
         #expect(value["client_temp_id"] as? String == "voice-operation")
+        let encodedAttachments = try #require(
+            value["attachments"] as? [[String: Any]]
+        )
+        let encodedWaveform = try #require(
+            encodedAttachments.first?["waveform_samples"] as? [NSNumber]
+        )
+        #expect(encodedWaveform.map(\.doubleValue) == [0.1, 0.8, 0.4])
+        guard case let .media(_, attachments) = message.content else {
+            Issue.record("Expected the sparse receipt to retain voice metadata")
+            return
+        }
+        #expect(attachments.first?.waveformSamples == [0.1, 0.8, 0.4])
+    }
+
+    @Test("Voice media receipt cannot erase uploaded waveform metadata")
+    func voiceMediaReceiptMergesSparsePresentationMetadata() async throws {
+        let localURL = try temporaryFile(
+            name: "voice-receipt.m4a",
+            data: Data([0, 1, 2, 3])
+        )
+        defer { try? FileManager.default.removeItem(at: localURL) }
+        let client = RecordingMessagingHTTPClient(responses: [
+            HTTPResponse(
+                statusCode: 200,
+                headers: [:],
+                body: Data(
+                    #"{"url":"https://cdn.nexus.test/uploaded-voice.m4a"}"#.utf8
+                )
+            ),
+            HTTPResponse(
+                statusCode: 200,
+                headers: [:],
+                body: Data(
+                    #"{"id":"voice-media-1","chat_id":"chat","sender_id":"me","created_at":"2026-07-15T10:00:00Z","server_sequence":23,"status":"sent","attachments":[{"asset_id":"server-voice-asset","url":"https://cdn.nexus.test/server-voice.m4a","type":"voice","mime_type":"audio/m4a"}]}"#.utf8
+                )
+            ),
+        ])
+        let api = LiveMessagingRemoteAPI(client: client)
+
+        let message = try await api.sendAttachment(
+            context: messagingContext,
+            draft: .file(MessagingFileAttachmentDraft(
+                kind: .voice,
+                localFileURL: localURL,
+                mimeType: "audio/m4a",
+                durationSeconds: 3,
+                waveformSamples: [0.1, 0.8, 0.4]
+            )),
+            clientMessageID: ClientMessageID("voice-media-operation")
+        )
+
+        guard case let .media(_, attachments) = message.content,
+              let attachment = attachments.first
+        else {
+            Issue.record("Expected a merged voice media receipt")
+            return
+        }
+        #expect(attachment.assetID == AssetID("server-voice-asset"))
+        #expect(attachment.kind == .voice)
+        #expect(attachment.remoteURL?.absoluteString
+            == "https://cdn.nexus.test/server-voice.m4a")
+        #expect(attachment.duration == .seconds(3))
+        #expect(attachment.waveformSamples == [0.1, 0.8, 0.4])
     }
 
     @Test("Multipart body reads the source file in place and verifies its size")
@@ -513,7 +577,7 @@ struct NexusMessagingTests {
     @Test("Voice metadata and incoming file media decode canonically")
     func attachmentMetadataDecoding() throws {
         let data = Data(
-            #"{"messages":[{"id":"m-media","client_message_id":"c-media","chat_id":"chat","sender_id":"peer","created_at":"2026-07-15T10:00:00Z","server_sequence":8,"text":"","attachments":[{"asset_id":"asset-voice","url":"https://cdn.nexus.test/voice.m4a","type":"voice","mime_type":"audio/m4a","duration":12,"size":4096},{"url":"https://cdn.nexus.test/report.pdf","type":"file","name":"report.pdf","mime_type":"application/pdf","size":2048}]}]}"#.utf8
+            #"{"messages":[{"id":"m-media","client_message_id":"c-media","chat_id":"chat","sender_id":"peer","created_at":"2026-07-15T10:00:00Z","server_sequence":8,"text":"","attachments":[{"asset_id":"asset-voice","url":"https://cdn.nexus.test/voice.m4a","type":"voice","mime_type":"audio/m4a","duration":12,"size":4096,"waveform_samples":[0,0.25,2,-1]},{"url":"https://cdn.nexus.test/report.pdf","type":"file","name":"report.pdf","mime_type":"application/pdf","size":2048,"waveform":[0.5]}]}]}"#.utf8
         )
         let page = try LegacyMessageCodec.decodePage(
             data,
@@ -528,7 +592,9 @@ struct NexusMessagingTests {
         #expect(attachments.map(\.kind) == [.voice, .document])
         #expect(attachments[0].assetID == AssetID("asset-voice"))
         #expect(attachments[0].duration == .seconds(12))
+        #expect(attachments[0].waveformSamples == [0, 0.25, 1, 0])
         #expect(attachments[1].fileName == "report.pdf")
+        #expect(attachments[1].waveformSamples.isEmpty)
     }
 
     @Test("Ordinary updated_at does not mark a message as edited")

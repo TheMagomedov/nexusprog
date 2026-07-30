@@ -586,6 +586,7 @@ public struct NexusStoryStrip: View {
         #if os(iOS)
         content.fullScreenCover(item: $selection) { value in
             NexusStoryViewer(store: store, groupID: value.id)
+                .presentationBackground(.clear)
                 .storyViewerTransition(
                     sourceID: value.id,
                     namespace: storyTransition,

@@ -102,9 +102,15 @@ struct ConversationPresentationTests {
             ),
             MediaAttachment(assetID: AssetID("photo-c"), kind: .photo),
         ]
-        let oversizedAlbum = (0..<5).map { index in
+        let extendedAlbum = (0..<5).map { index in
             MediaAttachment(
                 assetID: AssetID("photo-\(index)"),
+                kind: .photo
+            )
+        }
+        let excessiveAlbum = (0..<11).map { index in
+            MediaAttachment(
+                assetID: AssetID("large-photo-\(index)"),
                 kind: .photo
             )
         }
@@ -113,7 +119,8 @@ struct ConversationPresentationTests {
         #expect(!ConversationPresentation.usesCompactMediaGrid([photos[0]]))
         #expect(!ConversationPresentation.usesCompactMediaGrid(mixed))
         #expect(!ConversationPresentation.usesCompactMediaGrid(protected))
-        #expect(!ConversationPresentation.usesCompactMediaGrid(oversizedAlbum))
+        #expect(ConversationPresentation.usesCompactMediaGrid(extendedAlbum))
+        #expect(!ConversationPresentation.usesCompactMediaGrid(excessiveAlbum))
     }
 
     @Test("Compact media albums keep the reference reading order")
@@ -128,10 +135,16 @@ struct ConversationPresentationTests {
             attachmentCount: 4
         ) == [[0, 1], [2, 3]])
         #expect(ConversationPresentation.compactMediaGridRows(
+            attachmentCount: 5
+        ) == [[0], [1, 2], [3, 4]])
+        #expect(ConversationPresentation.compactMediaGridRows(
+            attachmentCount: 8
+        ) == [[0, 1], [2, 3], [4, 5], [6, 7]])
+        #expect(ConversationPresentation.compactMediaGridRows(
             attachmentCount: 1
         ).isEmpty)
         #expect(ConversationPresentation.compactMediaGridRows(
-            attachmentCount: 5
+            attachmentCount: 11
         ).isEmpty)
     }
 
@@ -352,6 +365,133 @@ struct ConversationPresentationTests {
                 maximumHeight: 98
             ) == 98
         )
+    }
+
+    @Test("Unseen messages retain order, deduplicate, and clear at the bottom")
+    func unseenMessageTrackingKeepsOneStableUnreadSeam() {
+        var state = ConversationUnseenMessagesState()
+
+        state.register(
+            messageID: "incoming-1",
+            isIncoming: true,
+            isNearBottom: false
+        )
+        state.register(
+            messageID: "incoming-1",
+            isIncoming: true,
+            isNearBottom: false
+        )
+        state.register(
+            messageID: "outgoing",
+            isIncoming: false,
+            isNearBottom: false
+        )
+        state.register(
+            messageID: "already-visible",
+            isIncoming: true,
+            isNearBottom: true
+        )
+        state.register(
+            messageID: "incoming-2",
+            isIncoming: true,
+            isNearBottom: false
+        )
+
+        #expect(state.count == 2)
+        #expect(state.firstMessageID == "incoming-1")
+
+        state.reconcile(availableMessageIDs: ["incoming-2"])
+        #expect(state.count == 1)
+        #expect(state.firstMessageID == "incoming-2")
+
+        state.markCaughtUp()
+        #expect(state.isEmpty)
+    }
+
+    @Test("Localized live subtitles map to stable animated states")
+    func liveStatusClassificationIsLocalizedAndConservative() {
+        #expect(
+            ConversationLiveStatusPolicy.kind(for: "печатает…") == .typing
+        )
+        #expect(
+            ConversationLiveStatusPolicy.kind(for: "Typing...") == .typing
+        )
+        #expect(
+            ConversationLiveStatusPolicy.kind(
+                for: "записывает голосовое сообщение"
+            ) == .recordingVoice
+        )
+        #expect(
+            ConversationLiveStatusPolicy.kind(for: "online") == .online
+        )
+        #expect(
+            ConversationLiveStatusPolicy.kind(for: "был недавно") == .regular
+        )
+    }
+
+    @Test("Search highlighting finds every case-insensitive Unicode match")
+    func searchHighlightingPreservesOriginalText() {
+        let segments = ConversationSearchHighlightPolicy.segments(
+            in: "Swift swift SWIFT",
+            matching: "swift"
+        )
+
+        #expect(segments.map(\.text).joined() == "Swift swift SWIFT")
+        #expect(segments.filter(\.isMatch).map(\.text)
+            == ["Swift", "swift", "SWIFT"])
+        #expect(
+            ConversationSearchHighlightPolicy.segments(
+                in: "Сообщение",
+                matching: "   "
+            ) == [
+                ConversationSearchTextSegment(
+                    text: "Сообщение",
+                    isMatch: false
+                ),
+            ]
+        )
+    }
+
+    @Test("Media pull-down resists travel and accepts deliberate or fast drags")
+    func mediaDismissPolicyIsInteractiveAndAxisSafe() {
+        let identity = ConversationMediaDismissPolicy.presentation(
+            for: CGSize(width: 80, height: 20),
+            containerHeight: 800
+        )
+        let dragged = ConversationMediaDismissPolicy.presentation(
+            for: CGSize(width: 4, height: 180),
+            containerHeight: 800
+        )
+        let veryLong = ConversationMediaDismissPolicy.presentation(
+            for: CGSize(width: 0, height: 2_000),
+            containerHeight: 800
+        )
+
+        #expect(identity.offsetY == 0)
+        #expect(identity.scale == 1)
+        #expect(dragged.offsetY > 84)
+        #expect(dragged.offsetY < 180)
+        #expect(dragged.progress > 0)
+        #expect(dragged.scale < 1)
+        #expect(dragged.backdropOpacity < 1)
+        #expect(veryLong.offsetY <= 310)
+
+        #expect(ConversationMediaDismissPolicy.shouldDismiss(
+            translation: CGSize(width: 0, height: 118),
+            predictedEndTranslation: CGSize(width: 0, height: 120)
+        ))
+        #expect(ConversationMediaDismissPolicy.shouldDismiss(
+            translation: CGSize(width: 0, height: 72),
+            predictedEndTranslation: CGSize(width: 0, height: 240)
+        ))
+        #expect(!ConversationMediaDismissPolicy.shouldDismiss(
+            translation: CGSize(width: 160, height: 90),
+            predictedEndTranslation: CGSize(width: 260, height: 190)
+        ))
+        #expect(!ConversationMediaDismissPolicy.shouldDismiss(
+            translation: CGSize(width: 0, height: -180),
+            predictedEndTranslation: CGSize(width: 0, height: -260)
+        ))
     }
 
     @Test("Primary chrome is transparent while emoji content stays bounded")

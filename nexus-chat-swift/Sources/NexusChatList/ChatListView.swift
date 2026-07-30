@@ -2733,25 +2733,10 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
                 guard tracksStoryPan else {
                     return
                 }
-                let translatedOffset =
-                    ChatListStoryRailPolicy.gestureOffset(
-                        startOffset: startOffset,
-                        translationY: translation.y,
-                        restingExpanded: restingExpanded
-                    )
-
-                // Once expanded, use a gesture-local zero in both directions.
-                // This remains stable while the safe-area inset catches up and
-                // makes an immediate reverse swipe feel identical to a later
-                // collapse. Compact expansion still follows the native rubber
-                // band so short lists retain their normal resistance.
-                let effectiveOffset = restingExpanded
-                    ? translatedOffset
-                    : (
-                        translatedOffset < startOffset
-                            ? min(nativeOffset, translatedOffset)
-                            : max(nativeOffset, translatedOffset)
-                    )
+                let effectiveOffset = effectiveStoryOffset(
+                    translationY: translation.y,
+                    nativeOffset: nativeOffset
+                )
                 lastEffectiveOffset = effectiveOffset
                 didUpdateStoryRail = true
                 offsetChanged(effectiveOffset)
@@ -2760,7 +2745,33 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
                 let acceptedInteraction =
                     acceptedVerticalDirection
                         && didUpdateStoryRail
-                let releaseOffset = lastEffectiveOffset
+                var releaseOffset = lastEffectiveOffset
+                if acceptedInteraction {
+                    let translation = pan.translation(in: scrollView)
+                    let tracksStoryPan = ChatListStoryRailPolicy.tracksPan(
+                        translationY: translation.y,
+                        startedAtTop: startedAtTop,
+                        restingExpanded: restingExpanded
+                    )
+                    if tracksStoryPan {
+                        // UIKit may deliver the final stretch only with
+                        // `.ended`, especially during a slow test/device
+                        // frame. Commit that last sample so a deliberate
+                        // launch never depends on the previous display frame.
+                        let finalOffset = effectiveStoryOffset(
+                            translationY: translation.y,
+                            nativeOffset: nativeOffset
+                        )
+                        // Pull-down launch uses the furthest sampled stretch:
+                        // UIKit can report either the missing final distance
+                        // or a rebound toward zero at `.ended`. Upward collapse
+                        // intentionally follows the final finger position.
+                        releaseOffset = lastEffectiveOffset < startOffset
+                            ? min(lastEffectiveOffset, finalOffset)
+                            : finalOffset
+                        offsetChanged(releaseOffset)
+                    }
+                }
                 resetInteraction()
                 if acceptedInteraction {
                     scrollingSettled(releaseOffset)
@@ -2776,6 +2787,27 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
             default:
                 break
             }
+        }
+
+        private func effectiveStoryOffset(
+            translationY: CGFloat,
+            nativeOffset: CGFloat
+        ) -> CGFloat {
+            let translatedOffset = ChatListStoryRailPolicy.gestureOffset(
+                startOffset: startOffset,
+                translationY: translationY,
+                restingExpanded: restingExpanded
+            )
+
+            // Once expanded, use a gesture-local zero in both directions.
+            // This remains stable while the safe-area inset catches up.
+            return restingExpanded
+                ? translatedOffset
+                : (
+                    translatedOffset < startOffset
+                        ? min(nativeOffset, translatedOffset)
+                        : max(nativeOffset, translatedOffset)
+                )
         }
 
         private func resetInteraction() {

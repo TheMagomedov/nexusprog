@@ -12,6 +12,7 @@ import UIKit
 struct NexusApp: App {
     @UIApplicationDelegateAdaptor(NexusApplicationDelegate.self)
     private var applicationDelegate
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var coordinator: NexusAppCoordinator?
     @State private var bootstrapError: String?
     @State private var isBootstrapping = false
@@ -21,10 +22,13 @@ struct NexusApp: App {
             Group {
                 if let coordinator {
                     NexusAppRootView(coordinator: coordinator)
+                        .transition(.opacity)
                 } else if let bootstrapError {
                     BootstrapFailureView(message: bootstrapError)
+                        .transition(.opacity)
                 } else {
                     BootstrapProgressView()
+                        .transition(.opacity)
                 }
             }
             .task {
@@ -32,10 +36,12 @@ struct NexusApp: App {
                       !isBootstrapping
                 else { return }
                 isBootstrapping = true
+                defer { isBootstrapping = false }
                 do {
                     let value = try await NexusAppComposition.productionAsync(
                         rollout: .bundledProduction
                     )
+                    try Task.checkCancellation()
                     #if DEBUG && targetEnvironment(simulator)
                     let process = ProcessInfo.processInfo
                     if process.arguments.contains("--nexus-ui-preview"),
@@ -45,11 +51,20 @@ struct NexusApp: App {
                     }
                     #endif
                     applicationDelegate.install(coordinator: value)
-                    coordinator = value
+                    withAnimation(
+                        reduceMotion ? nil : .easeOut(duration: 0.28)
+                    ) {
+                        coordinator = value
+                    }
+                } catch is CancellationError {
+                    return
                 } catch {
-                    bootstrapError = error.localizedDescription
+                    withAnimation(
+                        reduceMotion ? nil : .easeOut(duration: 0.22)
+                    ) {
+                        bootstrapError = error.localizedDescription
+                    }
                 }
-                isBootstrapping = false
             }
             .onOpenURL { url in
                 applicationDelegate.handleDeepLink(url)
@@ -378,6 +393,9 @@ extension NexusApplicationDelegate: @MainActor MessagingDelegate {
 #endif
 
 private struct BootstrapProgressView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPresented = false
+
     var body: some View {
         ZStack {
             LinearGradient(
@@ -386,12 +404,60 @@ private struct BootstrapProgressView: View {
                 endPoint: .bottom
             )
             .ignoresSafeArea()
-            ProgressView()
-                .tint(.white)
-                .controlSize(.large)
-                .accessibilityLabel("Запуск Nexus")
+            VStack(spacing: 18) {
+                Image(systemName: "bubble.left.and.bubble.right.fill")
+                    .font(.system(size: 46, weight: .semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.blue)
+                    .frame(width: 92, height: 92)
+                    .background(
+                        LinearGradient(
+                            colors: [
+                                Color.cyan,
+                                Color.blue,
+                                Color.indigo,
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(
+                            cornerRadius: 26,
+                            style: .continuous
+                        )
+                    )
+                    .shadow(
+                        color: Color.blue.opacity(0.42),
+                        radius: 20,
+                        y: 10
+                    )
+
+                Text("Nexus")
+                    .font(.title.bold())
+                    .foregroundStyle(.white)
+
+                ProgressView()
+                    .tint(.white)
+                    .controlSize(.large)
+            }
+            .scaleEffect(reduceMotion || isPresented ? 1 : 0.9)
+            .offset(y: reduceMotion || isPresented ? 0 : 10)
+            .opacity(reduceMotion || isPresented ? 1 : 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Запуск Nexus")
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            guard !isPresented else { return }
+            if reduceMotion {
+                isPresented = true
+            } else {
+                withAnimation(
+                    .spring(response: 0.48, dampingFraction: 0.82)
+                ) {
+                    isPresented = true
+                }
+            }
+        }
     }
 }
 

@@ -125,10 +125,15 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
           LazyVStack(spacing: 0) {
             profileState(safeAreaTop: geometry.safeAreaInsets.top)
               .offset(y: heroScrollCompensation)
+              .animation(
+                NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+                value: store.profile?.userID
+              )
 
             if store.profile != nil {
               settingsContent
                 .padding(.top, heroScrollCompensation)
+                .nexusEntrance(offset: 10, delay: 0.04)
             }
           }
           .padding(.bottom, 24)
@@ -200,6 +205,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         collapse: collapseHero
       )
       .frame(height: heroHeight)
+      .transition(
+        NexusMotion.presentationTransition(reduceMotion: reduceMotion)
+      )
       .accessibilityIdentifier("settings.profile.hero")
     } else {
       SettingsProfileLoadingHero(
@@ -208,6 +216,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         retry: store.loadProfile
       )
       .frame(height: ProfileSettingsFigmaMetrics.regularHeroHeight)
+      .transition(
+        NexusMotion.presentationTransition(reduceMotion: reduceMotion)
+      )
     }
   }
 
@@ -385,6 +396,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         systemImage: "exclamationmark.triangle.fill",
         dismiss: store.clearMessages
       )
+      .nexusEntrance(offset: -8)
     } else if let notice = store.noticeMessage {
       SettingsNoticeBar(
         message: notice,
@@ -392,6 +404,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         systemImage: "checkmark.circle.fill",
         dismiss: store.clearMessages
       )
+      .nexusEntrance(offset: -8)
     }
   }
 
@@ -466,6 +479,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
     let threshold = ProfileSettingsFigmaMetrics.compactThreshold(
       heroHeight: heroHeight
     )
+    if reduceMotion {
+      return scrollOffset >= threshold ? 1 : 0
+    }
     return min(1, max(0, Double((scrollOffset - threshold + 20) / 20)))
   }
 
@@ -745,6 +761,8 @@ private struct SettingsProfileHero: View {
 }
 
 private struct SettingsProfileLoadingHero: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   let phase: ProfileLoadPhase
   let safeAreaTop: CGFloat
   let retry: () -> Void
@@ -755,26 +773,36 @@ private struct SettingsProfileLoadingHero: View {
         VStack(spacing: 12) {
           Spacer().frame(height: safeAreaTop + 42)
           NexusLogoGlyph(size: 64)
-          switch phase {
-          case .idle, .loading:
-            ProgressView().tint(.white)
-            Text("Загружаем профиль")
-              .font(.headline)
-              .foregroundStyle(.white)
-          case .failed(let message):
-            Text(message)
-              .font(.footnote)
-              .foregroundStyle(.white)
-              .multilineTextAlignment(.center)
-              .lineLimit(3)
-              .padding(.horizontal, 32)
-            Button("Повторить", action: retry)
-              .buttonStyle(.borderedProminent)
-          case .loaded:
-            Text("Профиль недоступен")
-              .font(.headline)
-              .foregroundStyle(.white)
+          Group {
+            switch phase {
+            case .idle, .loading:
+              ProgressView().tint(.white)
+              Text("Загружаем профиль")
+                .font(.headline)
+                .foregroundStyle(.white)
+            case .failed(let message):
+              Text(message)
+                .font(.footnote)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .padding(.horizontal, 32)
+              Button("Повторить", action: retry)
+                .buttonStyle(.borderedProminent)
+                .nexusEntrance(offset: 6, delay: 0.05)
+            case .loaded:
+              Text("Профиль недоступен")
+                .font(.headline)
+                .foregroundStyle(.white)
+            }
           }
+          .transition(
+            NexusMotion.presentationTransition(reduceMotion: reduceMotion)
+          )
+          .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: phase
+          )
           Spacer(minLength: 10)
         }
       }
@@ -913,6 +941,7 @@ private enum FigmaSettingsIconStyle {
 
 private struct FigmaSettingsRow: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   let title: String
   var value: String? = nil
@@ -939,6 +968,11 @@ private struct FigmaSettingsRow: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
           .minimumScaleFactor(0.8)
+          .contentTransition(.interpolate)
+          .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: value
+          )
       }
 
       if showsChevron {
@@ -999,6 +1033,8 @@ private struct FigmaSettingsSeparator: View {
 }
 
 private struct SettingsNoticeBar: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   let message: String
   let tint: Color
   let systemImage: String
@@ -1009,10 +1045,14 @@ private struct SettingsNoticeBar: View {
       HStack(spacing: 10) {
         Image(systemName: systemImage)
           .foregroundStyle(tint)
+          .contentTransition(
+            reduceMotion ? .identity : .symbolEffect(.replace)
+          )
         Text(message)
           .font(.footnote)
           .foregroundStyle(.primary)
           .multilineTextAlignment(.leading)
+          .contentTransition(.interpolate)
         Spacer(minLength: 0)
         Image(systemName: "xmark")
           .font(.caption.bold())
@@ -1021,6 +1061,14 @@ private struct SettingsNoticeBar: View {
       .padding(12)
       .background(settingsCardBackground, in: RoundedRectangle(cornerRadius: 18))
       .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
+      .animation(
+        NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+        value: message
+      )
+      .animation(
+        NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+        value: systemImage
+      )
     }
     .buttonStyle(.plain)
     .accessibilityHint("Закрыть уведомление")

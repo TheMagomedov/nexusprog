@@ -338,11 +338,14 @@ struct MessageDeliveryStatusView: View {
                 EmptyView()
             }
         }
-        .id(state.rawValue)
+        // Keep all checkmark states in the same identity so accepted →
+        // delivered → read can morph in place. Other transport states still
+        // replace one compact glyph with another.
+        .id(motionIdentity(for: presentation.kind))
         .transition(
             reduceMotion
                 ? .opacity
-                : .scale(scale: 0.82).combined(with: .opacity)
+                : NexusMotion.popTransition(reduceMotion: false)
         )
         .animation(
             reduceMotion
@@ -350,6 +353,23 @@ struct MessageDeliveryStatusView: View {
                 : .spring(response: 0.24, dampingFraction: 0.86),
             value: state.rawValue
         )
+    }
+
+    private func motionIdentity(
+        for kind: ConversationDeliveryIndicatorKind
+    ) -> String {
+        switch kind {
+        case .accepted, .delivered, .read:
+            "checkmarks"
+        case .pending:
+            "pending"
+        case .submitting:
+            "submitting"
+        case .retry:
+            "retry"
+        case .hidden:
+            "hidden"
+        }
     }
 }
 
@@ -425,6 +445,28 @@ struct ReactionBar: View {
     let palette: ReactionBarPalette
     let onToggle: (MessageReaction) -> Void
     let onLongPress: (MessageReaction) -> Void
+    let burstEmoji: String?
+    let burstGeneration: UInt64
+
+    init(
+        reactions: [MessageReaction],
+        isOutgoing: Bool,
+        isToggleEnabled: Bool,
+        palette: ReactionBarPalette,
+        onToggle: @escaping (MessageReaction) -> Void,
+        onLongPress: @escaping (MessageReaction) -> Void,
+        burstEmoji: String? = nil,
+        burstGeneration: UInt64 = 0
+    ) {
+        self.reactions = reactions
+        self.isOutgoing = isOutgoing
+        self.isToggleEnabled = isToggleEnabled
+        self.palette = palette
+        self.onToggle = onToggle
+        self.onLongPress = onLongPress
+        self.burstEmoji = burstEmoji
+        self.burstGeneration = burstGeneration
+    }
 
     private var visibleReactions: [MessageReaction] {
         reactions.filter { $0.count > 0 }
@@ -441,8 +483,11 @@ struct ReactionBar: View {
                     .transition(
                         reduceMotion
                             ? .opacity
-                            : .scale(scale: 0.86)
-                                .combined(with: .opacity)
+                            : NexusMotion.popTransition(
+                                reduceMotion: false,
+                                anchor: isOutgoing
+                                    ? .bottomTrailing : .bottomLeading
+                            )
                     )
             }
         }
@@ -485,6 +530,14 @@ struct ReactionBar: View {
                         : palette.border,
                     lineWidth: 0.5
                 )
+        }
+        .overlay {
+            if burstEmoji == reaction.emoji, !reduceMotion {
+                MessageReactionBurstView(emoji: reaction.emoji)
+                    .id(burstGeneration)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .contentShape(Capsule(style: .continuous))
         .gesture(reactionGesture(for: reaction))
@@ -548,13 +601,17 @@ struct ReactionBar: View {
 }
 
 private struct MessageDeliveryCheckmarks: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let count: Int
     let color: Color
 
     var body: some View {
         let visibleCount = min(max(count, 0), 2)
 
-        MessageDeliveryCheckmarkShape(count: visibleCount)
+        MessageDeliveryCheckmarkShape(
+            secondCheckmarkProgress: visibleCount == 2 ? 1 : 0
+        )
             .stroke(
                 color,
                 style: StrokeStyle(
@@ -567,6 +624,12 @@ private struct MessageDeliveryCheckmarks: View {
             .frame(width: 13, height: 11)
             .offset(y: 0.5)
             .fixedSize()
+            .animation(
+                reduceMotion
+                    ? nil
+                    : .spring(response: 0.22, dampingFraction: 0.86),
+                value: visibleCount
+            )
             .accessibilityElement(children: .ignore)
     }
 }
@@ -575,10 +638,15 @@ private struct MessageDeliveryCheckmarks: View {
 /// The drawing stays sharp at every display scale and does not rely on a text
 /// glyph whose spacing can change between iOS versions.
 private struct MessageDeliveryCheckmarkShape: Shape {
-    let count: Int
+    var secondCheckmarkProgress: CGFloat
+
+    var animatableData: CGFloat {
+        get { secondCheckmarkProgress }
+        set { secondCheckmarkProgress = newValue }
+    }
 
     func path(in rect: CGRect) -> Path {
-        guard count > 0, rect.width > 0, rect.height > 0 else {
+        guard rect.width > 0, rect.height > 0 else {
             return Path()
         }
 
@@ -594,17 +662,70 @@ private struct MessageDeliveryCheckmarkShape: Shape {
 
         var path = Path()
 
-        if count == 2 {
-            path.move(to: point(0.6, 3.4))
-            path.addLine(to: point(2.55, 5.4))
-            path.addLine(to: point(7.4, 0.65))
+        // The second tick is always part of the path topology. At zero it is
+        // collapsed into the primary tick's starting point, allowing SwiftUI
+        // to interpolate a true one-to-two checkmark morph.
+        let progress = min(1, max(0, secondCheckmarkProgress))
+        let collapsed = CGPoint(x: 5.45, y: 3.4)
+        func interpolatedPoint(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            point(
+                collapsed.x + (x - collapsed.x) * progress,
+                collapsed.y + (y - collapsed.y) * progress
+            )
         }
+        path.move(to: interpolatedPoint(0.6, 3.4))
+        path.addLine(to: interpolatedPoint(2.55, 5.4))
+        path.addLine(to: interpolatedPoint(7.4, 0.65))
 
         path.move(to: point(5.45, 3.4))
         path.addLine(to: point(7.4, 5.4))
         path.addLine(to: point(12.35, 0.65))
 
         return path
+    }
+}
+
+/// A short, compositor-only acknowledgement for a newly added reaction.
+/// Particles run once per explicit generation and never create an idle loop.
+private struct MessageReactionBurstView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isExpanded = false
+
+    let emoji: String
+
+    private let destinations: [CGSize] = [
+        CGSize(width: -14, height: -18),
+        CGSize(width: 0, height: -23),
+        CGSize(width: 15, height: -16),
+        CGSize(width: -18, height: -5),
+        CGSize(width: 18, height: -2),
+    ]
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(destinations.enumerated()), id: \.offset) {
+                index,
+                destination in
+                Text(emoji)
+                    .font(.system(size: index.isMultiple(of: 2) ? 9 : 8))
+                    .scaleEffect(isExpanded ? 0.58 : 0.92)
+                    .offset(
+                        x: isExpanded ? destination.width : 0,
+                        y: isExpanded ? destination.height : 0
+                    )
+                    .opacity(isExpanded ? 0 : 0.88)
+            }
+        }
+        .frame(width: 28, height: 28)
+        .onAppear {
+            guard !reduceMotion else {
+                isExpanded = true
+                return
+            }
+            withAnimation(.easeOut(duration: 0.46)) {
+                isExpanded = true
+            }
+        }
     }
 }
 

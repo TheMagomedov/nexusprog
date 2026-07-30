@@ -2516,6 +2516,44 @@ struct NexusCallsTests {
                 == "https://api.nexus-corp.ru/uploads/anna%20ivanova.jpg?token=abc%2Fdef&expires=123"
         )
     }
+
+    @Test("call motion is active only in live phases and stays bounded")
+    func callMotionPolicy() {
+        #expect(
+            NexusCallMotionPolicy.showsHalo(for: .ringing)
+        )
+        #expect(
+            NexusCallMotionPolicy.showsHalo(for: .connecting)
+        )
+        #expect(
+            !NexusCallMotionPolicy.showsHalo(for: .connected)
+        )
+        #expect(
+            !NexusCallMotionPolicy.showsHalo(for: .ended)
+        )
+
+        for phase in -8...8 {
+            for index in -2...6 {
+                let scale = NexusCallMotionPolicy.activityBarScale(
+                    index: index,
+                    phase: phase
+                )
+                #expect(scale >= 0.46)
+                #expect(scale <= 1)
+            }
+        }
+
+        #expect(
+            NexusCallMotionPolicy.endDismissDelayMilliseconds(
+                reduceMotion: true
+            ) == 0
+        )
+        #expect(
+            NexusCallMotionPolicy.endDismissDelayMilliseconds(
+                reduceMotion: false
+            ) == 220
+        )
+    }
 }
 
 private actor FixtureHTTPClient: NexusHTTPClient {

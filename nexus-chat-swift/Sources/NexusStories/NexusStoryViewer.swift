@@ -74,10 +74,23 @@ public struct NexusStoryViewer: View {
 
             ForEach(reactionBursts) { burst in
                 StoryReactionBurstView(burst: burst) {
-                    reactionBursts.removeAll { $0.id == burst.id }
+                    withAnimation(
+                        NexusMotion.resolved(
+                            .quick,
+                            reduceMotion: reduceMotion
+                        )
+                    ) {
+                        reactionBursts.removeAll { $0.id == burst.id }
+                    }
                 }
                 .padding(.trailing, 14)
                 .padding(.bottom, 64)
+                .transition(
+                    NexusMotion.popTransition(
+                        reduceMotion: reduceMotion,
+                        anchor: .bottomTrailing
+                    )
+                )
             }
         }
         .preferredColorScheme(.dark)
@@ -227,7 +240,10 @@ public struct NexusStoryViewer: View {
         group: StoryGroup,
         story: StoryItem
     ) -> some View {
-        VStack(spacing: 10) {
+        let swipe = StoryViewerGestureResolver.presentation(
+            translationX: reduceMotion ? 0 : gestureTranslation.width
+        )
+        return VStack(spacing: 10) {
             ZStack {
                 storyContent(story)
                     .id(story.id)
@@ -247,6 +263,7 @@ public struct NexusStoryViewer: View {
                 .allowsHitTesting(false)
 
                 navigationLayer
+                swipeNavigationCue
                 storyChrome(group: group, story: story)
 
                 if showsActionsMenu {
@@ -279,9 +296,16 @@ public struct NexusStoryViewer: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 5)
-        .scaleEffect(1 - pullProgress * 0.055)
+        .scaleEffect(
+            (reduceMotion ? 1 : 1 - pullProgress * 0.055) * swipe.scale
+        )
+        .rotation3DEffect(
+            .degrees(swipe.rotationDegrees),
+            axis: (x: 0, y: 1, z: 0),
+            perspective: 0.36
+        )
         .offset(
-            x: scrubIsActive ? 0 : gestureTranslation.width * 0.10,
+            x: scrubIsActive ? 0 : swipe.xOffset,
             y: max(0, pullOffset)
         )
         .animation(
@@ -299,14 +323,68 @@ public struct NexusStoryViewer: View {
         switch navigationDirection {
         case .forward:
             return .asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity),
-                removal: .move(edge: .leading).combined(with: .opacity)
+                insertion: .modifier(
+                    active: StoryDirectionalTransitionModifier(
+                        xOffset: 34,
+                        opacity: 0,
+                        scale: 0.985
+                    ),
+                    identity: StoryDirectionalTransitionModifier()
+                ),
+                removal: .modifier(
+                    active: StoryDirectionalTransitionModifier(
+                        xOffset: -22,
+                        opacity: 0,
+                        scale: 0.99
+                    ),
+                    identity: StoryDirectionalTransitionModifier()
+                )
             )
         case .backward:
             return .asymmetric(
-                insertion: .move(edge: .leading).combined(with: .opacity),
-                removal: .move(edge: .trailing).combined(with: .opacity)
+                insertion: .modifier(
+                    active: StoryDirectionalTransitionModifier(
+                        xOffset: -34,
+                        opacity: 0,
+                        scale: 0.985
+                    ),
+                    identity: StoryDirectionalTransitionModifier()
+                ),
+                removal: .modifier(
+                    active: StoryDirectionalTransitionModifier(
+                        xOffset: 22,
+                        opacity: 0,
+                        scale: 0.99
+                    ),
+                    identity: StoryDirectionalTransitionModifier()
+                )
             )
+        }
+    }
+
+    @ViewBuilder
+    private var swipeNavigationCue: some View {
+        let translation = gestureTranslation.width
+        if !reduceMotion, abs(translation) > 12, !scrubIsActive {
+            Image(
+                systemName:
+                    translation > 0 ? "chevron.backward" : "chevron.forward"
+            )
+            .font(.system(size: 18, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 38, height: 38)
+            .background(.black.opacity(0.28), in: Circle())
+            .overlay(Circle().stroke(.white.opacity(0.12), lineWidth: 0.5))
+            .scaleEffect(min(1, 0.72 + abs(translation) / 180))
+            .opacity(min(1, Double((abs(translation) - 12) / 42)))
+            .frame(
+                maxWidth: .infinity,
+                alignment: translation > 0 ? .leading : .trailing
+            )
+            .padding(.horizontal, 14)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.opacity)
         }
     }
 
@@ -517,7 +595,10 @@ public struct NexusStoryViewer: View {
                 if showsReactionTray, !store.canManage(story) {
                     reactionTray(story)
                         .transition(
-                            .opacity.combined(with: .move(edge: .bottom))
+                            NexusMotion.popTransition(
+                                reduceMotion: reduceMotion,
+                                anchor: .bottom
+                            )
                         )
                 }
             }
@@ -538,6 +619,7 @@ public struct NexusStoryViewer: View {
     private func progressSegments(_ group: StoryGroup) -> some View {
         HStack(spacing: 3) {
             ForEach(Array(group.stories.indices), id: \.self) { itemIndex in
+                let value = segmentProgress(itemIndex)
                 GeometryReader { proxy in
                     Capsule()
                         .fill(.white.opacity(0.30))
@@ -545,12 +627,19 @@ public struct NexusStoryViewer: View {
                             Capsule()
                                 .fill(.white)
                                 .frame(
-                                    width: proxy.size.width
-                                        * segmentProgress(itemIndex)
+                                    width: proxy.size.width * value
+                                )
+                                .shadow(
+                                    color: .white.opacity(value > 0 ? 0.32 : 0),
+                                    radius: 2
                                 )
                         }
                 }
                 .frame(height: 3)
+                .animation(
+                    reduceMotion ? nil : .linear(duration: 0.055),
+                    value: value
+                )
             }
         }
         .accessibilityElement(children: .ignore)
@@ -806,7 +895,8 @@ public struct NexusStoryViewer: View {
 
     private func reactionTray(_ story: StoryItem) -> some View {
         HStack(spacing: 4) {
-            ForEach(reactions, id: \.self) { emoji in
+            ForEach(Array(reactions.enumerated()), id: \.element) {
+                reactionIndex, emoji in
                 Button {
                     Task {
                         let targetStoryID = story.id
@@ -824,9 +914,16 @@ public struct NexusStoryViewer: View {
                                store.story(id: targetStoryID)?.myReaction
                                 == emoji
                             {
-                                reactionBursts.append(
-                                    StoryReactionBurst(emoji: emoji)
-                                )
+                                withAnimation(
+                                    NexusMotion.resolved(
+                                        .quick,
+                                        reduceMotion: reduceMotion
+                                    )
+                                ) {
+                                    reactionBursts.append(
+                                        StoryReactionBurst(emoji: emoji)
+                                    )
+                                }
                             }
                             withAnimation(
                                 NexusMotion.resolved(
@@ -852,6 +949,10 @@ public struct NexusStoryViewer: View {
                         )
                 }
                 .buttonStyle(NexusLiquidPressStyle())
+                .nexusStaggeredEntrance(
+                    index: reactionIndex,
+                    offset: 6
+                )
                 .disabled(store.busyStoryIDs.contains(story.id))
                 .accessibilityLabel("Реакция \(emoji)")
                 .accessibilityValue(
@@ -977,6 +1078,7 @@ public struct NexusStoryViewer: View {
             .shadow(color: .black.opacity(0.38), radius: 24, y: 10)
             .padding(.top, 76)
             .padding(.trailing, 12)
+            .nexusEntrance(offset: -8)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("story-viewer-actions-menu")
         }
@@ -1290,12 +1392,51 @@ enum StoryNavigationDirection: Equatable {
     case backward
 }
 
+struct StorySwipePresentation: Equatable {
+    let xOffset: CGFloat
+    let scale: CGFloat
+    let rotationDegrees: Double
+
+    static let identity = StorySwipePresentation(
+        xOffset: 0,
+        scale: 1,
+        rotationDegrees: 0
+    )
+}
+
+private struct StoryDirectionalTransitionModifier: ViewModifier {
+    var xOffset: CGFloat = 0
+    var opacity: Double = 1
+    var scale: CGFloat = 1
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: xOffset)
+            .opacity(opacity)
+            .scaleEffect(scale)
+    }
+}
+
 struct StoryVideoSeekRequest: Equatable {
     let id = UUID()
     let progress: Double
 }
 
 enum StoryViewerGestureResolver {
+    static func presentation(
+        translationX: CGFloat
+    ) -> StorySwipePresentation {
+        guard translationX.isFinite else { return .identity }
+        let distance = min(abs(translationX), 140)
+        return StorySwipePresentation(
+            xOffset: min(34, max(-34, translationX * 0.18)),
+            scale: 1 - (0.012 * distance / 140),
+            rotationDegrees: Double(
+                min(1.6, max(-1.6, translationX / 90))
+            )
+        )
+    }
+
     static func resolve(
         translation: CGSize,
         predictedEndTranslation: CGSize,

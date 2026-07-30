@@ -34,4 +34,19 @@ struct NexusMotionTests {
         #expect(NexusLiquidMotion.morph(reduceMotion: false) != nil)
         #expect(NexusLiquidMotion.present(reduceMotion: false) != nil)
     }
+
+    @Test("Stagger delays are nonnegative and bounded")
+    func staggerDelaysAreBounded() {
+        #expect(NexusMotionStagger.delay(for: -3) == 0)
+        #expect(NexusMotionStagger.delay(for: 0) == 0)
+        #expect(NexusMotionStagger.delay(for: 1) == 0.035)
+        #expect(NexusMotionStagger.delay(for: 100) == 0.18)
+        #expect(
+            NexusMotionStagger.delay(
+                for: 3,
+                step: 0.1,
+                maximum: 0.2
+            ) == 0.2
+        )
+    }
 }

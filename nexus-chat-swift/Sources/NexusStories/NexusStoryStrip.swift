@@ -180,6 +180,11 @@ public struct NexusStoryStrip: View {
             ZStack(alignment: .leading) {
                 ForEach(Array(groups.enumerated()), id: \.element.id) {
                     index, group in
+                    let fan = StoryRailPresentationPolicy.compactFan(
+                        index: index,
+                        count: groups.count,
+                        progress: reduceMotion ? 0 : storyLaunchProgress
+                    )
                     Button {
                         selection = StorySelection(id: group.id)
                     } label: {
@@ -190,7 +195,9 @@ public struct NexusStoryStrip: View {
                         )
                     }
                     .buttonStyle(NexusLiquidPressStyle())
-                    .offset(x: CGFloat(index) * 14)
+                    .scaleEffect(fan.scale)
+                    .rotationEffect(.degrees(fan.rotationDegrees))
+                    .offset(x: fan.xOffset, y: fan.yOffset)
                     .zIndex(Double(groups.count - index))
                     .accessibilityLabel(compactAccessibilityLabel(group))
                 }
@@ -297,6 +304,44 @@ public struct NexusStoryStrip: View {
                                 StoryCreateRevealPolicy.contentInset
                             )
                             .id(StoryRailPresentationPolicy.ownTileID)
+                            .scrollTransition(
+                                .interactive,
+                                axis: .horizontal
+                            ) { content, phase in
+                                content
+                                    .opacity(
+                                        StoryRailPresentationPolicy.depth(
+                                            phaseValue:
+                                                reducesCreateTileMotion
+                                                    ? 0 : phase.value
+                                        ).opacity
+                                    )
+                                    .scaleEffect(
+                                        StoryRailPresentationPolicy.depth(
+                                            phaseValue:
+                                                reducesCreateTileMotion
+                                                    ? 0 : phase.value
+                                        ).scale
+                                    )
+                                    .offset(
+                                        y: StoryRailPresentationPolicy.depth(
+                                            phaseValue:
+                                                reducesCreateTileMotion
+                                                    ? 0 : phase.value
+                                        ).yOffset
+                                    )
+                                    .rotation3DEffect(
+                                        .degrees(
+                                            StoryRailPresentationPolicy.depth(
+                                                phaseValue:
+                                                    reducesCreateTileMotion
+                                                        ? 0 : phase.value
+                                            ).rotationDegrees
+                                        ),
+                                        axis: (x: 0, y: 1, z: 0),
+                                        perspective: 0.45
+                                    )
+                            }
                             .transition(stripTransition)
 
                         let launchGroupID =
@@ -326,6 +371,44 @@ public struct NexusStoryStrip: View {
                                     group.id
                                 )
                             )
+                            .scrollTransition(
+                                .interactive,
+                                axis: .horizontal
+                            ) { content, phase in
+                                content
+                                    .opacity(
+                                        StoryRailPresentationPolicy.depth(
+                                            phaseValue:
+                                                reducesCreateTileMotion
+                                                    ? 0 : phase.value
+                                        ).opacity
+                                    )
+                                    .scaleEffect(
+                                        StoryRailPresentationPolicy.depth(
+                                            phaseValue:
+                                                reducesCreateTileMotion
+                                                    ? 0 : phase.value
+                                        ).scale
+                                    )
+                                    .offset(
+                                        y: StoryRailPresentationPolicy.depth(
+                                            phaseValue:
+                                                reducesCreateTileMotion
+                                                    ? 0 : phase.value
+                                        ).yOffset
+                                    )
+                                    .rotation3DEffect(
+                                        .degrees(
+                                            StoryRailPresentationPolicy.depth(
+                                                phaseValue:
+                                                    reducesCreateTileMotion
+                                                        ? 0 : phase.value
+                                            ).rotationDegrees
+                                        ),
+                                        axis: (x: 0, y: 1, z: 0),
+                                        perspective: 0.45
+                                    )
+                            }
                             .zIndex(group.id == launchGroupID ? 2 : 1)
                             .transition(stripTransition)
                         }
@@ -505,7 +588,8 @@ public struct NexusStoryStrip: View {
             NexusStoryViewer(store: store, groupID: value.id)
                 .storyViewerTransition(
                     sourceID: value.id,
-                    namespace: storyTransition
+                    namespace: storyTransition,
+                    reduceMotion: reduceMotion
                 )
         }
         #else
@@ -543,6 +627,49 @@ enum StoryRailPresentationPolicy {
         let eased = bounded * bounded * (3 - (2 * bounded))
         return 1 + (0.42 * eased)
     }
+
+    static func compactFan(
+        index: Int,
+        count: Int,
+        progress: CGFloat
+    ) -> StoryRailFanTransform {
+        let safeCount = max(1, count)
+        let safeIndex = min(max(0, index), safeCount - 1)
+        let bounded = min(1, max(0, progress))
+        let center = CGFloat(safeCount - 1) / 2
+        let distance = CGFloat(safeIndex) - center
+        return StoryRailFanTransform(
+            xOffset: CGFloat(safeIndex) * (14 + 3 * bounded),
+            yOffset: abs(distance) * 2 * bounded,
+            scale: 1 - abs(distance) * 0.025 * bounded,
+            rotationDegrees: Double(distance * 5 * bounded)
+        )
+    }
+
+    static func depth(phaseValue: Double) -> StoryRailDepthTransform {
+        let phase = CGFloat(min(1, max(-1, phaseValue)))
+        let distance = abs(phase)
+        return StoryRailDepthTransform(
+            opacity: Double(1 - (0.22 * distance)),
+            scale: 1 - (0.075 * distance),
+            yOffset: 4 * distance,
+            rotationDegrees: Double(phase * 9)
+        )
+    }
+}
+
+struct StoryRailFanTransform: Equatable {
+    let xOffset: CGFloat
+    let yOffset: CGFloat
+    let scale: CGFloat
+    let rotationDegrees: Double
+}
+
+struct StoryRailDepthTransform: Equatable {
+    let opacity: Double
+    let scale: CGFloat
+    let yOffset: CGFloat
+    let rotationDegrees: Double
 }
 
 enum StoryCreateRevealPolicy {
@@ -1297,10 +1424,11 @@ private extension View {
     @ViewBuilder
     func storyViewerTransition(
         sourceID: String,
-        namespace: Namespace.ID
+        namespace: Namespace.ID,
+        reduceMotion: Bool
     ) -> some View {
         #if os(iOS)
-        if #available(iOS 18.0, *) {
+        if #available(iOS 18.0, *), !reduceMotion {
             navigationTransition(.zoom(sourceID: sourceID, in: namespace))
         } else {
             self

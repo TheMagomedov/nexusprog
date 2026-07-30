@@ -88,6 +88,7 @@ private struct ConversationTimelineBottomPreferenceKey: PreferenceKey {
 /// animation that would fight interactive scrolling.
 private struct TimelineMessageInsertionMotion: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
 
     let isOutgoing: Bool
     @State private var isPresented: Bool
@@ -105,10 +106,13 @@ private struct TimelineMessageInsertionMotion: ViewModifier {
         content
             .opacity(isPresented || reduceMotion ? 1 : 0)
             .offset(
-                x: isPresented || reduceMotion ? 0 : (isOutgoing ? 14 : -14),
-                y: isPresented || reduceMotion ? 0 : 3
+                x: isPresented || reduceMotion ? 0 : insertionOffset,
+                y: isPresented || reduceMotion ? 0 : 4
             )
-            .scaleEffect(isPresented || reduceMotion ? 1 : 0.97)
+            .scaleEffect(
+                isPresented || reduceMotion ? 1 : 0.975,
+                anchor: insertionAnchor
+            )
             .onAppear {
                 guard hasPendingInsertionAnimation else {
                     isPresented = true
@@ -122,16 +126,161 @@ private struct TimelineMessageInsertionMotion: ViewModifier {
                 }
             }
     }
+
+    private var insertionOffset: CGFloat {
+        let trailingSign: CGFloat = layoutDirection == .leftToRight ? 1 : -1
+        return (isOutgoing ? trailingSign : -trailingSign) * 14
+    }
+
+    private var insertionAnchor: UnitPoint {
+        if isOutgoing {
+            return layoutDirection == .leftToRight
+                ? .bottomTrailing : .bottomLeading
+        }
+        return layoutDirection == .leftToRight
+            ? .bottomLeading : .bottomTrailing
+    }
 }
 
-private struct ConversationTimelineMessageFramesPreferenceKey: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
+private struct TimelineMessageRemovalEffect: ViewModifier {
+    let opacity: Double
+    let scale: CGFloat
+    let blurRadius: CGFloat
 
-    static func reduce(
-        value: inout [String: CGRect],
-        nextValue: () -> [String: CGRect]
+    func body(content: Content) -> some View {
+        content
+            .opacity(opacity)
+            .scaleEffect(scale)
+            .blur(radius: blurRadius)
+    }
+
+    static func transition(reduceMotion: Bool) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        return .modifier(
+            active: TimelineMessageRemovalEffect(
+                opacity: 0,
+                scale: 0.975,
+                blurRadius: 4
+            ),
+            identity: TimelineMessageRemovalEffect(
+                opacity: 1,
+                scale: 1,
+                blurRadius: 0
+            )
+        )
+    }
+}
+
+/// Quantizing sub-point layout noise and comparing against the last committed
+/// snapshot prevents geometry feedback from invalidating the timeline several
+/// times in one display frame. Meaningful scroll movement still flows through
+/// to read-visibility checks.
+private enum ConversationTimelineFrameSnapshot {
+    static let epsilon: CGFloat = 0.75
+    private static let quantum: CGFloat = 0.5
+
+    static func normalized(_ frame: CGRect) -> CGRect {
+        CGRect(
+            x: quantized(frame.origin.x),
+            y: quantized(frame.origin.y),
+            width: quantized(frame.size.width),
+            height: quantized(frame.size.height)
+        )
+    }
+
+    static func normalizedIfFinite(_ frame: CGRect) -> CGRect? {
+        guard isFinite(frame) else { return nil }
+        return normalized(frame)
+    }
+
+    static func materiallyDiffers(
+        _ lhs: [String: CGRect],
+        from rhs: [String: CGRect]
+    ) -> Bool {
+        guard lhs.count == rhs.count,
+              lhs.keys.allSatisfy({ rhs[$0] != nil })
+        else { return true }
+        return lhs.contains { key, frame in
+            guard let previous = rhs[key] else { return true }
+            return abs(frame.minX - previous.minX) > epsilon
+                || abs(frame.minY - previous.minY) > epsilon
+                || abs(frame.width - previous.width) > epsilon
+                || abs(frame.height - previous.height) > epsilon
+        }
+    }
+
+    private static func quantized(_ value: CGFloat) -> CGFloat {
+        (value / quantum).rounded() * quantum
+    }
+
+    private static func isFinite(_ frame: CGRect) -> Bool {
+        frame.origin.x.isFinite
+            && frame.origin.y.isFinite
+            && frame.size.width.isFinite
+            && frame.size.height.isFinite
+    }
+}
+
+/// Reports geometry directly from a materialized timeline row. This avoids a
+/// per-message PreferenceKey, whose bound value can be reduced several times
+/// during one SwiftUI layout pass and produce a runtime fault even when its
+/// state consumer is coalesced.
+@MainActor
+private struct ConversationTimelineFrameReporter: View {
+    let messageID: String
+    let report: (String, CGRect?) -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let frame = geometry.frame(
+                in: .named("conversation-timeline")
+            )
+            Color.clear
+                .onChange(of: frame, initial: true) { _, value in
+                    report(messageID, value)
+                }
+                .onDisappear {
+                    report(messageID, nil)
+                }
+        }
+    }
+}
+
+/// Coalesces direct child geometry reports into at most one state commit per
+/// display-sized interval without storing intermediate frames in SwiftUI.
+@MainActor
+private final class ConversationTimelineFrameCoalescer {
+    private var latestFrames: [String: CGRect] = [:]
+    private var scheduledTask: Task<Void, Never>?
+
+    func submit(
+        messageID: String,
+        frame: CGRect?,
+        apply: @escaping @MainActor ([String: CGRect]) -> Void
     ) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+        if let frame,
+           let normalized =
+               ConversationTimelineFrameSnapshot.normalizedIfFinite(frame)
+        {
+            latestFrames[messageID] = normalized
+        } else {
+            latestFrames.removeValue(forKey: messageID)
+        }
+        guard scheduledTask == nil else { return }
+
+        scheduledTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled, let self else { return }
+            let snapshot = self.latestFrames
+            self.scheduledTask = nil
+            apply(snapshot)
+        }
+    }
+
+    func cancel() {
+        scheduledTask?.cancel()
+        scheduledTask = nil
+        latestFrames = [:]
     }
 }
 
@@ -224,12 +373,17 @@ public struct NexusConversationView: View {
     @State private var timelineViewportHeight: CGFloat = 0
     @State private var timelineBottomY: CGFloat = .greatestFiniteMagnitude
     @State private var timelineMessageFrames: [String: CGRect] = [:]
+    @State private var timelineFrameCoalescer =
+        ConversationTimelineFrameCoalescer()
     @State private var isTimelineNearBottom = true
     @State private var hasUnseenIncomingMessage = false
     @State private var isConversationPresented = false
     @State private var hasSeededTimelineMotion = false
     @State private var knownTimelineMessageIDs: Set<ClientMessageID> = []
     @State private var latestKnownTimelineDate: Date?
+    @State private var reactionBurstMessageID: String?
+    @State private var reactionBurstEmoji: String?
+    @State private var reactionBurstGeneration: UInt64 = 0
     @FocusState private var isComposerFocused: Bool
 #if canImport(PhotosUI)
     @State private var showsPhotoPicker = false
@@ -298,65 +452,65 @@ public struct NexusConversationView: View {
             }
             .accessibilityHidden(showsVideoNoteRecorder)
 
-            if showsVideoNoteRecorder {
-                VideoNoteRecordingSheet(
-                    command: videoNoteCaptureCommand,
-                    isLocked: videoNoteCaptureIsLocked,
-                    isCancelArmed: captureDragState.isCancelArmed,
-                    cancelProgress: captureDragState.cancelProgress,
-                    lockProgress: videoNoteCaptureLockProgress,
-                    copy: copy,
-                    onLock: lockVideoNoteCapture,
-                    onCancelFeedback: {
-                        captureHaptics.play(.cancelled)
-                    },
-                    completion: completeVideoNoteCapture
-                )
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .move(edge: .bottom).combined(with: .opacity)
-                )
-                .zIndex(5)
-            }
-
-            if let contextMessage {
-                messageContextOverlay(for: contextMessage)
+            Group {
+                if showsVideoNoteRecorder {
+                    VideoNoteRecordingSheet(
+                        command: videoNoteCaptureCommand,
+                        isLocked: videoNoteCaptureIsLocked,
+                        isCancelArmed: captureDragState.isCancelArmed,
+                        cancelProgress: captureDragState.cancelProgress,
+                        lockProgress: videoNoteCaptureLockProgress,
+                        copy: copy,
+                        onLock: lockVideoNoteCapture,
+                        onCancelFeedback: {
+                            captureHaptics.play(.cancelled)
+                        },
+                        completion: completeVideoNoteCapture
+                    )
                     .transition(
                         reduceMotion
                             ? .opacity
-                            : .asymmetric(
-                                insertion: .scale(
-                                    scale: 0.94,
-                                    anchor: contextMessage.isOutgoing
-                                        ? .bottomTrailing : .bottomLeading
-                                ).combined(with: .opacity),
-                                removal: .scale(
-                                    scale: 0.985,
-                                    anchor: contextMessage.isOutgoing
-                                        ? .bottomTrailing : .bottomLeading
-                                ).combined(with: .opacity)
-                            )
+                            : .move(edge: .bottom).combined(with: .opacity)
                     )
-                    .zIndex(10)
+                }
             }
+            .animation(
+                reduceMotion
+                    ? nil
+                    : .spring(response: 0.28, dampingFraction: 0.86),
+                value: showsVideoNoteRecorder
+            )
+            .zIndex(5)
+
+            Group {
+                if let contextMessage {
+                    messageContextOverlay(for: contextMessage)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .scale(
+                                        scale: 0.94,
+                                        anchor: contextMessage.isOutgoing
+                                            ? .bottomTrailing : .bottomLeading
+                                    ).combined(with: .opacity),
+                                    removal: .scale(
+                                        scale: 0.985,
+                                        anchor: contextMessage.isOutgoing
+                                            ? .bottomTrailing : .bottomLeading
+                                    ).combined(with: .opacity)
+                                )
+                        )
+                }
+            }
+            .animation(
+                reduceMotion
+                    ? nil
+                    : .spring(response: 0.28, dampingFraction: 0.90),
+                value: contextMessage?.id
+            )
+            .zIndex(10)
         }
-        .animation(
-            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.86),
-            value: showsVideoNoteRecorder
-        )
-        .animation(
-            reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.90),
-            value: contextMessage?.id
-        )
-        .animation(
-            NexusLiquidMotion.present(reduceMotion: reduceMotion),
-            value: accessoryMachine.surface
-        )
-        .animation(
-            reduceMotion ? nil : .easeInOut(duration: 0.18),
-            value: messageSelection.isActive
-        )
 #if os(iOS)
         // A conversation is a focused destination, not another root tab.
         // Keeping the system tab bar visible steals the composer's safe area
@@ -415,6 +569,7 @@ public struct NexusConversationView: View {
         }
         .onDisappear {
             isConversationPresented = false
+            timelineFrameCoalescer.cancel()
             mediaPlaybackCoordinator.stopAll()
             store.persistDraftNow()
             store.deactivatePresentation()
@@ -558,7 +713,7 @@ public struct NexusConversationView: View {
                         role: .destructive
                     ) {
                         deletingMessage = nil
-                        store.delete(message, scope: .forEveryone)
+                        deleteMessage(message, scope: .forEveryone)
                     }
                 }
                 Button(
@@ -566,7 +721,7 @@ public struct NexusConversationView: View {
                     role: .destructive
                 ) {
                     deletingMessage = nil
-                    store.delete(message, scope: .onlyForMe)
+                    deleteMessage(message, scope: .onlyForMe)
                 }
             }
             Button(copy("Отмена", "Cancel"), role: .cancel) {
@@ -648,6 +803,14 @@ public struct NexusConversationView: View {
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: store.sendPolicy
+        )
+        .animation(
+            NexusLiquidMotion.present(reduceMotion: reduceMotion),
+            value: accessoryMachine.surface
+        )
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: messageSelection.isActive
         )
         .background(Color.clear.allowsHitTesting(false))
     }
@@ -764,7 +927,7 @@ public struct NexusConversationView: View {
             },
             react: { emoji in
                 dismissMessageContext {
-                    store.toggleReaction(emoji, on: message)
+                    toggleReaction(emoji, on: message)
                 }
             },
             togglePin: {
@@ -788,6 +951,17 @@ public struct NexusConversationView: View {
                 }
             }
         )
+    }
+
+    private func toggleReaction(_ emoji: String, on message: Message) {
+        let isAdding = !store.actionMetadata(for: message).reactions
+            .contains { $0.emoji == emoji && $0.isMine }
+        if isAdding {
+            reactionBurstMessageID = message.id
+            reactionBurstEmoji = emoji
+            reactionBurstGeneration &+= 1
+        }
+        store.toggleReaction(emoji, on: message)
     }
 
     private func presentMessageContext(_ message: Message) {
@@ -845,7 +1019,22 @@ public struct NexusConversationView: View {
     private func deleteSelectedMessages(scope: MessageDeletionScope) {
         let messages = selectedMessages
         messageSelection.cancel()
-        for message in messages {
+        withAnimation(
+            reduceMotion ? nil : .easeOut(duration: 0.2)
+        ) {
+            for message in messages {
+                store.delete(message, scope: scope)
+            }
+        }
+    }
+
+    private func deleteMessage(
+        _ message: Message,
+        scope: MessageDeletionScope
+    ) {
+        withAnimation(
+            reduceMotion ? nil : .easeOut(duration: 0.2)
+        ) {
             store.delete(message, scope: scope)
         }
     }
@@ -1519,6 +1708,9 @@ public struct NexusConversationView: View {
                                                     .targetMessageID != nil,
                                             isHighlighted:
                                                 highlightedMessageID == message.id,
+                                            isContextPresented:
+                                                contextMessage?.clientMessageID
+                                                    == message.clientMessageID,
                                             canReply: store.canReply(to: message),
                                             canEdit: store.canEdit(message),
                                             canReact: store.canReact(to: message),
@@ -1544,7 +1736,7 @@ public struct NexusConversationView: View {
                                             },
                                             edit: { editingMessage = message },
                                             react: {
-                                                store.toggleReaction($0, on: message)
+                                                toggleReaction($0, on: message)
                                             },
                                             togglePin: {
                                                 store.togglePin(message)
@@ -1558,7 +1750,12 @@ public struct NexusConversationView: View {
                                                     return
                                                 }
                                                 presentMessageContext(message)
-                                            }
+                                            },
+                                            reactionBurstEmoji:
+                                                reactionBurstMessageID == message.id
+                                                    ? reactionBurstEmoji : nil,
+                                            reactionBurstGeneration:
+                                                reactionBurstGeneration
                                         )
                                         .onTapGesture {
                                             guard messageSelection.isActive else {
@@ -1592,15 +1789,15 @@ public struct NexusConversationView: View {
                                     : NexusConversationMetric.messageGroupSpacing
                             )
                             .background {
-                                GeometryReader { geometry in
-                                    Color.clear.preference(
-                                        key: ConversationTimelineMessageFramesPreferenceKey.self,
-                                        value: [
-                                            message.id: geometry.frame(
-                                                in: .named("conversation-timeline")
-                                            ),
-                                        ]
-                                    )
+                                ConversationTimelineFrameReporter(
+                                    messageID: message.id
+                                ) { messageID, frame in
+                                    timelineFrameCoalescer.submit(
+                                        messageID: messageID,
+                                        frame: frame
+                                    ) { snapshot in
+                                        applyTimelineFrameSnapshot(snapshot)
+                                    }
                                 }
                             }
                             .modifier(
@@ -1610,6 +1807,12 @@ public struct NexusConversationView: View {
                                         shouldAnimateTimelineInsertion(message)
                                 )
                             )
+                            .transition(.asymmetric(
+                                insertion: .identity,
+                                removal: TimelineMessageRemovalEffect.transition(
+                                    reduceMotion: reduceMotion
+                                )
+                            ))
                             .id(message.id)
                         }
                         Color.clear
@@ -1656,12 +1859,6 @@ public struct NexusConversationView: View {
                 ) { value in
                     timelineBottomY = value
                     updateTimelineBottomState()
-                }
-                .onPreferenceChange(
-                    ConversationTimelineMessageFramesPreferenceKey.self
-                ) { frames in
-                    timelineMessageFrames = frames
-                    markVisibleIncomingRead(frames)
                 }
                 .onChange(of: store.messages.last?.id) { _, newID in
                     guard let newID,
@@ -1770,6 +1967,7 @@ public struct NexusConversationView: View {
         } else {
             bottomComponents = [
                 NexusConversationMetric.writeBarHeight,
+                composerExpansionClearance,
                 store.replyTarget == nil ? 0 : 52,
                 pendingAttachment == nil ? 0 : 60,
                 composerVoiceRecorder.isRecording || showsDraftCounter ? 20 : 0,
@@ -1840,6 +2038,26 @@ public struct NexusConversationView: View {
     /// Requiring a meaningful intersection with the unobscured viewport keeps
     /// read receipts behind what the user could actually see, rather than the
     /// newest message merely present in the loaded model.
+    private func applyTimelineFrameSnapshot(
+        _ frames: [String: CGRect]
+    ) {
+        if ConversationTimelineFrameSnapshot.materiallyDiffers(
+            frames,
+            from: timelineMessageFrames
+        ) {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                timelineMessageFrames = frames
+            }
+        }
+
+        // Even an epsilon-equivalent snapshot can be the one that crosses the
+        // visibility boundary, so read gating always evaluates the freshest
+        // coalesced geometry rather than only committed SwiftUI state.
+        markVisibleIncomingRead(frames)
+    }
+
     private func markVisibleIncomingRead(_ frames: [String: CGRect]) {
         guard ConversationReadVisibilityGate.permitsRead(
             isConversationPresented: isConversationPresented,
@@ -2122,7 +2340,13 @@ public struct NexusConversationView: View {
                         activeVoiceCapture
                             .transition(.opacity)
                     } else {
-                        NexusLiquidCapsule {
+                        NexusLiquidSurface(
+                            shape: RoundedRectangle(
+                                cornerRadius:
+                                    NexusConversationMetric.writeBarFieldRadius,
+                                style: .continuous
+                            )
+                        ) {
                             HStack(alignment: .bottom, spacing: 0) {
                                 TextField(
                                     copy("Сообщение", "Message"),
@@ -2177,14 +2401,25 @@ public struct NexusConversationView: View {
                             .frame(
                                 maxWidth: .infinity,
                                 minHeight: NexusConversationMetric.writeBarContentHeight,
-                                maxHeight: NexusConversationMetric.writeBarContentHeight
+                                maxHeight:
+                                    NexusConversationMetric.writeBarMultilineHeight
                             )
                             .background(
                                 conversationChromeMaterialTint,
-                                in: Capsule(style: .continuous)
+                                in: RoundedRectangle(
+                                    cornerRadius:
+                                        NexusConversationMetric.writeBarFieldRadius,
+                                    style: .continuous
+                                )
                             )
                         }
                         .transition(.opacity)
+                        .animation(
+                            NexusLiquidMotion.morph(
+                                reduceMotion: reduceMotion
+                            ),
+                            value: composerVisualLineCount
+                        )
                     }
 
                     if !showsComposerSendButton {
@@ -2361,6 +2596,27 @@ public struct NexusConversationView: View {
             >= Int(Double(MessagingLimits.maximumTextUnicodeScalars) * 0.9)
     }
 
+    /// TextField reports its exact intrinsic height, while this stable bucket
+    /// drives only the surrounding motion and timeline clearance. Avoiding a
+    /// second geometry preference keeps composer growth from feeding back into
+    /// the conversation-frame preference cycle.
+    private var composerVisualLineCount: Int {
+        let logicalLines = store.draft.split(
+            separator: "\n",
+            omittingEmptySubsequences: false
+        )
+        let estimatedLines = logicalLines.reduce(into: 0) { result, line in
+            let count = max(1, line.unicodeScalars.count)
+            result += max(1, Int(ceil(Double(count) / 30)))
+        }
+        return min(4, max(1, estimatedLines))
+    }
+
+    private var composerExpansionClearance: CGFloat {
+        guard !composerVoiceRecorder.isRecording else { return 0 }
+        return CGFloat(composerVisualLineCount - 1) * 19
+    }
+
     private var showsComposerSendButton: Bool {
         pendingAttachment != nil
             || !store.draft.trimmingCharacters(
@@ -2433,32 +2689,39 @@ public struct NexusConversationView: View {
         let isVoice = captureMachine.mode == .voice
         let isRecording = captureMachine.phase
             == .recording(captureMachine.mode)
-        return NexusLiquidOrb(isInteractive: true) {
-            ZStack {
-                if isRecording {
-                    Circle()
-                        .fill(NexusColor.danger.opacity(0.16))
-                    Circle()
-                        .stroke(
-                            NexusColor.danger.opacity(0.42),
-                            lineWidth: 1.5
+        return NexusPulseHalo(
+            isActive: isRecording,
+            color: NexusColor.danger,
+            lineWidth: 1.5,
+            scale: 1.16
+        ) {
+            NexusLiquidOrb(isInteractive: true) {
+                ZStack {
+                    if isRecording {
+                        Circle()
+                            .fill(NexusColor.danger.opacity(0.16))
+                        Circle()
+                            .stroke(
+                                NexusColor.danger.opacity(0.42),
+                                lineWidth: 1.5
+                            )
+                            .padding(2)
+                    }
+                    Image(systemName: isVoice ? "mic.fill" : "video.fill")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundStyle(
+                            isRecording
+                                ? NexusColor.danger : NexusColor.textPrimary
                         )
-                        .padding(2)
+                        .contentTransition(
+                            reduceMotion ? .identity : .symbolEffect(.replace)
+                        )
                 }
-                Image(systemName: isVoice ? "mic.fill" : "video.fill")
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(
-                        isRecording
-                            ? NexusColor.danger : NexusColor.textPrimary
-                    )
-                    .contentTransition(
-                        reduceMotion ? .identity : .symbolEffect(.replace)
-                    )
+                .frame(
+                    width: NexusConversationMetric.writeBarControlSize,
+                    height: NexusConversationMetric.writeBarControlSize
+                )
             }
-            .frame(
-                width: NexusConversationMetric.writeBarControlSize,
-                height: NexusConversationMetric.writeBarControlSize
-            )
         }
         .frame(
             width: NexusControlMetric.minimumTouch,
@@ -3325,6 +3588,7 @@ private struct MessageBubble: View {
     let replyThumbnailURL: URL?
     let replyCanOpen: Bool
     let isHighlighted: Bool
+    let isContextPresented: Bool
     let canReply: Bool
     let canEdit: Bool
     let canReact: Bool
@@ -3342,6 +3606,10 @@ private struct MessageBubble: View {
     let forward: () -> Void
     let delete: () -> Void
     let presentContext: () -> Void
+    let reactionBurstEmoji: String?
+    let reactionBurstGeneration: UInt64
+
+    @State private var isPressingForContext = false
 
     private var reactions: [MessageReaction] { metadata.reactions }
 
@@ -3398,7 +3666,9 @@ private struct MessageBubble: View {
                             guard canReact, !isActionPending else { return }
                             react(reaction.emoji)
                         },
-                        onLongPress: { _ in presentContext() }
+                        onLongPress: { _ in presentContext() },
+                        burstEmoji: reactionBurstEmoji,
+                        burstGeneration: reactionBurstGeneration
                     )
                     .frame(
                         maxWidth:
@@ -3427,7 +3697,22 @@ private struct MessageBubble: View {
         .animation(messageMotion, value: reactions)
         .animation(messageMotion, value: message.deliveryState.rawValue)
         .animation(messageMotion, value: isActionPending)
-        .onLongPressGesture(minimumDuration: 0.32, perform: presentContext)
+        .nexusLifted(
+            isPressingForContext || isContextPresented,
+            scale: 1.014,
+            offset: -3
+        )
+        .onLongPressGesture(
+            minimumDuration: 0.32,
+            maximumDistance: 18,
+            perform: {
+                isPressingForContext = false
+                presentContext()
+            },
+            onPressingChanged: { isPressing in
+                isPressingForContext = isPressing
+            }
+        )
         .accessibilityAction(
             named: Text(copy("Действия сообщения", "Message actions")),
             presentContext
@@ -4270,7 +4555,10 @@ private struct MessageContextOverlay: View {
             isInteractive: true
         ) {
             HStack(spacing: 0) {
-                ForEach(quickReactions, id: \.self) { emoji in
+                ForEach(
+                    Array(quickReactions.enumerated()),
+                    id: \.element
+                ) { index, emoji in
                     Button {
                         react(emoji)
                     } label: {
@@ -4284,6 +4572,7 @@ private struct MessageContextOverlay: View {
                     }
                     .buttonStyle(NexusLiquidPressStyle())
                     .disabled(isActionPending)
+                    .nexusStaggeredEntrance(index: index, offset: 5)
                 }
                 Button {
                     withAnimation(
@@ -4336,7 +4625,10 @@ private struct MessageContextOverlay: View {
             isInteractive: true
         ) {
             HStack(spacing: 0) {
-                ForEach(extendedReactions, id: \.self) { emoji in
+                ForEach(
+                    Array(extendedReactions.enumerated()),
+                    id: \.element
+                ) { index, emoji in
                     Button {
                         react(emoji)
                     } label: {
@@ -4350,6 +4642,7 @@ private struct MessageContextOverlay: View {
                     }
                     .buttonStyle(NexusLiquidPressStyle())
                     .disabled(isActionPending)
+                    .nexusStaggeredEntrance(index: index, offset: 5)
                 }
             }
             .padding(.horizontal, 4)
@@ -4653,6 +4946,7 @@ private struct SwipeToReplyBubble<Content: View>: View {
 
     @State private var dragOffset: CGFloat = 0
     @State private var crossedThreshold = false
+    @State private var hasEmittedThresholdHaptic = false
 
     var body: some View {
         ZStack(alignment: replyIconAlignment) {
@@ -4663,6 +4957,13 @@ private struct SwipeToReplyBubble<Content: View>: View {
                 .scaleEffect(x: -1, y: 1)
                 .scaleEffect(crossedThreshold ? 1 : 0.88)
                 .opacity(min(1, abs(dragOffset) / 42))
+                .rotationEffect(.degrees(crossedThreshold ? 0 : 8))
+                .animation(
+                    reduceMotion
+                        ? nil
+                        : .spring(response: 0.2, dampingFraction: 0.82),
+                    value: crossedThreshold
+                )
                 .accessibilityHidden(true)
             content()
                 .offset(x: dragOffset)
@@ -4674,22 +4975,19 @@ private struct SwipeToReplyBubble<Content: View>: View {
                     ConversationSwipeToReplyPolicy.minimumDragDistance
             )
                 .onChanged { value in
-                    dragOffset =
-                        ConversationSwipeToReplyPolicy.dragOffset(
-                            for: value.translation,
-                            isEnabled: enabled
-                        )
+                    dragOffset = elasticReplyOffset(
+                        for: value.translation
+                    )
                     let isOverThreshold =
                         ConversationSwipeToReplyPolicy.shouldReply(
                             for: value.translation,
                             isEnabled: enabled
                         )
-                    if isOverThreshold, !crossedThreshold {
-                        crossedThreshold = true
+                    if isOverThreshold, !hasEmittedThresholdHaptic {
+                        hasEmittedThresholdHaptic = true
                         triggerReplyHaptic()
-                    } else if !isOverThreshold || dragOffset == 0 {
-                        crossedThreshold = false
                     }
+                    crossedThreshold = isOverThreshold
                 }
                 .onEnded { value in
                     let shouldReply =
@@ -4709,6 +5007,7 @@ private struct SwipeToReplyBubble<Content: View>: View {
                         dragOffset = 0
                         crossedThreshold = false
                     }
+                    hasEmittedThresholdHaptic = false
 
                     guard enabled,
                           shouldReply
@@ -4719,6 +5018,27 @@ private struct SwipeToReplyBubble<Content: View>: View {
     }
 
     private let replyIconAlignment: Alignment = .trailing
+
+    private func elasticReplyOffset(for translation: CGSize) -> CGFloat {
+        let policyOffset = ConversationSwipeToReplyPolicy.dragOffset(
+            for: translation,
+            isEnabled: enabled
+        )
+        guard policyOffset < 0 else { return 0 }
+
+        let amount = min(
+            abs(translation.width),
+            ConversationSwipeToReplyPolicy.maximumOffset * 4
+        )
+        let trigger = ConversationSwipeToReplyPolicy.triggerDistance
+        guard amount > trigger else { return -amount }
+
+        let resisted = trigger + (amount - trigger) * 0.28
+        return -min(
+            ConversationSwipeToReplyPolicy.maximumOffset,
+            resisted
+        )
+    }
 
     private func triggerReplyHaptic() {
         #if canImport(UIKit)
@@ -5548,16 +5868,25 @@ private struct NexusEmojiPickerPanel: View {
     var body: some View {
         NexusLiquidPanel(cornerRadius: NexusConversationMetric.emojiPanelRadius) {
             VStack(spacing: 0) {
-                if kind == .emoji {
-                    categoryStrip
-                } else {
-                    specialMediaHeader
+                Group {
+                    if kind == .emoji {
+                        categoryStrip
+                    } else {
+                        specialMediaHeader
+                    }
                 }
+                .nexusStaggeredEntrance(index: 0, offset: 7)
+
                 searchBar
+                    .nexusStaggeredEntrance(index: 1, offset: 8)
                 specialMediaRecoveryNotice
+                    .nexusStaggeredEntrance(index: 2, offset: 8)
                 specialMediaSectionPicker
+                    .nexusStaggeredEntrance(index: 2, offset: 8)
                 pickerContent
+                    .nexusStaggeredEntrance(index: 3, offset: 10)
                 pickerToolbar
+                    .nexusStaggeredEntrance(index: 4, offset: 10)
             }
             .padding(.horizontal, NexusConversationMetric.emojiPanelHorizontalInset)
             .padding(.top, 10)
@@ -6518,6 +6847,7 @@ private struct AttachmentPickerSheet: View {
 
             VStack(spacing: 12) {
                 attachmentHeader
+                    .nexusStaggeredEntrance(index: 0, offset: 7)
 
                 NexusLiquidContainer(spacing: 10) {
                     VStack(spacing: 10) {
@@ -6576,6 +6906,7 @@ private struct AttachmentPickerSheet: View {
                                 }
                             }
                             .buttonStyle(NexusLiquidPressStyle())
+                            .nexusStaggeredEntrance(index: 1, offset: 9)
                             .accessibilityHint(copy(
                                 "Открывает системный выбор без копирования всей медиатеки",
                                 "Opens the system picker without reading the whole library"
@@ -6606,6 +6937,7 @@ private struct AttachmentPickerSheet: View {
                                 )
                             }
                         }
+                        .nexusStaggeredEntrance(index: 2, offset: 10)
                     }
                 }
                 .padding(.horizontal, 18)
@@ -6613,6 +6945,7 @@ private struct AttachmentPickerSheet: View {
                 Spacer(minLength: 0)
 
                 attachmentToolbar
+                    .nexusStaggeredEntrance(index: 3, offset: 9)
             }
             .padding(.bottom, 10)
         }
@@ -9117,7 +9450,11 @@ private struct PreparedVideoNoteAttachment: View {
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
                     .background(Color.black.opacity(0.34), in: Circle())
-                    .transition(.scale.combined(with: .opacity))
+                    .transition(
+                        NexusMotion.popTransition(
+                            reduceMotion: reduceMotion
+                        )
+                    )
                     .allowsHitTesting(false)
             }
 
@@ -9131,6 +9468,10 @@ private struct PreparedVideoNoteAttachment: View {
                         ? "speaker.slash.fill" : "speaker.wave.2.fill")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white)
+                        .contentTransition(
+                            reduceMotion
+                                ? .identity : .symbolEffect(.replace)
+                        )
                         .frame(width: 25, height: 25)
                         .background(Color.black.opacity(0.40), in: Circle())
                         .contentShape(Circle())
@@ -9150,6 +9491,10 @@ private struct PreparedVideoNoteAttachment: View {
                 .rotationEffect(.degrees(-90))
                 .padding(4)
                 .allowsHitTesting(false)
+                .animation(
+                    reduceMotion ? nil : .linear(duration: 0.1),
+                    value: progress
+                )
         }
         .contentShape(Circle())
         .onTapGesture(perform: togglePlayback)
@@ -9452,6 +9797,9 @@ private struct PreparedAudioAttachment: View {
             HStack(spacing: 4) {
                 Text(Self.format(seconds: positionSeconds))
                     .monospacedDigit()
+                    .contentTransition(
+                        reduceMotion ? .identity : .numericText()
+                    )
                 Circle()
                     .fill(voiceAccentColor)
                     .frame(width: 3, height: 3)
@@ -9478,8 +9826,14 @@ private struct PreparedAudioAttachment: View {
 
             HStack {
                 Text(Self.format(seconds: positionSeconds))
+                    .contentTransition(
+                        reduceMotion ? .identity : .numericText()
+                    )
                 Spacer(minLength: 0)
                 Text(Self.format(seconds: totalDurationSeconds))
+                    .contentTransition(
+                        reduceMotion ? .identity : .numericText()
+                    )
             }
             .font(.caption2.monospacedDigit())
             .foregroundStyle(voiceSecondaryColor)
@@ -9515,6 +9869,9 @@ private struct PreparedAudioAttachment: View {
                 Text(Self.rateLabel(playbackRate))
                     .font(.system(size: 11, weight: .bold).monospacedDigit())
                     .foregroundStyle(voiceAccentColor)
+                    .contentTransition(
+                        reduceMotion ? .identity : .numericText()
+                    )
                     .frame(width: 30, height: 30)
                     .background(
                         playbackRateBackground,
@@ -9524,6 +9881,9 @@ private struct PreparedAudioAttachment: View {
                 Text(Self.rateLabel(playbackRate))
                     .font(.caption2.monospacedDigit().weight(.bold))
                     .foregroundStyle(voiceAccentColor)
+                    .contentTransition(
+                        reduceMotion ? .identity : .numericText()
+                    )
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(playbackRateBackground, in: Capsule())

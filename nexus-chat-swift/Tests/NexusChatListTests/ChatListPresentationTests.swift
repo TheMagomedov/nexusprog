@@ -95,6 +95,39 @@ final class ChatListPresentationTests: XCTestCase {
         )
     }
 
+    func testRowStaggerIsLimitedToFirstViewportAndNeverReplays() {
+        XCTAssertTrue(
+            ChatListMotionPolicy.allowsStaggeredEntrance(
+                at: 0,
+                hasAppeared: false
+            )
+        )
+        XCTAssertTrue(
+            ChatListMotionPolicy.allowsStaggeredEntrance(
+                at: 5,
+                hasAppeared: false
+            )
+        )
+        XCTAssertFalse(
+            ChatListMotionPolicy.allowsStaggeredEntrance(
+                at: 6,
+                hasAppeared: false
+            )
+        )
+        XCTAssertFalse(
+            ChatListMotionPolicy.allowsStaggeredEntrance(
+                at: 0,
+                hasAppeared: true
+            )
+        )
+        XCTAssertFalse(
+            ChatListMotionPolicy.allowsStaggeredEntrance(
+                at: -1,
+                hasAppeared: false
+            )
+        )
+    }
+
     func testLocalRecentSearchClearNeverRequiresBackendContract() {
         let first = ChatID("first")
         let second = ChatID("second")

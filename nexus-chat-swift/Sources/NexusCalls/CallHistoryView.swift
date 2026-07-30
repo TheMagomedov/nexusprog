@@ -28,6 +28,7 @@ public struct CallHistoryView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .nexusEntrance(offset: 8)
         .accessibilityLabel("Фильтр истории звонков")
       }
       .listRowBackground(Color.clear)
@@ -38,6 +39,10 @@ public struct CallHistoryView: View {
       }
     }
     .listStyle(.plain)
+    .animation(
+      NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+      value: store.visibleRecords.map(\.id)
+    )
     .navigationTitle("Звонки")
     #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
@@ -135,6 +140,7 @@ public struct CallHistoryView: View {
         .padding(.vertical, 56)
         .callHistoryStateRow()
         .id("loading")
+        .nexusEntrance(offset: 10)
         .transition(
           NexusMotion.presentationTransition(reduceMotion: reduceMotion)
         )
@@ -146,6 +152,7 @@ public struct CallHistoryView: View {
       )
       .callHistoryStateRow()
       .id("error")
+      .nexusEntrance(offset: 12)
       .transition(
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)
       )
@@ -157,13 +164,18 @@ public struct CallHistoryView: View {
       )
       .callHistoryStateRow()
       .id("empty-\(store.filter.rawValue)")
+      .nexusEntrance(offset: 12)
       .transition(
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)
       )
     } else {
-      ForEach(store.visibleRecords) { record in
+      ForEach(
+        Array(store.visibleRecords.enumerated()),
+        id: \.element.id
+      ) { index, record in
         historyRow(record)
           .contentShape(Rectangle())
+          .nexusStaggeredEntrance(index: index, offset: 8)
           .opacity(startingCallID == record.callID ? 0.55 : 1)
           .scaleEffect(
             startingCallID == record.callID && !reduceMotion ? 0.985 : 1
@@ -241,6 +253,37 @@ public struct CallHistoryView: View {
           "Проверьте соединение, разрешения и доступность собеседника."
       }
     }
+  }
+}
+
+enum NexusCallMotionPolicy {
+  static func showsHalo(
+    for phase: NexusCallPresentationPhase
+  ) -> Bool {
+    phase == .ringing || phase == .connecting
+  }
+
+  static func activityBarScale(
+    index: Int,
+    phase: Int
+  ) -> CGFloat {
+    let safeIndex = min(3, max(0, index))
+    let normalizedPhase = ((phase % 4) + 4) % 4
+    let distance = abs(safeIndex - normalizedPhase)
+    switch distance {
+    case 0:
+      return 1
+    case 1:
+      return 0.72
+    default:
+      return 0.46
+    }
+  }
+
+  static func endDismissDelayMilliseconds(
+    reduceMotion: Bool
+  ) -> Int64 {
+    reduceMotion ? 0 : 220
   }
 }
 

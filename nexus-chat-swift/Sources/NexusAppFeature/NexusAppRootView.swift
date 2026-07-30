@@ -18,6 +18,9 @@ public struct NexusAppRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Bindable private var coordinator: NexusAppCoordinator
+    @State private var presentedAppearance: ProfileAppearance?
+    @State private var themeTransitionAppearance: ProfileAppearance?
+    @State private var themeCurtainOpacity = 0.0
 
     public init(coordinator: NexusAppCoordinator) {
         self.coordinator = coordinator
@@ -132,11 +135,23 @@ public struct NexusAppRootView: View {
             value: rootPresentationKey
         )
         .preferredColorScheme(rootColorScheme)
+        .overlay {
+            themeTransitionCurtain
+        }
         .environment(
             \.locale,
             Locale(identifier: coordinator.profileLanguage.rawValue)
         )
         .onAppear(perform: coordinator.start)
+        .task(id: coordinator.profileAppearance) {
+            await transitionTheme(to: coordinator.profileAppearance)
+        }
+        .onChange(of: reduceMotion) { _, isReduced in
+            guard isReduced else { return }
+            presentedAppearance = coordinator.profileAppearance
+            themeTransitionAppearance = nil
+            themeCurtainOpacity = 0
+        }
         .task(id: coordinator.authStore.route) {
             await coordinator.synchronizeNotificationSession()
             async let realtime: Void = coordinator.synchronizeRealtimeSession()
@@ -205,7 +220,80 @@ public struct NexusAppRootView: View {
             return .light
         }
         #endif
-        return coordinator.profileAppearance == .dark ? .dark : .light
+        return (presentedAppearance ?? coordinator.profileAppearance) == .dark
+            ? .dark : .light
+    }
+
+    @ViewBuilder
+    private var themeTransitionCurtain: some View {
+        if let appearance = themeTransitionAppearance,
+           themeCurtainOpacity > 0
+        {
+            (appearance == .dark ? Color.black : Color.white)
+                .opacity(themeCurtainOpacity)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    @MainActor
+    private func transitionTheme(to appearance: ProfileAppearance) async {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains(
+            "--nexus-ui-preview-light"
+        ) {
+            presentedAppearance = appearance
+            themeTransitionAppearance = nil
+            themeCurtainOpacity = 0
+            return
+        }
+        #endif
+
+        guard let current = presentedAppearance else {
+            presentedAppearance = appearance
+            return
+        }
+        guard current != appearance else {
+            // A superseding task can target the palette that is still being
+            // presented while the cancelled predecessor left its curtain up.
+            themeTransitionAppearance = nil
+            themeCurtainOpacity = 0
+            return
+        }
+        guard !reduceMotion else {
+            presentedAppearance = appearance
+            themeTransitionAppearance = nil
+            themeCurtainOpacity = 0
+            return
+        }
+
+        themeTransitionAppearance = appearance
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeInOut(duration: 0.13)) {
+            themeCurtainOpacity = 1
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(130))
+        } catch {
+            return
+        }
+        guard !Task.isCancelled else { return }
+
+        // The palette swaps only while the dedicated curtain fully obscures
+        // it. No implicit animation is installed on the full application tree.
+        presentedAppearance = appearance
+        withAnimation(.easeInOut(duration: 0.20)) {
+            themeCurtainOpacity = 0
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(200))
+        } catch {
+            return
+        }
+        guard !Task.isCancelled else { return }
+        themeTransitionAppearance = nil
     }
 
     private var rootPresentationKey: NexusRootPresentationKey {
@@ -445,6 +533,16 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
         case .search: "magnifyingglass"
         }
     }
+
+    var selectedSystemImage: String {
+        switch self {
+        case .contacts: "person.2.fill"
+        case .calls: "phone.fill"
+        case .chats: "bubble.left.and.bubble.right.fill"
+        case .settings: "gearshape.fill"
+        case .search: "magnifyingglass"
+        }
+    }
 }
 
 struct NexusShellTabSelectionResult: Equatable, Sendable {
@@ -481,7 +579,6 @@ enum NexusShellTabSelectionPolicy {
 }
 
 private struct NexusAuthenticatedShell: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     let isDevelopmentPreview: Bool
@@ -774,56 +871,37 @@ private struct NexusAuthenticatedShell: View {
     @available(iOS 18.0, *)
     private var modernTabs: some View {
         TabView(selection: shellTabSelection) {
-            Tab(
-                NexusShellTab.contacts.title,
-                systemImage: NexusShellTab.contacts.systemImage,
-                value: NexusShellTab.contacts
-            ) {
+            Tab(value: NexusShellTab.contacts) {
                 contactsTab
+            } label: {
+                shellTabLabel(.contacts)
             }
 
-            Tab(
-                NexusShellTab.calls.title,
-                systemImage: NexusShellTab.calls.systemImage,
-                value: NexusShellTab.calls
-            ) {
+            Tab(value: NexusShellTab.calls) {
                 callsTab
+            } label: {
+                shellTabLabel(.calls)
             }
 
-            Tab(
-                NexusShellTab.chats.title,
-                systemImage: NexusShellTab.chats.systemImage,
-                value: NexusShellTab.chats
-            ) {
+            Tab(value: NexusShellTab.chats) {
                 chats()
+            } label: {
+                shellTabLabel(.chats)
             }
             .badge(chatListStore.unreadTotal)
 
-            Tab(
-                NexusShellTab.settings.title,
-                systemImage: NexusShellTab.settings.systemImage,
-                value: NexusShellTab.settings
-            ) {
+            Tab(value: NexusShellTab.settings) {
                 settingsTab
+            } label: {
+                shellTabLabel(.settings)
             }
 
             Tab(value: NexusShellTab.search, role: .search) {
                 chats(initiallyPresentsSearch: true)
             } label: {
-                Label(
-                    NexusShellTab.search.title,
-                    systemImage: NexusShellTab.search.systemImage
-                )
+                shellTabLabel(.search)
             }
         }
-        .animation(
-            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: selection
-        )
-        .animation(
-            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: chatListStore.unreadTotal
-        )
     }
     #endif
 
@@ -832,47 +910,34 @@ private struct NexusAuthenticatedShell: View {
             contactsTab
             .tag(NexusShellTab.contacts)
             .tabItem {
-                Label(
-                    NexusShellTab.contacts.title,
-                    systemImage: NexusShellTab.contacts.systemImage
-                )
+                shellTabLabel(.contacts)
             }
 
             callsTab
             .tag(NexusShellTab.calls)
             .tabItem {
-                Label(
-                    NexusShellTab.calls.title,
-                    systemImage: NexusShellTab.calls.systemImage
-                )
+                shellTabLabel(.calls)
             }
 
             chats()
                 .tag(NexusShellTab.chats)
                 .tabItem {
-                    Label(
-                        NexusShellTab.chats.title,
-                        systemImage: NexusShellTab.chats.systemImage
-                    )
+                    shellTabLabel(.chats)
                 }
                 .badge(chatListStore.unreadTotal)
 
             settingsTab
             .tag(NexusShellTab.settings)
             .tabItem {
-                Label(
-                    NexusShellTab.settings.title,
-                    systemImage: NexusShellTab.settings.systemImage
-                )
+                shellTabLabel(.settings)
             }
         }
-        .animation(
-            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: selection
-        )
-        .animation(
-            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: chatListStore.unreadTotal
+    }
+
+    private func shellTabLabel(_ tab: NexusShellTab) -> some View {
+        NexusShellTabLabel(
+            tab: tab,
+            isSelected: selection == tab
         )
     }
 
@@ -1424,6 +1489,36 @@ private struct NexusAuthenticatedShell: View {
         }
         .frame(minHeight: 58)
         .contentShape(Rectangle())
+    }
+}
+
+private struct NexusShellTabLabel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let tab: NexusShellTab
+    let isSelected: Bool
+
+    var body: some View {
+        Label {
+            Text(tab.title)
+        } icon: {
+            tabIcon
+        }
+    }
+
+    @ViewBuilder
+    private var tabIcon: some View {
+        let image = Image(
+            systemName: isSelected
+                ? tab.selectedSystemImage : tab.systemImage
+        )
+        if reduceMotion {
+            image
+        } else {
+            image
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: isSelected)
+        }
     }
 }
 

@@ -189,6 +189,16 @@ public struct NexusAuthView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
+                .contentTransition(
+                    reduceMotion ? .identity : .interpolate
+                )
+                .animation(
+                    NexusMotion.resolved(
+                        .quick,
+                        reduceMotion: reduceMotion
+                    ),
+                    value: navigationTitle
+                )
 
             Color.clear
                 .frame(
@@ -210,16 +220,35 @@ public struct NexusAuthView: View {
         switch store.route {
         case let .email(mode):
             emailStep(mode: mode)
-                .transition(.opacity.combined(with: .move(edge: .leading)))
+                .transition(
+                    NexusMotion.directionalTransition(
+                        edge: .leading,
+                        reduceMotion: reduceMotion
+                    )
+                )
         case let .code(challenge):
             codeStep(challenge: challenge)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
+                .transition(
+                    NexusMotion.directionalTransition(
+                        edge: .trailing,
+                        reduceMotion: reduceMotion
+                    )
+                )
         case .profileSetup:
             profileStep
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
+                .transition(
+                    NexusMotion.directionalTransition(
+                        edge: .trailing,
+                        reduceMotion: reduceMotion
+                    )
+                )
         case .sessionRecovery:
             sessionRecoveryStep
-                .transition(.opacity)
+                .transition(
+                    NexusMotion.presentationTransition(
+                        reduceMotion: reduceMotion
+                    )
+                )
         case .bootstrapping, .authenticated:
             EmptyView()
         }
@@ -229,12 +258,14 @@ public struct NexusAuthView: View {
         VStack(spacing: 0) {
             NexusBrandMark(size: min(92, brandSize))
                 .padding(.top, NexusSpacing.xs)
+                .nexusStaggeredEntrance(index: 0, offset: 8)
 
             Text("Nexus")
                 .font(.title.bold())
                 .foregroundStyle(.primary)
                 .padding(.top, NexusSpacing.sm)
                 .padding(.bottom, NexusSpacing.lg)
+                .nexusStaggeredEntrance(index: 1, offset: 8)
 
             stepHeading(
                 title: mode == .signIn
@@ -245,6 +276,7 @@ public struct NexusAuthView: View {
                     "Enter your email and we’ll send a verification code."
                 )
             )
+            .nexusStaggeredEntrance(index: 2, offset: 8)
 
             AuthTextField(
                 title: copy("Электронная почта", "Email address"),
@@ -298,6 +330,7 @@ public struct NexusAuthView: View {
                 "Verification email sent"
             ))
             .padding(.bottom, NexusSpacing.lg)
+            .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
                 title: copy("Введите код", "Enter code"),
@@ -306,6 +339,7 @@ public struct NexusAuthView: View {
                     "We sent a code to \(challenge.email)"
                 )
             )
+            .nexusStaggeredEntrance(index: 1, offset: 8)
 
             Button(action: store.changeEmail) {
                 Text(copy("Изменить адрес", "Change email"))
@@ -391,6 +425,7 @@ public struct NexusAuthView: View {
                 "Profile setup"
             ))
             .padding(.bottom, NexusSpacing.lg)
+            .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
                 title: copy("Ваш профиль", "Your profile"),
@@ -399,6 +434,7 @@ public struct NexusAuthView: View {
                     "Add your name and a unique username. You can change them later."
                 )
             )
+            .nexusStaggeredEntrance(index: 1, offset: 8)
 
             VStack(spacing: 0) {
                 AuthTextField(
@@ -480,6 +516,7 @@ public struct NexusAuthView: View {
                 )
             )
             .padding(.bottom, NexusSpacing.lg)
+            .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
                 title: copy("Код принят", "Code accepted"),
@@ -488,6 +525,7 @@ public struct NexusAuthView: View {
                     "There is no need to enter the code again. We’re loading your profile."
                 )
             )
+            .nexusStaggeredEntrance(index: 1, offset: 8)
 
             errorNotice
                 .padding(.top, store.errorMessage == nil ? 0 : NexusSpacing.lg)
@@ -568,7 +606,6 @@ public struct NexusAuthView: View {
                 in: Circle()
             )
             .accessibilityLabel(accessibilityLabel)
-            .nexusEntrance(offset: 8)
     }
 
     private func primaryButton(

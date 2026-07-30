@@ -1,5 +1,32 @@
 import SwiftUI
 
+private struct NexusDirectionalTransitionModifier: ViewModifier {
+    let edge: Edge
+    let distance: CGFloat
+    let scale: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(opacity)
+            .scaleEffect(scale)
+            .offset(translation)
+    }
+
+    private var translation: CGSize {
+        switch edge {
+        case .top:
+            CGSize(width: 0, height: -distance)
+        case .leading:
+            CGSize(width: -distance, height: 0)
+        case .bottom:
+            CGSize(width: 0, height: distance)
+        case .trailing:
+            CGSize(width: distance, height: 0)
+        }
+    }
+}
+
 public enum NexusColor {
     public static let ink = Color(red: 0.025, green: 0.035, blue: 0.055)
     public static let inkElevated = Color(red: 0.055, green: 0.075, blue: 0.105)
@@ -89,6 +116,52 @@ public enum NexusMotion {
         guard !reduceMotion else { return .identity }
         return .asymmetric(
             insertion: .opacity.combined(with: .move(edge: .top)),
+            removal: .opacity
+        )
+    }
+
+    /// Compact controls, reaction pills and transient badges use a restrained
+    /// pop that preserves their final geometry. This avoids reflowing the
+    /// surrounding layout while still making the state change discoverable.
+    public static func popTransition(
+        reduceMotion: Bool,
+        anchor: UnitPoint = .center
+    ) -> AnyTransition {
+        guard !reduceMotion else { return .identity }
+        return .asymmetric(
+            insertion: .opacity.combined(
+                with: .scale(scale: 0.82, anchor: anchor)
+            ),
+            removal: .opacity.combined(
+                with: .scale(scale: 0.96, anchor: anchor)
+            )
+        )
+    }
+
+    /// Message-like surfaces enter from their semantic origin with a very
+    /// small translation. The distance is intentionally bounded so movement
+    /// remains comfortable on 120 Hz displays and never competes with native
+    /// scrolling physics.
+    public static func directionalTransition(
+        edge: Edge,
+        reduceMotion: Bool
+    ) -> AnyTransition {
+        guard !reduceMotion else { return .identity }
+        return .asymmetric(
+            insertion: .modifier(
+                active: NexusDirectionalTransitionModifier(
+                    edge: edge,
+                    distance: 14,
+                    scale: 0.985,
+                    opacity: 0
+                ),
+                identity: NexusDirectionalTransitionModifier(
+                    edge: edge,
+                    distance: 0,
+                    scale: 1,
+                    opacity: 1
+                )
+            ),
             removal: .opacity
         )
     }

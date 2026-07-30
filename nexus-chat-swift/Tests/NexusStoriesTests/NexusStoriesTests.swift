@@ -493,6 +493,44 @@ struct NexusStoriesTests {
         #expect(StoryRailPresentationPolicy.emphasisScale(for: 2) == 1.42)
     }
 
+    @Test("Story rail fan and depth stay bounded at gesture extremes")
+    func storyRailMotionBounds() {
+        let resting = StoryRailPresentationPolicy.compactFan(
+            index: 2,
+            count: 3,
+            progress: -1
+        )
+        #expect(resting.xOffset == 28)
+        #expect(resting.yOffset == 0)
+        #expect(resting.scale == 1)
+        #expect(resting.rotationDegrees == 0)
+
+        let expanded = StoryRailPresentationPolicy.compactFan(
+            index: 2,
+            count: 3,
+            progress: 2
+        )
+        #expect(expanded.xOffset == 34)
+        #expect(expanded.yOffset == 2)
+        #expect(expanded.scale == 0.975)
+        #expect(expanded.rotationDegrees == 5)
+
+        let leadingDepth = StoryRailPresentationPolicy.depth(
+            phaseValue: -10
+        )
+        let centeredDepth = StoryRailPresentationPolicy.depth(
+            phaseValue: 0
+        )
+        #expect(leadingDepth.opacity == 0.78)
+        #expect(leadingDepth.scale == 0.925)
+        #expect(leadingDepth.yOffset == 4)
+        #expect(leadingDepth.rotationDegrees == -9)
+        #expect(centeredDepth.opacity == 1)
+        #expect(centeredDepth.scale == 1)
+        #expect(centeredDepth.yOffset == 0)
+        #expect(centeredDepth.rotationDegrees == 0)
+    }
+
     @Test("Create story reveal is continuous and snaps only near completion")
     func createStoryRevealPolicy() {
         let rest = StoryCreateRevealPolicy.restOffset
@@ -582,6 +620,31 @@ struct NexusStoriesTests {
                 width: 390
             ) == .dismiss
         )
+    }
+
+    @Test("Story swipe presentation follows the finger with bounded depth")
+    func viewerSwipePresentation() {
+        #expect(
+            StoryViewerGestureResolver.presentation(
+                translationX: .infinity
+            ) == .identity
+        )
+
+        let forward = StoryViewerGestureResolver.presentation(
+            translationX: -400
+        )
+        #expect(forward.xOffset == -34)
+        #expect(abs(forward.scale - 0.988) < 0.0001)
+        #expect(forward.rotationDegrees == -1.6)
+
+        let backward = StoryViewerGestureResolver.presentation(
+            translationX: 100
+        )
+        #expect(backward.xOffset == 18)
+        #expect(backward.scale < 1)
+        #expect(backward.scale >= 0.988)
+        #expect(backward.rotationDegrees > 0)
+        #expect(backward.rotationDegrees <= 1.6)
     }
 
     @Test("Story scrub mapping is continuous and clamps to media bounds")

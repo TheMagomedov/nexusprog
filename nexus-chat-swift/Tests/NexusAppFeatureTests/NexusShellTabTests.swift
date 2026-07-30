@@ -20,6 +20,7 @@ struct NexusShellTabTests {
         for tab in NexusShellTab.allCases {
             #expect(!tab.title.isEmpty)
             #expect(!tab.systemImage.isEmpty)
+            #expect(!tab.selectedSystemImage.isEmpty)
         }
     }
 

@@ -22,7 +22,11 @@ public struct NexusActiveCallView: View {
         Group {
             if let state = model.state {
                 callContent(state)
-                    .transition(.opacity)
+                    .transition(
+                        NexusMotion.presentationTransition(
+                            reduceMotion: reduceMotion
+                        )
+                    )
             } else {
                 Color.black.ignoresSafeArea()
             }
@@ -36,11 +40,21 @@ public struct NexusActiveCallView: View {
             NexusLiquidMotion.morph(reduceMotion: reduceMotion),
             value: model.state?.phase
         )
-        .onChange(of: model.state?.phase) { _, phase in
-            if phase == .ended { dismiss() }
-        }
-        .task {
-            if model.state?.phase == .ended { dismiss() }
+        .task(id: model.state?.phase) {
+            guard let state = model.state, state.phase == .ended else {
+                return
+            }
+            let delay = NexusCallMotionPolicy.endDismissDelayMilliseconds(
+                reduceMotion: reduceMotion
+            )
+            if delay > 0 {
+                try? await Task.sleep(for: .milliseconds(delay))
+            }
+            guard !Task.isCancelled,
+                  model.state?.id == state.id,
+                  model.state?.phase == .ended
+            else { return }
+            dismiss()
         }
     }
 
@@ -62,15 +76,7 @@ public struct NexusActiveCallView: View {
                         .font(.system(size: 29, weight: .semibold, design: .rounded))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
-                    phaseLabel(state)
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.78))
-                        .id(state.phase.rawValue)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .move(edge: .top).combined(with: .opacity)
-                        )
+                    phaseStatus(state)
                 }
                 .padding(.top, 42)
                 .padding(.horizontal, 28)
@@ -118,6 +124,10 @@ public struct NexusActiveCallView: View {
             NexusLiquidMotion.morph(reduceMotion: reduceMotion),
             value: state.hasRemoteVideo
         )
+        .scaleEffect(
+            state.phase == .ended && !reduceMotion ? 0.985 : 1
+        )
+        .opacity(state.phase == .ended ? 0.32 : 1)
     }
 
     @ViewBuilder
@@ -128,26 +138,30 @@ public struct NexusActiveCallView: View {
         {
             NexusRTCVideoRenderer(reference: remote, mirrored: false)
                 .ignoresSafeArea()
+                .transition(.opacity)
                 .accessibilityLabel("Видео собеседника")
         } else {
             VStack(spacing: 20) {
-                Group {
-                    if !reduceMotion, state.phase == .ringing {
-                        PhaseAnimator([false, true]) { emphasized in
-                            peerAvatar(state)
-                                .scaleEffect(emphasized ? 1.035 : 1)
-                                .opacity(emphasized ? 1 : 0.92)
-                        } animation: { _ in
-                            .easeInOut(duration: 0.9)
-                        }
-                    } else {
-                        peerAvatar(state)
-                    }
+                NexusPulseHalo(
+                    isActive: NexusCallMotionPolicy.showsHalo(
+                        for: state.phase
+                    ),
+                    color: state.phase == .connecting
+                        ? NexusColor.violet : NexusColor.electricBlue,
+                    lineWidth: 2,
+                    scale: 1.16
+                ) {
+                    peerAvatar(state)
                 }
                 Text(state.mediaType == .video ? "Ожидаем видео" : "Аудиозвонок")
                     .font(.headline)
                     .foregroundStyle(.white.opacity(0.7))
             }
+            .transition(
+                NexusMotion.popTransition(
+                    reduceMotion: reduceMotion
+                )
+            )
             .accessibilityElement(children: .combine)
         }
     }
@@ -164,6 +178,30 @@ public struct NexusActiveCallView: View {
         .overlay {
             Circle().stroke(.white.opacity(0.18), lineWidth: 1)
         }
+    }
+
+    @ViewBuilder
+    private func phaseStatus(_ state: NexusActiveCallState) -> some View {
+        HStack(spacing: 7) {
+            phaseLabel(state)
+            if state.phase == .connected {
+                NexusConnectedCallActivity()
+                    .transition(
+                        NexusMotion.popTransition(
+                            reduceMotion: reduceMotion
+                        )
+                    )
+            }
+        }
+        .font(.callout.monospacedDigit())
+        .foregroundStyle(.white.opacity(0.78))
+        .id(state.phase.rawValue)
+        .transition(
+            reduceMotion
+                ? .opacity
+                : .move(edge: .top).combined(with: .opacity)
+        )
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
@@ -269,6 +307,19 @@ public struct NexusActiveCallView: View {
                     destructive ? Color.red : Color.white.opacity(selected ? 0.28 : 0.16),
                     in: Circle()
                 )
+                .overlay {
+                    Circle()
+                        .stroke(
+                            .white.opacity(
+                                selected && !destructive ? 0.32 : 0
+                            ),
+                            lineWidth: 1
+                        )
+                        .scaleEffect(selected ? 1 : 0.9)
+                }
+                .scaleEffect(
+                    selected && !destructive && !reduceMotion ? 1.035 : 1
+                )
         }
         .buttonStyle(NexusLiquidPressStyle())
         .foregroundStyle(.white)
@@ -285,9 +336,10 @@ public struct NexusActiveCallView: View {
     }
 
     private var controlTransition: AnyTransition {
-        reduceMotion
-            ? .opacity
-            : .scale(scale: 0.82, anchor: .bottom).combined(with: .opacity)
+        NexusMotion.popTransition(
+            reduceMotion: reduceMotion,
+            anchor: .bottom
+        )
     }
 
     private func initials(_ value: String) -> String {
@@ -305,6 +357,41 @@ public struct NexusActiveCallView: View {
             return String(format: "%d:%02d:%02d", hours, minutes, seconds)
         }
         return String(format: "%02d:%02d", minutes, seconds)
+    }
+}
+
+private struct NexusConnectedCallActivity: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            bars(phase: 1)
+        } else {
+            PhaseAnimator(Array(0..<4)) { phase in
+                bars(phase: phase)
+            } animation: { _ in
+                .easeInOut(duration: 0.34)
+            }
+        }
+    }
+
+    private func bars(phase: Int) -> some View {
+        HStack(alignment: .center, spacing: 2) {
+            ForEach(0..<4, id: \.self) { index in
+                Capsule()
+                    .fill(.white.opacity(0.78))
+                    .frame(width: 2.5, height: 11)
+                    .scaleEffect(
+                        y: NexusCallMotionPolicy.activityBarScale(
+                            index: index,
+                            phase: phase
+                        ),
+                        anchor: .center
+                    )
+            }
+        }
+        .frame(width: 18, height: 14)
+        .accessibilityHidden(true)
     }
 }
 

@@ -35,6 +35,7 @@ public struct ChatListView: View {
     @State private var canAutoLaunchFirstStory = false
     @State private var isEditingChats = false
     @State private var selectedChatIDs = Set<ChatID>()
+    @State private var presentedChatRowIDs = Set<ChatID>()
     @State private var searchCategory = ChatListSearchCategory.chats
     @State private var localRecentHistory = ChatListLocalRecentHistory()
     @State private var showsClearRecentConfirmation = false
@@ -89,9 +90,6 @@ public struct ChatListView: View {
                 #endif
 
                 if !isSearchPresented, shouldShowAuxiliarySection {
-                    if store.isShowingCachedFallback {
-                        connectionNotice
-                    }
                     if let message = store.lastErrorMessage,
                        ChatListPresentation.showsStandaloneLoadError(
                            phase: store.phase,
@@ -124,8 +122,10 @@ public struct ChatListView: View {
 
                 if isSearchPresented {
                     searchSurfaceContent
+                        .transition(searchSurfaceTransition)
                 } else {
                     content
+                        .transition(searchSurfaceTransition)
                 }
             }
             .accessibilityIdentifier("chat-list-scroll")
@@ -158,6 +158,13 @@ public struct ChatListView: View {
                         reduceMotion
                             ? .identity
                             : .move(edge: .top).combined(with: .opacity)
+                    )
+                    .animation(
+                        NexusMotion.resolved(
+                            .quick,
+                            reduceMotion: reduceMotion
+                        ),
+                        value: store.isShowingCachedFallback
                     )
             }
         }
@@ -225,6 +232,7 @@ public struct ChatListView: View {
         }
         .onChange(of: displayedChats.map(\.chatID)) { _, visibleIDs in
             selectedChatIDs.formIntersection(Set(visibleIDs))
+            presentedChatRowIDs.formIntersection(Set(visibleIDs))
             if visibleIDs.isEmpty { endEditing() }
         }
         .onChange(of: store.scope) { _, _ in
@@ -401,6 +409,16 @@ public struct ChatListView: View {
                             : .move(edge: .top).combined(with: .opacity)
                     )
             }
+
+            if store.isShowingCachedFallback {
+                connectionNotice
+                    .nexusEntrance(offset: -8)
+                    .transition(
+                        NexusMotion.topBannerTransition(
+                            reduceMotion: reduceMotion
+                        )
+                    )
+            }
         }
         .background {
             topChromeBackground
@@ -574,6 +592,10 @@ public struct ChatListView: View {
     private var compactControlTransition: AnyTransition {
         guard !reduceMotion else { return .identity }
         return .scale(scale: 0.88).combined(with: .opacity)
+    }
+
+    private var searchSurfaceTransition: AnyTransition {
+        NexusMotion.presentationTransition(reduceMotion: reduceMotion)
     }
 
     private func performHeaderAction(_ action: ChatListHeaderAction) {
@@ -761,8 +783,7 @@ public struct ChatListView: View {
     }
 
     private var shouldShowAuxiliarySection: Bool {
-        store.isShowingCachedFallback
-            || ChatListPresentation.showsStandaloneLoadError(
+        ChatListPresentation.showsStandaloneLoadError(
                 phase: store.phase,
                 hasError: store.lastErrorMessage != nil,
                 isShowingCachedFallback: store.isShowingCachedFallback
@@ -952,10 +973,9 @@ public struct ChatListView: View {
                                     )
                                     .contentTransition(.numericText())
                                     .transition(
-                                        reduceMotion
-                                            ? .identity
-                                            : .scale(scale: 0.82)
-                                                .combined(with: .opacity)
+                                        NexusMotion.popTransition(
+                                            reduceMotion: reduceMotion
+                                        )
                                     )
                                     .animation(
                                         reduceMotion ? nil : NexusMotion.quick,
@@ -1240,12 +1260,10 @@ public struct ChatListView: View {
                 cornerRadius: NexusRadius.compact,
                 style: .continuous
         ))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets(
-            top: 4, leading: 10, bottom: 4, trailing: 10
-        ))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-list-offline-banner")
     }
 
     @ViewBuilder
@@ -1270,13 +1288,19 @@ public struct ChatListView: View {
                 title: store.scope == .archive ? "Архив пуст" : "Пока нет чатов",
                 detail: store.scope == .archive
                     ? "Архивированные переписки появятся здесь"
-                    : "Найдите контакт, группу или канал"
+                    : "Найдите контакт, группу или канал",
+                actionTitle: store.scope == .archive
+                    ? "Вернуться к чатам"
+                    : (onComposeNewMessage == nil ? nil : "Новое сообщение"),
+                action: emptyStateAction
             )
         } else if displayedChats.isEmpty, !shouldShowArchiveEntry {
             status(
                 icon: "magnifyingglass",
                 title: "Ничего не найдено",
-                detail: "Измените запрос или фильтр"
+                detail: "Измените запрос или фильтр",
+                actionTitle: "Показать все",
+                action: resetListDiscovery
             )
         } else {
             if shouldShowArchiveEntry {
@@ -1334,9 +1358,10 @@ public struct ChatListView: View {
                         .background(Color.primary.opacity(0.08), in: Capsule())
                         .contentTransition(.numericText())
                         .transition(
-                            reduceMotion
-                                ? .identity
-                                : .scale(scale: 0.82).combined(with: .opacity)
+                            NexusMotion.popTransition(
+                                reduceMotion: reduceMotion,
+                                anchor: .trailing
+                            )
                         )
                         .animation(
                             reduceMotion ? nil : NexusMotion.quick,
@@ -1476,7 +1501,9 @@ public struct ChatListView: View {
             status(
                 icon: "magnifyingglass",
                 title: "Ничего не найдено",
-                detail: "Проверьте запрос или попробуйте другое имя"
+                detail: "Проверьте запрос или попробуйте другое имя",
+                actionTitle: "Очистить поиск",
+                action: clearSearchQuery
             )
         }
     }
@@ -1514,7 +1541,9 @@ public struct ChatListView: View {
 
     @ViewBuilder
     private func chatRows(_ chats: [ChatSummary]) -> some View {
-        ForEach(chats) { chat in
+        ForEach(ChatListIndexedChat.make(from: chats)) { item in
+            let chat = item.chat
+            let hasAppeared = presentedChatRowIDs.contains(chat.chatID)
             Button {
                 if isEditingChats {
                     toggleSelection(of: chat)
@@ -1539,6 +1568,21 @@ public struct ChatListView: View {
             }
             .buttonStyle(ChatListRowPressStyle())
             .modifier(ChatListScrollTransitionModifier())
+            .modifier(ChatListInitialRowEntranceModifier(
+                index: item.index,
+                animatesEntrance:
+                    ChatListMotionPolicy.allowsStaggeredEntrance(
+                        at: item.index,
+                        hasAppeared: hasAppeared
+                    ),
+                hasAppeared: hasAppeared,
+                markAppeared: {
+                    guard item.index
+                        < ChatListMotionPolicy.maximumStaggeredRowCount
+                    else { return }
+                    presentedChatRowIDs.insert(chat.chatID)
+                }
+            ))
             .transition(chatRowTransition)
             // Stories can legitimately share a person's visible title with a
             // chat row. Keep the row's automation identity tied to the stable
@@ -1609,6 +1653,40 @@ public struct ChatListView: View {
         ))
     }
 
+    private var emptyStateAction: (() -> Void)? {
+        if store.scope == .archive {
+            return {
+                withAnimation(
+                    NexusMotion.resolved(
+                        .standard,
+                        reduceMotion: reduceMotion
+                    )
+                ) {
+                    store.selectScope(.inbox)
+                }
+            }
+        }
+        return onComposeNewMessage
+    }
+
+    private func resetListDiscovery() {
+        withAnimation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion)
+        ) {
+            store.searchQuery = ""
+            store.filter = .all
+        }
+    }
+
+    private func clearSearchQuery() {
+        withAnimation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion)
+        ) {
+            store.searchQuery = ""
+            searchCategory = .chats
+        }
+    }
+
     private func selectionIndicator(_ selected: Bool) -> some View {
         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
             .font(.system(size: 22, weight: .regular))
@@ -1616,6 +1694,9 @@ public struct ChatListView: View {
                 selected ? NexusColor.electricBlue : NexusColor.textSecondary
             )
             .frame(width: 28)
+            .contentTransition(
+                reduceMotion ? .identity : .symbolEffect(.replace)
+            )
             .accessibilityHidden(true)
     }
 
@@ -1994,7 +2075,9 @@ public struct ChatListView: View {
         icon: String,
         title: String,
         detail: String,
-        progress: Bool = false
+        progress: Bool = false,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
     ) -> some View {
         VStack(spacing: 12) {
             if progress {
@@ -2009,11 +2092,19 @@ public struct ChatListView: View {
                 .font(.subheadline)
                 .foregroundStyle(NexusColor.textSecondary)
                 .multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.borderedProminent)
+                    .tint(NexusColor.electricBlue)
+                    .nexusEntrance(offset: 6, delay: 0.06)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 52)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+        .nexusEntrance(offset: 12)
+        .accessibilityElement(children: .contain)
     }
 
     private func errorState(_ message: String) -> some View {
@@ -2028,11 +2119,15 @@ public struct ChatListView: View {
                 .multilineTextAlignment(.center)
             Button("Повторить") { store.refresh() }
                 .buttonStyle(.borderedProminent)
+                .tint(NexusColor.electricBlue)
+                .nexusEntrance(offset: 6, delay: 0.06)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+        .nexusEntrance(offset: 12)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -2258,10 +2353,24 @@ struct ChatListCanvasPalette: Equatable, Sendable {
     }
 }
 
+private struct ChatListIndexedChat: Identifiable {
+    let index: Int
+    let chat: ChatSummary
+
+    var id: ChatID { chat.chatID }
+
+    static func make(from chats: [ChatSummary]) -> [Self] {
+        chats.enumerated().map { index, chat in
+            Self(index: index, chat: chat)
+        }
+    }
+}
+
 /// Collection diff animation is deliberately capped. A server refresh with
 /// hundreds of rows must remain a native, non-animated List update.
 enum ChatListMotionPolicy {
     static let maximumAnimatedRowCount = 80
+    static let maximumStaggeredRowCount = 6
 
     static func allowsCollectionAnimation(
         previousRowCount: Int,
@@ -2269,6 +2378,13 @@ enum ChatListMotionPolicy {
     ) -> Bool {
         (0...maximumAnimatedRowCount).contains(previousRowCount)
             && (0...maximumAnimatedRowCount).contains(currentRowCount)
+    }
+
+    static func allowsStaggeredEntrance(
+        at index: Int,
+        hasAppeared: Bool
+    ) -> Bool {
+        !hasAppeared && (0..<maximumStaggeredRowCount).contains(index)
     }
 }
 
@@ -2296,6 +2412,55 @@ private struct ChatListCollectionMotionModifier<Value: Equatable>:
             .animation(animation, value: value)
             .onChange(of: value, initial: true) { _, _ in
                 previousRowCount = rowCount
+            }
+    }
+}
+
+/// Only the first compact viewport receives a stagger, and the parent keeps a
+/// stable ID ledger. If List destroys and recreates an off-screen cell, its
+/// next modifier starts visible instead of replaying an entrance while the
+/// user scrolls.
+private struct ChatListInitialRowEntranceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isPresented: Bool
+
+    let index: Int
+    let markAppeared: () -> Void
+
+    init(
+        index: Int,
+        animatesEntrance: Bool,
+        hasAppeared: Bool,
+        markAppeared: @escaping () -> Void
+    ) {
+        self.index = index
+        self.markAppeared = markAppeared
+        _isPresented = State(
+            initialValue: hasAppeared || !animatesEntrance
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(reduceMotion || isPresented ? 1 : 0)
+            .offset(y: reduceMotion || isPresented ? 0 : 8)
+            .onAppear {
+                markAppeared()
+                guard !isPresented else { return }
+                guard let animation = NexusMotion.resolved(
+                    .standard,
+                    reduceMotion: reduceMotion
+                ) else {
+                    isPresented = true
+                    return
+                }
+                withAnimation(
+                    animation.delay(
+                        NexusMotionStagger.delay(for: index)
+                    )
+                ) {
+                    isPresented = true
+                }
             }
     }
 }
@@ -2699,7 +2864,15 @@ public struct ChatListRow: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         .contentTransition(.interpolate)
                     Spacer(minLength: 6)
-                    if !dynamicTypeSize.isAccessibilitySize { trailingBadges }
+                    Group {
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            trailingBadges
+                        }
+                    }
+                    .animation(
+                        reduceMotion ? nil : NexusMotion.quick,
+                        value: ChatListBadgeMotionState(chat: chat)
+                    )
                 }
                 if dynamicTypeSize.isAccessibilitySize {
                     HStack(spacing: 7) {
@@ -2711,6 +2884,10 @@ public struct ChatListRow: View {
                         }
                         Spacer(minLength: 4)
                         trailingBadges
+                            .animation(
+                                reduceMotion ? nil : NexusMotion.quick,
+                                value: ChatListBadgeMotionState(chat: chat)
+                            )
                     }
                 }
             }
@@ -2751,9 +2928,10 @@ public struct ChatListRow: View {
                 .font(.caption2)
                 .foregroundStyle(NexusColor.textSecondary)
                 .transition(
-                    reduceMotion
-                        ? .identity
-                        : .scale(scale: 0.8).combined(with: .opacity)
+                    NexusMotion.popTransition(
+                        reduceMotion: reduceMotion,
+                        anchor: .trailing
+                    )
                 )
                 .accessibilityHidden(true)
         }
@@ -2764,9 +2942,10 @@ public struct ChatListRow: View {
                 .frame(width: 18, height: 18)
                 .background(NexusColor.violet, in: Circle())
                 .transition(
-                    reduceMotion
-                        ? .identity
-                        : .scale(scale: 0.8).combined(with: .opacity)
+                    NexusMotion.popTransition(
+                        reduceMotion: reduceMotion,
+                        anchor: .trailing
+                    )
                 )
                 .accessibilityHidden(true)
         }
@@ -2782,9 +2961,10 @@ public struct ChatListRow: View {
                 )
                 .contentTransition(.numericText())
                 .transition(
-                    reduceMotion
-                        ? .identity
-                        : .scale(scale: 0.8).combined(with: .opacity)
+                    NexusMotion.popTransition(
+                        reduceMotion: reduceMotion,
+                        anchor: .trailing
+                    )
                 )
                 .accessibilityHidden(true)
         }
@@ -2844,6 +3024,20 @@ private struct ChatListRowMotionState: Equatable {
         isPinned = chat.isPinned
         isMuted = chat.isMuted
         isOnline = chat.isOnline
+    }
+}
+
+private struct ChatListBadgeMotionState: Equatable {
+    let unreadCount: Int
+    let mentionCount: Int
+    let isPinned: Bool
+    let isMuted: Bool
+
+    init(chat: ChatSummary) {
+        unreadCount = chat.unreadCount
+        mentionCount = chat.mentionCount
+        isPinned = chat.isPinned
+        isMuted = chat.isMuted
     }
 }
 

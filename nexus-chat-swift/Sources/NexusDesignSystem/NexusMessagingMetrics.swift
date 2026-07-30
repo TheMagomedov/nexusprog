@@ -39,9 +39,13 @@ public enum NexusConversationMetric {
     public static let writeBarTopInset: CGFloat = 4
     public static let writeBarBottomInset: CGFloat = 28
     public static let writeBarSpacing: CGFloat = 6
+    public static let writeBarAccessorySpacing: CGFloat = 5
     public static let writeBarControlSize: CGFloat = 42
     public static let writeBarFieldRadius: CGFloat = 21
+    public static let writeBarLineStep: CGFloat = 19
+    public static let writeBarMaximumVisibleLines = 4
     public static let writeBarMultilineHeight: CGFloat = 98
+    public static let writeBarReplyHeight: CGFloat = 52
 
     public static let emojiCompactHeight: CGFloat = 346
     public static let emojiFullHeight: CGFloat = 758

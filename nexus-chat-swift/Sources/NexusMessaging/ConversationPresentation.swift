@@ -62,6 +62,52 @@ struct ConversationChromePolicy: Equatable, Sendable {
     let isBounded: Bool
 }
 
+/// Stable geometry policy for the multiline composer.
+///
+/// A flexible `maxHeight` expands to the parent's proposal even when the
+/// TextField is empty. Resolving an exact, bounded height from a small visual
+/// line bucket keeps the idle composer compact and lets the timeline reserve
+/// precisely the same amount of space.
+struct ConversationComposerLayoutPolicy: Equatable, Sendable {
+    static let estimatedUnicodeScalarsPerLine = 30
+
+    static func visualLineCount(
+        for draft: String,
+        maximumLines: Int
+    ) -> Int {
+        let safeMaximum = max(1, maximumLines)
+        let logicalLines = draft.split(
+            separator: "\n",
+            omittingEmptySubsequences: false
+        )
+        let estimatedLines = logicalLines.reduce(into: 0) { result, line in
+            let scalarCount = max(1, line.unicodeScalars.count)
+            result += max(
+                1,
+                Int(ceil(
+                    Double(scalarCount)
+                        / Double(estimatedUnicodeScalarsPerLine)
+                ))
+            )
+        }
+        return min(safeMaximum, max(1, estimatedLines))
+    }
+
+    static func fieldHeight(
+        visualLineCount: Int,
+        compactHeight: CGFloat,
+        lineStep: CGFloat,
+        maximumHeight: CGFloat
+    ) -> CGFloat {
+        let compact = compactHeight.isFinite ? max(1, compactHeight) : 1
+        let maximum = maximumHeight.isFinite
+            ? max(compact, maximumHeight) : compact
+        let step = lineStep.isFinite ? max(0, lineStep) : 0
+        let lines = max(1, visualLineCount)
+        return min(maximum, compact + CGFloat(lines - 1) * step)
+    }
+}
+
 /// Physical swipe policy shared by every message bubble.
 ///
 /// Reply is deliberately trailing-to-leading on the shipped left-to-right

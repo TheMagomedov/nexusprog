@@ -301,6 +301,59 @@ struct ConversationPresentationTests {
         #expect(sanitized.scrollsUnderChrome)
     }
 
+    @Test("Composer is compact until text needs another visual line")
+    func composerLineBucketsAndHeightsStayBounded() {
+        #expect(
+            ConversationComposerLayoutPolicy.visualLineCount(
+                for: "",
+                maximumLines: 4
+            ) == 1
+        )
+        #expect(
+            ConversationComposerLayoutPolicy.visualLineCount(
+                for: "Короткое сообщение",
+                maximumLines: 4
+            ) == 1
+        )
+        #expect(
+            ConversationComposerLayoutPolicy.visualLineCount(
+                for: "Первая строка\nВторая строка",
+                maximumLines: 4
+            ) == 2
+        )
+        #expect(
+            ConversationComposerLayoutPolicy.visualLineCount(
+                for: String(repeating: "🙂", count: 240),
+                maximumLines: 4
+            ) == 4
+        )
+
+        #expect(
+            ConversationComposerLayoutPolicy.fieldHeight(
+                visualLineCount: 1,
+                compactHeight: 42,
+                lineStep: 19,
+                maximumHeight: 98
+            ) == 42
+        )
+        #expect(
+            ConversationComposerLayoutPolicy.fieldHeight(
+                visualLineCount: 3,
+                compactHeight: 42,
+                lineStep: 19,
+                maximumHeight: 98
+            ) == 80
+        )
+        #expect(
+            ConversationComposerLayoutPolicy.fieldHeight(
+                visualLineCount: 20,
+                compactHeight: 42,
+                lineStep: 19,
+                maximumHeight: 98
+            ) == 98
+        )
+    }
+
     @Test("Primary chrome is transparent while emoji content stays bounded")
     func conversationChromeBackgroundPolicy() {
         let primary = ConversationPresentation.chromePolicy(for: .primary)

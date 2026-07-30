@@ -75,14 +75,6 @@ private struct ConversationTimelineViewportPreferenceKey: PreferenceKey {
     }
 }
 
-private struct ConversationTimelineBottomPreferenceKey: PreferenceKey {
-    static let defaultValue: CGFloat = .greatestFiniteMagnitude
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = min(value, nextValue())
-    }
-}
-
 /// Animates only a live row as it is appended. Initial hydration, pagination
 /// and later LazyVStack materialization stay still, avoiding a global list
 /// animation that would fight interactive scrolling.
@@ -284,10 +276,69 @@ private final class ConversationTimelineFrameCoalescer {
     }
 }
 
+private enum ConversationChromeMeasurementSample {
+    case composerHeight(CGFloat)
+    case replyHeight(CGFloat?)
+    case timelineBottomY(CGFloat)
+}
+
+private struct ConversationChromeMeasurementSnapshot {
+    var composerHeight: CGFloat?
+    var replyHeight: CGFloat?
+    var timelineBottomY: CGFloat?
+}
+
+/// Geometry callbacks can fire several times while native glass and the
+/// keyboard settle. Buffering their latest values outside SwiftUI state keeps
+/// every source to at most one state commit per display-sized interval.
+@MainActor
+private final class ConversationChromeMeasurementCoalescer {
+    private var latest = ConversationChromeMeasurementSnapshot()
+    private var scheduledTask: Task<Void, Never>?
+
+    func submit(
+        _ sample: ConversationChromeMeasurementSample,
+        apply: @escaping @MainActor (
+            ConversationChromeMeasurementSnapshot
+        ) -> Void
+    ) {
+        switch sample {
+        case let .composerHeight(height):
+            guard height.isFinite, height > 0 else { return }
+            latest.composerHeight = height
+        case let .replyHeight(height):
+            if let height {
+                guard height.isFinite, height > 0 else { return }
+            }
+            latest.replyHeight = height
+        case let .timelineBottomY(value):
+            guard value.isFinite else { return }
+            latest.timelineBottomY = value
+        }
+        guard scheduledTask == nil else { return }
+
+        scheduledTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled, let self else { return }
+            let snapshot = self.latest
+            self.latest = ConversationChromeMeasurementSnapshot()
+            self.scheduledTask = nil
+            apply(snapshot)
+        }
+    }
+
+    func cancel() {
+        scheduledTask?.cancel()
+        scheduledTask = nil
+        latest = ConversationChromeMeasurementSnapshot()
+    }
+}
+
 private struct ConversationReplyPresentation {
     let author: String
     let preview: String
     let thumbnailURL: URL?
+    let mediaSystemImage: String?
     let targetMessageID: String?
 }
 
@@ -337,6 +388,18 @@ public struct NexusConversationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nexusConversationHostIsVisible)
     private var conversationHostIsVisible
+    @ScaledMetric(relativeTo: .body)
+    private var scaledComposerCompactHeight =
+        NexusConversationMetric.writeBarContentHeight
+    @ScaledMetric(relativeTo: .body)
+    private var scaledComposerLineStep =
+        NexusConversationMetric.writeBarLineStep
+    @ScaledMetric(relativeTo: .body)
+    private var scaledComposerMaximumHeight =
+        NexusConversationMetric.writeBarMultilineHeight
+    @ScaledMetric(relativeTo: .caption)
+    private var scaledReplyPanelHeight =
+        NexusConversationMetric.writeBarReplyHeight
 
     @State private var mediaPlaybackCoordinator = MediaPlaybackCoordinator()
     @State private var pendingAttachment: PendingFileAttachment?
@@ -364,6 +427,8 @@ public struct NexusConversationView: View {
     @State private var voiceCaptureStartGeneration: UInt64 = 0
     @State private var captureScenePhase = ScenePhase.active
     @State private var attachmentImportTask: Task<Void, Never>?
+    @State private var accessoryPresentationTask: Task<Void, Never>?
+    @State private var composerFocusTask: Task<Void, Never>?
     @State private var finishVoiceAfterStart = false
     @State private var captureDragState = ComposerCaptureDragState()
     @State private var captureHaptics = CaptureHapticEngine()
@@ -375,6 +440,8 @@ public struct NexusConversationView: View {
     @State private var timelineMessageFrames: [String: CGRect] = [:]
     @State private var timelineFrameCoalescer =
         ConversationTimelineFrameCoalescer()
+    @State private var chromeMeasurementCoalescer =
+        ConversationChromeMeasurementCoalescer()
     @State private var isTimelineNearBottom = true
     @State private var hasUnseenIncomingMessage = false
     @State private var isConversationPresented = false
@@ -384,6 +451,11 @@ public struct NexusConversationView: View {
     @State private var reactionBurstMessageID: String?
     @State private var reactionBurstEmoji: String?
     @State private var reactionBurstGeneration: UInt64 = 0
+    @State private var measuredComposerFieldHeight =
+        NexusConversationMetric.writeBarContentHeight
+    @State private var measuredReplyPanelHeight =
+        NexusConversationMetric.writeBarReplyHeight
+    @Namespace private var composerActionNamespace
     @FocusState private var isComposerFocused: Bool
 #if canImport(PhotosUI)
     @State private var showsPhotoPicker = false
@@ -570,6 +642,11 @@ public struct NexusConversationView: View {
         .onDisappear {
             isConversationPresented = false
             timelineFrameCoalescer.cancel()
+            chromeMeasurementCoalescer.cancel()
+            accessoryPresentationTask?.cancel()
+            accessoryPresentationTask = nil
+            composerFocusTask?.cancel()
+            composerFocusTask = nil
             mediaPlaybackCoordinator.stopAll()
             store.persistDraftNow()
             store.deactivatePresentation()
@@ -803,10 +880,6 @@ public struct NexusConversationView: View {
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: store.sendPolicy
-        )
-        .animation(
-            NexusLiquidMotion.present(reduceMotion: reduceMotion),
-            value: accessoryMachine.surface
         )
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
@@ -1407,6 +1480,20 @@ public struct NexusConversationView: View {
             : Color.black.opacity(0.045)
     }
 
+    /// A bounded tint belongs to the input surface itself. It improves text
+    /// contrast over bright wallpapers without recreating a full-width tray
+    /// behind the independent glass controls.
+    private var composerChromeMaterialTint: Color {
+        if reduceTransparency {
+            return colorScheme == .dark
+                ? Color.black.opacity(0.34)
+                : Color.black.opacity(0.08)
+        }
+        return colorScheme == .dark
+            ? Color.black.opacity(0.22)
+            : Color.black.opacity(0.075)
+    }
+
     private var subtitleColor: Color {
         guard let subtitle else { return NexusColor.textSecondary }
         let normalized = subtitle.lowercased()
@@ -1817,17 +1904,27 @@ public struct NexusConversationView: View {
                         }
                         Color.clear
                             .frame(height: timelineBottomClearance)
+                            .animation(
+                                reduceMotion ? nil : NexusMotion.quick,
+                                value: timelineBottomClearance
+                            )
                             .allowsHitTesting(false)
                         Color.clear
                             .frame(height: 1)
                             .background {
                                 GeometryReader { geometry in
-                                    Color.clear.preference(
-                                        key: ConversationTimelineBottomPreferenceKey.self,
-                                        value: geometry.frame(
-                                            in: .named("conversation-timeline")
-                                        ).minY
-                                    )
+                                    let bottomY = geometry.frame(
+                                        in: .named("conversation-timeline")
+                                    ).minY
+                                    Color.clear
+                                        .onChange(
+                                            of: bottomY,
+                                            initial: true
+                                        ) { _, value in
+                                            submitChromeMeasurement(
+                                                .timelineBottomY(value)
+                                            )
+                                        }
                                 }
                             }
                             .allowsHitTesting(false)
@@ -1853,12 +1950,6 @@ public struct NexusConversationView: View {
                     timelineViewportHeight = height
                     updateTimelineBottomState()
                     markVisibleIncomingRead(timelineMessageFrames)
-                }
-                .onPreferenceChange(
-                    ConversationTimelineBottomPreferenceKey.self
-                ) { value in
-                    timelineBottomY = value
-                    updateTimelineBottomState()
                 }
                 .onChange(of: store.messages.last?.id) { _, newID in
                     guard let newID,
@@ -1968,7 +2059,7 @@ public struct NexusConversationView: View {
             bottomComponents = [
                 NexusConversationMetric.writeBarHeight,
                 composerExpansionClearance,
-                store.replyTarget == nil ? 0 : 52,
+                replyPanelClearance,
                 pendingAttachment == nil ? 0 : 60,
                 composerVoiceRecorder.isRecording || showsDraftCounter ? 20 : 0,
                 accessoryMachine.surface == .emojiCompact
@@ -2008,8 +2099,12 @@ public struct NexusConversationView: View {
               timelineBottomY < .greatestFiniteMagnitude
         else { return }
         let nearBottom = timelineBottomY <= timelineViewportHeight + 96
-        isTimelineNearBottom = nearBottom
-        if nearBottom { hasUnseenIncomingMessage = false }
+        if isTimelineNearBottom != nearBottom {
+            isTimelineNearBottom = nearBottom
+        }
+        if nearBottom, hasUnseenIncomingMessage {
+            hasUnseenIncomingMessage = false
+        }
     }
 
     private var wideAreaBackGesture: some Gesture {
@@ -2135,15 +2230,24 @@ public struct NexusConversationView: View {
                 author: copy("Ответ", "Reply"),
                 preview: copy("Исходное сообщение", "Original message"),
                 thumbnailURL: nil,
+                mediaSystemImage: nil,
                 targetMessageID: nil
             )
         }
+        return replyPresentation(forSource: source)
+    }
+
+    private func replyPresentation(
+        forSource source: Message
+    ) -> ConversationReplyPresentation {
         let preview: String
         let thumbnailURL: URL?
+        let mediaSystemImage: String?
         switch source.content {
         case let .text(text), let .system(text):
             preview = text
             thumbnailURL = nil
+            mediaSystemImage = nil
         case let .media(caption, attachments):
             if let caption, !caption.isEmpty {
                 preview = caption
@@ -2161,12 +2265,19 @@ public struct NexusConversationView: View {
                     ?? $0.posterURL
                     ?? $0.remoteURL
             }
+            mediaSystemImage = thumbnailURL == nil
+                ? attachments.first.map {
+                    replyMediaSystemImage(for: $0.kind)
+                }
+                : nil
         case .deleted:
             preview = copy("Сообщение удалено", "Message deleted")
             thumbnailURL = nil
+            mediaSystemImage = nil
         case .unsupported:
             preview = copy("Сообщение", "Message")
             thumbnailURL = nil
+            mediaSystemImage = nil
         }
         let snapshotName = source.senderDisplayName?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2184,8 +2295,25 @@ public struct NexusConversationView: View {
             author: author,
             preview: preview,
             thumbnailURL: thumbnailURL,
+            mediaSystemImage: mediaSystemImage,
             targetMessageID: source.id
         )
+    }
+
+    private func replyMediaSystemImage(for kind: MediaKind) -> String {
+        switch kind {
+        case .photo: "photo.fill"
+        case .video, .videoNote: "video.fill"
+        case .voice, .audio: "waveform"
+        case .document: "doc.fill"
+        case .contact: "person.crop.circle.fill"
+        case .location: "location.fill"
+        case .poll: "chart.bar.fill"
+        case .checklist: "checklist"
+        case .sticker: "face.smiling.fill"
+        case .gif: "sparkles.rectangle.stack.fill"
+        case .unknown: "paperclip"
+        }
     }
 
     private func requestMessageFocus(_ messageID: String) {
@@ -2254,18 +2382,52 @@ public struct NexusConversationView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(
+            alignment: .leading,
+            spacing: NexusConversationMetric.writeBarAccessorySpacing
+        ) {
             if let replyTarget = store.replyTarget {
+                let presentation = replyPresentation(forSource: replyTarget)
                 ReplyComposerPanel(
-                    preview: messagePreview(replyTarget),
+                    preview: presentation.preview,
+                    thumbnailURL: presentation.thumbnailURL,
+                    mediaSystemImage: presentation.mediaSystemImage,
+                    minimumHeight: scaledReplyPanelHeight,
                     copy: copy,
                     cancel: store.cancelReply
                 )
-                .padding(.horizontal, 6)
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .onChange(
+                                of: geometry.size.height,
+                                initial: true
+                            ) { _, height in
+                                submitChromeMeasurement(
+                                    .replyHeight(height)
+                                )
+                            }
+                    }
+                }
+                .padding(
+                    .horizontal,
+                    NexusConversationMetric.writeBarHorizontalInset
+                )
                 .transition(
                     reduceMotion
                         ? .opacity
-                        : .move(edge: .bottom).combined(with: .opacity)
+                        : .asymmetric(
+                            insertion: .move(edge: .bottom)
+                                .combined(with: .opacity)
+                                .combined(with: .scale(
+                                    scale: 0.985,
+                                    anchor: .bottom
+                                )),
+                            removal: .opacity.combined(with: .scale(
+                                scale: 0.985,
+                                anchor: .bottom
+                            ))
+                        )
                 )
             }
             if let pendingAttachment {
@@ -2274,7 +2436,10 @@ public struct NexusConversationView: View {
                     remove: discardPendingAttachment,
                     copy: copy
                 )
-                .padding(.horizontal, 6)
+                .padding(
+                    .horizontal,
+                    NexusConversationMetric.writeBarHorizontalInset
+                )
                 .transition(
                     reduceMotion
                         ? .opacity
@@ -2288,10 +2453,7 @@ public struct NexusConversationView: View {
                     spacing: NexusConversationMetric.writeBarSpacing
                 ) {
                     Button {
-                        handleAccessoryEffect(
-                            accessoryMachine.presentAttachment()
-                        )
-                        showsAttachmentPicker = true
+                        presentAttachmentPicker()
                     } label: {
                         NexusLiquidOrb {
                             Group {
@@ -2320,6 +2482,11 @@ public struct NexusConversationView: View {
                         }
                     }
                     .buttonStyle(NexusLiquidPressStyle())
+                    .frame(
+                        width: NexusControlMetric.minimumTouch,
+                        height: NexusControlMetric.minimumTouch
+                    )
+                    .fixedSize()
                     .foregroundStyle(NexusColor.textPrimary)
                     .disabled(
                         isImportingAttachment
@@ -2353,13 +2520,23 @@ public struct NexusConversationView: View {
                                     text: $store.draft,
                                     axis: .vertical
                                 )
-                                .lineLimit(1...6)
-                                .font(.system(size: 17, weight: .regular))
+                                .lineLimit(
+                                    1...NexusConversationMetric
+                                        .writeBarMaximumVisibleLines
+                                )
+                                .font(.body)
                                 .padding(.leading, 6)
                                 .padding(.vertical, 7)
+                                .fixedSize(
+                                    horizontal: false,
+                                    vertical: true
+                                )
                                 .onSubmit(sendComposerContent)
                                 .disabled(!store.sendPolicy.allowsPlaintext)
                                 .focused($isComposerFocused)
+                                .accessibilityIdentifier(
+                                    "message-composer-field"
+                                )
 
                                 Button {
                                     toggleEmojiPicker()
@@ -2375,7 +2552,16 @@ public struct NexusConversationView: View {
                                                 ? .identity
                                                 : .symbolEffect(.replace)
                                         )
-                                        .frame(width: 36, height: 36)
+                                        .rotationEffect(.degrees(
+                                            accessoryMachine.surface.isEmoji
+                                                && !reduceMotion ? -6 : 0
+                                        ))
+                                        .frame(
+                                            width: NexusControlMetric
+                                                .minimumTouch,
+                                            height: NexusControlMetric
+                                                .minimumTouch
+                                        )
                                         .contentShape(Circle())
                                 }
                                 .buttonStyle(NexusLiquidPressStyle())
@@ -2397,15 +2583,28 @@ public struct NexusConversationView: View {
                                                 .combined(with: .opacity))
                                 }
                             }
-                            .padding(3)
+                            .padding(.horizontal, 3)
                             .frame(
                                 maxWidth: .infinity,
-                                minHeight: NexusConversationMetric.writeBarContentHeight,
-                                maxHeight:
-                                    NexusConversationMetric.writeBarMultilineHeight
+                                minHeight: scaledComposerCompactHeight,
+                                alignment: .bottom
                             )
+                            .fixedSize(horizontal: false, vertical: true)
+                            .background {
+                                GeometryReader { geometry in
+                                    Color.clear
+                                        .onChange(
+                                            of: geometry.size.height,
+                                            initial: true
+                                        ) { _, height in
+                                            submitChromeMeasurement(
+                                                .composerHeight(height)
+                                            )
+                                        }
+                                }
+                            }
                             .background(
-                                conversationChromeMaterialTint,
+                                composerChromeMaterialTint,
                                 in: RoundedRectangle(
                                     cornerRadius:
                                         NexusConversationMetric.writeBarFieldRadius,
@@ -2413,6 +2612,10 @@ public struct NexusConversationView: View {
                                 )
                             )
                         }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(
+                            "message-composer-surface"
+                        )
                         .transition(.opacity)
                         .animation(
                             NexusLiquidMotion.morph(
@@ -2524,7 +2727,13 @@ public struct NexusConversationView: View {
         )
         .onChange(of: isComposerFocused) { _, focused in
             guard focused, accessoryMachine.surface.isEmoji else { return }
-            accessoryMachine.dismiss()
+            withAnimation(accessoryAnimation) {
+                accessoryMachine.dismiss()
+            }
+        }
+        .onChange(of: store.replyTarget?.clientMessageID) { _, messageID in
+            guard messageID == nil else { return }
+            measuredReplyPanelHeight = scaledReplyPanelHeight
         }
     }
 
@@ -2549,10 +2758,20 @@ public struct NexusConversationView: View {
                 guard !store.draft.isEmpty else { return }
                 store.draft.removeLast()
             },
-            expand: { accessoryMachine.expandEmoji() },
-            collapse: { accessoryMachine.collapseEmoji() },
+            expand: {
+                withAnimation(accessoryAnimation) {
+                    accessoryMachine.expandEmoji()
+                }
+            },
+            collapse: {
+                withAnimation(accessoryAnimation) {
+                    accessoryMachine.collapseEmoji()
+                }
+            },
             dismiss: {
-                accessoryMachine.dismiss()
+                withAnimation(accessoryAnimation) {
+                    accessoryMachine.dismiss()
+                }
                 requestedPickerKind = nil
                 store.cancelPendingGIFRecovery()
             }
@@ -2566,7 +2785,35 @@ public struct NexusConversationView: View {
     }
 
     private func toggleEmojiPicker() {
-        handleAccessoryEffect(accessoryMachine.toggleEmoji())
+        let effect = withAnimation(accessoryAnimation) {
+            accessoryMachine.toggleEmoji()
+        }
+        handleAccessoryEffect(effect)
+    }
+
+    private func presentAttachmentPicker() {
+        accessoryPresentationTask?.cancel()
+        composerFocusTask?.cancel()
+        composerFocusTask = nil
+        let effect = withAnimation(accessoryAnimation) {
+            accessoryMachine.presentAttachment()
+        }
+        handleAccessoryEffect(effect)
+        accessoryPresentationTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled,
+                  isConversationPresented,
+                  conversationHostIsVisible,
+                  captureScenePhase == .active,
+                  accessoryMachine.surface == .attachment
+            else { return }
+            accessoryPresentationTask = nil
+            showsAttachmentPicker = true
+        }
+    }
+
+    private var accessoryAnimation: Animation? {
+        NexusLiquidMotion.present(reduceMotion: reduceMotion)
     }
 
     private func retryMessage(_ message: Message) {
@@ -2576,7 +2823,7 @@ public struct NexusConversationView: View {
         else { return }
         requestedPickerKind = .gif
         if !accessoryMachine.surface.isEmoji {
-            handleAccessoryEffect(accessoryMachine.toggleEmoji())
+            toggleEmojiPicker()
         }
     }
 
@@ -2585,9 +2832,26 @@ public struct NexusConversationView: View {
         case .none:
             break
         case .dismissKeyboard:
+            composerFocusTask?.cancel()
+            composerFocusTask = nil
             isComposerFocused = false
         case .focusKeyboard:
-            Task { @MainActor in isComposerFocused = true }
+            accessoryPresentationTask?.cancel()
+            accessoryPresentationTask = nil
+            composerFocusTask?.cancel()
+            composerFocusTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled,
+                      isConversationPresented,
+                      conversationHostIsVisible,
+                      captureScenePhase == .active,
+                      accessoryMachine.surface == .none,
+                      !showsAttachmentPicker,
+                      !showsVideoNoteRecorder
+                else { return }
+                composerFocusTask = nil
+                isComposerFocused = true
+            }
         }
     }
 
@@ -2596,25 +2860,73 @@ public struct NexusConversationView: View {
             >= Int(Double(MessagingLimits.maximumTextUnicodeScalars) * 0.9)
     }
 
-    /// TextField reports its exact intrinsic height, while this stable bucket
-    /// drives only the surrounding motion and timeline clearance. Avoiding a
-    /// second geometry preference keeps composer growth from feeding back into
-    /// the conversation-frame preference cycle.
+    /// TextField owns its intrinsic height. This stable bucket starts the
+    /// surrounding motion and provides a clearance fallback until the single
+    /// direct geometry reporter publishes the exact compact/multiline height.
+    /// No PreferenceKey participates in the timeline layout cycle.
     private var composerVisualLineCount: Int {
-        let logicalLines = store.draft.split(
-            separator: "\n",
-            omittingEmptySubsequences: false
+        ConversationComposerLayoutPolicy.visualLineCount(
+            for: store.draft,
+            maximumLines:
+                NexusConversationMetric.writeBarMaximumVisibleLines
         )
-        let estimatedLines = logicalLines.reduce(into: 0) { result, line in
-            let count = max(1, line.unicodeScalars.count)
-            result += max(1, Int(ceil(Double(count) / 30)))
-        }
-        return min(4, max(1, estimatedLines))
     }
 
     private var composerExpansionClearance: CGFloat {
         guard !composerVoiceRecorder.isRecording else { return 0 }
-        return CGFloat(composerVisualLineCount - 1) * 19
+        let fallbackHeight =
+            ConversationComposerLayoutPolicy.fieldHeight(
+                visualLineCount: composerVisualLineCount,
+                compactHeight: scaledComposerCompactHeight,
+                lineStep: scaledComposerLineStep,
+                maximumHeight: scaledComposerMaximumHeight
+            )
+        return max(
+            0,
+            max(measuredComposerFieldHeight, fallbackHeight)
+                - NexusConversationMetric.writeBarContentHeight
+        )
+    }
+
+    private var replyPanelClearance: CGFloat {
+        guard store.replyTarget != nil else { return 0 }
+        return max(scaledReplyPanelHeight, measuredReplyPanelHeight)
+            + NexusConversationMetric.writeBarAccessorySpacing
+    }
+
+    private func submitChromeMeasurement(
+        _ sample: ConversationChromeMeasurementSample
+    ) {
+        chromeMeasurementCoalescer.submit(sample) { snapshot in
+            if let height = snapshot.composerHeight {
+                updateMeasuredComposerHeight(height)
+            }
+            if let height = snapshot.replyHeight {
+                updateMeasuredReplyPanelHeight(height)
+            }
+            if let bottomY = snapshot.timelineBottomY,
+               abs(bottomY - timelineBottomY) > 0.5
+            {
+                timelineBottomY = bottomY
+                updateTimelineBottomState()
+            }
+        }
+    }
+
+    private func updateMeasuredComposerHeight(_ height: CGFloat) {
+        guard height.isFinite, height > 0 else { return }
+        let normalized = (height * 2).rounded() / 2
+        guard abs(normalized - measuredComposerFieldHeight) > 0.5
+        else { return }
+        measuredComposerFieldHeight = normalized
+    }
+
+    private func updateMeasuredReplyPanelHeight(_ height: CGFloat) {
+        guard height.isFinite, height > 0 else { return }
+        let normalized = (height * 2).rounded() / 2
+        guard abs(normalized - measuredReplyPanelHeight) > 0.5
+        else { return }
+        measuredReplyPanelHeight = normalized
     }
 
     private var showsComposerSendButton: Bool {
@@ -2654,6 +2966,11 @@ public struct NexusConversationView: View {
         .buttonStyle(NexusLiquidPressStyle())
         .disabled(!canSendComposerContent)
         .opacity(canSendComposerContent ? 1 : 0.42)
+        .matchedGeometryEffect(
+            id: "composer-primary-action",
+            in: composerActionNamespace,
+            isSource: showsComposerSendButton
+        )
         .accessibilityLabel(copy("Отправить", "Send"))
     }
 
@@ -2726,6 +3043,11 @@ public struct NexusConversationView: View {
         .frame(
             width: NexusControlMetric.minimumTouch,
             height: NexusControlMetric.minimumTouch
+        )
+        .matchedGeometryEffect(
+            id: "composer-primary-action",
+            in: composerActionNamespace,
+            isSource: !showsComposerSendButton
         )
         .contentShape(Circle())
         .scaleEffect(
@@ -5049,48 +5371,159 @@ private struct SwipeToReplyBubble<Content: View>: View {
 
 private struct ReplyComposerPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency)
+    private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let preview: String
+    let thumbnailURL: URL?
+    let mediaSystemImage: String?
+    let minimumHeight: CGFloat
     let copy: (String, String) -> String
     let cancel: () -> Void
 
     var body: some View {
-        HStack(spacing: NexusSpacing.sm) {
-            Capsule()
-                .fill(NexusColor.cyan)
-                .frame(width: 3, height: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(copy("Ответ", "Reply"))
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(NexusColor.cyan)
-                Text(preview)
-                    .font(.caption)
-                    .foregroundStyle(NexusColor.textSecondary)
-                    .lineLimit(2)
+        let shape = RoundedRectangle(
+            cornerRadius: NexusConversationMetric.writeBarFieldRadius,
+            style: .continuous
+        )
+
+        NexusLiquidSurface(shape: shape) {
+            HStack(spacing: NexusSpacing.sm) {
+                Capsule(style: .continuous)
+                    .fill(accentColor)
+                    .frame(width: 4, height: 36)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy("Ответ", "Reply"))
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(accentColor)
+                    Text(preview)
+                        .font(.caption)
+                        .foregroundStyle(previewTextColor)
+                        .lineLimit(
+                            dynamicTypeSize.isAccessibilitySize ? 3 : 2
+                        )
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(
+                            reduceMotion ? .identity : .opacity
+                        )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                replyMediaPreview
+
+                Button(action: cancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            Color.primary.opacity(
+                                contrast == .increased ? 0.18 : 0.11
+                            ),
+                            in: Circle()
+                        )
+                        .frame(
+                            width: NexusControlMetric.minimumTouch,
+                            height: NexusControlMetric.minimumTouch
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel(copy(
+                    "Отменить ответ",
+                    "Cancel reply"
+                ))
             }
-            Spacer(minLength: 0)
-            Button(action: cancel) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .symbolRenderingMode(.hierarchical)
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(NexusLiquidPressStyle())
-            .accessibilityLabel(copy("Отменить ответ", "Cancel reply"))
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .padding(.vertical, 5)
+            .frame(minHeight: minimumHeight)
+            .background(surfaceTint, in: shape)
         }
-        .padding(.horizontal, NexusSpacing.xs)
-        .padding(.vertical, 6)
-        .background {
-            NexusLiquidSurface(
-                shape: RoundedRectangle(
-                    cornerRadius: NexusRadius.compact,
-                    style: .continuous
-                )
-            ) { Color.clear }
-        }
+        .overlay(shape.stroke(borderColor, lineWidth: 0.8))
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.10),
+            radius: 10,
+            y: 4
+        )
         .animation(
             reduceMotion ? nil : NexusMotion.quick,
             value: preview
         )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("reply-composer-panel")
+    }
+
+    @ViewBuilder
+    private var replyMediaPreview: some View {
+        if let thumbnailURL {
+            NexusRemoteImage(
+                url: thumbnailURL,
+                targetSize: CGSize(width: 38, height: 38)
+            ) { phase in
+                switch phase {
+                case let .success(image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                case .empty, .failure:
+                    mediaPlaceholder(systemImage: "photo")
+                }
+            }
+            .frame(width: 38, height: 38)
+            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .accessibilityHidden(true)
+        } else if let mediaSystemImage {
+            mediaPlaceholder(systemImage: mediaSystemImage)
+                .frame(width: 38, height: 38)
+                .clipShape(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                )
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func mediaPlaceholder(systemImage: String) -> some View {
+        accentColor.opacity(colorScheme == .dark ? 0.20 : 0.14)
+            .overlay {
+                Image(systemName: systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(accentColor)
+            }
+    }
+
+    private var accentColor: Color {
+        if colorScheme == .dark { return NexusColor.cyan }
+        return contrast == .increased
+            ? Color(red: 0.00, green: 0.22, blue: 0.58)
+            : Color(red: 0.00, green: 0.31, blue: 0.72)
+    }
+
+    private var previewTextColor: Color {
+        NexusColor.textPrimary.opacity(
+            contrast == .increased ? 1 : (colorScheme == .dark ? 0.88 : 0.80)
+        )
+    }
+
+    private var surfaceTint: Color {
+        if reduceTransparency {
+            return colorScheme == .dark
+                ? Color(white: 0.10)
+                : Color(white: contrast == .increased ? 0.72 : 0.80)
+        }
+        return colorScheme == .dark
+            ? Color.black.opacity(contrast == .increased ? 0.48 : 0.34)
+            : Color.black.opacity(contrast == .increased ? 0.22 : 0.15)
+    }
+
+    private var borderColor: Color {
+        Color.primary.opacity(contrast == .increased ? 0.28 : 0.16)
     }
 }
 

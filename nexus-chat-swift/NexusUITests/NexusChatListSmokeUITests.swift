@@ -492,6 +492,24 @@ final class NexusChatListSmokeUITests: XCTestCase {
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
+        let composer = app.descendants(matching: .any)
+            .matching(identifier: "message-composer-surface")
+            .firstMatch
+        XCTAssertTrue(
+            composer.waitForExistence(timeout: 10),
+            "The idle message composer must be exposed for geometry checks"
+        )
+        XCTAssertLessThanOrEqual(
+            composer.frame.height,
+            54,
+            "An empty composer must remain compact"
+        )
+        XCTAssertGreaterThanOrEqual(
+            composer.frame.height,
+            40,
+            "The compact composer must preserve its touch geometry"
+        )
+
         let message = app.staticTexts.matching(
             NSPredicate(
                 format: "label BEGINSWITH %@",
@@ -513,10 +531,135 @@ final class NexusChatListSmokeUITests: XCTestCase {
             app.buttons["Отменить ответ"].waitForExistence(timeout: 5),
             "A right-to-left message swipe must open the reply composer"
         )
+        let replyPanel = app.descendants(matching: .any)
+            .matching(identifier: "reply-composer-panel")
+            .firstMatch
+        XCTAssertTrue(
+            replyPanel.waitForExistence(timeout: 5),
+            "Reply composer must expose its bounded panel"
+        )
+        XCTAssertLessThanOrEqual(
+            replyPanel.frame.height,
+            84,
+            "A two-line reply preview must remain compact"
+        )
+        XCTAssertGreaterThanOrEqual(replyPanel.frame.height, 52)
+        let window = app.windows.firstMatch
+        XCTAssertGreaterThan(replyPanel.frame.width, 260)
+        XCTAssertLessThan(
+            replyPanel.frame.width,
+            window.frame.width - 12,
+            "Reply glass bloom must remain clear of the screen edges"
+        )
         XCTAssertTrue(
             app.buttons["Назад"].exists,
             "A reply swipe must keep the conversation open"
         )
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "High-contrast compact reply composer"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        let cancel = app.buttons["Отменить ответ"]
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(replyPanel.waitForNonExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(composer.frame.height, 54)
+    }
+
+    func testComposerExpandsOnlyForWrappedText() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-chat"]
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let field = app.descendants(matching: .any)
+            .matching(identifier: "message-composer-field")
+            .firstMatch
+        let surface = app.descendants(matching: .any)
+            .matching(identifier: "message-composer-surface")
+            .firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(surface.waitForExistence(timeout: 10))
+
+        let compactHeight = surface.frame.height
+        XCTAssertLessThanOrEqual(compactHeight, 54)
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(identifier: "composer-capture-button")
+                .firstMatch.exists
+        )
+
+        field.tap()
+        field.typeText("Коротко")
+        XCTAssertLessThanOrEqual(surface.frame.height, 54)
+        XCTAssertTrue(app.buttons["Отправить"].waitForExistence(timeout: 3))
+
+        field.typeText(String(
+            repeating: " плавное длинное сообщение",
+            count: 12
+        ))
+        let grew = XCTNSPredicateExpectation(
+            predicate: NSPredicate { object, _ in
+                guard let element = object as? XCUIElement else {
+                    return false
+                }
+                return element.frame.height >= compactHeight + 20
+            },
+            object: surface
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [grew], timeout: 5),
+            .completed,
+            "The composer must grow after text actually wraps"
+        )
+        XCTAssertLessThanOrEqual(
+            surface.frame.height,
+            110,
+            "The composer must stop after its bounded multiline height"
+        )
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Bounded multiline composer"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
+    func testEmojiAndKeyboardKeepTheComposerCompact() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(additionalArguments: [
+            "--nexus-ui-preview-chat",
+            "--nexus-ui-preview-emoji",
+        ])
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let surface = app.descendants(matching: .any)
+            .matching(identifier: "message-composer-surface")
+            .firstMatch
+        XCTAssertTrue(surface.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(surface.frame.height, 54)
+
+        let keyboard = app.buttons["Открыть клавиатуру"]
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        keyboard.tap()
+
+        let emoji = app.buttons["Открыть эмодзи"]
+        XCTAssertTrue(
+            emoji.waitForExistence(timeout: 5),
+            "The emoji panel must hand off to the native keyboard"
+        )
+        XCTAssertLessThanOrEqual(surface.frame.height, 54)
+
+        emoji.tap()
+        XCTAssertTrue(
+            keyboard.waitForExistence(timeout: 5),
+            "The keyboard must hand off to the compact emoji panel"
+        )
+        XCTAssertLessThanOrEqual(surface.frame.height, 54)
     }
 
     func testVoiceCaptureLongPressLocksAndFinishes() {

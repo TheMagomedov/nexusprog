@@ -3,6 +3,58 @@ import Testing
 
 @Suite("Nexus messaging geometry")
 struct NexusMessagingMetricsTests {
+    @Test("Composer stays compact and preserves a useful text field")
+    func composerGeometryIsCompactAndBounded() {
+        #expect(
+            NexusConversationMetric.writeBarControlSize
+                == NexusConversationMetric.writeBarContentHeight
+        )
+        #expect(
+            abs(
+                NexusConversationMetric.writeBarFieldRadius
+                    - NexusConversationMetric.writeBarContentHeight / 2
+            ) < 0.001
+        )
+        #expect(
+            (40...52).contains(
+                NexusConversationMetric.writeBarContentHeight
+            )
+        )
+        #expect(
+            NexusConversationMetric.writeBarMultilineHeight
+                > NexusConversationMetric.writeBarContentHeight
+        )
+        #expect(NexusConversationMetric.writeBarMultilineHeight <= 100)
+        #expect(NexusConversationMetric.writeBarMaximumVisibleLines == 4)
+        #expect(NexusConversationMetric.writeBarLineStep > 0)
+        #expect(
+            NexusConversationMetric.writeBarAccessorySpacing
+                == 5
+        )
+        #expect(
+            NexusConversationMetric.writeBarReplyHeight
+                >= NexusConversationMetric.writeBarContentHeight
+        )
+
+        let compactBarHeight =
+            NexusConversationMetric.writeBarTopInset
+            + NexusConversationMetric.writeBarContentHeight
+            + NexusConversationMetric.writeBarBottomInset
+        #expect(
+            abs(
+                compactBarHeight
+                    - NexusConversationMetric.writeBarHeight
+            ) < 0.001
+        )
+
+        let availableFieldWidth =
+            NexusConversationMetric.referenceWidth
+            - NexusConversationMetric.writeBarHorizontalInset * 2
+            - NexusConversationMetric.writeBarControlSize * 2
+            - NexusConversationMetric.writeBarSpacing * 2
+        #expect(availableFieldWidth >= 220)
+    }
+
     @Test("Conversation toolbar contains its Liquid Glass bloom")
     func toolbarKeepsVisibleControlsInsideTheViewport() {
         let accountedHeight =

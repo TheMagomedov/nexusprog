@@ -1,12 +1,12 @@
 # Nexus iOS — текущая архитектура
 
-Дата аудита: 2026-07-18.
+Дата аудита: 2026-07-18. Актуализировано: 2026-07-26.
 
 ## Архитектурный срез
 
 ```text
 NexusApp (@main)
-  → NexusAppComposition.production
+  → NexusAppComposition.productionAsync
   → NexusAppCoordinator (@MainActor @Observable)
   → NexusAppRootView (SwiftUI shell/routes)
       ├── Feature Stores (@MainActor @Observable)
@@ -24,7 +24,9 @@ NexusApp (@main)
 ## Composition root и navigation ownership
 
 - `NexusApp/NexusApp.swift` — `@main @MainActor`, platform delegates, notification/PushKit integration и выбор composition.
-- `NexusAppComposition.production(rollout: .bundledProduction)` создаёт production graph.
+- `NexusAppComposition.productionAsync(rollout: .bundledProduction)` открывает и
+  мигрирует SQLite вне MainActor, затем собирает production graph; синхронная
+  фабрика сохранена для детерминированных тестов.
 - `NexusAppCoordinator` — центральный `@MainActor @Observable` владелец session/app state, store caches, startup/realtime tasks, routing inputs и call runtime.
 - `NexusAppRootView` — SwiftUI app shell, auth/startup/lock gates и основные tab/navigation destinations.
 - Development preview включается только явным launch argument `--nexus-ui-preview`; обычные Debug/Release routes используют production services.
@@ -79,16 +81,17 @@ Production adapters не подменяются mock-данными. Preview ada
 
 ## Realtime
 
-Обычный application WebSocket используется как источник ограниченных invalidation hints с REST refresh. Код отвечает ping/pong и отправляет bounded `client_ack` для server `event_id`, но не трактует его как durable replay cursor и не проецирует неподтверждённый body напрямую в локальную базу.
+Обычный application WebSocket используется как источник ограниченных
+invalidation hints с authoritative REST refresh. SQLite атомарно сохраняет
+cursor, event receipt и pending scopes до ACK; reconciliation очищает scope
+только после точного remote-успеха и cursor CAS. Replay reset сохраняет
+draft/outbox и удаляет только server-owned message projection. Неподтверждённый
+body напрямую в локальную базу не проецируется.
 
 Call signaling вынесен в отдельную actor-based подсистему с одним signaling session, setup recovery, SDP/ICE deduplication и terminal teardown.
 
-Не подтверждены:
-
-- authoritative durable replay cursor для main WebSocket;
-- durable ACK boundary;
-- полный out-of-order replay protocol после длительного offline;
-- session-revocation realtime schema.
+Не подтверждены полный server event/version/retention catalog,
+session-revocation schema и signed out-of-order/offline/reconnect matrix.
 
 ## Persistence
 
@@ -97,13 +100,17 @@ Call signaling вынесен в отдельную actor-based подсисте
 - WAL mode;
 - FULLMUTEX connection;
 - account-scoped composite keys;
-- tables `chats`, `messages`, `drafts`, `processed_events`, `entity_versions`;
+- tables `chats`, `messages`, `drafts`, `processed_events`, `entity_versions`,
+  `realtime_state`, `special_media_contexts`, `special_media_snapshots`;
 - message client/server identity and version fields;
-- schema version 2;
+- schema version 6;
 - transaction migrations;
 - iOS file protection `completeUntilFirstUserAuthentication`.
 
-Payloads чатов/сообщений хранятся как encoded BLOB. Схема v2 мигрирует legacy mutable `stable_id` обратно к immutable `client_id`. Database отказывается открывать schema version выше поддерживаемой.
+Payloads чатов/сообщений хранятся как encoded BLOB. Миграции сохраняют
+immutable `client_id`, добавляют realtime cursor receipts и bounded
+special-media snapshots. Database отказывается открывать schema version выше
+поддерживаемой.
 
 Локальные настройки профиля/notifications используют account-aware UserDefaults caches там, где это предусмотрено feature repository. Media files управляются отдельными services, а не непосредственно Views.
 
@@ -171,4 +178,3 @@ Chat timeline сейчас реализован через SwiftUI `ScrollView` 
 - Нет UI/snapshot/performance harness для доказательства архитектурных решений.
 - DesignSystem не имеет собственного test target.
 - Production/Staging/Mock environments не оформлены отдельными build configurations.
-

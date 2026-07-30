@@ -20,28 +20,53 @@ public enum NexusRemoteImagePhase {
 }
 
 public struct NexusRemoteImage<Content: View>: View {
+    @Environment(\.displayScale) private var displayScale
     @StateObject private var loader = NexusRemoteImageLoader()
 
     private let url: URL?
     private let transaction: Transaction
+    private let targetSize: CGSize?
     private let content: (NexusRemoteImagePhase) -> Content
 
     public init(
         url: URL?,
         transaction: Transaction = Transaction(),
+        targetSize: CGSize? = nil,
         @ViewBuilder content: @escaping (NexusRemoteImagePhase) -> Content
     ) {
         self.url = url
         self.transaction = transaction
+        self.targetSize = targetSize
         self.content = content
     }
 
     public var body: some View {
+        let maximumPixelDimension =
+            NexusRemoteImageDecodeSizing.maximumPixelDimension(
+                targetSize: targetSize,
+                displayScale: displayScale
+            )
         content(loader.phase)
             .transaction { current in current = transaction }
-            .task(id: url) { await loader.load(url) }
+            .task(id: NexusRemoteImageLoadIdentity(
+                url: url,
+                maximumPixelDimension: maximumPixelDimension,
+                displayScale: displayScale
+            )) {
+                await loader.load(
+                    url,
+                    maximumPixelDimension: maximumPixelDimension,
+                    displayScale: displayScale
+                )
+            }
             .onDisappear { loader.unload() }
     }
+}
+
+private struct NexusRemoteImageLoadIdentity: Hashable {
+    let url: URL?
+    let maximumPixelDimension: Int
+    let displayScale: CGFloat
 }
 
 #if canImport(UIKit)
@@ -102,6 +127,10 @@ private final class NexusRemoteAnimatedImageLoader: ObservableObject {
     /// can each retain the per-image ceiling and defeat the process bound.
     private var residentPermitID: UUID?
     private var activeGeneration: UUID?
+
+    init() {
+        _ = NexusRemoteImageMemoryWarningObserver.shared
+    }
 
     func load(_ url: URL?) async {
         let generation = UUID()
@@ -401,48 +430,47 @@ private final class NexusRemoteImageLoader: ObservableObject {
     @Published private(set) var phase: NexusRemoteImagePhase = .empty
     private var activeGeneration: UUID?
 
-    func load(_ url: URL?) async {
+    init() {
+        #if canImport(UIKit)
+        _ = NexusRemoteImageMemoryWarningObserver.shared
+        #endif
+    }
+
+    func load(
+        _ url: URL?,
+        maximumPixelDimension: Int,
+        displayScale: CGFloat
+    ) async {
         let generation = UUID()
         activeGeneration = generation
         phase = .empty
         guard let url else { return }
 
         do {
-            let data = try await NexusRemoteImageRepository.shared.data(
-                for: url
-            )
+            let decoded = try await NexusRemoteDecodedImageRepository.shared
+                .image(
+                    for: url,
+                    maximumPixelDimension: maximumPixelDimension
+                )
             try Task.checkCancellation()
             guard activeGeneration == generation else {
                 throw CancellationError()
             }
             #if canImport(UIKit)
-            let decoding = Task.detached(priority: .userInitiated) {
-                try NexusBoundedStillImageDecoder.decodeUIKit(data)
-            }
-            let decoded = try await withTaskCancellationHandler {
-                try await decoding.value
-            } onCancel: {
-                decoding.cancel()
-            }
-            try Task.checkCancellation()
-            guard activeGeneration == generation else {
-                throw CancellationError()
-            }
-            phase = .success(Image(uiImage: decoded.image))
+            phase = .success(Image(uiImage: UIImage(
+                cgImage: decoded.image,
+                scale: max(1, displayScale),
+                orientation: .up
+            )))
             #elseif canImport(AppKit)
-            let decoding = Task.detached(priority: .userInitiated) {
-                try NexusBoundedStillImageDecoder.decodeAppKit(data)
-            }
-            let decoded = try await withTaskCancellationHandler {
-                try await decoding.value
-            } onCancel: {
-                decoding.cancel()
-            }
-            try Task.checkCancellation()
-            guard activeGeneration == generation else {
-                throw CancellationError()
-            }
-            phase = .success(Image(nsImage: decoded.image))
+            let scale = max(1, displayScale)
+            phase = .success(Image(nsImage: NSImage(
+                cgImage: decoded.image,
+                size: NSSize(
+                    width: CGFloat(decoded.image.width) / scale,
+                    height: CGFloat(decoded.image.height) / scale
+                )
+            )))
             #else
             throw NexusRemoteImageError.unsupportedPlatform
             #endif
@@ -461,6 +489,363 @@ private final class NexusRemoteImageLoader: ObservableObject {
     }
 }
 
+enum NexusRemoteImageDecodeSizing {
+    static let legacyMaximumPixelDimension = 2_048
+
+    /// Groups nearby presentation sizes so avatars shared by several surfaces
+    /// reuse one decoded bitmap without ever decoding below the requested size.
+    static func maximumPixelDimension(
+        targetSize: CGSize?,
+        displayScale: CGFloat
+    ) -> Int {
+        guard let targetSize,
+              targetSize.width.isFinite, targetSize.height.isFinite,
+              targetSize.width > 0, targetSize.height > 0,
+              displayScale.isFinite, displayScale > 0
+        else { return legacyMaximumPixelDimension }
+
+        let requested = max(targetSize.width, targetSize.height) * displayScale
+        guard requested.isFinite, requested > 0 else {
+            return legacyMaximumPixelDimension
+        }
+        let bounded = Int(
+            min(
+                CGFloat(legacyMaximumPixelDimension),
+                max(1, requested)
+            ).rounded(.up)
+        )
+        let quantum = bounded <= 512 ? 64 : 128
+        let bucketed = ((bounded + quantum - 1) / quantum) * quantum
+        return min(legacyMaximumPixelDimension, bucketed)
+    }
+}
+
+struct NexusRemoteDecodedImageKey: Hashable, Sendable {
+    let url: URL
+    let maximumPixelDimension: Int
+}
+
+final class NexusDecodedStillImageBox: @unchecked Sendable {
+    let image: CGImage
+    let decodedByteCost: Int
+
+    init(_ image: CGImage) {
+        self.image = image
+        if image.height > 0,
+           image.bytesPerRow <= Int.max / image.height
+        {
+            decodedByteCost = image.bytesPerRow * image.height
+        } else {
+            decodedByteCost = Int.max
+        }
+    }
+}
+
+actor NexusRemoteDecodedImageRepository {
+    typealias DataLoader = @Sendable (URL) async throws -> Data
+    typealias Decoder =
+        @Sendable (Data, Int) throws -> NexusDecodedStillImageBox
+
+    static let shared = NexusRemoteDecodedImageRepository()
+    private static let sharedDecodeAdmissionGate =
+        NexusRemoteImageDownloadAdmissionGate(maximumConcurrentDownloads: 3)
+
+    private struct CacheEntry {
+        let image: NexusDecodedStillImageBox
+        var access: UInt64
+    }
+
+    private struct InFlightRequest {
+        let id: UUID
+        let cacheGeneration: UInt64
+        let task: Task<Void, Never>
+        var waiters: [
+            UUID: CheckedContinuation<NexusDecodedStillImageBox, any Error>
+        ]
+    }
+
+    private static let defaultMaximumCacheBytes = 64 * 1_024 * 1_024
+
+    private let maximumCacheBytes: Int
+    private let dataLoader: DataLoader
+    private let decoder: Decoder
+    private let decodeAdmissionGate: NexusRemoteImageDownloadAdmissionGate
+    private var cache: [NexusRemoteDecodedImageKey: CacheEntry] = [:]
+    private var inFlight: [NexusRemoteDecodedImageKey: InFlightRequest] = [:]
+    private var accessCounter: UInt64 = 0
+    private var cacheGeneration: UInt64 = 0
+    private var cachedBytes = 0
+
+    init(
+        maximumCacheBytes: Int =
+            NexusRemoteDecodedImageRepository.defaultMaximumCacheBytes,
+        dataLoader: DataLoader? = nil,
+        decoder: Decoder? = nil,
+        decodeAdmissionGate: NexusRemoteImageDownloadAdmissionGate? = nil
+    ) {
+        self.maximumCacheBytes = max(1, maximumCacheBytes)
+        self.dataLoader = dataLoader ?? { url in
+            try await NexusRemoteImageRepository.shared.data(for: url)
+        }
+        self.decoder = decoder ?? { data, maximumPixelDimension in
+            try NexusBoundedStillImageDecoder.decode(
+                data,
+                maximumPixelDimension: maximumPixelDimension
+            )
+        }
+        self.decodeAdmissionGate = decodeAdmissionGate
+            ?? NexusRemoteDecodedImageRepository.sharedDecodeAdmissionGate
+    }
+
+    func image(
+        for url: URL,
+        maximumPixelDimension: Int
+    ) async throws -> NexusDecodedStillImageBox {
+        try Task.checkCancellation()
+        let key = NexusRemoteDecodedImageKey(
+            url: url,
+            maximumPixelDimension: max(
+                1,
+                min(
+                    maximumPixelDimension,
+                    NexusRemoteImageDecodeSizing.legacyMaximumPixelDimension
+                )
+            )
+        )
+        if var entry = cache[key] {
+            accessCounter &+= 1
+            entry.access = accessCounter
+            cache[key] = entry
+            return entry.image
+        }
+
+        let waiterID = UUID()
+        return try await withTaskCancellationHandler {
+            let value = try await withCheckedThrowingContinuation {
+                (
+                    continuation: CheckedContinuation<
+                        NexusDecodedStillImageBox,
+                        any Error
+                    >
+                ) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                registerWaiter(continuation, id: waiterID, for: key)
+            }
+            try Task.checkCancellation()
+            return value
+        } onCancel: {
+            Task {
+                await self.cancelWaiter(waiterID, for: key)
+            }
+        }
+    }
+
+    func removeAllCachedImages() {
+        cacheGeneration &+= 1
+        cache.removeAll(keepingCapacity: false)
+        cachedBytes = 0
+    }
+
+    func cachedImageCount() -> Int { cache.count }
+
+    func cachedByteCount() -> Int { cachedBytes }
+
+    func inFlightRequestCount() -> Int { inFlight.count }
+
+    func inFlightWaiterCount(
+        for url: URL,
+        maximumPixelDimension: Int
+    ) -> Int {
+        inFlight[NexusRemoteDecodedImageKey(
+            url: url,
+            maximumPixelDimension: maximumPixelDimension
+        )]?.waiters.count ?? 0
+    }
+
+    private func registerWaiter(
+        _ continuation: CheckedContinuation<
+            NexusDecodedStillImageBox,
+            any Error
+        >,
+        id waiterID: UUID,
+        for key: NexusRemoteDecodedImageKey
+    ) {
+        if var current = inFlight[key] {
+            current.waiters[waiterID] = continuation
+            inFlight[key] = current
+            return
+        }
+
+        let requestID = UUID()
+        let requestGeneration = cacheGeneration
+        let task = Task { [weak self] in
+            guard let self else { return }
+            let result: Result<NexusDecodedStillImageBox, any Error>
+            do {
+                result = .success(try await self.loadImage(for: key))
+            } catch {
+                result = .failure(error)
+            }
+            await self.completeRequest(
+                id: requestID,
+                generation: requestGeneration,
+                for: key,
+                with: result
+            )
+        }
+        inFlight[key] = InFlightRequest(
+            id: requestID,
+            cacheGeneration: requestGeneration,
+            task: task,
+            waiters: [waiterID: continuation]
+        )
+    }
+
+    private func cancelWaiter(
+        _ waiterID: UUID,
+        for key: NexusRemoteDecodedImageKey
+    ) {
+        guard var current = inFlight[key],
+              let continuation = current.waiters.removeValue(forKey: waiterID)
+        else { return }
+
+        continuation.resume(throwing: CancellationError())
+        if current.waiters.isEmpty {
+            inFlight.removeValue(forKey: key)
+            current.task.cancel()
+        } else {
+            inFlight[key] = current
+        }
+    }
+
+    private func completeRequest(
+        id requestID: UUID,
+        generation: UInt64,
+        for key: NexusRemoteDecodedImageKey,
+        with result: Result<NexusDecodedStillImageBox, any Error>
+    ) {
+        guard let current = inFlight[key], current.id == requestID else {
+            return
+        }
+        inFlight.removeValue(forKey: key)
+        if case let .success(image) = result,
+           generation == cacheGeneration,
+           current.cacheGeneration == generation
+        {
+            insertIntoCache(image, for: key)
+        }
+        for continuation in current.waiters.values {
+            continuation.resume(with: result)
+        }
+    }
+
+    private func loadImage(
+        for key: NexusRemoteDecodedImageKey
+    ) async throws -> NexusDecodedStillImageBox {
+        let data = try await dataLoader(key.url)
+        try Task.checkCancellation()
+        let permitID = UUID()
+        try await decodeAdmissionGate.acquire(permitID)
+        do {
+            try Task.checkCancellation()
+            let image = try await decodeImage(data, for: key)
+            await decodeAdmissionGate.release(permitID)
+            return image
+        } catch {
+            await decodeAdmissionGate.release(permitID)
+            throw error
+        }
+    }
+
+    private func decodeImage(
+        _ data: Data,
+        for key: NexusRemoteDecodedImageKey
+    ) async throws -> NexusDecodedStillImageBox {
+        let decoder = decoder
+        let decoding = Task.detached(priority: .userInitiated) {
+            try decoder(data, key.maximumPixelDimension)
+        }
+        do {
+            let image = try await withTaskCancellationHandler {
+                try await decoding.value
+            } onCancel: {
+                decoding.cancel()
+            }
+            try Task.checkCancellation()
+            return image
+        } catch {
+            decoding.cancel()
+            throw error
+        }
+    }
+
+    private func insertIntoCache(
+        _ image: NexusDecodedStillImageBox,
+        for key: NexusRemoteDecodedImageKey
+    ) {
+        let cost = image.decodedByteCost
+        guard cost > 0, cost <= maximumCacheBytes else { return }
+        accessCounter &+= 1
+        let prior = cache.updateValue(
+            CacheEntry(image: image, access: accessCounter),
+            forKey: key
+        )
+        if let prior {
+            cachedBytes = max(
+                0,
+                cachedBytes - prior.image.decodedByteCost
+            )
+        }
+        cachedBytes += cost
+        trimCacheIfNeeded()
+    }
+
+    private func trimCacheIfNeeded() {
+        while cachedBytes > maximumCacheBytes,
+              let oldest = cache.min(by: {
+                  $0.value.access < $1.value.access
+              })
+        {
+            cache.removeValue(forKey: oldest.key)
+            cachedBytes = max(
+                0,
+                cachedBytes - oldest.value.image.decodedByteCost
+            )
+        }
+    }
+}
+
+#if canImport(UIKit)
+@MainActor
+private final class NexusRemoteImageMemoryWarningObserver {
+    static let shared = NexusRemoteImageMemoryWarningObserver()
+
+    private var token: NSObjectProtocol?
+
+    private init() {
+        token = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task {
+                await NexusRemoteImageRepository.shared
+                    .removeAllCachedData()
+                await NexusRemoteDecodedImageRepository.shared
+                    .removeAllCachedImages()
+            }
+        }
+    }
+
+    // This observer intentionally has process lifetime through `shared`.
+    // Keeping the registration alive avoids crossing MainActor isolation from
+    // Swift 6's nonisolated deinitializer with a non-Sendable observer token.
+}
+#endif
+
 private enum NexusRemoteImageError: Error {
     case unsupportedURL
     case invalidResponse
@@ -469,14 +854,18 @@ private enum NexusRemoteImageError: Error {
     case unsupportedPlatform
 }
 
-private enum NexusBoundedStillImageDecoder {
+enum NexusBoundedStillImageDecoder {
     private static let maximumOriginalDimension = 16_384
     private static let maximumOriginalPixels = 64_000_000
     // A 2048px edge is sufficient for current chat/picker presentation while
     // capping one immediately-decoded RGBA bitmap near 16 MiB instead of 64.
-    private static let maximumRenderedDimension = 2_048
+    private static let maximumRenderedDimension =
+        NexusRemoteImageDecodeSizing.legacyMaximumPixelDimension
 
-    private static func thumbnail(_ data: Data) throws -> CGImage {
+    private static func thumbnail(
+        _ data: Data,
+        maximumPixelDimension: Int
+    ) throws -> CGImage {
         guard let source = CGImageSourceCreateWithData(
             data as CFData,
             [kCGImageSourceShouldCache: false] as CFDictionary
@@ -493,10 +882,14 @@ private enum NexusBoundedStillImageDecoder {
         else { throw NexusRemoteImageError.imageTooLarge }
 
         try Task.checkCancellation()
+        let renderedDimension = max(
+            1,
+            min(maximumPixelDimension, maximumRenderedDimension)
+        )
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maximumRenderedDimension,
+            kCGImageSourceThumbnailMaxPixelSize: renderedDimension,
             kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(
@@ -513,32 +906,18 @@ private enum NexusBoundedStillImageDecoder {
         return nil
     }
 
-    #if canImport(UIKit)
-    static func decodeUIKit(_ data: Data) throws -> NexusDecodedStillUIImageBox {
-        NexusDecodedStillUIImageBox(UIImage(cgImage: try thumbnail(data)))
-    }
-    #elseif canImport(AppKit)
-    static func decodeAppKit(_ data: Data) throws -> NexusDecodedStillNSImageBox {
-        NexusDecodedStillNSImageBox(
-            NSImage(cgImage: try thumbnail(data), size: .zero)
+    static func decode(
+        _ data: Data,
+        maximumPixelDimension: Int
+    ) throws -> NexusDecodedStillImageBox {
+        NexusDecodedStillImageBox(
+            try thumbnail(
+                data,
+                maximumPixelDimension: maximumPixelDimension
+            )
         )
     }
-    #endif
 }
-
-#if canImport(UIKit)
-private final class NexusDecodedStillUIImageBox: @unchecked Sendable {
-    let image: UIImage
-
-    init(_ image: UIImage) { self.image = image }
-}
-#elseif canImport(AppKit)
-private final class NexusDecodedStillNSImageBox: @unchecked Sendable {
-    let image: NSImage
-
-    init(_ image: NSImage) { self.image = image }
-}
-#endif
 
 actor NexusRemoteImageDownloadAdmissionGate {
     typealias AdmissionHook = @Sendable (UUID) async -> Void
@@ -654,6 +1033,7 @@ actor NexusRemoteImageRepository {
 
     private struct InFlightRequest {
         let id: UUID
+        let cacheGeneration: UInt64
         let task: Task<Void, Never>
         var waiters:
             [UUID: CheckedContinuation<Data, any Error>]
@@ -687,6 +1067,7 @@ actor NexusRemoteImageRepository {
     private var cache: [URL: CacheEntry] = [:]
     private var inFlight: [URL: InFlightRequest] = [:]
     private var accessCounter: UInt64 = 0
+    private var cacheGeneration: UInt64 = 0
     private var cachedBytes = 0
 
     init(
@@ -743,6 +1124,16 @@ actor NexusRemoteImageRepository {
         inFlight[url]?.waiters.count ?? 0
     }
 
+    func removeAllCachedData() {
+        cacheGeneration &+= 1
+        cache.removeAll(keepingCapacity: false)
+        cachedBytes = 0
+    }
+
+    func cachedDataCount() -> Int { cache.count }
+
+    func cachedDataByteCount() -> Int { cachedBytes }
+
     private func registerWaiter(
         _ continuation: CheckedContinuation<Data, any Error>,
         id waiterID: UUID,
@@ -755,6 +1146,7 @@ actor NexusRemoteImageRepository {
         }
 
         let requestID = UUID()
+        let requestGeneration = cacheGeneration
         let task = Task { [weak self] in
             guard let self else { return }
             let result: Result<Data, any Error>
@@ -765,12 +1157,14 @@ actor NexusRemoteImageRepository {
             }
             await self.completeRequest(
                 id: requestID,
+                generation: requestGeneration,
                 for: url,
                 with: result
             )
         }
         inFlight[url] = InFlightRequest(
             id: requestID,
+            cacheGeneration: requestGeneration,
             task: task,
             waiters: [waiterID: continuation]
         )
@@ -792,6 +1186,7 @@ actor NexusRemoteImageRepository {
 
     private func completeRequest(
         id requestID: UUID,
+        generation: UInt64,
         for url: URL,
         with result: Result<Data, any Error>
     ) {
@@ -799,7 +1194,10 @@ actor NexusRemoteImageRepository {
             return
         }
         inFlight.removeValue(forKey: url)
-        if case let .success(data) = result {
+        if case let .success(data) = result,
+           generation == cacheGeneration,
+           current.cacheGeneration == generation
+        {
             insertIntoCache(data, for: url)
         }
         for continuation in current.waiters.values {

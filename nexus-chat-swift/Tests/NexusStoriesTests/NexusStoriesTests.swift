@@ -295,6 +295,65 @@ struct NexusStoriesTests {
         #expect(await api.viewedIDs == [story.id])
     }
 
+    @Test("View sync failure rolls back silently without covering the story")
+    @MainActor
+    func storeViewFailureIsNonBlocking() async throws {
+        let story = fixtureStory()
+        let group = StoryGroup(
+            owner: StoryOwnerSummary(id: "peer", displayName: "Peer"),
+            sourceType: "user",
+            stories: [story],
+            latestAt: story.createdAt
+        )
+        let api = StoriesAPISpy(
+            page: StoryPage(
+                groups: [group],
+                nextCursor: nil,
+                serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+            ),
+            viewError: .malformedResponse
+        )
+        let store = NexusStoriesStore(
+            currentUserID: "me",
+            api: api,
+            now: { Date(timeIntervalSince1970: 1_752_600_000) }
+        )
+
+        await store.load()
+        let loaded = try #require(store.story(id: story.id))
+        await store.markViewed(loaded)
+
+        #expect(store.story(id: story.id)?.viewedByMe == false)
+        #expect(store.story(id: story.id)?.viewsCount == 0)
+        #expect(store.message == nil)
+        #expect(!store.messageIsError)
+    }
+
+    @Test("Realtime reconciliation reports only an applied remote story page")
+    @MainActor
+    func authoritativeStoryReconciliation() async {
+        let page = StoryPage(
+            groups: [],
+            nextCursor: nil,
+            serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+        )
+        let failed = NexusStoriesStore(
+            currentUserID: "me",
+            api: StoriesAPISpy(
+                page: page,
+                fetchError: .malformedResponse
+            )
+        )
+        #expect(!(await failed.reconcileAuthoritatively()))
+
+        let succeeded = NexusStoriesStore(
+            currentUserID: "me",
+            api: StoriesAPISpy(page: page)
+        )
+        #expect(await succeeded.reconcileAuthoritatively())
+        #expect(succeeded.phase == .empty)
+    }
+
     @Test("Text publishing defaults closed while media publishing remains available")
     @MainActor
     func publishingCapabilityFailsClosed() async throws {
@@ -382,6 +441,173 @@ struct NexusStoriesTests {
         )
         #expect(fullyViewed.initialViewerIndex == 2)
     }
+
+    @Test("Strong rail pull selects the first unread peer, never own story")
+    func strongPullSelectionPolicy() {
+        let date = Date(timeIntervalSince1970: 1_752_596_400)
+        func group(_ id: String, viewed: Bool) -> StoryGroup {
+            StoryGroup(
+                owner: StoryOwnerSummary(id: id, displayName: id),
+                sourceType: "user",
+                stories: [
+                    StoryItem(
+                        id: "story-\(id)",
+                        userID: id,
+                        mediaURL: URL(
+                            string: "https://cdn.nexus.test/\(id).jpg"
+                        ),
+                        mediaKind: .image,
+                        createdAt: date,
+                        expiresAt: date.addingTimeInterval(86_400),
+                        viewedByMe: viewed
+                    ),
+                ],
+                latestAt: date
+            )
+        }
+
+        let own = group("me", viewed: false)
+        let viewedPeer = group("viewed", viewed: true)
+        let unreadPeer = group("unread", viewed: false)
+
+        #expect(
+            StoryRailPresentationPolicy.automaticLaunchGroupID(
+                groups: [own, viewedPeer, unreadPeer],
+                currentUserID: "me"
+            ) == "unread"
+        )
+        #expect(
+            StoryRailPresentationPolicy.automaticLaunchGroupID(
+                groups: [own, viewedPeer],
+                currentUserID: "me"
+            ) == "viewed"
+        )
+        #expect(
+            StoryRailPresentationPolicy.automaticLaunchGroupID(
+                groups: [own],
+                currentUserID: "me"
+            ) == nil
+        )
+        #expect(StoryRailPresentationPolicy.emphasisScale(for: -1) == 1)
+        #expect(StoryRailPresentationPolicy.emphasisScale(for: 0.5) == 1.21)
+        #expect(StoryRailPresentationPolicy.emphasisScale(for: 2) == 1.42)
+    }
+
+    @Test("Create story reveal is continuous and snaps only near completion")
+    func createStoryRevealPolicy() {
+        let rest = StoryCreateRevealPolicy.restOffset
+
+        #expect(StoryCreateRevealPolicy.revealProgress(
+            for: rest + 100
+        ) == 0)
+        #expect(StoryCreateRevealPolicy.revealProgress(for: rest) == 0)
+        #expect(abs(
+            StoryCreateRevealPolicy.revealProgress(for: rest / 2) - 0.5
+        ) < 0.0001)
+        #expect(StoryCreateRevealPolicy.revealProgress(for: 0) == 1)
+        #expect(StoryCreateRevealPolicy.revealProgress(for: -100) == 1)
+
+        let incompleteOffset = rest * (1 - 0.71)
+        let committedOffset = rest * (1 - 0.72)
+        #expect(
+            StoryCreateRevealPolicy.settledOffset(
+                for: incompleteOffset
+            ) == rest
+        )
+        #expect(
+            StoryCreateRevealPolicy.settledOffset(
+                for: committedOffset
+            ) == 0
+        )
+
+        #expect(
+            StoryCreateRevealPolicy.visualProgress(phaseValue: -1) == 0
+        )
+        #expect(
+            StoryCreateRevealPolicy.visualProgress(phaseValue: -0.5) == 0.5
+        )
+        #expect(
+            StoryCreateRevealPolicy.visualProgress(phaseValue: 0) == 1
+        )
+        #expect(
+            StoryCreateRevealPolicy.minimumContentWidth(
+                viewportWidth: 390
+            ) == 390 + rest
+        )
+    }
+
+    @Test("Story viewer tap zones move backward and forward")
+    func viewerTapZones() {
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: .zero,
+                predictedEndTranslation: .zero,
+                startX: 40,
+                width: 390
+            ) == .previous
+        )
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: .zero,
+                predictedEndTranslation: .zero,
+                startX: 350,
+                width: 390
+            ) == .next
+        )
+    }
+
+    @Test("Story viewer resolves horizontal swipes without stealing dismissal")
+    func viewerDirectionalSwipes() {
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: CGSize(width: -28, height: 3),
+                predictedEndTranslation: CGSize(width: -112, height: 8),
+                startX: 300,
+                width: 390
+            ) == .next
+        )
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: CGSize(width: 76, height: 5),
+                predictedEndTranslation: CGSize(width: 92, height: 8),
+                startX: 80,
+                width: 390
+            ) == .previous
+        )
+        #expect(
+            StoryViewerGestureResolver.resolve(
+                translation: CGSize(width: 18, height: 104),
+                predictedEndTranslation: CGSize(width: 24, height: 150),
+                startX: 180,
+                width: 390
+            ) == .dismiss
+        )
+    }
+
+    @Test("Story scrub mapping is continuous and clamps to media bounds")
+    func viewerScrubMapping() {
+        #expect(
+            StoryViewerGestureResolver.scrubProgress(
+                startProgress: 0.5,
+                translationX: 97.5,
+                width: 390
+            ) == 0.75
+        )
+        #expect(
+            StoryViewerGestureResolver.scrubProgress(
+                startProgress: 0.1,
+                translationX: -390,
+                width: 390
+            ) == 0
+        )
+        #expect(
+            StoryViewerGestureResolver.scrubProgress(
+                startProgress: 0.9,
+                translationX: 390,
+                width: 390
+            ) == 1
+        )
+    }
 }
 
 private actor RecordingStoriesHTTPClient: NexusHTTPClient {
@@ -401,12 +627,28 @@ private actor RecordingStoriesHTTPClient: NexusHTTPClient {
 
 private actor StoriesAPISpy: NexusStoriesAPI {
     let page: StoryPage
+    let fetchError: StoriesContractError?
+    let viewError: StoriesContractError?
     private(set) var viewedIDs: [String] = []
     private(set) var createdDrafts: [StoryCreateDraft] = []
 
-    init(page: StoryPage) { self.page = page }
+    init(
+        page: StoryPage,
+        fetchError: StoriesContractError? = nil,
+        viewError: StoriesContractError? = nil
+    ) {
+        self.page = page
+        self.fetchError = fetchError
+        self.viewError = viewError
+    }
 
-    func fetchActiveStories(limit: Int, cursor: String?) async throws -> StoryPage { page }
+    func fetchActiveStories(
+        limit: Int,
+        cursor: String?
+    ) async throws -> StoryPage {
+        if let fetchError { throw fetchError }
+        return page
+    }
     func fetchStories(userID: String) async throws -> StoryGroup {
         guard let group = page.groups.first else {
             throw StoriesContractError.malformedResponse
@@ -420,7 +662,10 @@ private actor StoriesAPISpy: NexusStoriesAPI {
     func uploadStoryMedia(fileURL: URL, mimeType: String) async throws -> URL {
         URL(string: "https://cdn.nexus.test/story.jpg")!
     }
-    func markViewed(storyID: String) async throws { viewedIDs.append(storyID) }
+    func markViewed(storyID: String) async throws {
+        viewedIDs.append(storyID)
+        if let viewError { throw viewError }
+    }
     func setReaction(storyID: String, emoji: String) async throws -> StoryItem {
         fixtureStory()
     }

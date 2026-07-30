@@ -90,6 +90,99 @@ struct AuthSessionSynchronizationTests {
         )
     }
 
+    @Test("A nil reset cursor preserves only the captured realtime generation")
+    func replayResetCursorGenerationOwnership() throws {
+        var synchronization = NexusSessionSynchronizationState()
+        let route = authenticatedRoute(
+            accountID: "account-a",
+            displayName: "Account A"
+        )
+        let firstAttempt = synchronization.begin(
+            .mainRealtime,
+            route: route
+        )
+        let accountID = AccountID("account-a")
+        var registry = MainRealtimeReplayResetRegistry()
+
+        let capturedValue = registry.observe(
+            accountID: accountID,
+            cursor: 1_200,
+            synchronizationAttempt: firstAttempt
+        )
+        let captured = try #require(capturedValue)
+        let omittedValue = registry.observe(
+            accountID: accountID,
+            cursor: nil,
+            synchronizationAttempt: firstAttempt
+        )
+        let omittedInSameReplay = try #require(omittedValue)
+        #expect(omittedInSameReplay == captured)
+
+        let replacementAttempt = synchronization.begin(
+            .mainRealtime,
+            route: route
+        )
+        #expect(registry.observe(
+            accountID: accountID,
+            cursor: nil,
+            synchronizationAttempt: replacementAttempt
+        ) == nil)
+        #expect(registry.boundary(
+            accountID: accountID,
+            synchronizationAttempt: firstAttempt
+        ) == captured)
+
+        // Authenticated session synchronization may rebind only after its
+        // account-scoped checkpoint read establishes current ownership.
+        registry.rebindBoundary(
+            accountID: accountID,
+            to: replacementAttempt
+        )
+        let rebound = try #require(registry.boundary(
+            accountID: accountID,
+            synchronizationAttempt: replacementAttempt
+        ))
+        #expect(rebound.id == captured.id)
+        #expect(rebound.cursor == captured.cursor)
+    }
+
+    @Test("A newer reset generation cannot consume an older boundary")
+    func newerReplayResetSupersedesOlderBoundary() throws {
+        var synchronization = NexusSessionSynchronizationState()
+        let route = authenticatedRoute(
+            accountID: "account-a",
+            displayName: "Account A"
+        )
+        let attempt = synchronization.begin(.mainRealtime, route: route)
+        let accountID = AccountID("account-a")
+        var registry = MainRealtimeReplayResetRegistry()
+
+        let firstValue = registry.observe(
+            accountID: accountID,
+            cursor: 1_200,
+            synchronizationAttempt: attempt
+        )
+        let first = try #require(firstValue)
+        let replacementValue = registry.observe(
+            accountID: accountID,
+            // Equal numeric cursors can still belong to distinct server reset
+            // controls and therefore must not share completion ownership.
+            cursor: 1_200,
+            synchronizationAttempt: attempt
+        )
+        let replacement = try #require(replacementValue)
+
+        #expect(first.id != replacement.id)
+        #expect(registry.consume(
+            accountID: accountID,
+            boundaryID: first.id
+        ) == nil)
+        #expect(registry.boundary(
+            accountID: accountID,
+            synchronizationAttempt: attempt
+        ) == replacement)
+    }
+
     @MainActor
     @Test("Call teardown finishes before the replacement account starts")
     func callStopStartOrderingIsSerialized() async {

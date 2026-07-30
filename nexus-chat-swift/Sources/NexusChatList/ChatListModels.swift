@@ -196,6 +196,10 @@ enum ChatListInteractionContract {
 enum ChatListStoryRailPolicy {
     static let fullExpansionDistance: CGFloat = 78
     static let fullCollapseDistance: CGFloat = 78
+    /// A strong pull starts only after the rail has completely opened. Keeping
+    /// a second 92 pt stage makes an ordinary reveal and an intentional
+    /// "open first unread" gesture unambiguous.
+    static let firstStoryLaunchDistance: CGFloat = 92
     static let settleThreshold: CGFloat = 0.52
     static let collapseSettleDistance: CGFloat = 18
 
@@ -217,6 +221,60 @@ enum ChatListStoryRailPolicy {
         restingExpanded
             ? collapseProgress(for: offset)
             : expansionProgress(for: offset)
+    }
+
+    static func firstStoryLaunchProgress(
+        for offset: CGFloat,
+        restingExpanded: Bool
+    ) -> CGFloat {
+        let pullDistance = max(0, -offset)
+        let launchStart = restingExpanded ? 0 : fullExpansionDistance
+        return min(
+            1,
+            max(
+                0,
+                (pullDistance - launchStart)
+                    / firstStoryLaunchDistance
+            )
+        )
+    }
+
+    static func shouldLaunchFirstStory(progress: CGFloat) -> Bool {
+        progress >= 1
+    }
+
+    /// Expanded chrome is driven from the gesture's own origin so a safe-area
+    /// inset update cannot leave the next pull with a stale UIKit baseline.
+    /// A downward gesture that begins inside the list is ordinary scrolling
+    /// and must never stretch or launch Stories.
+    static func tracksPan(
+        translationY: CGFloat,
+        startedAtTop: Bool,
+        restingExpanded: Bool
+    ) -> Bool {
+        startedAtTop || (restingExpanded && translationY < 0)
+    }
+
+    /// An expanded rail deliberately remains open through its short collapse
+    /// hysteresis. UIKit can therefore report a small positive offset even
+    /// while the content is still visually at the rail's top boundary.
+    static func startsAtVisualTop(
+        normalizedOffset: CGFloat,
+        restingExpanded: Bool
+    ) -> Bool {
+        if normalizedOffset <= 1 { return true }
+        guard restingExpanded else { return false }
+        return normalizedOffset <= collapseSettleDistance
+    }
+
+    static func gestureOffset(
+        startOffset: CGFloat,
+        translationY: CGFloat,
+        restingExpanded: Bool
+    ) -> CGFloat {
+        restingExpanded
+            ? -translationY
+            : startOffset - translationY
     }
 
     /// Native `List` geometry returns to zero while its top rubber band

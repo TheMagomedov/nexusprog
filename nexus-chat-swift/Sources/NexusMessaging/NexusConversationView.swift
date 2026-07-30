@@ -195,6 +195,7 @@ public struct NexusConversationView: View {
     @State private var showsAttachmentPicker = false
     @State private var showsVoiceRecorder = false
     @State private var showsVideoNoteRecorder: Bool
+    @State private var videoNoteUsesHandsFreeControls: Bool
     @State private var videoNoteCaptureCommand = VideoNoteCaptureCommand.none
     @State private var isImportingAttachment = false
     @State private var editingMessage: Message?
@@ -210,10 +211,13 @@ public struct NexusConversationView: View {
     @State private var requestedPickerKind: NexusPickerKind? = nil
     @State private var composerVoiceRecorder = NativeVoiceRecorder()
     @State private var captureHoldTask: Task<Void, Never>?
+    @State private var voiceCaptureStartTask: Task<Void, Never>?
+    @State private var voiceCaptureStartGeneration: UInt64 = 0
+    @State private var captureScenePhase = ScenePhase.active
     @State private var attachmentImportTask: Task<Void, Never>?
     @State private var finishVoiceAfterStart = false
-    @State private var captureCancelProgress: CGFloat = 0
-    @State private var isCaptureLocked = false
+    @State private var captureDragState = ComposerCaptureDragState()
+    @State private var captureHaptics = CaptureHapticEngine()
     @State private var contextMessage: Message?
     @State private var messageSelection = NexusMessageSelectionState()
     @State private var showsSelectionDeleteConfirmation = false
@@ -269,36 +273,45 @@ public struct NexusConversationView: View {
         _showsVideoNoteRecorder = State(
             initialValue: initiallyPresentsVideoNoteRecorder
         )
+        _videoNoteUsesHandsFreeControls = State(
+            initialValue: initiallyPresentsVideoNoteRecorder
+        )
     }
 
     public var body: some View {
         ZStack {
             conversationBackground.ignoresSafeArea()
             ConversationWallpaper(accountID: chatBackgroundAccountID)
-            if accessoryMachine.surface == .emojiFull {
-                fullEmojiSurface
-            } else {
-                // The timeline owns the full conversation viewport. The top
-                // toolbar and write bar float above it as independent glass
-                // controls, allowing messages to travel underneath them while
-                // scrolling instead of being clipped by opaque chrome.
-                timeline
-                    .simultaneousGesture(wideAreaBackGesture)
+            Group {
+                if accessoryMachine.surface == .emojiFull {
+                    fullEmojiSurface
+                } else {
+                    // The timeline owns the full conversation viewport. The
+                    // top toolbar and write bar float above it as independent
+                    // glass controls, allowing messages to travel underneath
+                    // them while scrolling instead of being clipped.
+                    timeline
+                        .simultaneousGesture(wideAreaBackGesture)
 
-                conversationChrome
+                    conversationChrome
+                }
             }
+            .accessibilityHidden(showsVideoNoteRecorder)
 
             if showsVideoNoteRecorder {
-                Color.black.opacity(reduceTransparency ? 0.72 : 0.22)
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-
                 VideoNoteRecordingSheet(
                     command: videoNoteCaptureCommand,
+                    isLocked: videoNoteCaptureIsLocked,
+                    isCancelArmed: captureDragState.isCancelArmed,
+                    cancelProgress: captureDragState.cancelProgress,
+                    lockProgress: videoNoteCaptureLockProgress,
                     copy: copy,
+                    onLock: lockVideoNoteCapture,
+                    onCancelFeedback: {
+                        captureHaptics.play(.cancelled)
+                    },
                     completion: completeVideoNoteCapture
                 )
-                .ignoresSafeArea()
                 .transition(
                     reduceMotion
                         ? .opacity
@@ -355,25 +368,44 @@ public struct NexusConversationView: View {
             mediaPlaybackCoordinator
         )
         .onAppear {
+            captureScenePhase = scenePhase
             isConversationPresented = true
             seedTimelineMotionIfPossible()
-            store.start()
+            store.activatePresentation()
             markVisibleIncomingRead(timelineMessageFrames)
             if accessoryMachine.surface == .attachment {
                 showsAttachmentPicker = true
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            captureScenePhase = phase
+            if phase == .inactive {
+                cancelPendingCapturePress()
+                if composerVoiceRecorder.isRecording {
+                    cancelCaptureForInterruption()
+                }
+                return
+            }
+            if phase == .background {
+                cancelCaptureForInterruption()
+                return
+            }
             guard phase == .active else { return }
             // Frames may not emit a new preference after foregrounding, so
             // explicitly reconsider the last materialized viewport snapshot.
             markVisibleIncomingRead(timelineMessageFrames)
         }
+        .onChange(of: composerVoiceRecorder.isRecording) {
+            oldValue,
+            newValue in
+            guard oldValue, !newValue else { return }
+            reconcileUnexpectedVoiceStop()
+        }
         .onChange(of: conversationIsLocallyObscured) { _, isObscured in
             guard !isObscured else { return }
             markVisibleIncomingRead(timelineMessageFrames)
         }
-        .onChange(of: store.messages.map(\.clientMessageID)) { _, identifiers in
+        .onChange(of: store.messageIdentities) { _, identifiers in
             messageSelection.reconcile(with: store.messages)
             reconcileTimelineMotion(with: identifiers)
         }
@@ -385,15 +417,21 @@ public struct NexusConversationView: View {
             isConversationPresented = false
             mediaPlaybackCoordinator.stopAll()
             store.persistDraftNow()
+            store.deactivatePresentation()
             discardPendingAttachment()
             attachmentImportTask?.cancel()
             attachmentImportTask = nil
             captureHoldTask?.cancel()
             captureHoldTask = nil
-            if composerVoiceRecorder.isRecording {
+            invalidateVoiceCaptureStart()
+            if composerVoiceRecorder.isRecording
+                || composerVoiceRecorder.isPreparing
+            {
                 composerVoiceRecorder.cancel()
             }
             _ = captureMachine.cancel()
+            captureDragState.reset()
+            finishVoiceAfterStart = false
             accessoryMachine.dismiss()
         }
 #if canImport(PhotosUI)
@@ -438,6 +476,7 @@ public struct NexusConversationView: View {
                 chooseVideoNote: {
                     showsAttachmentPicker = false
                     videoNoteCaptureCommand = .none
+                    videoNoteUsesHandsFreeControls = true
                     showsVideoNoteRecorder = true
                 }
             )
@@ -465,7 +504,7 @@ public struct NexusConversationView: View {
                     waveformSamples: draft.waveformSamples
                 ))
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $editingMessage) { message in
@@ -498,6 +537,11 @@ public struct NexusConversationView: View {
         )) {
             ForwardMessageSheet(store: store, copy: copy)
                 .interactiveDismissDisabled(store.isForwarding)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+#if os(iOS)
+                .presentationCornerRadius(NexusRadius.panel)
+#endif
         }
         .confirmationDialog(
             copy("Удалить сообщение?", "Delete message?"),
@@ -648,9 +692,11 @@ public struct NexusConversationView: View {
     private func completeVideoNoteCapture(_ draft: RecordedVideoNoteDraft?) {
         showsVideoNoteRecorder = false
         videoNoteCaptureCommand = .none
-        isCaptureLocked = false
+        videoNoteUsesHandsFreeControls = false
+        captureDragState.reset()
         _ = captureMachine.cancel()
         guard let draft else { return }
+        captureHaptics.play(.completed)
         installPendingAttachment(PendingFileAttachment(
             kind: .videoNote,
             fileURL: draft.fileURL,
@@ -659,6 +705,27 @@ public struct NexusConversationView: View {
             byteCount: AttachmentDraftStager.fileByteCount(draft.fileURL),
             durationSeconds: draft.durationSeconds
         ))
+    }
+
+    private var isCaptureLocked: Bool {
+        captureDragState.isLocked
+    }
+
+    private var captureCancelProgress: CGFloat {
+        CGFloat(captureDragState.cancelProgress)
+    }
+
+    private var videoNoteCaptureIsLocked: Bool {
+        videoNoteUsesHandsFreeControls || isCaptureLocked
+    }
+
+    private var videoNoteCaptureLockProgress: Double {
+        videoNoteCaptureIsLocked ? 1 : captureDragState.lockProgress
+    }
+
+    private func lockVideoNoteCapture() {
+        guard captureMachine.phase == .recording(.videoNote) else { return }
+        handleCaptureDragMilestone(captureDragState.lock())
     }
 
     private func messageContextOverlay(for message: Message) -> some View {
@@ -1192,6 +1259,10 @@ public struct NexusConversationView: View {
                         url: avatarURL,
                         transaction: Transaction(
                             animation: reduceMotion ? nil : NexusMotion.quick
+                        ),
+                        targetSize: CGSize(
+                            width: NexusConversationMetric.toolbarAvatarSize,
+                            height: NexusConversationMetric.toolbarAvatarSize
                         )
                     ) { phase in
                         switch phase {
@@ -1374,10 +1445,10 @@ public struct NexusConversationView: View {
                             .foregroundStyle(NexusColor.cyan)
                             .frame(minHeight: NexusControlMetric.minimumTouch)
                         }
-                        ForEach(
-                            Array(store.messages.enumerated()),
-                            id: \.element.id
-                        ) { index, message in
+                        ForEach(store.messages) { message in
+                            let index = store.index(
+                                of: message.clientMessageID
+                            ) ?? 0
                             let previous = index > 0
                                 ? store.messages[index - 1] : nil
                             let groupPresentation =
@@ -1594,9 +1665,8 @@ public struct NexusConversationView: View {
                 }
                 .onChange(of: store.messages.last?.id) { _, newID in
                     guard let newID,
-                          let newest = store.messages.last(where: {
-                              $0.id == newID
-                          })
+                          let newest = store.messages.last,
+                          newest.id == newID
                     else { return }
                     if isTimelineNearBottom || newest.isOutgoing {
                         withAnimation(reduceMotion ? nil : NexusMotion.quick) {
@@ -1782,14 +1852,18 @@ public struct NexusConversationView: View {
             visibleTop,
             timelineViewportHeight - timelineBottomClearance
         )
-        let visibleIncoming = store.messages.filter { message in
-            guard !message.isOutgoing, message.messageID != nil,
-                  let frame = frames[message.id], frame.height > 0
-            else { return false }
+        let visibleIncoming = frames.compactMap { id, frame -> Message? in
+            guard frame.height > 0,
+                  let message = store.message(
+                      clientMessageIDRawValue: id
+                  ),
+                  !message.isOutgoing,
+                  message.messageID != nil
+            else { return nil }
             let overlap = min(frame.maxY, visibleBottom)
                 - max(frame.minY, visibleTop)
             let required = min(32, max(1, frame.height * 0.35))
-            return overlap >= required
+            return overlap >= required ? message : nil
         }
         guard let latest = visibleIncoming.max(by: timelineMessageIsEarlier)
         else { return }
@@ -1838,9 +1912,7 @@ public struct NexusConversationView: View {
         for message: Message
     ) -> ConversationReplyPresentation? {
         guard let replyID = message.replyToMessageID else { return nil }
-        guard let source = store.messages.first(where: {
-            $0.messageID == replyID
-        }) else {
+        guard let source = store.message(serverMessageID: replyID) else {
             return ConversationReplyPresentation(
                 author: copy("Ответ", "Reply"),
                 preview: copy("Исходное сообщение", "Original message"),
@@ -2035,6 +2107,9 @@ public struct NexusConversationView: View {
                         isImportingAttachment
                             || !store.sendPolicy.allowsPlaintext
                             || store.replyTarget != nil
+                            || composerVoiceRecorder.isRecording
+                            || composerVoiceRecorder.isPreparing
+                            || captureMachine.phase != .idle
                     )
                     .accessibilityLabel(copy(
                         "Добавить вложение",
@@ -2156,15 +2231,13 @@ public struct NexusConversationView: View {
             if composerVoiceRecorder.isRecording || showsDraftCounter {
                 HStack(spacing: NexusSpacing.xs) {
                     if composerVoiceRecorder.isRecording {
-                        Label(
-                            isCaptureLocked
-                                ? copy("Запись зафиксирована", "Recording locked")
-                                : copy("Влево — отмена · вверх — фиксация", "Left to cancel · up to lock"),
-                            systemImage: isCaptureLocked ? "lock.fill" : "chevron.left.2"
-                        )
-                        .foregroundStyle(captureCancelProgress > 0.65
-                            ? NexusColor.danger : NexusColor.textSecondary)
-                        .transition(.opacity)
+                        voiceCaptureGuidance
+                            .padding(
+                                .leading,
+                                NexusConversationMetric
+                                    .writeBarHorizontalInset
+                            )
+                            .transition(.opacity)
                     }
                     Spacer(minLength: 0)
                     if showsDraftCounter {
@@ -2330,10 +2403,11 @@ public struct NexusConversationView: View {
 
     private var lockedVoiceFinishButton: some View {
         Button {
-            isCaptureLocked = false
+            captureHaptics.prepareForCapture()
+            captureDragState.reset()
             handleCaptureEffect(captureMachine.pressEnded())
         } label: {
-            NexusLiquidOrb {
+            NexusLiquidOrb(isInteractive: true) {
                 ZStack {
                     Circle().fill(NexusColor.electricBlue)
                     Image(systemName: "arrow.up")
@@ -2346,30 +2420,55 @@ public struct NexusConversationView: View {
                 )
             }
         }
+        .frame(
+            minWidth: NexusControlMetric.minimumTouch,
+            minHeight: NexusControlMetric.minimumTouch
+        )
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityLabel(copy("Завершить запись", "Finish recording"))
+        .accessibilityIdentifier("composer-capture-finish")
     }
 
     private var captureButton: some View {
         let isVoice = captureMachine.mode == .voice
-        return NexusLiquidOrb {
-            Image(systemName: isVoice ? "mic.fill" : "video.fill")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(NexusColor.textPrimary)
-                .contentTransition(
-                    reduceMotion ? .identity : .symbolEffect(.replace)
-                )
-                .frame(
-                    width: NexusConversationMetric.writeBarControlSize,
-                    height: NexusConversationMetric.writeBarControlSize
-                )
+        let isRecording = captureMachine.phase
+            == .recording(captureMachine.mode)
+        return NexusLiquidOrb(isInteractive: true) {
+            ZStack {
+                if isRecording {
+                    Circle()
+                        .fill(NexusColor.danger.opacity(0.16))
+                    Circle()
+                        .stroke(
+                            NexusColor.danger.opacity(0.42),
+                            lineWidth: 1.5
+                        )
+                        .padding(2)
+                }
+                Image(systemName: isVoice ? "mic.fill" : "video.fill")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(
+                        isRecording
+                            ? NexusColor.danger : NexusColor.textPrimary
+                    )
+                    .contentTransition(
+                        reduceMotion ? .identity : .symbolEffect(.replace)
+                    )
+            }
+            .frame(
+                width: NexusConversationMetric.writeBarControlSize,
+                height: NexusConversationMetric.writeBarControlSize
+            )
         }
         .frame(
-            width: NexusConversationMetric.writeBarControlSize,
-            height: NexusConversationMetric.writeBarControlSize
+            width: NexusControlMetric.minimumTouch,
+            height: NexusControlMetric.minimumTouch
         )
         .contentShape(Circle())
-        .scaleEffect(captureMachine.phase == .pressing ? 0.91 : 1)
+        .scaleEffect(
+            isRecording
+                ? 1.06 : (captureMachine.phase == .pressing ? 0.91 : 1)
+        )
         .animation(
             reduceMotion ? nil : NexusMotion.quick,
             value: captureMachine.phase
@@ -2377,23 +2476,29 @@ public struct NexusConversationView: View {
         .gesture(captureGesture)
         .accessibilityElement()
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(isVoice
-            ? copy("Голосовое сообщение", "Voice message")
-            : copy("Видеокружок", "Video message"))
-        .accessibilityValue(isVoice
-            ? copy("Выбран режим голоса", "Voice mode selected")
-            : copy("Выбран режим видеокружка", "Video mode selected"))
-        .accessibilityHint(copy(
-            "Нажмите для смены режима, удерживайте для записи",
-            "Tap to switch mode, hold to record"
-        ))
+        .accessibilityLabel(captureAccessibilityLabel)
+        .accessibilityValue(captureAccessibilityValue)
+        .accessibilityHint(captureAccessibilityHint)
+        .accessibilityIdentifier("composer-capture-button")
         .accessibilityAction {
-            captureMachine.pressBegan()
-            handleCaptureEffect(captureMachine.pressEnded())
+            switch captureMachine.phase {
+            case .recording:
+                captureDragState.reset()
+                handleCaptureEffect(captureMachine.pressEnded())
+            case .idle, .pressing:
+                captureMachine.pressBegan()
+                handleCaptureEffect(captureMachine.pressEnded())
+            }
         }
         .accessibilityAction(named: Text(copy(
-            isVoice ? "Записать голосовое сообщение" : "Записать видеокружок",
-            isVoice ? "Record voice message" : "Record video message"
+            isRecording
+                ? "Завершить запись"
+                : (isVoice
+                    ? "Записать голосовое сообщение" : "Записать видеокружок"),
+            isRecording
+                ? "Finish recording"
+                : (isVoice
+                    ? "Record voice message" : "Record video message")
         ))) {
             accessibilityToggleCapture()
         }
@@ -2402,31 +2507,36 @@ public struct NexusConversationView: View {
     private var captureGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                guard captureMachine.phase == .idle else {
-                    if case .recording = captureMachine.phase {
-                        if value.translation.height <= -68,
-                           !isCaptureLocked
-                        {
-                            isCaptureLocked = true
-                            captureCancelProgress = 0
-                            captureFeedback()
-                        } else if !isCaptureLocked {
-                            captureCancelProgress = min(
-                                1,
-                                max(0, -value.translation.width / 92)
-                            )
-                        }
-                    }
-                    return
+                let beganPress = captureMachine.phase == .idle
+                if beganPress {
+                    captureHaptics.prepareForCapture()
+                    captureDragState.begin()
+                    _ = captureMachine.pressBegan()
                 }
-                _ = captureMachine.pressBegan()
-                captureCancelProgress = 0
+
+                let milestone = captureDragState.update(
+                    horizontalTranslation: value.translation.width,
+                    verticalTranslation: value.translation.height,
+                    commitsMilestones: isCaptureRecording
+                )
+                handleCaptureDragMilestone(milestone)
+
+                guard beganPress else { return }
                 captureHoldTask?.cancel()
                 captureHoldTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(280))
+                    try? await Task.sleep(for: .milliseconds(
+                        ComposerCaptureDragState
+                            .holdRecognitionMilliseconds
+                    ))
                     guard !Task.isCancelled else { return }
+                    guard scenePhase == .active else {
+                        cancelPendingCapturePress()
+                        return
+                    }
                     guard store.replyTarget == nil else {
                         _ = captureMachine.cancel()
+                        captureDragState.reset()
+                        captureHaptics.play(.failed)
                         store.presentLocalError(copy(
                             "Нельзя прикрепить медиа к ответу",
                             "Media cannot be attached to a reply"
@@ -2435,6 +2545,8 @@ public struct NexusConversationView: View {
                     }
                     guard !store.isPreparingSend, !isImportingAttachment else {
                         _ = captureMachine.cancel()
+                        captureDragState.reset()
+                        captureHaptics.play(.failed)
                         return
                     }
                     let effect = captureMachine.holdRecognized(
@@ -2442,75 +2554,155 @@ public struct NexusConversationView: View {
                         capabilities: capabilities
                     )
                     handleCaptureEffect(effect)
+                    if case .beginRecording = effect {
+                        handleCaptureDragMilestone(
+                            captureDragState.activate()
+                        )
+                    }
                 }
             }
-            .onEnded { value in
+            .onEnded { _ in
                 captureHoldTask?.cancel()
                 captureHoldTask = nil
                 guard !isCaptureLocked else {
-                    captureCancelProgress = 0
                     return
                 }
-                let shouldCancel = value.translation.width <= -72
                 handleCaptureEffect(captureMachine.pressEnded(
-                    cancelRecording: shouldCancel
+                    cancelRecording: captureDragState.isCancelArmed,
+                    allowModeChange: captureDragState.isTap
                 ))
-                captureCancelProgress = 0
+                captureDragState.reset()
             }
     }
 
     private var activeVoiceCapture: some View {
-        HStack(spacing: NexusSpacing.xs) {
-            if isCaptureLocked {
-                Button {
-                    isCaptureLocked = false
-                    handleCaptureEffect(captureMachine.cancel())
-                } label: {
-                    Image(systemName: "trash.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(NexusColor.danger)
-                        .frame(width: 34, height: 34)
-                        .background(Color.primary.opacity(0.07), in: Circle())
+        NexusLiquidCapsule {
+            HStack(spacing: 9) {
+                if isCaptureLocked {
+                    Button {
+                        captureHaptics.prepareForCapture()
+                        captureDragState.reset()
+                        handleCaptureEffect(captureMachine.cancel())
+                    } label: {
+                        Image(systemName: "trash.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(NexusColor.danger)
+                            .frame(
+                                width: NexusControlMetric.minimumTouch,
+                                height: NexusControlMetric.minimumTouch
+                            )
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .accessibilityLabel(copy(
+                        "Отменить запись",
+                        "Cancel recording"
+                    ))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(copy("Отменить запись", "Cancel recording"))
-            }
-            Circle()
-                .fill(NexusColor.danger)
-                .frame(width: 9, height: 9)
-                .symbolEffect(
-                    .pulse,
-                    options: .repeating,
-                    isActive: !reduceMotion
+
+                CaptureLiveIndicator(
+                    isRecording: true,
+                    animates: !reduceMotion
                 )
-                .accessibilityHidden(true)
-            Text(Self.captureDuration(composerVoiceRecorder.elapsedSeconds))
+
+                Text(Self.captureDuration(
+                    composerVoiceRecorder.elapsedSeconds
+                ))
                 .font(.callout.monospacedDigit().weight(.semibold))
                 .foregroundStyle(NexusColor.textPrimary)
-            HStack(alignment: .center, spacing: 2) {
-                let samples = Array(
-                    composerVoiceRecorder.waveformSamples.suffix(28)
+                .contentTransition(
+                    reduceMotion ? .identity : .numericText()
                 )
-                ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
-                    Capsule()
-                        .fill(NexusColor.cyan)
-                        .frame(width: 2.5, height: max(4, sample * 25))
+
+                CaptureWaveformView(
+                    samples: composerVoiceRecorder.waveformSamples,
+                    barCount: 30,
+                    tint: captureDragState.isCancelArmed
+                        ? NexusColor.danger : NexusColor.electricBlue,
+                    isActive: true
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .offset(x: -captureCancelProgress * 6)
+
+                if captureDragState.isCancelArmed {
+                    Image(systemName: "trash.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(NexusColor.danger)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.72)
+                                    .combined(with: .opacity)
+                        )
+                        .accessibilityHidden(true)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .trailing)
+            .padding(.leading, isCaptureLocked ? 2 : NexusSpacing.sm)
+            .padding(.trailing, NexusSpacing.sm)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: NexusConversationMetric.writeBarContentHeight,
+                maxHeight: NexusConversationMetric.writeBarContentHeight
+            )
         }
-        .padding(.horizontal, NexusSpacing.sm)
-        .frame(maxWidth: .infinity, minHeight: NexusControlMetric.minimumTouch)
-        .background(
-            NexusColor.danger.opacity(0.075),
-            in: Capsule(style: .continuous)
-        )
-        .overlay(
+        .frame(height: NexusConversationMetric.writeBarContentHeight)
+        .overlay {
             Capsule(style: .continuous)
-                .stroke(NexusColor.danger.opacity(0.25), lineWidth: 1)
+                .stroke(
+                    captureDragState.isCancelArmed
+                        ? NexusColor.danger.opacity(0.48)
+                        : NexusColor.electricBlue.opacity(0.20),
+                    lineWidth: 1
+                )
+        }
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: captureDragState.isCancelArmed
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(copy("Идёт запись голоса", "Recording voice"))
+        .accessibilityValue(
+            Self.captureDuration(composerVoiceRecorder.elapsedSeconds)
+                + ", "
+                + (isCaptureLocked
+                    ? copy("запись зафиксирована", "recording locked")
+                    : copy("удерживайте кнопку", "keep holding"))
+        )
+        .accessibilityIdentifier("voice-recording-active")
+    }
+
+    @ViewBuilder
+    private var voiceCaptureGuidance: some View {
+        if isCaptureLocked {
+            Label(
+                copy(
+                    "Зафиксировано · ↑ завершить",
+                    "Locked · ↑ to finish"
+                ),
+                systemImage: "lock.fill"
+            )
+            .foregroundStyle(NexusColor.electricBlue)
+        } else if captureDragState.isCancelArmed {
+            Label(
+                copy(
+                    "Отпустите, чтобы удалить",
+                    "Release to delete"
+                ),
+                systemImage: "trash.fill"
+            )
+            .foregroundStyle(NexusColor.danger)
+        } else {
+            Label(
+                copy(
+                    "Влево — отмена · вверх — фиксация",
+                    "Left to cancel · up to lock"
+                ),
+                systemImage: captureDragState.axis == .vertical
+                    ? "lock.fill" : "chevron.left.2"
+            )
+            .foregroundStyle(NexusColor.textSecondary)
+        }
     }
 
     private func handleCaptureEffect(_ effect: ComposerCaptureEffect) {
@@ -2518,39 +2710,60 @@ public struct NexusConversationView: View {
         case .none:
             break
         case .modeChanged:
-            captureFeedback()
+            captureDragState.reset()
+            captureHaptics.play(.modeChanged)
         case let .beginRecording(mode):
-            isCaptureLocked = false
-            captureFeedback()
+            captureHaptics.play(.holdRecognized)
             switch mode {
             case .voice:
                 finishVoiceAfterStart = false
-                Task { @MainActor in
+                invalidateVoiceCaptureStart()
+                let generation = voiceCaptureStartGeneration
+                voiceCaptureStartTask = Task { @MainActor in
                     await composerVoiceRecorder.start()
-                    guard captureMachine.phase == .recording(.voice) else {
-                        if composerVoiceRecorder.isRecording {
-                            if finishVoiceAfterStart {
-                                finishVoiceCapture()
-                            } else {
-                                composerVoiceRecorder.cancel()
-                            }
-                        }
+                    guard generation == voiceCaptureStartGeneration else {
                         return
                     }
+                    voiceCaptureStartTask = nil
+                    guard !Task.isCancelled else { return }
                     guard composerVoiceRecorder.isRecording else {
-                        _ = captureMachine.cancel()
-                        if let error = composerVoiceRecorder.errorMessage {
-                            store.presentLocalError(error)
+                        reconcileUnexpectedVoiceStop()
+                        return
+                    }
+                    // A permission alert temporarily marks the scene inactive,
+                    // and its completion can beat SwiftUI's `.active` update.
+                    // Give that transition one short settling window, while
+                    // backgrounding still cancels immediately in onChange.
+                    if captureScenePhase != .active {
+                        do {
+                            try await Task.sleep(for: .milliseconds(600))
+                        } catch {
+                            return
+                        }
+                        guard generation == voiceCaptureStartGeneration,
+                              !Task.isCancelled
+                        else { return }
+                        guard captureScenePhase == .active else {
+                            cancelCaptureForInterruption()
+                            return
+                        }
+                    }
+                    guard captureMachine.phase == .recording(.voice) else {
+                        if finishVoiceAfterStart {
+                            finishVoiceCapture()
+                        } else {
+                            composerVoiceRecorder.cancel()
                         }
                         return
                     }
                 }
             case .videoNote:
                 videoNoteCaptureCommand = .none
+                videoNoteUsesHandsFreeControls = false
                 showsVideoNoteRecorder = true
             }
         case let .finishRecording(mode):
-            isCaptureLocked = false
+            captureDragState.reset()
             switch mode {
             case .voice:
                 if composerVoiceRecorder.isRecording {
@@ -2562,17 +2775,22 @@ public struct NexusConversationView: View {
                 videoNoteCaptureCommand = .finish
             }
         case let .cancelRecording(mode):
-            isCaptureLocked = false
+            let crossedCancelThreshold = captureDragState.isCancelArmed
             switch mode {
             case .voice:
                 finishVoiceAfterStart = false
+                invalidateVoiceCaptureStart()
                 composerVoiceRecorder.cancel()
             case .videoNote:
                 videoNoteCaptureCommand = .cancel
             }
-            captureFeedback()
+            captureDragState.reset()
+            if !crossedCancelThreshold {
+                captureHaptics.play(.cancelled)
+            }
         case let .blocked(reason):
-            isCaptureLocked = false
+            captureDragState.reset()
+            captureHaptics.play(.failed)
             let message = switch reason {
             case .sendingNotAllowed:
                 sendPolicyCopy
@@ -2592,9 +2810,14 @@ public struct NexusConversationView: View {
     }
 
     private func finishVoiceCapture() {
-        isCaptureLocked = false
+        captureDragState.reset()
         finishVoiceAfterStart = false
-        guard let draft = composerVoiceRecorder.finish() else { return }
+        guard let draft = composerVoiceRecorder.finish() else {
+            if composerVoiceRecorder.errorMessage != nil {
+                captureHaptics.play(.failed)
+            }
+            return
+        }
         installPendingAttachment(PendingFileAttachment(
             kind: .voice,
             fileURL: draft.fileURL,
@@ -2604,13 +2827,107 @@ public struct NexusConversationView: View {
             durationSeconds: draft.durationSeconds,
             waveformSamples: draft.waveformSamples
         ))
-        captureFeedback()
+        captureHaptics.play(.completed)
     }
 
-    private func captureFeedback() {
-#if canImport(UIKit)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-#endif
+    private var isCaptureRecording: Bool {
+        if case .recording = captureMachine.phase { return true }
+        return false
+    }
+
+    private func handleCaptureDragMilestone(
+        _ milestone: ComposerCaptureDragMilestone?
+    ) {
+        guard let milestone else { return }
+        switch milestone {
+        case .cancelArmed:
+            captureHaptics.play(.cancelThresholdEntered)
+        case .cancelDisarmed:
+            captureHaptics.play(.cancelThresholdExited)
+        case .locked:
+            captureHaptics.play(.locked)
+        }
+    }
+
+    private func invalidateVoiceCaptureStart() {
+        voiceCaptureStartGeneration &+= 1
+        voiceCaptureStartTask?.cancel()
+        voiceCaptureStartTask = nil
+    }
+
+    private func cancelPendingCapturePress() {
+        captureHoldTask?.cancel()
+        captureHoldTask = nil
+        guard captureMachine.phase == .pressing else { return }
+        _ = captureMachine.cancel()
+        captureDragState.reset()
+    }
+
+    private func reconcileUnexpectedVoiceStop() {
+        guard captureMachine.phase == .recording(.voice),
+              let error = composerVoiceRecorder.errorMessage
+        else { return }
+        finishVoiceAfterStart = false
+        invalidateVoiceCaptureStart()
+        _ = captureMachine.cancel()
+        captureDragState.reset()
+        store.presentLocalError(error)
+        captureHaptics.play(.failed)
+    }
+
+    private func cancelCaptureForInterruption() {
+        captureHoldTask?.cancel()
+        captureHoldTask = nil
+        invalidateVoiceCaptureStart()
+        finishVoiceAfterStart = false
+        if composerVoiceRecorder.isRecording
+            || composerVoiceRecorder.isPreparing
+        {
+            composerVoiceRecorder.cancel()
+        }
+        if showsVideoNoteRecorder {
+            videoNoteCaptureCommand = .cancel
+        }
+        _ = captureMachine.cancel()
+        captureDragState.reset()
+    }
+
+    private var captureAccessibilityLabel: String {
+        if captureMachine.phase == .recording(.voice) {
+            return copy("Идёт запись голоса", "Recording voice")
+        }
+        if captureMachine.phase == .recording(.videoNote) {
+            return copy("Идёт запись видеокружка", "Recording video message")
+        }
+        return captureMachine.mode == .voice
+            ? copy("Голосовое сообщение", "Voice message")
+            : copy("Видеокружок", "Video message")
+    }
+
+    private var captureAccessibilityValue: String {
+        if captureMachine.phase == .recording(.voice) {
+            return Self.captureDuration(composerVoiceRecorder.elapsedSeconds)
+                + ", "
+                + (isCaptureLocked
+                    ? copy("запись зафиксирована", "recording locked")
+                    : copy("идёт запись", "recording"))
+        }
+        return captureMachine.mode == .voice
+            ? copy("Выбран режим голоса", "Voice mode selected")
+            : copy("Выбран режим видеокружка", "Video mode selected")
+    }
+
+    private var captureAccessibilityHint: String {
+        if isCaptureRecording {
+            return copy(
+                "Отпустите, чтобы завершить; влево — отмена; вверх — фиксация",
+                "Release to finish; left to cancel; up to lock"
+            )
+        }
+        return copy(
+            "Нажмите для смены режима, удерживайте для записи",
+            "Tap to switch mode, hold to record"
+        )
     }
 
     private static func captureDuration(_ seconds: Int) -> String {
@@ -3465,7 +3782,13 @@ private struct MessageBubble: View {
     private var senderAvatar: some View {
         ZStack {
             Circle().fill(senderAccent.opacity(0.17))
-            NexusRemoteImage(url: senderPresentation?.avatarURL) { phase in
+            NexusRemoteImage(
+                url: senderPresentation?.avatarURL,
+                targetSize: CGSize(
+                    width: NexusConversationMetric.groupSenderAvatarSize,
+                    height: NexusConversationMetric.groupSenderAvatarSize
+                )
+            ) { phase in
                 switch phase {
                 case let .success(image):
                     image.resizable().scaledToFill()
@@ -3830,6 +4153,15 @@ private struct MessageBubble: View {
     }
 }
 
+private enum MessageContextLayout {
+    /// Native iOS 26 glass refracts beyond its layout bounds. A 32 pt logical
+    /// inset leaves an optical margin close to the 16 pt messenger grid.
+    static let horizontalInset: CGFloat = NexusSpacing.xl
+    static let bottomInset: CGFloat = 34
+    static let maximumWidth: CGFloat = 354
+    static let quickReactionWidth: CGFloat = 40
+}
+
 private struct MessageContextOverlay: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
@@ -3859,13 +4191,22 @@ private struct MessageContextOverlay: View {
     private let extendedReactions = ["👍", "🔥", "😂", "😮", "😢", "🎉", "🤔"]
 
     var body: some View {
-        ZStack {
-            backdrop
-                .ignoresSafeArea()
-                .onTapGesture(perform: dismiss)
+        GeometryReader { geometry in
+            let availableWidth = max(
+                0,
+                geometry.size.width
+                    - (MessageContextLayout.horizontalInset * 2)
+            )
+            let contextWidth = min(
+                MessageContextLayout.maximumWidth,
+                availableWidth
+            )
 
-            HStack(alignment: .bottom, spacing: 0) {
-                if message.isOutgoing { Spacer(minLength: 30) }
+            ZStack {
+                backdrop
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: dismiss)
+
                 NexusLiquidContainer(spacing: 7) {
                     VStack(
                         alignment: message.isOutgoing ? .trailing : .leading,
@@ -3884,13 +4225,22 @@ private struct MessageContextOverlay: View {
                         actionMenu
                     }
                 }
-                .frame(maxWidth: 310, alignment: message.isOutgoing
-                    ? .trailing : .leading)
-                if !message.isOutgoing { Spacer(minLength: 30) }
+                .frame(
+                    width: contextWidth,
+                    alignment: message.isOutgoing ? .trailing : .leading
+                )
+                .frame(
+                    maxWidth: .infinity,
+                    maxHeight: .infinity,
+                    alignment: message.isOutgoing
+                        ? .bottomTrailing : .bottomLeading
+                )
+                .padding(
+                    .horizontal,
+                    MessageContextLayout.horizontalInset
+                )
+                .padding(.bottom, MessageContextLayout.bottomInset)
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 34)
-            .frame(maxWidth: .infinity)
         }
         .animation(
             reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.88),
@@ -3919,14 +4269,17 @@ private struct MessageContextOverlay: View {
             shape: Capsule(style: .continuous),
             isInteractive: true
         ) {
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 ForEach(quickReactions, id: \.self) { emoji in
                     Button {
                         react(emoji)
                     } label: {
                         Text(emoji)
                             .font(.system(size: 22))
-                            .frame(width: 38, height: 38)
+                            .frame(
+                                width: MessageContextLayout.quickReactionWidth,
+                                height: NexusControlMetric.minimumTouch
+                            )
                             .contentShape(Circle())
                     }
                     .buttonStyle(NexusLiquidPressStyle())
@@ -3947,6 +4300,10 @@ private struct MessageContextOverlay: View {
                         .foregroundStyle(NexusColor.textPrimary)
                         .frame(width: 30, height: 30)
                         .background(Color.primary.opacity(0.08), in: Circle())
+                        .frame(
+                            width: NexusControlMetric.minimumTouch,
+                            height: NexusControlMetric.minimumTouch
+                        )
                         .contentShape(Circle())
                 }
                 .buttonStyle(NexusLiquidPressStyle())
@@ -3957,16 +4314,20 @@ private struct MessageContextOverlay: View {
                         ? "Hide reactions" : "Show more reactions"
                 ))
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 4)
             .padding(.vertical, 4)
-            .frame(width: 354, height: 46)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: NexusControlMetric.regularHeight,
+                maxHeight: NexusControlMetric.regularHeight
+            )
         }
         .overlay {
             Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
         }
-        .shadow(color: Color.black.opacity(0.14), radius: 18, y: 7)
         .nexusEntrance(offset: 8)
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("message-context-reactions")
     }
 
     private var extendedReactionStrip: some View {
@@ -3974,23 +4335,30 @@ private struct MessageContextOverlay: View {
             shape: Capsule(style: .continuous),
             isInteractive: true
         ) {
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 ForEach(extendedReactions, id: \.self) { emoji in
                     Button {
                         react(emoji)
                     } label: {
                         Text(emoji)
                             .font(.system(size: 22))
-                            .frame(width: 38, height: 38)
+                            .frame(
+                                width: NexusControlMetric.minimumTouch,
+                                height: NexusControlMetric.minimumTouch
+                            )
                             .contentShape(Circle())
                     }
                     .buttonStyle(NexusLiquidPressStyle())
                     .disabled(isActionPending)
                 }
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 4)
             .padding(.vertical, 4)
-            .frame(height: 46)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: NexusControlMetric.regularHeight,
+                maxHeight: NexusControlMetric.regularHeight
+            )
         }
         .overlay {
             Capsule().stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
@@ -4065,7 +4433,7 @@ private struct MessageContextOverlay: View {
     private var actionMenu: some View {
         NexusLiquidSurface(
             shape: RoundedRectangle(
-                cornerRadius: 30,
+                cornerRadius: NexusRadius.panel,
                 style: .continuous
             ),
             isInteractive: true
@@ -4076,15 +4444,19 @@ private struct MessageContextOverlay: View {
                     contextAction(for: action)
                 }
             }
-            .padding(.vertical, 10)
-            .frame(width: 238)
+            .padding(.vertical, NexusSpacing.xs)
+            .frame(width: 252)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
+            RoundedRectangle(
+                cornerRadius: NexusRadius.panel,
+                style: .continuous
+            )
                 .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
         }
-        .shadow(color: Color.black.opacity(0.16), radius: 20, y: 8)
         .nexusEntrance(offset: 11, delay: 0.06)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("message-context-action-menu")
     }
 
     @ViewBuilder
@@ -4187,15 +4559,14 @@ private struct MessageContextOverlay: View {
                 .frame(width: 24)
         }
         .foregroundStyle(isDestructive ? NexusColor.danger : NexusColor.textPrimary)
-        .padding(.horizontal, 14)
-        .frame(height: 40)
+        .padding(.horizontal, NexusSpacing.md)
+        .frame(minHeight: NexusControlMetric.minimumTouch)
         .contentShape(Rectangle())
     }
 
     private var menuDivider: some View {
         Divider()
-            .padding(.leading, 14)
-            .padding(.vertical, 10)
+            .padding(.leading, NexusSpacing.md)
     }
 
     @ViewBuilder
@@ -4563,16 +4934,26 @@ private struct MessageSearchSheet: View {
 }
 
 private struct ForwardMessageSheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     @Bindable var store: MessagingStore
     let copy: (String, String) -> String
+
+    @State private var forwardingTargetID: ChatID?
 
     var body: some View {
         NavigationStack {
             ZStack {
-                NexusAmbientBackground()
+                canvas.ignoresSafeArea()
                 content
             }
+            .accessibilityIdentifier("forward-message-sheet")
             .navigationTitle(copy("Переслать", "Forward"))
+#if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+#endif
             .searchable(
                 text: $store.forwardSearchQuery,
                 prompt: copy("Поиск чата", "Search chats")
@@ -4583,30 +4964,41 @@ private struct ForwardMessageSheet: View {
                         .disabled(store.isForwarding)
                 }
             }
+            .onChange(of: store.isForwarding) { _, isForwarding in
+                guard !isForwarding else { return }
+                withAnimation(
+                    NexusMotion.resolved(
+                        .quick,
+                        reduceMotion: reduceMotion
+                    )
+                ) {
+                    forwardingTargetID = nil
+                }
+            }
         }
+        .tint(NexusColor.electricBlue)
     }
 
     @ViewBuilder
     private var content: some View {
         if store.isLoadingForwardTargets {
             VStack(spacing: NexusSpacing.sm) {
-                ProgressView().controlSize(.large).tint(NexusColor.cyan)
+                ProgressView()
+                    .controlSize(.regular)
+                    .tint(NexusColor.electricBlue)
                 Text(copy("Загружаем чаты…", "Loading chats…"))
+                    .font(.subheadline)
                     .foregroundStyle(NexusColor.textSecondary)
             }
         } else if store.visibleForwardTargets.isEmpty {
             ContentUnavailableView {
                 Label(
-                    store.forwardSearchQuery.isEmpty
-                        ? copy("Нет доступных чатов", "No available chats")
-                        : copy("Ничего не найдено", "No results"),
-                    systemImage: "arrowshape.turn.up.right"
+                    emptyTitle,
+                    systemImage: store.errorMessage == nil
+                        ? "paperplane" : "wifi.exclamationmark"
                 )
             } description: {
-                Text(copy(
-                    "Секретные и недоступные для публикации чаты скрыты.",
-                    "Secret and read-only chats are hidden."
-                ))
+                Text(emptyDescription)
             } actions: {
                 if store.forwardSearchQuery.isEmpty {
                     Button(
@@ -4617,47 +5009,187 @@ private struct ForwardMessageSheet: View {
                 }
             }
         } else {
-            List(store.visibleForwardTargets) { target in
-                Button { store.forward(to: target) } label: {
-                    HStack(spacing: NexusSpacing.sm) {
-                        Image(systemName: icon(for: target.kind))
-                            .font(.headline)
-                            .foregroundStyle(NexusColor.cyan)
-                            .frame(width: 42, height: 42)
-                            .background(
-                                NexusColor.electricBlue.opacity(0.14),
-                                in: Circle()
-                            )
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(target.title)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(NexusColor.textPrimary)
-                                .lineLimit(1)
-                            Text(kindTitle(target.kind))
-                                .font(.caption)
-                                .foregroundStyle(NexusColor.textSecondary)
-                        }
-                        Spacer(minLength: 0)
-                        if store.isForwarding {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrowshape.turn.up.right.fill")
-                                .foregroundStyle(NexusColor.cyan)
-                        }
-                    }
-                    .contentShape(Rectangle())
+            List {
+                if let errorMessage = store.errorMessage {
+                    forwardingErrorNotice(errorMessage)
                 }
-                .buttonStyle(.plain)
-                .disabled(store.isForwarding)
-                .listRowBackground(Color.primary.opacity(0.045))
+
+                ForEach(store.visibleForwardTargets) { target in
+                    forwardTargetButton(target)
+                }
             }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
             .scrollContentBackground(.hidden)
+            .contentMargins(.top, 4, for: .scrollContent)
         }
+    }
+
+    private func forwardTargetButton(
+        _ target: MessagingForwardTarget
+    ) -> some View {
+        Button {
+            guard !store.isForwarding else { return }
+            withAnimation(
+                NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
+            ) {
+                forwardingTargetID = target.id
+            }
+            store.forward(to: target)
+        } label: {
+            HStack(spacing: 10) {
+                targetAvatar(target)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(target.title)
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    Text(kindTitle(target.kind))
+                        .font(.system(size: 15, weight: .regular))
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                ZStack {
+                    if store.isForwarding,
+                       forwardingTargetID == target.id
+                    {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(NexusColor.electricBlue)
+                            .transition(.opacity.combined(
+                                with: .scale(scale: 0.86)
+                            ))
+                    } else {
+                        Image(systemName: "paperplane")
+                            .font(.system(size: 16, weight: .semibold))
+                            .symbolRenderingMode(.hierarchical)
+                            .foregroundStyle(NexusColor.electricBlue)
+                            .transition(.opacity.combined(
+                                with: .scale(scale: 0.86)
+                            ))
+                    }
+                }
+                .frame(
+                    width: NexusControlMetric.minimumTouch,
+                    height: NexusControlMetric.minimumTouch
+                )
+                .accessibilityHidden(true)
+            }
+            .padding(.leading, NexusSpacing.md)
+            .padding(.trailing, NexusSpacing.sm)
+            .frame(
+                minHeight: dynamicTypeSize.isAccessibilitySize ? 64 : 52
+            )
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottomLeading) {
+                Rectangle()
+                    .fill(NexusColor.separator)
+                    .frame(height: 0.5)
+                    .padding(.leading, 68)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .opacity(
+                store.isForwarding
+                    && forwardingTargetID != target.id ? 0.46 : 1
+            )
+        }
+        .buttonStyle(ForwardTargetRowPressStyle())
+        .disabled(store.isForwarding)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .accessibilityIdentifier(
+            "forward-target-\(target.chatID.rawValue)"
+        )
+        .accessibilityValue(
+            store.isForwarding && forwardingTargetID == target.id
+                ? copy("Отправляется", "Sending") : ""
+        )
+    }
+
+    private func targetAvatar(
+        _ target: MessagingForwardTarget
+    ) -> some View {
+        ZStack {
+            Circle()
+                .fill(NexusColor.electricBlue.opacity(
+                    colorScheme == .dark ? 0.16 : 0.10
+                ))
+            Image(systemName: icon(for: target.kind))
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(NexusColor.electricBlue)
+        }
+        .frame(width: 42, height: 42)
+        .accessibilityHidden(true)
+    }
+
+    private func forwardingErrorNotice(_ message: String) -> some View {
+        Label {
+            Text(message)
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+        }
+        .foregroundStyle(NexusColor.danger)
+        .padding(.horizontal, NexusSpacing.sm)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            NexusColor.danger.opacity(0.09),
+            in: RoundedRectangle(
+                cornerRadius: NexusRadius.compact,
+                style: .continuous
+            )
+        )
+        .listRowInsets(EdgeInsets(
+            top: NexusSpacing.xs,
+            leading: NexusSpacing.md,
+            bottom: NexusSpacing.xs,
+            trailing: NexusSpacing.md
+        ))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .accessibilityIdentifier("forward-message-error")
+    }
+
+    private var emptyTitle: String {
+        if store.errorMessage != nil {
+            return copy("Не удалось загрузить чаты", "Unable to load chats")
+        }
+        return store.forwardSearchQuery.isEmpty
+            ? copy("Нет доступных чатов", "No available chats")
+            : copy("Ничего не найдено", "No results")
+    }
+
+    private var emptyDescription: String {
+        if let errorMessage = store.errorMessage {
+            return errorMessage
+        }
+        if !store.forwardSearchQuery.isEmpty {
+            return copy(
+                "Попробуйте изменить запрос.",
+                "Try a different search."
+            )
+        }
+        return copy(
+            "Секретные и недоступные для публикации чаты скрыты.",
+            "Secret and read-only chats are hidden."
+        )
+    }
+
+    private var canvas: Color {
+        colorScheme == .dark ? .black : .white
     }
 
     private func icon(for kind: ChatKind) -> String {
         switch kind {
-        case .personal: "person.crop.circle.fill"
+        case .personal: "person.fill"
         case .group: "person.2.fill"
         case .channel: "megaphone.fill"
         case .saved: "bookmark.fill"
@@ -4673,6 +5205,22 @@ private struct ForwardMessageSheet: View {
         case .saved: copy("Избранное", "Saved messages")
         default: copy("Чат", "Chat")
         }
+    }
+}
+
+private struct ForwardTargetRowPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .background(Color.primary.opacity(
+                configuration.isPressed ? 0.045 : 0
+            ))
+            .animation(
+                NexusLiquidMotion.press(reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }
 
@@ -5441,7 +5989,10 @@ private struct NexusEmojiPickerPanel: View {
                         }
                     } label: {
                         let previewURL = specialMedia.gifPreviewURL(for: item)
-                        NexusRemoteImage(url: previewURL) { phase in
+                        NexusRemoteImage(
+                            url: previewURL,
+                            targetSize: CGSize(width: 256, height: 180)
+                        ) { phase in
                             switch phase {
                             case let .success(image):
                                 image.resizable().scaledToFill()
@@ -5578,7 +6129,10 @@ private struct NexusEmojiPickerPanel: View {
                         let previewURL = specialMedia.stickerPreviewURL(
                             for: item
                         )
-                        NexusRemoteImage(url: previewURL) { phase in
+                        NexusRemoteImage(
+                            url: previewURL,
+                            targetSize: CGSize(width: 180, height: 180)
+                        ) { phase in
                             switch phase {
                             case let .success(image):
                                 image.resizable().scaledToFit()
@@ -6266,109 +6820,364 @@ private struct PendingAttachmentRow: View {
 
 private struct VoiceRecordingSheet: View {
     @State private var recorder = NativeVoiceRecorder()
+    @State private var startTask: Task<Void, Never>?
+    @State private var startGeneration: UInt64 = 0
+    @State private var captureScenePhase = ScenePhase.active
+    @State private var haptics = CaptureHapticEngine()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
     let copy: (String, String) -> String
     let completion: (RecordedVoiceDraft?) -> Void
 
     var body: some View {
         ZStack {
-            NexusAmbientBackground()
-            VStack(spacing: NexusSpacing.lg) {
-                Capsule()
-                    .fill(Color.primary.opacity(0.14))
-                    .frame(width: 42, height: 5)
-                Text(copy("Голосовое сообщение", "Voice message"))
-                    .font(.title3.bold())
-                waveform
-                    .frame(height: 48)
-                Text(Self.duration(recorder.elapsedSeconds))
-                    .font(.title2.monospacedDigit().weight(.semibold))
+            canvas.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: NexusSpacing.md) {
+                    HStack(spacing: NexusSpacing.sm) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(copy(
+                            "Голосовое сообщение",
+                            "Voice message"
+                        ))
+                        .font(.title3.bold())
+                        Text(statusTitle)
+                            .font(.subheadline)
+                            .foregroundStyle(NexusColor.textSecondary)
+                    }
+                    Spacer(minLength: NexusSpacing.sm)
+                    NexusLiquidCapsule {
+                        HStack(spacing: 7) {
+                            CaptureLiveIndicator(
+                                isRecording: recorder.isRecording,
+                                animates: !reduceMotion
+                            )
+                            Text(Self.duration(recorder.elapsedSeconds))
+                                .font(
+                                    .callout
+                                        .monospacedDigit()
+                                        .weight(.semibold)
+                                )
+                                .contentTransition(
+                                    reduceMotion
+                                        ? .identity : .numericText()
+                                )
+                        }
+                        .padding(.horizontal, NexusSpacing.sm)
+                        .frame(height: NexusControlMetric.minimumTouch)
+                    }
+                }
+
+                NexusLiquidPanel(cornerRadius: NexusRadius.panel) {
+                    waveform
+                        .frame(height: 68)
+                        .padding(NexusSpacing.md)
+                }
                 if let error = recorder.errorMessage {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(NexusColor.danger)
-                        .multilineTextAlignment(.center)
+                    Label(
+                        error,
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(NexusColor.danger)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, NexusSpacing.md)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        NexusColor.danger.opacity(0.09),
+                        in: RoundedRectangle(
+                            cornerRadius: NexusRadius.compact,
+                            style: .continuous
+                        )
+                    )
                 }
                 HStack(spacing: NexusSpacing.xl) {
-                    Button {
-                        recorder.cancel()
-                        completion(nil)
-                        dismiss()
-                    } label: {
-                        Label(copy("Отмена", "Cancel"), systemImage: "xmark")
-                            .labelStyle(.iconOnly)
-                            .frame(width: 54, height: 54)
-                            .background(Color.primary.opacity(0.09), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        if recorder.isRecording {
-                            if let value = recorder.finish() {
-                                completion(value)
-                                dismiss()
-                            }
-                        } else {
-                            Task { await recorder.start() }
+                    Button(action: { cancel(feedback: true) }) {
+                        NexusLiquidOrb(isInteractive: true) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 54, height: 54)
+                                .contentShape(Circle())
                         }
-                    } label: {
-                        Image(systemName: recorder.isRecording ? "stop.fill" : "mic.fill")
-                            .font(.system(size: 25, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 70, height: 70)
-                            .background(
-                                recorder.isRecording
-                                    ? NexusColor.danger : NexusColor.electricBlue,
-                                in: Circle()
-                            )
-                            .shadow(
-                                color: (recorder.isRecording
-                                    ? NexusColor.danger : NexusColor.electricBlue)
-                                    .opacity(0.32),
-                                radius: 20
-                            )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .accessibilityLabel(copy("Отмена", "Cancel"))
+
+                    Button(action: toggleRecording) {
+                        ZStack {
+                            Circle()
+                                .stroke(
+                                    recorder.isRecording
+                                        ? NexusColor.danger.opacity(0.24)
+                                        : NexusColor.electricBlue.opacity(0.20),
+                                    lineWidth: 8
+                                )
+                                .frame(width: 82, height: 82)
+                            Circle()
+                                .fill(
+                                    recorder.isRecording
+                                        ? NexusColor.danger
+                                        : NexusColor.electricBlue
+                                )
+                                .frame(width: 66, height: 66)
+                            if recorder.isPreparing {
+                                ProgressView()
+                                    .controlSize(.regular)
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: recorder.isRecording
+                                    ? "stop.fill" : "mic.fill")
+                                .font(.system(size: 24, weight: .bold))
+                                .foregroundStyle(.white)
+                                .contentTransition(
+                                    reduceMotion
+                                        ? .identity
+                                        : .symbolEffect(.replace)
+                                )
+                            }
+                        }
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .disabled(recorder.isPreparing)
                     .accessibilityLabel(
                         recorder.isRecording
                             ? copy("Завершить запись", "Finish recording")
                             : copy("Начать запись", "Start recording")
                     )
+                    .accessibilityIdentifier("voice-recorder-primary")
 
-                    Color.clear.frame(width: 54, height: 54)
-                }
-                Text(recorder.isRecording
-                    ? copy("Нажмите, чтобы завершить", "Tap to finish")
-                    : copy("Нажмите для записи", "Tap to record"))
+                    Color.clear
+                        .frame(width: 54, height: 54)
+                        .accessibilityHidden(true)
+                    }
+                    Text(recorder.isRecording
+                        ? copy(
+                            "Говорите — нажмите стоп, когда закончите",
+                            "Speak — tap stop when you are done"
+                        )
+                        : copy(
+                            "Нажмите микрофон, чтобы начать",
+                            "Tap the microphone to start"
+                        ))
                     .font(.footnote)
                     .foregroundStyle(NexusColor.textSecondary)
+                    .multilineTextAlignment(.center)
+                }
+                .padding(NexusSpacing.lg)
             }
-            .padding(NexusSpacing.lg)
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .interactiveDismissDisabled(
+            recorder.isRecording || recorder.isPreparing
+        )
+        .accessibilityIdentifier("voice-recording-sheet")
+        .onAppear {
+            captureScenePhase = scenePhase
+        }
+        .onChange(of: recorder.isRecording) { oldValue, newValue in
+            guard oldValue, !newValue, recorder.errorMessage != nil else {
+                return
+            }
+            haptics.play(.failed)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            captureScenePhase = phase
+            guard (phase == .background
+                    && (recorder.isRecording || recorder.isPreparing))
+                    || (phase == .inactive && recorder.isRecording)
+            else { return }
+            cancel(feedback: false)
         }
         .onDisappear {
-            if recorder.isRecording { recorder.cancel() }
+            invalidateStart()
+            if recorder.isRecording || recorder.isPreparing {
+                recorder.cancel()
+            }
         }
     }
 
     private var waveform: some View {
-        GeometryReader { proxy in
-            let samples = recorder.waveformSamples.suffix(42)
-            HStack(alignment: .center, spacing: 3) {
-                ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
-                    Capsule()
-                        .fill(NexusColor.cyan)
-                        .frame(
-                            width: max(2, (proxy.size.width - 123) / 42),
-                            height: max(4, proxy.size.height * sample)
-                        )
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        CaptureWaveformView(
+            samples: recorder.waveformSamples,
+            barCount: 48,
+            tint: recorder.isRecording
+                ? NexusColor.electricBlue : NexusColor.textSecondary,
+            isActive: recorder.isRecording
+        )
+    }
+
+    private var canvas: Color {
+        colorScheme == .dark ? .black : .white
+    }
+
+    private var statusTitle: String {
+        if recorder.isPreparing {
+            return copy("Подготавливаем микрофон…", "Preparing microphone…")
         }
+        if recorder.isRecording {
+            return copy("Запись", "Recording")
+        }
+        if recorder.errorMessage != nil {
+            return copy("Не удалось начать", "Could not start")
+        }
+        return copy("Готово к записи", "Ready to record")
+    }
+
+    private func toggleRecording() {
+        haptics.prepareForCapture()
+        if recorder.isRecording {
+            guard let value = recorder.finish() else {
+                haptics.play(.failed)
+                return
+            }
+            haptics.play(.completed)
+            completion(value)
+            dismiss()
+            return
+        }
+        guard !recorder.isPreparing else { return }
+        invalidateStart()
+        let generation = startGeneration
+        startTask = Task { @MainActor in
+            await recorder.start()
+            guard generation == startGeneration else { return }
+            startTask = nil
+            guard !Task.isCancelled else { return }
+            if recorder.isRecording {
+                if captureScenePhase != .active {
+                    do {
+                        try await Task.sleep(for: .milliseconds(600))
+                    } catch {
+                        return
+                    }
+                    guard generation == startGeneration,
+                          !Task.isCancelled
+                    else { return }
+                    guard captureScenePhase == .active else {
+                        cancel(feedback: false)
+                        return
+                    }
+                }
+                haptics.play(.holdRecognized)
+            } else if recorder.errorMessage != nil {
+                haptics.play(.failed)
+            }
+        }
+    }
+
+    private func cancel(feedback: Bool) {
+        invalidateStart()
+        if recorder.isRecording || recorder.isPreparing {
+            recorder.cancel()
+        }
+        if feedback {
+            haptics.play(.cancelled)
+        }
+        completion(nil)
+        dismiss()
+    }
+
+    private func invalidateStart() {
+        startGeneration &+= 1
+        startTask?.cancel()
+        startTask = nil
     }
 
     private static func duration(_ seconds: Int) -> String {
         String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+private struct CaptureLiveIndicator: View {
+    let isRecording: Bool
+    let animates: Bool
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    (isRecording
+                        ? NexusColor.danger : NexusColor.electricBlue)
+                        .opacity(0.18)
+                )
+                .frame(width: 17, height: 17)
+            Circle()
+                .fill(
+                    isRecording
+                        ? NexusColor.danger : NexusColor.textSecondary
+                )
+                .frame(width: 8, height: 8)
+                .symbolEffect(
+                    .pulse,
+                    options: .repeating,
+                    isActive: isRecording && animates
+                )
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// A Canvas keeps the live waveform to one drawing surface instead of
+/// rebuilding dozens of Capsule views every 90 ms.
+private struct CaptureWaveformView: View {
+    let samples: [Double]
+    let barCount: Int
+    let tint: Color
+    let isActive: Bool
+
+    var body: some View {
+        GeometryReader { _ in
+            Canvas { context, size in
+                let count = max(1, barCount)
+                let slot = size.width / CGFloat(count)
+                let lineWidth = max(1.5, min(3, slot * 0.46))
+                let values = renderedSamples(count: count)
+
+                for index in values.indices {
+                    let height = max(
+                        4,
+                        min(
+                            size.height,
+                            size.height * CGFloat(values[index])
+                        )
+                    )
+                    let x = (CGFloat(index) + 0.5) * slot
+                    var path = Path()
+                    path.move(to: CGPoint(
+                        x: x,
+                        y: (size.height - height) / 2
+                    ))
+                    path.addLine(to: CGPoint(
+                        x: x,
+                        y: (size.height + height) / 2
+                    ))
+                    context.stroke(
+                        path,
+                        with: .color(tint.opacity(isActive ? 0.92 : 0.30)),
+                        style: StrokeStyle(
+                            lineWidth: lineWidth,
+                            lineCap: .round
+                        )
+                    )
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func renderedSamples(count: Int) -> [Double] {
+        let live = Array(samples.suffix(count)).map {
+            min(1, max(0.06, $0))
+        }
+        let missing = max(0, count - live.count)
+        let idle = (0..<missing).map { index in
+            0.08 + Double((index * 7) % 5) * 0.018
+        }
+        return idle + live
     }
 }
 
@@ -6378,104 +7187,161 @@ private enum VideoNoteCaptureCommand: Equatable {
     case cancel
 }
 
+private enum VideoNoteAccessibilityFocus: Hashable {
+    case status
+    case finish
+}
+
+private enum VideoNotePresentationPhase: Equatable {
+    case preparing
+    case recording
+    case locked
+    case finishing
+    case cancelling
+    case failed
+}
+
 private struct VideoNoteRecordingSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
+    @AccessibilityFocusState private var accessibilityFocus:
+        VideoNoteAccessibilityFocus?
     @State private var recorder = NativeVideoNoteRecorder()
     @State private var isFinishing = false
     @State private var hasStartedRecording = false
+    @State private var pendingCommand = VideoNoteCaptureCommand.none
+    @State private var didComplete = false
+    @State private var captureScenePhase = ScenePhase.active
     let command: VideoNoteCaptureCommand
+    let isLocked: Bool
+    let isCancelArmed: Bool
+    let cancelProgress: Double
+    let lockProgress: Double
     let copy: (String, String) -> String
+    let onLock: () -> Void
+    let onCancelFeedback: () -> Void
     let completion: (RecordedVideoNoteDraft?) -> Void
 
     var body: some View {
         GeometryReader { proxy in
-            let diameter = min(374, max(236, proxy.size.width - 28))
+            let verticalChrome = proxy.safeAreaInsets.top
+                + proxy.safeAreaInsets.bottom
+                + NexusControlMetric.minimumTouch
+                + 60
+                + 100
+            let diameter = min(
+                326,
+                max(
+                    96,
+                    min(
+                        proxy.size.width - 64,
+                        proxy.size.height - verticalChrome
+                    )
+                )
+            )
+            let compactHeight = diameter < 236
             ZStack {
-                videoBackdrop
+                videoBackdrop.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    Spacer(minLength: 92)
-                    videoPreview(diameter: diameter)
-                    Spacer(minLength: 84)
-                    recordingControls
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, max(24, proxy.safeAreaInsets.bottom + 8))
-                }
+                if dynamicTypeSize.isAccessibilitySize {
+                    accessibilityVideoLayout(proxy: proxy)
+                } else {
+                    VStack(spacing: compactHeight
+                        ? NexusSpacing.sm : NexusSpacing.md
+                    ) {
+                        recordingStatus
+                            .padding(.top, max(
+                                NexusSpacing.sm,
+                                proxy.safeAreaInsets.top + 4
+                            ))
 
-                VStack {
-                    Spacer()
-                    HStack {
-                        Button(action: cancel) {
-                            NexusLiquidOrb {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 18, weight: .semibold))
-                                    .frame(width: 44, height: 44)
-                            }
+                        Spacer(minLength: NexusSpacing.sm)
+
+                        ZStack(alignment: .trailing) {
+                            videoPreview(diameter: diameter)
+                            lockRail
+                                .offset(x: 22)
                         }
-                        .buttonStyle(NexusLiquidPressStyle())
-                        .accessibilityLabel(copy("Отменить запись", "Cancel recording"))
 
-                        Spacer()
+                        Spacer(minLength: NexusSpacing.sm)
+
+                        recordingControls
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, max(
+                                NexusSpacing.md,
+                                proxy.safeAreaInsets.bottom + 8
+                            ))
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, max(98, proxy.safeAreaInsets.bottom + 82))
-                }
 
-                HStack {
-                    Spacer()
-                    NexusLiquidCapsule {
-                        VStack(spacing: 5) {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 18, weight: .semibold))
-                            Image(systemName: "chevron.up")
-                                .font(.system(size: 13, weight: .bold))
-                        }
-                        .frame(width: 44, height: 72)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(copy(
-                        "Проведите вверх, чтобы зафиксировать запись",
-                        "Slide up to lock recording"
-                    ))
-                }
-                .padding(.trailing, 18)
-                .offset(y: 176)
-
-                if let error = recorder.errorMessage {
-                    Text(error)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(NexusColor.danger)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
+                    videoErrorNotice
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .padding(.top, 68)
+                        .padding(.top, proxy.safeAreaInsets.top + 72)
                 }
             }
         }
         .foregroundStyle(.white)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityIdentifier("video-note-recording-overlay")
         .task {
-            guard command != .cancel else {
-                completion(nil)
-                return
-            }
+            captureScenePhase = scenePhase
+            accessibilityFocus = .status
+            receive(command)
+            guard pendingCommand != .cancel, !didComplete else { return }
             await recorder.start()
+            guard !Task.isCancelled, !didComplete else { return }
             hasStartedRecording = recorder.isRecording
-            apply(command)
+            if hasStartedRecording, captureScenePhase != .active {
+                do {
+                    try await Task.sleep(for: .milliseconds(600))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, !didComplete else { return }
+                guard captureScenePhase == .active else {
+                    cancel(feedback: false)
+                    return
+                }
+            }
+            applyPendingCommand()
+            accessibilityFocus = recorder.isRecording ? .finish : .status
         }
         .onChange(of: command) { _, newCommand in
-            apply(newCommand)
+            receive(newCommand)
         }
         .onChange(of: recorder.isRecording) { oldValue, newValue in
-            guard oldValue, !newValue, hasStartedRecording, !isFinishing,
+            guard oldValue, !newValue, hasStartedRecording else { return }
+            if pendingCommand == .cancel {
+                completeOnce(nil)
+                return
+            }
+            guard !isFinishing,
                   let draft = recorder.consumeCompletedDraft()
             else { return }
-            completion(draft)
+            completeOnce(draft)
+        }
+        .onChange(of: presentationPhase) { _, phase in
+            accessibilityFocus = switch phase {
+            case .recording, .locked:
+                .finish
+            case .preparing, .finishing, .cancelling, .failed:
+                .status
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            captureScenePhase = phase
+            guard (phase == .background
+                    && (recorder.isRecording || recorder.isPreparing))
+                    || (phase == .inactive && recorder.isRecording)
+            else { return }
+            cancel(feedback: false)
         }
         .onDisappear {
-            if recorder.isRecording { recorder.cancel() }
+            if recorder.isRecording || recorder.isPreparing {
+                recorder.cancel()
+            }
         }
     }
 
@@ -6490,9 +7356,67 @@ private struct VideoNoteRecordingSheet: View {
         }
     }
 
+    private func accessibilityVideoLayout(
+        proxy: GeometryProxy
+    ) -> some View {
+        let diameter = min(236, max(140, proxy.size.width - 96))
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: NexusSpacing.md) {
+                    recordingStatus
+                    videoErrorNotice
+                    ZStack(alignment: .trailing) {
+                        videoPreview(diameter: diameter)
+                        lockRail
+                            .offset(x: 18)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, max(
+                    NexusSpacing.sm,
+                    proxy.safeAreaInsets.top + 4
+                ))
+                .padding(.bottom, NexusSpacing.md)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+
+            recordingControls
+                .padding(.horizontal, 20)
+                .padding(.bottom, max(
+                    NexusSpacing.md,
+                    proxy.safeAreaInsets.bottom + 8
+                ))
+        }
+    }
+
+    @ViewBuilder
+    private var videoErrorNotice: some View {
+        if let error = recorder.errorMessage {
+            Label(
+                error,
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(NexusColor.danger)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 10)
+            .background(
+                .ultraThinMaterial,
+                in: RoundedRectangle(
+                    cornerRadius: NexusRadius.compact,
+                    style: .continuous
+                )
+            )
+        }
+    }
+
     private func videoPreview(diameter: CGFloat) -> some View {
         ZStack {
-            Circle().fill(Color.black.opacity(0.16))
+            Circle()
+                .fill(Color.black.opacity(0.18))
 
             if let session = recorder.captureSession {
                 NativeCameraPreview(session: session)
@@ -6506,108 +7430,480 @@ private struct VideoNoteRecordingSheet: View {
             }
 
             Circle()
-                .trim(from: 0, to: recordingProgress)
-                .stroke(
-                    NexusColor.electricBlue,
-                    style: StrokeStyle(lineWidth: 4, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .padding(2)
+                .stroke(Color.white.opacity(0.16), lineWidth: 4)
+                .padding(3)
+
+            VideoNoteProgressRing(
+                startedAt: recorder.recordingStartedAt,
+                maximumDuration: TimeInterval(
+                    recorder.maximumDurationSeconds
+                ),
+                isActive: recorder.isRecording
+            )
+                .padding(3)
+
+            Circle()
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                .padding(9)
         }
         .frame(width: diameter, height: diameter)
-        .shadow(color: Color.black.opacity(0.24), radius: 24, y: 12)
+        .shadow(
+            color: NexusColor.electricBlue.opacity(
+                recorder.isRecording ? 0.18 : 0.08
+            ),
+            radius: 24
+        )
+        .shadow(color: Color.black.opacity(0.22), radius: 18, y: 10)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(copy("Предпросмотр камеры", "Camera preview"))
+        .accessibilityValue(videoPreviewAccessibilityValue)
+        .accessibilityIdentifier("video-note-preview")
     }
 
-    private var recordingControls: some View {
-        HStack(spacing: 0) {
-            NexusLiquidCapsule {
-                HStack(spacing: 9) {
-                    Circle()
-                        .fill(NexusColor.danger)
-                        .frame(width: 9, height: 9)
-                        .symbolEffect(
-                            .pulse,
-                            options: .repeating,
-                            isActive: recorder.isRecording && !reduceMotion
-                        )
-                    Text(Self.preciseDuration(recorder.elapsedSeconds))
-                        .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                    Spacer(minLength: 6)
-                    Text(copy("‹ Влево — отмена", "‹ Slide to cancel"))
-                        .font(.system(size: 15, weight: .regular))
-                        .lineLimit(1)
-                }
-                .padding(.leading, 16)
-                .padding(.trailing, 42)
-                .frame(height: 42)
-            }
-
-            Button(action: finish) {
-                NexusLiquidOrb {
-                    ZStack {
-                        Circle().fill(NexusColor.electricBlue.opacity(0.88))
-                        Image(systemName: "video.circle.fill")
-                            .font(.system(size: 30, weight: .medium))
-                            .foregroundStyle(.white)
+    private var recordingStatus: some View {
+        NexusLiquidCapsule {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+                    HStack(spacing: NexusSpacing.sm) {
+                        recordingStatusIndicator
+                        Spacer(minLength: NexusSpacing.sm)
+                        recordingStatusDuration
                     }
-                    .frame(width: 86, height: 86)
+                    Text(statusTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, NexusSpacing.md)
+                .padding(.vertical, NexusSpacing.sm)
+                .frame(maxWidth: 300)
+            } else {
+                HStack(spacing: 9) {
+                    recordingStatusIndicator
+                    Text(statusTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                    Spacer(minLength: NexusSpacing.sm)
+                    recordingStatusDuration
+                }
+                .padding(.horizontal, NexusSpacing.md)
+                .frame(
+                    maxWidth: 270,
+                    minHeight: NexusControlMetric.minimumTouch
+                )
             }
-            .buttonStyle(NexusLiquidPressStyle())
-            .disabled(!recorder.isRecording || isFinishing)
-            .opacity(recorder.isRecording ? 1 : 0.5)
-            .accessibilityLabel(copy(
-                "Завершить видеокружок",
-                "Finish video message"
-            ))
-            .padding(.leading, -34)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(statusTitle)
+        .accessibilityValue(videoPreviewAccessibilityValue)
+        .accessibilityFocused(
+            $accessibilityFocus,
+            equals: .status
+        )
+    }
+
+    @ViewBuilder
+    private var recordingStatusIndicator: some View {
+        if presentationPhase == .preparing
+            || presentationPhase == .finishing
+            || presentationPhase == .cancelling
+        {
+            ProgressView()
+                .controlSize(.small)
+                .tint(.white)
+        } else {
+            CaptureLiveIndicator(
+                isRecording: recorder.isRecording,
+                animates: !reduceMotion
+            )
         }
     }
 
-    private var recordingProgress: Double {
-        min(
-            1,
-            max(
-                0,
-                Double(recorder.elapsedSeconds)
-                    / Double(recorder.maximumDurationSeconds)
+    private var recordingStatusDuration: some View {
+        Text(Self.duration(recorder.elapsedSeconds))
+            .font(.subheadline.monospacedDigit().weight(.semibold))
+            .contentTransition(
+                reduceMotion ? .identity : .numericText()
+            )
+    }
+
+    private var lockRail: some View {
+        Button(action: onLock) {
+            NexusLiquidCapsule(isInteractive: true) {
+                VStack(spacing: 7) {
+                    Image(systemName: isLocked
+                        ? "lock.fill" : "lock.open.fill")
+                        .font(.system(size: 16, weight: .semibold))
+                        .contentTransition(
+                            reduceMotion ? .identity : .symbolEffect(.replace)
+                        )
+
+                    ZStack(alignment: .bottom) {
+                        Capsule()
+                            .fill(Color.white.opacity(0.16))
+                            .frame(width: 3, height: 24)
+                        Capsule()
+                            .fill(NexusColor.electricBlue)
+                            .frame(
+                                width: 3,
+                                height: CGFloat(max(
+                                    2,
+                                    24 * min(1, lockProgress)
+                                ))
+                            )
+                    }
+
+                    Image(systemName: isLocked
+                        ? "checkmark" : "chevron.up")
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundStyle(
+                    isLocked ? NexusColor.electricBlue : Color.white
+                )
+                .frame(width: 44, height: 86)
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .disabled(isLocked || !recorder.isRecording)
+        .opacity(recorder.isRecording ? 1 : 0)
+        .accessibilityHidden(!recorder.isRecording)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            isLocked
+                ? copy("Запись зафиксирована", "Recording locked")
+                : copy(
+                    "Зафиксировать запись",
+                    "Lock recording"
+                )
+        )
+        .accessibilityHint(isLocked
+            ? ""
+            : copy(
+                "Дважды коснитесь или проведите вверх",
+                "Double-tap or slide up"
             )
         )
     }
 
-    private func finish() {
-        guard recorder.isRecording, !isFinishing else { return }
-        isFinishing = true
-        Task { @MainActor in
-            let draft = await recorder.finish()
-            completion(draft)
+    private var recordingControls: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: NexusSpacing.sm) {
+                    videoCaptureGuidance
+                    HStack {
+                        cancelVideoCaptureButton
+                        Spacer(minLength: NexusSpacing.md)
+                        finishVideoCaptureButton
+                    }
+                }
+            } else {
+                HStack(spacing: NexusSpacing.sm) {
+                    cancelVideoCaptureButton
+                    videoCaptureGuidance
+                    finishVideoCaptureButton
+                }
+            }
+        }
+        .accessibilityIdentifier("video-note-controls")
+    }
+
+    private var cancelVideoCaptureButton: some View {
+        Button(action: { cancel(feedback: true) }) {
+            NexusLiquidOrb(isInteractive: true) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 52, height: 52)
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel(copy(
+            "Отменить запись",
+            "Cancel recording"
+        ))
+    }
+
+    private var videoCaptureGuidance: some View {
+        NexusLiquidCapsule {
+            Label(
+                controlGuidance,
+                systemImage: controlGuidanceIcon
+            )
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(controlGuidanceColor)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+            .minimumScaleFactor(0.82)
+            .multilineTextAlignment(.center)
+            .fixedSize(
+                horizontal: false,
+                vertical: dynamicTypeSize.isAccessibilitySize
+            )
+            .padding(.horizontal, NexusSpacing.sm)
+            .padding(
+                .vertical,
+                dynamicTypeSize.isAccessibilitySize ? NexusSpacing.xs : 0
+            )
+            .offset(x: -CGFloat(min(1, cancelProgress)) * 4)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: NexusControlMetric.regularHeight
+            )
         }
     }
 
-    private func cancel() {
-        recorder.cancel()
-        completion(nil)
+    private var finishVideoCaptureButton: some View {
+        Button(action: finish) {
+            NexusLiquidOrb(isInteractive: true) {
+                ZStack {
+                    Circle().fill(
+                        recorder.isRecording
+                            ? NexusColor.electricBlue
+                            : Color.white.opacity(0.08)
+                    )
+                    if isFinishing || pendingCommand == .cancel {
+                        ProgressView()
+                            .controlSize(.regular)
+                            .tint(.white)
+                    } else if presentationPhase == .failed {
+                        Image(systemName: "exclamationmark")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.48))
+                    } else {
+                        Image(systemName: isLocked
+                            ? "checkmark" : "stop.fill")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(.white)
+                            .contentTransition(
+                                reduceMotion
+                                    ? .identity : .symbolEffect(.replace)
+                            )
+                    }
+                }
+                .frame(width: 60, height: 60)
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .disabled(!recorder.isRecording || isFinishing)
+        .opacity(recorder.isRecording ? 1 : 0.46)
+        .accessibilityLabel(copy(
+            "Завершить видеокружок",
+            "Finish video message"
+        ))
+        .accessibilityIdentifier("video-note-finish")
+        .accessibilityFocused(
+            $accessibilityFocus,
+            equals: .finish
+        )
     }
 
-    private func apply(_ command: VideoNoteCaptureCommand) {
+    private var controlGuidance: String {
+        switch presentationPhase {
+        case .preparing:
+            return copy("Готовим камеру", "Preparing camera")
+        case .finishing:
+            return copy("Сохраняем", "Saving")
+        case .cancelling:
+            return copy("Отменяем", "Cancelling")
+        case .failed:
+            return copy("Камера недоступна", "Camera unavailable")
+        case .recording, .locked:
+            break
+        }
+        if isLocked {
+            return copy("Запись зафиксирована", "Recording locked")
+        }
+        if isCancelArmed {
+            return copy("Отпустите — удалить", "Release to delete")
+        }
+        return copy("Влево — отмена", "Slide left to cancel")
+    }
+
+    private var controlGuidanceIcon: String {
+        switch presentationPhase {
+        case .preparing:
+            return "camera.fill"
+        case .finishing:
+            return "checkmark.circle"
+        case .cancelling:
+            return "xmark.circle"
+        case .failed:
+            return "exclamationmark.triangle.fill"
+        case .recording, .locked:
+            break
+        }
+        if isLocked { return "lock.fill" }
+        if isCancelArmed { return "trash.fill" }
+        return "chevron.left.2"
+    }
+
+    private var controlGuidanceColor: Color {
+        if presentationPhase == .failed || isCancelArmed {
+            return NexusColor.danger
+        }
+        if isLocked {
+            return NexusColor.electricBlue
+        }
+        return .white
+    }
+
+    private var presentationPhase: VideoNotePresentationPhase {
+        if pendingCommand == .cancel {
+            return .cancelling
+        }
+        if recorder.errorMessage != nil {
+            return .failed
+        }
+        if isFinishing {
+            return .finishing
+        }
+        if recorder.isPreparing {
+            return .preparing
+        }
+        if recorder.isRecording {
+            return isLocked ? .locked : .recording
+        }
+        return .preparing
+    }
+
+    private var statusTitle: String {
+        switch presentationPhase {
+        case .preparing:
+            return copy("Подготовка камеры", "Preparing camera")
+        case .recording:
+            return copy("Видеосообщение", "Video message")
+        case .locked:
+            return copy("Запись зафиксирована", "Recording locked")
+        case .finishing:
+            return copy("Сохраняем видеокружок", "Saving video message")
+        case .cancelling:
+            return copy("Отменяем запись", "Cancelling recording")
+        case .failed:
+            return copy("Не удалось начать", "Could not start")
+        }
+    }
+
+    private var videoPreviewAccessibilityValue: String {
+        let state = switch presentationPhase {
+        case .preparing:
+            copy("камера подготавливается", "preparing camera")
+        case .recording:
+            copy("идёт запись", "recording")
+        case .locked:
+            copy("запись зафиксирована", "recording locked")
+        case .finishing:
+            copy("запись сохраняется", "saving recording")
+        case .cancelling:
+            copy("запись отменяется", "cancelling recording")
+        case .failed:
+            copy("запись не началась", "recording did not start")
+        }
+        return Self.duration(recorder.elapsedSeconds) + ", " + state
+    }
+
+    private func finish() {
+        guard !didComplete, !isFinishing else { return }
+        guard recorder.isRecording else {
+            if pendingCommand != .cancel {
+                pendingCommand = .finish
+            }
+            return
+        }
+        pendingCommand = .none
+        isFinishing = true
+        Task { @MainActor in
+            let draft = await recorder.finish()
+            completeOnce(draft)
+        }
+    }
+
+    private func cancel(feedback: Bool) {
+        guard !didComplete, pendingCommand != .cancel else { return }
+        pendingCommand = .cancel
+        if feedback {
+            onCancelFeedback()
+        }
+        let waitsForRecordingDelegate = recorder.isRecording
+        if waitsForRecordingDelegate {
+            hasStartedRecording = true
+        }
+        if waitsForRecordingDelegate || recorder.isPreparing {
+            recorder.cancel()
+        }
+        if !waitsForRecordingDelegate {
+            completeOnce(nil)
+        }
+    }
+
+    private func receive(_ command: VideoNoteCaptureCommand) {
         switch command {
+        case .none:
+            break
+        case .finish:
+            guard pendingCommand != .cancel, !didComplete else { return }
+            pendingCommand = .finish
+            applyPendingCommand()
+        case .cancel:
+            cancel(feedback: false)
+        }
+    }
+
+    private func applyPendingCommand() {
+        switch pendingCommand {
         case .none:
             break
         case .finish:
             finish()
         case .cancel:
-            cancel()
+            cancel(feedback: false)
         }
+    }
+
+    private func completeOnce(_ draft: RecordedVideoNoteDraft?) {
+        guard !didComplete else { return }
+        didComplete = true
+        completion(draft)
     }
 
     private static func duration(_ seconds: Int) -> String {
         String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
+}
 
-    private static func preciseDuration(_ seconds: Int) -> String {
-        String(format: "0:%02d", min(59, max(0, seconds)))
+private struct VideoNoteProgressRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let startedAt: Date?
+    let maximumDuration: TimeInterval
+    let isActive: Bool
+
+    var body: some View {
+        TimelineView(.animation(
+            minimumInterval: reduceMotion ? 1 : 1.0 / 30.0,
+            paused: !isActive
+        )) { timeline in
+            Circle()
+                .trim(from: 0, to: progress(at: timeline.date))
+                .stroke(
+                    AngularGradient(
+                        colors: [
+                            NexusColor.electricBlue,
+                            NexusColor.cyan,
+                            NexusColor.electricBlue,
+                        ],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func progress(at date: Date) -> Double {
+        guard isActive, let startedAt, maximumDuration > 0 else { return 0 }
+        return min(
+            1,
+            max(0, date.timeIntervalSince(startedAt) / maximumDuration)
+        )
     }
 }
 
@@ -6624,7 +7920,9 @@ private struct NativeCameraPreview: UIViewRepresentable {
 
     func updateUIView(_ view: CameraPreviewView, context: Context) {
         _ = context
-        view.previewLayer.session = session
+        if view.previewLayer.session !== session {
+            view.previewLayer.session = session
+        }
     }
 
     final class CameraPreviewView: UIView {
@@ -8922,7 +10220,10 @@ private struct OrdinaryMediaThumbnailRail: View {
     let url: URL
 
     var body: some View {
-        NexusRemoteImage(url: url) { phase in
+        NexusRemoteImage(
+            url: url,
+            targetSize: CGSize(width: 30, height: 30)
+        ) { phase in
             switch phase {
             case let .success(image):
                 image.resizable().scaledToFill()

@@ -306,7 +306,10 @@ public struct NexusNewMessageView: View {
     @ViewBuilder
     private func recipientAvatar(_ user: CommunityUser) -> some View {
         if let url = user.avatarURL {
-            NexusRemoteImage(url: url) { phase in
+            NexusRemoteImage(
+                url: url,
+                targetSize: CGSize(width: 48, height: 48)
+            ) { phase in
                 if case let .success(image) = phase {
                     image.resizable().scaledToFill()
                 } else {

@@ -130,7 +130,10 @@ struct ReplyPreviewView: View {
     }
 
     private func thumbnail(url: URL) -> some View {
-        NexusRemoteImage(url: url) { phase in
+        NexusRemoteImage(
+            url: url,
+            targetSize: CGSize(width: 34, height: 34)
+        ) { phase in
             switch phase {
             case let .success(image):
                 image

@@ -314,6 +314,35 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
             isOutgoing: true
         )
     }
+
+    func fetchForwardTargets(
+        context: MessagingContext,
+        limit: Int
+    ) async throws -> [MessagingForwardTarget] {
+        Array([
+            MessagingForwardTarget(
+                accountID: context.accountID,
+                chatID: ChatID("preview-saved"),
+                title: "Сохранённые сообщения",
+                kind: .saved,
+                role: .member
+            ),
+            MessagingForwardTarget(
+                accountID: context.accountID,
+                chatID: ChatID("preview-nexus-team"),
+                title: "Команда Nexus",
+                kind: .group,
+                role: .member
+            ),
+            MessagingForwardTarget(
+                accountID: context.accountID,
+                chatID: ChatID("preview-design-lab"),
+                title: "Design Lab",
+                kind: .channel,
+                role: .owner
+            ),
+        ].prefix(max(0, min(limit, 3))))
+    }
 }
 
 /// Deterministic read-only data for visual evidence. It is compiled only in

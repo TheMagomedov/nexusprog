@@ -71,6 +71,23 @@ public final class NotificationSettingsStore {
         load()
     }
 
+    /// Cache/default fallback remains useful for rendering, but cannot prove
+    /// that a durable realtime invalidation was reconciled.
+    public func reconcileAuthoritatively() async -> Bool {
+        guard !isSaving else { return false }
+        retry()
+        let expectedGeneration = loadGeneration
+        let expectedTask = loadTask
+        guard expectedTask != nil else { return false }
+        await expectedTask?.value
+        return !Task.isCancelled
+            && loadGeneration == expectedGeneration
+            && phase == .loaded
+            && source == .remote
+            && warningMessage == nil
+            && errorMessage == nil
+    }
+
     public func setMasterEnabled(_ enabled: Bool) {
         persist(enabled ? .allEnabled : .allDisabled)
     }

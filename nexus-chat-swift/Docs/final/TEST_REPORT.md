@@ -21,7 +21,7 @@ The final smoke initially exposed two automation/product regressions during the 
 
 | Scope | Recorded result | Limitation |
 |---|---|---|
-| Earlier integrated package regression | 425/425 pass, 0 failures | historical; superseded by the final 433-test run above |
+| Earlier integrated package regression | 425/425 pass, 0 failures | historical; superseded by the dated package run above |
 | Chat-list package suite | 59 pass, 0 failures | feature-scoped |
 | Earlier chat-list XCUITest smoke | 2 executed: 1 pass, 1 explicit skip, 0 failures | historical run; native swipe-disclosure close state lacks a stable XCUI query |
 | Composer filtered suites | 10 pass, 0 failures | feature-scoped |
@@ -32,7 +32,7 @@ The final smoke initially exposed two automation/product regressions during the 
 | Communities profile/channel suite | 37/37 pass | feature-scoped; visual capture remains pending |
 | Messaging media/context model tests | 4/4 pass | targeted interaction model suite |
 | Messaging presentation/motion slice | 18/18 pass | bubble grouping, composer capture states, context interaction models and fail-closed compact media-grid policy |
-| NexusMessaging feature suite | 97/97 pass | historical feature-scoped run; current messaging changes are included in the green 441-test package run |
+| NexusMessaging feature suite | 97/97 pass | historical feature-scoped run; later package membership must be read from CI |
 | Older native build report | 260 total pass, 0 failures plus Debug/Release Simulator and unsigned device builds | dated evidence; superseded by later code changes |
 
 ## Visual test evidence

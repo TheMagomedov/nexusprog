@@ -178,8 +178,40 @@ struct MainRealtimeReconciliationPlanTests {
         #expect(!plan.refreshesStories)
         #expect(plan.refreshesGifs)
         #expect(plan.refreshesStickers)
-        #expect(plan.pendingScopeNames.isSuperset(of: ["gifs", "stickers"]))
+        #expect(plan.pendingScopeNames == [
+            "profile", "sessions", "settings", "unread", "gifs", "stickers",
+        ])
         #expect(!plan.invalidatesSession)
+    }
+
+    @Test("Pending scope identity survives derived projection refreshes")
+    func exactPendingScopeIdentity() throws {
+        let frame = try JSONSerialization.data(withJSONObject: [
+            "event": "sync_required",
+            "scope": ["unread", "future_projection"],
+        ])
+        let hint = try #require(MainRealtimeContentHintParser.parse(
+            frame: frame,
+            sessionID: "account-1"
+        ).first)
+        let hintPlan = MainRealtimeReconciliationPlan(hint: hint)
+        #expect(hintPlan.refreshesChats)
+        #expect(hintPlan.pendingScopeNames == [
+            "unread", "future_projection",
+        ])
+
+        let resetPlan = MainRealtimeReconciliationPlan(
+            pendingScopeNames: [
+                "messages", "replay_reset", "future_projection",
+            ]
+        )
+        #expect(resetPlan.refreshesMessages)
+        #expect(!resetPlan.refreshesChats)
+        #expect(!resetPlan.refreshesProfile)
+        #expect(resetPlan.requiresReplayResetCompletion)
+        #expect(resetPlan.pendingScopeNames == [
+            "messages", "replay_reset", "future_projection",
+        ])
     }
 
     @Test("canonical user, story, and revocation events stay scoped")

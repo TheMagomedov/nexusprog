@@ -1,6 +1,6 @@
 # Backend gaps — final client snapshot
 
-Snapshot: 2026-07-19.
+Snapshot: 2026-07-19. Client status updated: 2026-07-26.
 
 This document contains only missing or unconfirmed **server capabilities**. A missing Swift screen or an existing endpoint that is not yet wired is not a backend gap.
 
@@ -16,7 +16,7 @@ This document contains only missing or unconfirmed **server capabilities**. A mi
 | P1 | Typed sticker message attachment/send receipt | `UNKNOWN` | existing sticker catalog does not prove message fields; do not guess IDs |
 | P1 | Universal upload idempotency and resumable init/chunk/commit/abort protocol | `MISSING` | uncertain retry is not declared safe; foreground upload only |
 | P1 | Durable download resume semantics: ETag/version, Range renewal and partial-file ownership | `UNKNOWN` | no durable partial resume guarantee |
-| P1 | Durable main-WebSocket replay cursor and resume/ack semantics | `MISSING` | bounded ACK plus REST reconciliation only |
+| P1 | Complete main-WebSocket event/version/retention/session-revocation catalog | `UNKNOWN` | client cursor/receipts/pending-scope CAS and replay reset are durable; payload stays REST invalidation-only until the full server catalog and signed reconnect matrix are authoritative |
 | P2 | General future/recurring personal-message scheduler with exact-once execution | `MISSING` | channel scheduled-post routes are not a general scheduler |
 | P2 | Dedicated staging environment contract and sanitized seeded test matrix | `UNKNOWN` | do not substitute a raw production IP or production credentials |
 

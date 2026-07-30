@@ -2,6 +2,7 @@ import Foundation
 import NexusChatList
 import NexusDomain
 import NexusMessaging
+import Observation
 import Testing
 @testable import NexusAppFeature
 
@@ -293,6 +294,89 @@ struct MessagingStoreContextReuseTests {
         #expect(!context.sendPolicy.hasVerifiedConversationContext)
     }
 
+    @Test("inactive conversation stores use a bounded LRU cache")
+    func inactiveConversationStoresAreEvicted() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "nexus-messaging-lru-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = try NexusAppComposition.production(
+            databaseURL: root.appendingPathComponent("nexus.sqlite"),
+            accountDeletionEndpoints: nil,
+            rollout: .bundledProduction
+        )
+        let userID = UserID("lru-user")
+        let accountID = AccountID(userID.rawValue)
+        let chats = (0..<14).map { index in
+            ChatSummary(
+                accountID: accountID,
+                chatID: ChatID("lru-chat-\(index)"),
+                kind: .personal,
+                title: "Chat \(index)",
+                version: 1
+            )
+        }
+        let stores = chats.map {
+            coordinator.messagingStore(for: userID, chat: $0)
+        }
+
+        let firstAgain = coordinator.messagingStore(
+            for: userID,
+            chat: chats[0]
+        )
+        let newestAgain = coordinator.messagingStore(
+            for: userID,
+            chat: chats[13]
+        )
+        #expect(firstAgain !== stores[0])
+        #expect(newestAgain === stores[13])
+    }
+
+    @Test("LRU touches do not invalidate an observing conversation view")
+    func cacheHitDoesNotPublishPresentationState() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "nexus-messaging-observation-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let coordinator = try NexusAppComposition.production(
+            databaseURL: root.appendingPathComponent("nexus.sqlite"),
+            accountDeletionEndpoints: nil,
+            rollout: .bundledProduction
+        )
+        let userID = UserID("observation-user")
+        let chat = ChatSummary(
+            accountID: AccountID(userID.rawValue),
+            chatID: ChatID("observation-chat"),
+            kind: .personal,
+            title: "Observed",
+            version: 1
+        )
+        let expected = coordinator.messagingStore(for: userID, chat: chat)
+        let invalidation = ObservationInvalidationRecorder()
+
+        withObservationTracking {
+            #expect(
+                coordinator.messagingStore(for: userID, chat: chat)
+                    === expected
+            )
+        } onChange: {
+            invalidation.record()
+        }
+        _ = coordinator.messagingStore(for: userID, chat: chat)
+
+        #expect(!invalidation.didInvalidate)
+    }
+
     #if DEBUG
     @Test("logout synchronously gates UI and revokes retained stores")
     func logoutRevokesBeforeAsyncCleanup() throws {
@@ -331,4 +415,17 @@ struct MessagingStoreContextReuseTests {
         #expect(retained.messages.isEmpty)
     }
     #endif
+}
+
+private final class ObservationInvalidationRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var didInvalidate: Bool {
+        lock.withLock { value }
+    }
+
+    func record() {
+        lock.withLock { value = true }
+    }
 }

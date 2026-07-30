@@ -298,7 +298,10 @@ private struct CallHistoryRow: View {
   private var avatar: some View {
     Group {
       if let url = record.peerAvatarURL {
-        NexusRemoteImage(url: url) { phase in
+        NexusRemoteImage(
+          url: url,
+          targetSize: CGSize(width: 44, height: 44)
+        ) { phase in
           if case .success(let image) = phase {
             image.resizable().scaledToFill()
           } else {

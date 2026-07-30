@@ -965,9 +965,23 @@ struct NexusMessagingTests {
             state: .accepted,
             outgoing: true
         )
-        let initialActions = MessageActionMetadata(reactions: [
-            MessageReaction(emoji: "👍", count: 2, isMine: false),
-        ])
+        let structuredContent = MessageStructuredContent.contact(
+            MessageContactCard(
+                displayName: "Protected contact",
+                phones: ["+79990000000"],
+                emails: []
+            )
+        )
+        let initialActions = MessageActionMetadata(
+            reactions: [
+                MessageReaction(emoji: "👍", count: 2, isMine: false),
+            ],
+            isPinned: true,
+            isForwarded: true,
+            isProtected: true,
+            isEphemeral: true,
+            structuredContent: structuredContent
+        )
         let repository = FailingActionMessagingRepository(
             message: message,
             actions: [MessageID("message-action"): initialActions]
@@ -991,9 +1005,15 @@ struct NexusMessagingTests {
         #expect(store.reactions(for: current).contains {
             $0.emoji == "🔥" && $0.isMine
         })
+        let optimisticActions = store.actionMetadata(for: current)
+        #expect(optimisticActions.isPinned)
+        #expect(optimisticActions.isForwarded)
+        #expect(optimisticActions.isProtected)
+        #expect(optimisticActions.isEphemeral)
+        #expect(optimisticActions.structuredContent == structuredContent)
         #expect(await eventually {
             store.pendingActionMessageIDs.isEmpty
-                && store.reactions(for: current) == initialActions.reactions
+                && store.actionMetadata(for: current) == initialActions
         })
 
         store.delete(current, scope: .forEveryone)

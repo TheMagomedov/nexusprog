@@ -1119,7 +1119,10 @@ private struct ProfileHistoryPhoto: View {
       }
       Button("Удалить", role: .destructive, action: delete)
     } label: {
-      NexusRemoteImage(url: photo.avatarURL) { phase in
+      NexusRemoteImage(
+        url: photo.avatarURL,
+        targetSize: CGSize(width: 82, height: 82)
+      ) { phase in
         if case .success(let image) = phase {
           image.resizable().scaledToFill()
         } else {

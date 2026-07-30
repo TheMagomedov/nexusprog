@@ -17,6 +17,8 @@ public final class NexusStoriesStore {
     private let api: any NexusStoriesAPI
     private let now: () -> Date
     private var submittedViews: Set<String> = []
+    @ObservationIgnored private var loadGeneration = UUID()
+    @ObservationIgnored private var isLoadInFlight = false
 
     public init(
         currentUserID: String,
@@ -45,7 +47,20 @@ public final class NexusStoriesStore {
     }
 
     public func load(limit: Int = 250) async {
-        guard phase != .loading else { return }
+        guard !isLoadInFlight else { return }
+        _ = await performLoad(limit: limit)
+    }
+
+    /// Supersedes an older presentation load and reports true only after this
+    /// exact authoritative page was applied.
+    public func reconcileAuthoritatively(limit: Int = 250) async -> Bool {
+        await performLoad(limit: limit)
+    }
+
+    private func performLoad(limit: Int) async -> Bool {
+        let expectedGeneration = UUID()
+        loadGeneration = expectedGeneration
+        isLoadInFlight = true
         let retainedContent = !groups.isEmpty
         if !retainedContent { phase = .loading }
         do {
@@ -54,12 +69,19 @@ public final class NexusStoriesStore {
                 cursor: nil
             )
             try Task.checkCancellation()
+            guard loadGeneration == expectedGeneration else { return false }
             apply(page)
             message = nil
             messageIsError = false
+            isLoadInFlight = false
+            return true
         } catch is CancellationError {
+            guard loadGeneration == expectedGeneration else { return false }
             if groups.isEmpty { phase = .idle }
+            isLoadInFlight = false
+            return false
         } catch {
+            guard loadGeneration == expectedGeneration else { return false }
             let description = Self.errorMessage(error)
             if groups.isEmpty {
                 phase = .failed(description)
@@ -67,6 +89,8 @@ public final class NexusStoriesStore {
                 phase = .content
                 setMessage(description, isError: true)
             }
+            isLoadInFlight = false
+            return false
         }
     }
 
@@ -82,18 +106,12 @@ public final class NexusStoriesStore {
         )
         do {
             try await api.markViewed(storyID: story.id)
+        } catch is CancellationError {
+            submittedViews.remove(story.id)
+            rollbackViewed(snapshot)
         } catch {
             submittedViews.remove(story.id)
-            if let current = self.story(id: snapshot.id) {
-                replaceStory(
-                    id: snapshot.id,
-                    with: current.replacingViewState(
-                        viewed: snapshot.viewedByMe,
-                        viewsCount: snapshot.viewsCount
-                    )
-                )
-            }
-            setMessage(Self.errorMessage(error), isError: true)
+            rollbackViewed(snapshot)
         }
     }
 
@@ -261,6 +279,17 @@ public final class NexusStoriesStore {
             stories[index] = story
             return group.replacingStories(stories)
         }
+    }
+
+    private func rollbackViewed(_ snapshot: StoryItem) {
+        guard let current = story(id: snapshot.id) else { return }
+        replaceStory(
+            id: snapshot.id,
+            with: current.replacingViewState(
+                viewed: snapshot.viewedByMe,
+                viewsCount: snapshot.viewsCount
+            )
+        )
     }
 
     private func setMessage(_ value: String, isError: Bool) {

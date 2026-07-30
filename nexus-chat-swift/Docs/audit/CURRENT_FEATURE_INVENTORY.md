@@ -1,6 +1,6 @@
 # Nexus iOS — инвентаризация функций
 
-Дата аудита: 2026-07-18.
+Дата аудита: 2026-07-18. Актуализировано: 2026-07-26.
 
 ## Обозначения
 
@@ -132,15 +132,15 @@
 | Terminal timeout/hangup teardown | IMPLEMENTED | Runtime/main signaling monitors |
 | Call history | IMPLEMENTED | LiveCallHistoryService/UI |
 | Group calls | NOT_FOUND | No production group-call runtime/UI |
-| Main WebSocket invalidation hints | IMPLEMENTED | Bounded hints + REST refresh |
-| Durable main WebSocket replay/ACK | FAIL_CLOSED | Authoritative cursor/ACK contract absent |
+| Main WebSocket invalidation hints | IMPLEMENTED | Bounded hints + authoritative REST refresh; payload не становится UI truth |
+| Durable main WebSocket replay/ACK | IMPLEMENTED / BACKEND_QUALIFICATION_OPEN | SQLite cursor/receipts/pending scopes, cursor CAS, replay reset и ACK-after-commit реализованы; полный server catalog/reconnect matrix открыты |
 
 ## Push, E2EE и security
 
 | Capability | Статус | Ограничение |
 | --- | --- | --- |
 | APNs registration bridge | IMPLEMENTED | App delegate receives APNs state |
-| FCM registration | FAIL_CLOSED | Firebase Messaging SDK/config absent |
+| FCM registration | IMPLEMENTED / DEVICE_QUALIFICATION_OPEN | Firebase Messaging 12.14.0 and client config linked; authoritative project and signed-device delivery still require evidence |
 | Push token register/delete API | IMPLEMENTED | Account-scoped coordinator/remote API |
 | Native E2EE core/wire/state | IMPLEMENTED | Swift module + Rust XCFramework + tests |
 | Production E2EE activation | FAIL_CLOSED | Server capability disabled; review/interop not accepted |
@@ -156,7 +156,7 @@
 | UI test bundle | PARTIAL — `NexusUITests` chat-list launch/tap/scroll smoke |
 | Snapshot tests | NOT_FOUND |
 | Figma reference/actual/diff automation | NOT_FOUND |
-| CI pipeline | NOT_FOUND |
+| CI pipeline | IMPLEMENTED / PARTIAL — required native boundary/secret, Swift test + Release build и Rust audit jobs; UI/snapshot/performance/SBOM jobs открыты |
 | SwiftLint/SwiftFormat gate | NOT_FOUND |
 | Instruments baseline in repository | PARTIAL — prose baseline exists, reproducible trace artifacts не найдены |
 | Accessibility automated audit | NOT_FOUND |

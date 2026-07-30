@@ -255,6 +255,38 @@ enum MainRealtimeReplayCompletionGate {
     }
 }
 
+/// Chooses the only safe transport action after an authoritative REST rebuild
+/// has durably installed a replay-reset cursor. A direct application frame is
+/// valid only on the exact socket phase that observed the reset; every other
+/// configured phase must reconnect so the cursor is carried by the WebSocket
+/// URL instead.
+enum MainRealtimeReconciledCursorHandoffPolicy {
+    enum Action: Equatable {
+        case resumeCurrentSocket
+        case reconnectTransport
+        case transportUnavailable
+        case sessionMismatch
+    }
+
+    static func action(
+        transportConfigured: Bool,
+        sessionMatches: Bool,
+        socketAvailable: Bool,
+        handshakeEstablished: Bool,
+        awaitingReplayCompletion: Bool,
+        resetObserved: Bool
+    ) -> Action {
+        guard transportConfigured else { return .transportUnavailable }
+        guard sessionMatches else { return .sessionMismatch }
+        guard socketAvailable,
+              handshakeEstablished,
+              awaitingReplayCompletion,
+              resetObserved
+        else { return .reconnectTransport }
+        return .resumeCurrentSocket
+    }
+}
+
 enum MainRealtimeURLBuilder {
     static func startURL(
         baseURL: URL,
@@ -756,28 +788,80 @@ public actor MainCallRealtimeMonitor: RealtimeDurableOperationSending {
         socket = nil
     }
 
-    /// Records a cursor established by an external full REST reconciliation.
-    /// The caller owns the durable transaction; connected/server ACK cursors
-    /// are intentionally never routed through this method automatically.
-    public func recordReconciledCursor(_ cursor: Int64) throws {
+    /// Atomically hands a cursor committed by the authoritative REST rebuild
+    /// back to the transport. Returning means either the resume frame was sent
+    /// on the exact reset-blocked socket, or a preserving reconnect was arranged
+    /// and will carry the cursor in its URL. Transient send failures are consumed
+    /// only after entering that reconnect path; stopped lifecycles still throw.
+    public func handoffReconciledCursor(
+        _ cursor: Int64,
+        expectedSessionID: String
+    ) async throws {
         guard cursor >= 0 else { throw RealtimeProtocolError.invalidCursor }
+
+        let configuredSessionID = configuration?.sessionID
+        let action = MainRealtimeReconciledCursorHandoffPolicy.action(
+            transportConfigured: configuredSessionID != nil,
+            sessionMatches: configuredSessionID == expectedSessionID,
+            socketAvailable: socket != nil,
+            handshakeEstablished: handshakeGate.isEstablished,
+            awaitingReplayCompletion: awaitingReplayCompletion,
+            resetObserved: replayResetObserved
+        )
+        switch action {
+        case .transportUnavailable:
+            throw RealtimeOperationTransportError.notConnected
+        case .sessionMismatch:
+            throw CallSignalingSessionError.differentSessionAlreadyActive
+        case .resumeCurrentSocket, .reconnectTransport:
+            break
+        }
+
         appliedCursor = cursor
         replayPageBlocked = false
         replayResetObserved = false
-    }
+        let generation = lifecycleGeneration
 
-    public func resume(from cursor: Int64) async throws {
-        guard cursor >= 0, appliedCursor == cursor else {
-            throw RealtimeProtocolError.invalidCursor
+        switch action {
+        case .transportUnavailable, .sessionMismatch:
+            preconditionFailure("Handoff rejection must return before mutation")
+        case .reconnectTransport:
+            try await transitionToReconciledCursorReconnect(
+                expectedLifecycleGeneration: generation,
+                expectedSessionID: expectedSessionID
+            )
+        case .resumeCurrentSocket:
+            guard let webSocket = socket else {
+                try await transitionToReconciledCursorReconnect(
+                    expectedLifecycleGeneration: generation,
+                    expectedSessionID: expectedSessionID
+                )
+                return
+            }
+            do {
+                try await sendJSONObjectThrowing(
+                    ["event": "resume", "cursor": cursor],
+                    on: webSocket
+                )
+            } catch {
+                try await transitionToReconciledCursorReconnect(
+                    expectedLifecycleGeneration: generation,
+                    expectedSessionID: expectedSessionID
+                )
+                return
+            }
+            guard lifecycleGeneration == generation,
+                  configuration?.sessionID == expectedSessionID
+            else { throw CancellationError() }
+            guard socket === webSocket else {
+                try await transitionToReconciledCursorReconnect(
+                    expectedLifecycleGeneration: generation,
+                    expectedSessionID: expectedSessionID
+                )
+                return
+            }
+            armReplayCompletionTimeout(on: webSocket)
         }
-        guard let webSocket = socket else {
-            throw RealtimeOperationTransportError.notConnected
-        }
-        try await sendJSONObjectThrowing(
-            ["event": "resume", "cursor": cursor],
-            on: webSocket
-        )
-        armReplayCompletionTimeout(on: webSocket)
     }
 
     public func sendDurableOperation(
@@ -1509,6 +1593,37 @@ public actor MainCallRealtimeMonitor: RealtimeDurableOperationSending {
         scheduleReconnectIfNeeded(
             expectedLifecycleGeneration: generation
         )
+    }
+
+    /// Ends only the current transport attempt. The authenticated lifecycle,
+    /// operation bindings and pending continuations remain owned by this actor,
+    /// matching the ordinary reconnect path rather than `stop()`.
+    private func transitionToReconciledCursorReconnect(
+        expectedLifecycleGeneration generation: UInt64,
+        expectedSessionID: String
+    ) async throws {
+        guard lifecycleGeneration == generation,
+              configuration?.sessionID == expectedSessionID
+        else { throw CancellationError() }
+
+        if let webSocket = socket {
+            openObserver?.fail(webSocket)
+            openObserver?.unregister(webSocket)
+            webSocket.cancel(with: .goingAway, reason: nil)
+            await connectionEnded(webSocket, shouldReconnect: true)
+        }
+
+        guard lifecycleGeneration == generation,
+              configuration?.sessionID == expectedSessionID
+        else { throw CancellationError() }
+        if socket == nil,
+           reconnectTask == nil,
+           connectionAttemptID == nil
+        {
+            scheduleReconnectIfNeeded(
+                expectedLifecycleGeneration: generation
+            )
+        }
     }
 
     private func scheduleReconnectIfNeeded(

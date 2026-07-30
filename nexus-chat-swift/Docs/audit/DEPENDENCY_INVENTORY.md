@@ -1,10 +1,13 @@
 # Nexus iOS — инвентаризация зависимостей
 
-Дата аудита: 2026-07-18.
+Дата аудита: 2026-07-18. Актуализировано: 2026-07-26.
 
 ## Итог
 
-Удалённых SwiftPM-зависимостей в `Package.swift` нет. Проект использует системные Apple frameworks, две локальные XCFramework-зависимости и собственное Rust E2EE-ядро. CocoaPods/Carthage не используются; `Package.resolved` отсутствует, что ожидаемо при отсутствии remote packages.
+Основной `Package.swift` не содержит удалённых SwiftPM-зависимостей и использует
+системные Apple frameworks, две локальные XCFramework-зависимости и собственное
+Rust E2EE-ядро. Нативный Xcode app target отдельно фиксирует Firebase Apple SDK
+`12.14.0` в workspace `Package.resolved`. CocoaPods/Carthage не используются.
 
 ## Внутренние Swift-модули
 
@@ -37,9 +40,13 @@ Feature layer:
 | Target | Source | Поддерживаемые slices | Лицензия/происхождение |
 | --- | --- | --- | --- |
 | NexusE2EECoreC | `Vendor/NexusE2EECore.xcframework` | iOS arm64; Simulator arm64/x86_64 | Rust source присутствует в `Native/E2EE/nexus_e2ee_core_v2`; Cargo package заявляет Apache-2.0. Отдельного license-файла рядом с XCFramework не найдено. |
-| WebRTC | `Vendor/WebRTC.xcframework` | iOS device/simulator, macOS, Mac Catalyst | License-файл присутствует в vendor tree; точная upstream version не зафиксирована в `Package.swift`. |
+| WebRTC | `Vendor/WebRTC.xcframework` | iOS device/simulator, macOS, Mac Catalyst | License и full-tree SHA-256 manifest присутствуют; observed build metadata записана в `Vendor/WEBRTC_PROVENANCE.md`, но точная upstream revision/build recipe не переданы. |
 
-Binary targets подключаются локальными путями, поэтому SwiftPM checksum/registry verification не применяется. Для release нужны независимые provenance, SBOM и reproducible-build доказательства.
+Binary targets подключаются локальными путями, поэтому SwiftPM checksum/registry
+verification не применяется. Release verifier проверяет committed E2EE manifest
+и полный WebRTC tree, включая symlink topology. Эти проверки обнаруживают
+изменение bytes, но не заменяют независимые provenance, SBOM, signature и
+reproducible-build доказательства.
 
 ## Rust E2EE dependencies
 
@@ -85,7 +92,12 @@ Binary targets подключаются локальными путями, по�
 #if canImport(FirebaseCore) && canImport(FirebaseMessaging)
 ```
 
-Однако Firebase SDK отсутствует в `Package.swift`, а `GoogleService-Info.plist` не входит в app target. Поэтому в текущем dependency graph код FCM не компилируется в активную ветку и приложение не может получить реальный Firebase Messaging registration token. Raw APNs token намеренно не подменяет FCM token.
+App target теперь связывает exact Firebase Apple SDK `12.14.0`
+(`FirebaseCore`, `FirebaseMessaging`), фиксирует транзитивные revisions в
+workspace `Package.resolved` и включает native `GoogleService-Info.plist`.
+Поэтому production build компилирует реальную FCM-ветку. Авторитетность
+Firebase project и доставка токена остаются обязательной signed-device
+проверкой; raw APNs token намеренно не подменяет FCM token.
 
 ## Dependency management gaps
 
@@ -93,19 +105,18 @@ Binary targets подключаются локальными путями, по�
 | --- | --- | --- |
 | DEP-001 | Нет зафиксированной upstream version/commit для vendored WebRTC | Нельзя воспроизводимо сопоставить binary с исходником/CVE advisory |
 | DEP-002 | E2EE build script не выводит artifact в потребляемый Package.swift путь | Source и shipped binary могут разойтись |
-| DEP-003 | Нет SBOM/dependency audit job | Security/license regressions обнаруживаются вручную |
-| DEP-004 | Нет checksum/signature manifest для всех shipped binary artifacts | Ослаблена supply-chain проверка |
-| DEP-005 | Firebase Messaging dependency/config отсутствуют | Production push registration fail-closed |
+| DEP-003 | Автоматический Rust dependency audit добавлен; Swift SBOM/license/CVE scan ещё отсутствует | Часть Swift supply-chain regressions всё ещё обнаруживается вручную |
+| DEP-004 | E2EE и WebRTC закреплены checksum manifests, но не имеют внешней подписи/attestation и полного SBOM | Нельзя независимо доказать источник и состав shipped binaries |
+| DEP-005 | Firebase dependency/config linked; environment authority и device delivery не квалифицированы | Ошибочный Firebase project может собрать app, но не доставить production push |
 | DEP-006 | Нет автоматической проверки licenses/PrivacyInfo вложенных frameworks | App Store/privacy риск |
 
 ## Не найдено
 
 - CocoaPods;
 - Carthage;
-- remote SwiftPM packages;
+- remote SwiftPM packages other than the exact Firebase Apple SDK graph;
 - npm/frontend runtime dependency;
 - backend SDK generated client;
 - crash reporting SDK;
 - analytics SDK;
 - remote feature-flag SDK.
-

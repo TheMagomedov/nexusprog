@@ -722,7 +722,10 @@ struct ProfileAvatar: View {
   var body: some View {
     Group {
       if let url {
-        NexusRemoteImage(url: url) { phase in
+        NexusRemoteImage(
+          url: url,
+          targetSize: CGSize(width: size, height: size)
+        ) { phase in
           switch phase {
           case .success(let image):
             image.resizable().scaledToFill()

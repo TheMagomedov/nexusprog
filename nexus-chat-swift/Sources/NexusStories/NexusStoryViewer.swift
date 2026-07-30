@@ -4,7 +4,13 @@ import Observation
 import SwiftUI
 
 #if canImport(AVKit)
+import AVFoundation
 import AVKit
+#endif
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
 #endif
 
 public struct NexusStoryViewer: View {
@@ -12,44 +18,50 @@ public struct NexusStoryViewer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Bindable private var store: NexusStoriesStore
-    private let groupID: String
 
+    @State private var activeGroupID: String
     @State private var index = 0
+    @State private var activeStoryID: String?
     @State private var progress = 0.0
     @State private var reply = ""
     @State private var showsDeleteConfirmation = false
+    @State private var pendingDeletionStoryID: String?
     @State private var showsReactionTray = false
     @State private var interactionIsPaused = false
     @State private var didResolveInitialIndex = false
     @State private var pullOffset: CGFloat = 0
     @State private var reactionBursts: [StoryReactionBurst] = []
+    @State private var showsActionsMenu = false
+    @State private var scrubIsActive = false
+    @State private var scrubStartProgress = 0.0
+    @State private var gestureIsActive = false
+    @State private var gestureTranslation = CGSize.zero
+    @State private var gestureMaximumTravel: CGFloat = 0
+    @State private var scrubHoldTask: Task<Void, Never>?
+    @State private var seekRequest: StoryVideoSeekRequest?
+    @State private var playbackRate = 1.0
+    @State private var isMuted = false
+    @State private var localMessage: String?
+    @State private var localMessageTask: Task<Void, Never>?
+    @State private var navigationDirection = StoryNavigationDirection.forward
+    @State private var haptics = StoryHapticEngine()
+    @State private var videoPlayback = StoryVideoPlaybackController()
+    @State private var mediaIsReady = true
     @FocusState private var replyIsFocused: Bool
 
-    private let reactions = ["❤️", "👍", "🔥", "🥰", "😂", "😮"]
+    private let reactions = ["👍", "🔥", "😈", "🤓", "😁", "❤️", "👎"]
 
     public init(store: NexusStoriesStore, groupID: String) {
         self.store = store
-        self.groupID = groupID
+        _activeGroupID = State(initialValue: groupID)
     }
 
     public var body: some View {
         ZStack {
             Color.black.opacity(1 - pullProgress * 0.45).ignoresSafeArea()
-            Group {
+            GeometryReader { _ in
                 if let story = currentStory, let group = currentGroup {
-                    ZStack {
-                        storyContent(story)
-                            .id(story.id)
-                            .transition(
-                                NexusMotion.presentationTransition(
-                                    reduceMotion: reduceMotion
-                                )
-                            )
-                            .ignoresSafeArea()
-                            .accessibilityHidden(true)
-                        navigationLayer
-                        storyChrome(group: group, story: story)
-                    }
+                    storyLayout(group: group, story: story)
                 } else {
                     ContentUnavailableView(
                         "История недоступна",
@@ -59,18 +71,6 @@ public struct NexusStoryViewer: View {
                     .foregroundStyle(.white)
                 }
             }
-            .clipShape(
-                RoundedRectangle(
-                    cornerRadius: pullProgress * 28,
-                    style: .continuous
-                )
-            )
-            .scaleEffect(1 - pullProgress * 0.055)
-            .offset(y: max(0, pullOffset))
-            .animation(
-                NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
-                value: index
-            )
 
             ForEach(reactionBursts) { burst in
                 StoryReactionBurstView(burst: burst) {
@@ -81,25 +81,97 @@ public struct NexusStoryViewer: View {
             }
         }
         .preferredColorScheme(.dark)
-        .storyStatusBarHidden()
+        .accessibilityIdentifier("story-viewer")
         .onAppear { resolveInitialIndex() }
-        .onChange(of: currentGroup?.stories.count) { _, count in
-            guard let count, count > 0 else {
-                dismiss()
-                return
-            }
-            index = min(index, count - 1)
+        .onChange(of: currentGroup?.stories.map(\.id)) { _, identifiers in
+            reconcileCurrentStory(with: identifiers ?? [])
         }
         .onChange(of: index) { _, _ in
-            reply = ""
-            replyIsFocused = false
-            showsReactionTray = false
+            resetTransientSurfaces()
+        }
+        .onChange(of: activeGroupID) { _, _ in
+            resetTransientSurfaces()
         }
         .task(id: currentStory?.id) {
             guard let story = currentStory else { return }
             progress = 0
-            await store.markViewed(story)
-            await runProgress(for: story)
+            mediaIsReady = story.mediaKind != .image
+                || story.mediaURL == nil
+            async let markViewed: Void = store.markViewed(story)
+            if story.mediaKind == .video, let url = story.mediaURL {
+                await videoPlayback.load(
+                    storyID: story.id,
+                    url: url,
+                    fallbackDuration: playbackDuration(for: story)
+                )
+                guard currentStory?.id == story.id else { return }
+                videoPlayback.setPlayback(
+                    isPaused: progressIsPaused,
+                    rate: playbackRate,
+                    isMuted: isMuted
+                )
+            } else {
+                videoPlayback.stop()
+                await runProgress(for: story)
+            }
+            _ = await markViewed
+        }
+        .onChange(of: videoPlayback.progress) { _, value in
+            guard currentStory?.mediaKind == .video,
+                  !scrubIsActive
+            else { return }
+            progress = value
+        }
+        .onChange(of: videoPlayback.finishedStoryID) { _, storyID in
+            guard let storyID, currentStory?.id == storyID else { return }
+            next()
+        }
+        .onChange(of: videoPlayback.didFail) { _, didFail in
+            guard didFail,
+                  let story = currentStory,
+                  story.mediaKind == .video
+            else { return }
+            Task {
+                await runProgress(for: story)
+            }
+        }
+        .onChange(of: progressIsPaused) { _, paused in
+            videoPlayback.setPlayback(
+                isPaused: paused,
+                rate: playbackRate,
+                isMuted: isMuted
+            )
+        }
+        .onChange(of: playbackRate) { _, rate in
+            videoPlayback.setPlayback(
+                isPaused: progressIsPaused,
+                rate: rate,
+                isMuted: isMuted
+            )
+        }
+        .onChange(of: isMuted) { _, muted in
+            videoPlayback.setPlayback(
+                isPaused: progressIsPaused,
+                rate: playbackRate,
+                isMuted: muted
+            )
+        }
+        .onChange(of: seekRequest) { _, request in
+            guard let request else { return }
+            videoPlayback.seek(to: request.progress)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active, gestureIsActive else { return }
+            scrubHoldTask?.cancel()
+            scrubHoldTask = nil
+            resetGestureState()
+        }
+        .onDisappear {
+            scrubHoldTask?.cancel()
+            scrubHoldTask = nil
+            localMessageTask?.cancel()
+            localMessageTask = nil
+            videoPlayback.stop()
         }
         .confirmationDialog(
             "Удалить историю?",
@@ -107,123 +179,355 @@ public struct NexusStoryViewer: View {
             titleVisibility: .visible
         ) {
             Button("Удалить", role: .destructive) {
-                guard let story = currentStory else { return }
+                guard let storyID = pendingDeletionStoryID,
+                      let story = store.story(id: storyID)
+                else {
+                    pendingDeletionStoryID = nil
+                    return
+                }
                 Task {
                     if await store.delete(story), currentGroup == nil {
                         dismiss()
                     }
+                    pendingDeletionStoryID = nil
                 }
             }
-            Button("Отмена", role: .cancel) {}
+            Button("Отмена", role: .cancel) {
+                pendingDeletionStoryID = nil
+            }
         } message: {
             Text("История исчезнет у всех, кто мог её видеть.")
         }
     }
 
-    private var currentGroup: StoryGroup? { store.group(id: groupID) }
+    private var currentGroup: StoryGroup? { store.group(id: activeGroupID) }
 
     private var currentStory: StoryItem? {
-        guard let stories = currentGroup?.stories, stories.indices.contains(index)
-        else { return nil }
+        guard let stories = currentGroup?.stories else { return nil }
+        if let activeStoryID,
+           let story = stories.first(where: { $0.id == activeStoryID })
+        {
+            return story
+        }
+        guard stories.indices.contains(index) else { return nil }
         return stories[index]
     }
 
     private var progressIsPaused: Bool {
         interactionIsPaused || replyIsFocused || showsReactionTray
-            || scenePhase != .active
+            || showsActionsMenu || showsDeleteConfirmation
+            || scrubIsActive || !mediaIsReady || scenePhase != .active
     }
 
     private var pullProgress: CGFloat {
         min(1, max(0, pullOffset) / 260)
     }
 
+    private func storyLayout(
+        group: StoryGroup,
+        story: StoryItem
+    ) -> some View {
+        VStack(spacing: 10) {
+            ZStack {
+                storyContent(story)
+                    .id(story.id)
+                    .transition(storyTransition)
+
+                LinearGradient(
+                    colors: [
+                        .black.opacity(0.48),
+                        .black.opacity(0.10),
+                        .clear,
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(maxHeight: 190)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .allowsHitTesting(false)
+
+                navigationLayer
+                storyChrome(group: group, story: story)
+
+                if showsActionsMenu {
+                    actionsMenuOverlay(story)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(
+                RoundedRectangle(
+                    cornerRadius: 14 + pullProgress * 16,
+                    style: .continuous
+                )
+            )
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: 14 + pullProgress * 16,
+                    style: .continuous
+                )
+                .stroke(.white.opacity(0.08), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.34), radius: 18, y: 7)
+            .accessibilityIdentifier("story-viewer-card")
+
+            interactionBar(story)
+                .frame(minHeight: 52)
+                .opacity(scrubIsActive ? 0 : 1)
+                .allowsHitTesting(!scrubIsActive)
+                .accessibilityHidden(scrubIsActive)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 5)
+        .scaleEffect(1 - pullProgress * 0.055)
+        .offset(
+            x: scrubIsActive ? 0 : gestureTranslation.width * 0.10,
+            y: max(0, pullOffset)
+        )
+        .animation(
+            NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+            value: currentStory?.id
+        )
+        .animation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
+            value: showsActionsMenu
+        )
+    }
+
+    private var storyTransition: AnyTransition {
+        guard !reduceMotion else { return .identity }
+        switch navigationDirection {
+        case .forward:
+            return .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .move(edge: .leading).combined(with: .opacity)
+            )
+        case .backward:
+            return .asymmetric(
+                insertion: .move(edge: .leading).combined(with: .opacity),
+                removal: .move(edge: .trailing).combined(with: .opacity)
+            )
+        }
+    }
+
     private var navigationLayer: some View {
         GeometryReader { proxy in
             Color.clear
                 .contentShape(Rectangle())
-            .padding(.top, 88)
-            .padding(.bottom, 142)
+            .padding(.top, 82)
+            .padding(.bottom, 76)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        interactionIsPaused = true
-                        if value.translation.height > 0,
-                           abs(value.translation.height) > abs(value.translation.width) {
-                            pullOffset = value.translation.height
-                        }
+                        handleGestureChanged(value, width: proxy.size.width)
                     }
                     .onEnded { value in
-                        interactionIsPaused = false
-                        let decision = StoryViewerGestureResolver.resolve(
-                            translation: value.translation,
-                            predictedEndTranslation: value.predictedEndTranslation,
-                            startX: value.startLocation.x,
-                            width: proxy.size.width
-                        )
-                        switch decision {
-                        case .dismiss:
-                            dismiss()
-                        case .previous:
-                            previous()
-                        case .next:
-                            next()
-                        case .none:
-                            break
-                        }
-                        if decision != .dismiss {
-                            withAnimation(
-                                NexusLiquidMotion.morph(reduceMotion: reduceMotion)
-                            ) {
-                                pullOffset = 0
-                            }
-                        }
+                        handleGestureEnded(value, width: proxy.size.width)
                     }
             )
             .accessibilityElement()
             .accessibilityLabel("Область навигации истории")
+            .accessibilityIdentifier("story-viewer-navigation")
             .accessibilityAction(named: "Предыдущая история", previous)
             .accessibilityAction(named: "Следующая история", next)
             .accessibilityAction(named: "Закрыть историю") { dismiss() }
         }
     }
 
+    private func handleGestureChanged(
+        _ value: DragGesture.Value,
+        width: CGFloat
+    ) {
+        guard !showsActionsMenu else { return }
+        if !gestureIsActive {
+            gestureIsActive = true
+            interactionIsPaused = true
+            scrubStartProgress = progress
+            gestureMaximumTravel = 0
+            haptics.prepare()
+            scrubHoldTask?.cancel()
+            scrubHoldTask = Task { @MainActor in
+                do {
+                    try await Task.sleep(for: .milliseconds(220))
+                } catch {
+                    return
+                }
+                guard gestureIsActive,
+                      gestureMaximumTravel < 18,
+                      pullOffset == 0
+                else { return }
+                scrubIsActive = true
+                showsReactionTray = false
+                replyIsFocused = false
+                haptics.play(.scrubStarted)
+                seekRequest = StoryVideoSeekRequest(progress: progress)
+            }
+        }
+
+        let travel = hypot(
+            value.translation.width,
+            value.translation.height
+        )
+        gestureMaximumTravel = max(gestureMaximumTravel, travel)
+
+        if scrubIsActive {
+            progress = StoryViewerGestureResolver.scrubProgress(
+                startProgress: scrubStartProgress,
+                translationX: value.translation.width,
+                width: width
+            )
+            seekRequest = StoryVideoSeekRequest(progress: progress)
+            gestureTranslation = .zero
+            pullOffset = 0
+            haptics.updateScrubMilestone(progress)
+            return
+        }
+
+        if travel > 18 {
+            scrubHoldTask?.cancel()
+            scrubHoldTask = nil
+        }
+
+        if value.translation.height > 0,
+           abs(value.translation.height) > abs(value.translation.width)
+        {
+            pullOffset = value.translation.height
+            gestureTranslation = .zero
+        } else {
+            pullOffset = 0
+            gestureTranslation = CGSize(
+                width: value.translation.width,
+                height: 0
+            )
+        }
+    }
+
+    private func handleGestureEnded(
+        _ value: DragGesture.Value,
+        width: CGFloat
+    ) {
+        scrubHoldTask?.cancel()
+        scrubHoldTask = nil
+
+        if scrubIsActive {
+            seekRequest = StoryVideoSeekRequest(progress: progress)
+            haptics.play(.scrubEnded)
+            resetGestureState()
+            return
+        }
+
+        if showsReactionTray,
+           abs(value.translation.width) < 18,
+           abs(value.translation.height) < 18
+        {
+            withAnimation(
+                NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
+            ) {
+                showsReactionTray = false
+            }
+            resetGestureState()
+            return
+        }
+
+        let decision = StoryViewerGestureResolver.resolve(
+            translation: value.translation,
+            predictedEndTranslation: value.predictedEndTranslation,
+            startX: value.startLocation.x,
+            width: width
+        )
+        resetGestureState()
+        switch decision {
+        case .dismiss:
+            haptics.play(.dismissed)
+            dismiss()
+        case .previous:
+            previous()
+        case .next:
+            next()
+        case .none:
+            break
+        }
+    }
+
+    private func resetGestureState() {
+        interactionIsPaused = false
+        scrubIsActive = false
+        gestureIsActive = false
+        gestureMaximumTravel = 0
+        withAnimation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion)
+        ) {
+            pullOffset = 0
+            gestureTranslation = .zero
+        }
+    }
+
     private func storyChrome(group: StoryGroup, story: StoryItem) -> some View {
         VStack(spacing: 0) {
-            header(group: group, story: story)
-            if let message = store.message {
-                storyMessage(message, isError: store.messageIsError)
+            progressSegments(group)
+
+            if scrubIsActive {
+                Label(
+                    "Для перемотки проведите влево или вправо",
+                    systemImage: "arrow.left.and.right"
+                )
+                .font(.headline)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, NexusSpacing.md)
+                .padding(.top, 22)
+                .transition(.opacity)
+
+                Spacer(minLength: 0)
+            } else {
+                identityHeader(group: group, story: story)
+                    .padding(.top, 9)
+
+                if let message = store.message ?? localMessage {
+                    storyMessage(
+                        message,
+                        isError: store.message != nil
+                            ? store.messageIsError : false
+                    )
                     .padding(.top, NexusSpacing.xs)
                     .transition(
                         reduceMotion
                             ? .identity
                             : .opacity.combined(with: .move(edge: .top))
                     )
+                }
+
+                Spacer(minLength: 24)
+
+                if let caption = story.caption, story.mediaKind != .text {
+                    Text(caption)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(5)
+                        .padding(.horizontal, NexusSpacing.lg)
+                        .padding(.vertical, NexusSpacing.sm)
+                        .background(
+                            .black.opacity(0.42),
+                            in: .rect(cornerRadius: 18)
+                        )
+                        .padding(.bottom, NexusSpacing.sm)
+                }
+
+                if showsReactionTray, !store.canManage(story) {
+                    reactionTray(story)
+                        .transition(
+                            .opacity.combined(with: .move(edge: .bottom))
+                        )
+                }
             }
-            Spacer(minLength: 24)
-            if let caption = story.caption, story.mediaKind != .text {
-                Text(caption)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.white)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(5)
-                    .padding(.horizontal, NexusSpacing.lg)
-                    .padding(.vertical, NexusSpacing.sm)
-                    .background(.black.opacity(0.42), in: .rect(cornerRadius: 18))
-                    .padding(.bottom, NexusSpacing.sm)
-            }
-            if showsReactionTray, !store.canManage(story) {
-                reactionTray(story)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    .padding(.bottom, NexusSpacing.xs)
-            }
-            interactionBar(story)
         }
-        .padding(.horizontal, NexusSpacing.md)
-        .padding(.top, 4)
-        .padding(.bottom, NexusSpacing.sm)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
         .animation(
             NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
-            value: showsReactionTray
+            value: scrubIsActive
         )
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
@@ -231,75 +535,114 @@ public struct NexusStoryViewer: View {
         )
     }
 
-    private func header(group: StoryGroup, story: StoryItem) -> some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 3) {
-                ForEach(Array(group.stories.indices), id: \.self) { itemIndex in
-                    GeometryReader { proxy in
-                        Capsule()
-                            .fill(.white.opacity(0.30))
-                            .overlay(alignment: .leading) {
-                                Capsule()
-                                    .fill(.white)
-                                    .frame(
-                                        width: proxy.size.width * segmentProgress(itemIndex)
-                                    )
-                            }
-                    }
-                    .frame(height: 2.5)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("История \(index + 1) из \(group.stories.count)")
-            .accessibilityValue("\(Int(progress * 100)) процентов")
-
-            HStack(spacing: 9) {
-                StoryAvatar(
-                    url: group.displayAvatarURL,
-                    title: group.displayTitle,
-                    size: 34
-                )
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(group.displayTitle)
-                        .font(.subheadline.bold())
-                        .lineLimit(1)
-                    Text(relativeTime(story.createdAt))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.68))
-                }
-                Spacer(minLength: 0)
-
-                if store.canManage(story) {
-                    Menu {
-                        Button("Удалить историю", systemImage: "trash", role: .destructive) {
-                            showsDeleteConfirmation = true
+    private func progressSegments(_ group: StoryGroup) -> some View {
+        HStack(spacing: 3) {
+            ForEach(Array(group.stories.indices), id: \.self) { itemIndex in
+                GeometryReader { proxy in
+                    Capsule()
+                        .fill(.white.opacity(0.30))
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(.white)
+                                .frame(
+                                    width: proxy.size.width
+                                        * segmentProgress(itemIndex)
+                                )
                         }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.headline)
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("Действия с историей")
                 }
+                .frame(height: 3)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "История \(index + 1) из \(group.stories.count)"
+        )
+        .accessibilityValue("\(Int(progress * 100)) процентов")
+        .accessibilityIdentifier("story-viewer-progress")
+    }
 
+    private func identityHeader(
+        group: StoryGroup,
+        story: StoryItem
+    ) -> some View {
+        HStack(spacing: 10) {
+            StoryAvatar(
+                url: group.displayAvatarURL,
+                title: group.displayTitle,
+                size: 38
+            )
+            VStack(alignment: .leading, spacing: 1) {
+                Text(group.displayTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("story-viewer-title")
+                Text(relativeTime(story.createdAt))
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+
+            if story.mediaKind == .video {
                 Button {
-                    dismiss()
+                    isMuted.toggle()
+                    haptics.play(.selection)
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 36, height: 36)
+                    Image(
+                        systemName: isMuted
+                            ? "speaker.slash.fill" : "speaker.wave.2.fill"
+                    )
+                    .font(.system(size: 19, weight: .semibold))
+                    .frame(width: 42, height: 42)
                 }
                 .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel("Закрыть")
+                .accessibilityLabel(
+                    isMuted ? "Включить звук" : "Выключить звук"
+                )
             }
-            .foregroundStyle(.white)
+
+            Button {
+                withAnimation(
+                    NexusLiquidMotion.morph(reduceMotion: reduceMotion)
+                ) {
+                    showsActionsMenu.toggle()
+                    showsReactionTray = false
+                    replyIsFocused = false
+                }
+                haptics.play(.selection)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 42, height: 42)
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel("Действия с историей")
+            .accessibilityIdentifier("story-viewer-actions")
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 21, weight: .medium))
+                    .frame(width: 42, height: 42)
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel("Закрыть")
+            .accessibilityIdentifier("story-viewer-close")
         }
-        .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.38), radius: 8, y: 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("story-viewer-header")
     }
 
     private func storyMessage(_ message: String, isError: Bool) -> some View {
         Button {
-            store.dismissMessage()
+            if store.message != nil {
+                store.dismissMessage()
+            } else {
+                localMessage = nil
+            }
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
@@ -331,24 +674,34 @@ public struct NexusStoryViewer: View {
             .font(.footnote.bold().monospacedDigit())
             .foregroundStyle(.white)
             .padding(.horizontal, NexusSpacing.md)
-            .frame(minHeight: 42)
+            .frame(maxWidth: .infinity, minHeight: 48)
             .background(.black.opacity(0.44), in: Capsule())
             .accessibilityElement(children: .combine)
         } else {
-            HStack(spacing: NexusSpacing.xs) {
+            HStack(spacing: 9) {
                 if !story.isChannelStory, story.allowReplies {
-                    TextField("Ответить", text: $reply, axis: .vertical)
+                    TextField(
+                        "Ответить сообщением…",
+                        text: $reply,
+                        axis: .vertical
+                    )
                         .focused($replyIsFocused)
                         .lineLimit(1...3)
                         .submitLabel(.send)
                         .onSubmit { sendReply(story) }
-                        .padding(.horizontal, 15)
-                        .frame(minHeight: 44)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 0.5))
-                        .onChange(of: reply) { _, value in
-                            if value.count > 1_000 { reply = String(value.prefix(1_000)) }
+                        .padding(.horizontal, 17)
+                        .frame(minHeight: 48)
+                        .background(.white.opacity(0.10), in: Capsule())
+                        .overlay {
+                            Capsule()
+                                .stroke(.white.opacity(0.12), lineWidth: 0.5)
                         }
+                        .onChange(of: reply) { _, value in
+                            if value.count > 1_000 {
+                                reply = String(value.prefix(1_000))
+                            }
+                        }
+                        .accessibilityIdentifier("story-viewer-reply")
 
                     if !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Button { sendReply(story) } label: {
@@ -359,7 +712,7 @@ public struct NexusStoryViewer: View {
                                 Image(systemName: "arrow.up")
                                     .font(.headline.bold())
                                     .foregroundStyle(.white)
-                                    .frame(width: 44, height: 44)
+                                    .frame(width: 48, height: 48)
                                     .background(NexusColor.electricBlue, in: Circle())
                             }
                         }
@@ -370,14 +723,43 @@ public struct NexusStoryViewer: View {
                                 : .opacity.combined(with: .scale(scale: 0.88))
                         )
                         .accessibilityLabel("Отправить ответ")
+                        .accessibilityIdentifier("story-viewer-send-reply")
+                    } else if story.allowSharing {
+                        ShareLink(item: sharePayload(story)) {
+                            Image(systemName: "arrowshape.turn.up.right")
+                                .font(.system(size: 23, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                        }
+                        .buttonStyle(NexusLiquidPressStyle())
+                        .accessibilityLabel("Поделиться историей")
+                        .accessibilityIdentifier("story-viewer-share")
                     }
                 } else {
                     Text(story.isChannelStory ? "История канала" : "Ответы отключены")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.white.opacity(0.75))
                         .padding(.horizontal, NexusSpacing.md)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: 48,
+                            alignment: .leading
+                        )
+                        .background(.white.opacity(0.10), in: Capsule())
+                }
+
+                if (story.isChannelStory || !story.allowReplies),
+                   story.allowSharing
+                {
+                    ShareLink(item: sharePayload(story)) {
+                        Image(systemName: "arrowshape.turn.up.right")
+                            .font(.system(size: 23, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .accessibilityLabel("Поделиться историей")
+                    .accessibilityIdentifier("story-viewer-share")
                 }
 
                 Button {
@@ -399,15 +781,15 @@ public struct NexusStoryViewer: View {
                         }
                     }
                     .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.22), lineWidth: 0.5))
+                    .frame(width: 48, height: 48)
                 }
                 .buttonStyle(NexusLiquidPressStyle())
                 .disabled(store.busyStoryIDs.contains(story.id))
                 .accessibilityLabel(story.myReaction == nil ? "Выбрать реакцию" : "Изменить реакцию")
                 .accessibilityValue(story.myReaction ?? "Не выбрана")
+                .accessibilityIdentifier("story-viewer-reactions")
             }
+            .padding(.horizontal, 10)
             .foregroundStyle(.white)
             .animation(
                 NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
@@ -427,12 +809,21 @@ public struct NexusStoryViewer: View {
             ForEach(reactions, id: \.self) { emoji in
                 Button {
                     Task {
+                        let targetStoryID = story.id
                         store.dismissMessage()
                         let wasSelected = story.myReaction == emoji
-                        await store.toggleReaction(emoji, storyID: story.id)
+                        await store.toggleReaction(
+                            emoji,
+                            storyID: targetStoryID
+                        )
+                        guard currentStory?.id == targetStoryID else {
+                            return
+                        }
                         if !store.messageIsError {
                             if !wasSelected,
-                               store.story(id: story.id)?.myReaction == emoji {
+                               store.story(id: targetStoryID)?.myReaction
+                                == emoji
+                            {
                                 reactionBursts.append(
                                     StoryReactionBurst(emoji: emoji)
                                 )
@@ -445,13 +836,14 @@ public struct NexusStoryViewer: View {
                             ) {
                                 showsReactionTray = false
                             }
+                            haptics.play(.reaction)
                         }
                     }
                 } label: {
                     Text(emoji)
-                        .font(.title3)
-                        .frame(width: 38, height: 38)
-                        .scaleEffect(story.myReaction == emoji ? 1.08 : 1)
+                        .font(.system(size: 27))
+                        .frame(width: 42, height: 42)
+                        .scaleEffect(story.myReaction == emoji ? 1.12 : 1)
                         .background(
                             story.myReaction == emoji
                                 ? NexusColor.electricBlue.opacity(0.55)
@@ -467,14 +859,177 @@ public struct NexusStoryViewer: View {
                 )
             }
         }
-        .padding(5)
-        .background(.ultraThinMaterial, in: Capsule())
+        .padding(7)
+        .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.24), radius: 14, y: 6)
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: story.myReaction
         )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("story-viewer-reaction-tray")
+    }
+
+    private func actionsMenuOverlay(_ story: StoryItem) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(0.08)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    closeActionsMenu()
+                }
+
+            VStack(spacing: 0) {
+                if story.mediaKind == .video {
+                    Menu {
+                        ForEach([0.5, 1.0, 1.5, 2.0], id: \.self) {
+                            rate in
+                            Button {
+                                playbackRate = rate
+                                haptics.play(.selection)
+                                closeActionsMenu()
+                            } label: {
+                                if playbackRate == rate {
+                                    Label(
+                                        playbackRateTitle(rate),
+                                        systemImage: "checkmark"
+                                    )
+                                } else {
+                                    Text(playbackRateTitle(rate))
+                                }
+                            }
+                        }
+                    } label: {
+                        StoryActionMenuRow(
+                            title: "Скорость",
+                            subtitle: playbackRate == 1
+                                ? "Обычная"
+                                : playbackRateTitle(playbackRate),
+                            systemImage: "gauge.with.dots.needle.33percent"
+                        )
+                    }
+
+                    Button {
+                        isMuted.toggle()
+                        haptics.play(.selection)
+                        closeActionsMenu()
+                    } label: {
+                        StoryActionMenuRow(
+                            title: isMuted
+                                ? "Включить звук" : "Выключить звук",
+                            systemImage: isMuted
+                                ? "speaker.wave.2" : "speaker.slash"
+                        )
+                    }
+                }
+
+                if story.allowSharing {
+                    ShareLink(item: sharePayload(story)) {
+                        StoryActionMenuRow(
+                            title: "Поделиться",
+                            systemImage: "arrowshape.turn.up.right"
+                        )
+                    }
+                    .simultaneousGesture(TapGesture().onEnded {
+                        closeActionsMenu()
+                    })
+                }
+
+                if let url = story.mediaURL {
+                    Button {
+                        copyStoryLink(url)
+                        closeActionsMenu()
+                    } label: {
+                        StoryActionMenuRow(
+                            title: "Скопировать ссылку",
+                            systemImage: "link"
+                        )
+                    }
+                }
+
+                if store.canManage(story) {
+                    Divider()
+                        .overlay(.white.opacity(0.14))
+                        .padding(.horizontal, 14)
+
+                    Button(role: .destructive) {
+                        pendingDeletionStoryID = story.id
+                        closeActionsMenu()
+                        showsDeleteConfirmation = true
+                    } label: {
+                        StoryActionMenuRow(
+                            title: "Удалить историю",
+                            systemImage: "trash",
+                            tint: .red
+                        )
+                    }
+                }
+            }
+            .frame(width: 286)
+            .background(.regularMaterial)
+            .clipShape(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(.white.opacity(0.14), lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(0.38), radius: 24, y: 10)
+            .padding(.top, 76)
+            .padding(.trailing, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("story-viewer-actions-menu")
+        }
+    }
+
+    private func closeActionsMenu() {
+        withAnimation(
+            NexusLiquidMotion.morph(reduceMotion: reduceMotion)
+        ) {
+            showsActionsMenu = false
+        }
+    }
+
+    private func playbackRateTitle(_ rate: Double) -> String {
+        rate == rate.rounded()
+            ? String(format: "%.0fx", rate)
+            : String(format: "%.1fx", rate)
+    }
+
+    private func sharePayload(_ story: StoryItem) -> String {
+        if let url = story.mediaURL {
+            return url.absoluteString
+        }
+        return story.caption ?? "История в Nexus"
+    }
+
+    private func copyStoryLink(_ url: URL) {
+        #if canImport(UIKit)
+        UIPasteboard.general.url = url
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(
+            url.absoluteString,
+            forType: .string
+        )
+        #endif
+        presentLocalMessage("Ссылка скопирована")
+        haptics.play(.selection)
+    }
+
+    private func presentLocalMessage(_ value: String) {
+        localMessageTask?.cancel()
+        localMessage = value
+        localMessageTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .seconds(1.6))
+            } catch {
+                return
+            }
+            guard localMessage == value else { return }
+            localMessage = nil
+            localMessageTask = nil
+        }
     }
 
     @ViewBuilder
@@ -490,6 +1045,8 @@ public struct NexusStoryViewer: View {
                     .padding(36)
                     .frame(maxWidth: 680)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(story.caption ?? "Текстовая история")
         case .image:
             if let url = story.mediaURL {
                 NexusRemoteImage(
@@ -503,20 +1060,30 @@ public struct NexusStoryViewer: View {
                         image.resizable().scaledToFill()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
+                            .onAppear {
+                                markMediaReady(storyID: story.id)
+                            }
                     case .empty:
                         ProgressView().tint(.white).controlSize(.large)
                     case .failure:
                         mediaFailure
+                            .onAppear {
+                                markMediaReady(storyID: story.id)
+                            }
                     @unknown default:
                         mediaFailure
+                            .onAppear {
+                                markMediaReady(storyID: story.id)
+                            }
                     }
                 }
+                .accessibilityLabel(story.caption ?? "Фотоистория")
             } else {
                 mediaFailure
             }
         case .video:
-            if let url = story.mediaURL {
-                StoryVideoSurface(url: url, isPaused: progressIsPaused)
+            if story.mediaURL != nil {
+                StoryVideoSurface(playback: videoPlayback)
             } else {
                 mediaFailure
             }
@@ -532,6 +1099,11 @@ public struct NexusStoryViewer: View {
         .foregroundStyle(.white)
     }
 
+    private func markMediaReady(storyID: String) {
+        guard currentStory?.id == storyID else { return }
+        mediaIsReady = true
+    }
+
     private func segmentProgress(_ itemIndex: Int) -> Double {
         if itemIndex < index { return 1 }
         if itemIndex > index { return 0 }
@@ -541,56 +1113,160 @@ public struct NexusStoryViewer: View {
     private func resolveInitialIndex() {
         guard !didResolveInitialIndex, let group = currentGroup else { return }
         didResolveInitialIndex = true
-        index = group.initialViewerIndex
+        select(
+            group: group,
+            index: group.initialViewerIndex,
+            direction: .forward,
+            feedback: false
+        )
     }
 
     private func runProgress(for story: StoryItem) async {
-        let duration = max(
-            3,
-            min(story.durationSeconds ?? (story.mediaKind == .video ? 30 : 7), 30)
-        )
-        let steps = duration * 20
-        for step in 1...steps {
-            do { try await Task.sleep(for: .milliseconds(50)) }
-            catch { return }
-            while progressIsPaused {
-                do { try await Task.sleep(for: .milliseconds(100)) }
-                catch { return }
+        let duration = playbackDuration(for: story)
+        while currentStory?.id == story.id {
+            do {
+                try await Task.sleep(for: .milliseconds(50))
+            } catch {
+                return
             }
             guard currentStory?.id == story.id else { return }
-            progress = Double(step) / Double(steps)
+            guard !progressIsPaused else { continue }
+            progress = min(1, progress + 0.05 / duration)
+            if progress >= 1 {
+                next()
+                return
+            }
         }
-        next()
     }
 
     private func previous() {
         replyIsFocused = false
         showsReactionTray = false
+        guard let group = currentGroup else { return }
         if index > 0 {
-            index -= 1
-        } else {
-            progress = 0
+            select(
+                group: group,
+                index: index - 1,
+                direction: .backward
+            )
+            return
         }
+        guard let groupIndex = store.groups.firstIndex(where: {
+            $0.id == group.id
+        }), groupIndex > 0 else {
+            progress = 0
+            seekRequest = StoryVideoSeekRequest(progress: 0)
+            haptics.play(.selection)
+            return
+        }
+        let previousGroup = store.groups[groupIndex - 1]
+        select(
+            group: previousGroup,
+            index: max(0, previousGroup.stories.count - 1),
+            direction: .backward
+        )
     }
 
     private func next() {
         replyIsFocused = false
         showsReactionTray = false
-        guard let count = currentGroup?.stories.count else { return }
-        if index + 1 < count {
-            index += 1
-        } else {
-            dismiss()
+        guard let group = currentGroup else { return }
+        if index + 1 < group.stories.count {
+            select(
+                group: group,
+                index: index + 1,
+                direction: .forward
+            )
+            return
         }
+        guard let groupIndex = store.groups.firstIndex(where: {
+            $0.id == group.id
+        }), groupIndex + 1 < store.groups.count else {
+            dismiss()
+            return
+        }
+        let nextGroup = store.groups[groupIndex + 1]
+        select(
+            group: nextGroup,
+            index: nextGroup.initialViewerIndex,
+            direction: .forward
+        )
+    }
+
+    private func select(
+        group: StoryGroup,
+        index requestedIndex: Int,
+        direction: StoryNavigationDirection,
+        feedback: Bool = true
+    ) {
+        guard !group.stories.isEmpty else { return }
+        let resolvedIndex = min(
+            max(0, requestedIndex),
+            group.stories.count - 1
+        )
+        navigationDirection = direction
+        activeGroupID = group.id
+        index = resolvedIndex
+        activeStoryID = group.stories[resolvedIndex].id
+        progress = 0
+        seekRequest = nil
+        if feedback {
+            haptics.play(.navigation)
+        }
+    }
+
+    private func reconcileCurrentStory(with identifiers: [String]) {
+        guard !identifiers.isEmpty else {
+            dismiss()
+            return
+        }
+        if let activeStoryID,
+           let resolvedIndex = identifiers.firstIndex(of: activeStoryID)
+        {
+            index = resolvedIndex
+            return
+        }
+        let resolvedIndex = min(index, identifiers.count - 1)
+        index = resolvedIndex
+        activeStoryID = identifiers[resolvedIndex]
+        progress = 0
+    }
+
+    private func resetTransientSurfaces() {
+        reply = ""
+        replyIsFocused = false
+        showsReactionTray = false
+        showsActionsMenu = false
+        localMessage = nil
+        localMessageTask?.cancel()
+        localMessageTask = nil
+        scrubHoldTask?.cancel()
+        scrubHoldTask = nil
+        resetGestureState()
+    }
+
+    private func playbackDuration(for story: StoryItem) -> Double {
+        Double(max(
+            3,
+            min(
+                story.durationSeconds
+                    ?? (story.mediaKind == .video ? 30 : 7),
+                30
+            )
+        ))
     }
 
     private func sendReply(_ story: StoryItem) {
         let value = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         Task {
-            if await store.sendReply(value, storyID: story.id) {
+            let targetStoryID = story.id
+            if await store.sendReply(value, storyID: targetStoryID),
+               currentStory?.id == targetStoryID
+            {
                 reply = ""
                 replyIsFocused = false
+                haptics.play(.selection)
             }
         }
     }
@@ -609,6 +1285,16 @@ enum StoryViewerNavigationDecision: Equatable {
     case none
 }
 
+enum StoryNavigationDirection: Equatable {
+    case forward
+    case backward
+}
+
+struct StoryVideoSeekRequest: Equatable {
+    let id = UUID()
+    let progress: Double
+}
+
 enum StoryViewerGestureResolver {
     static func resolve(
         translation: CGSize,
@@ -621,12 +1307,127 @@ enum StoryViewerGestureResolver {
            abs(vertical) > abs(predictedEndTranslation.width) {
             return .dismiss
         }
-        if translation.width > 64 { return .previous }
-        if translation.width < -64 { return .next }
+        let horizontal = abs(predictedEndTranslation.width)
+            > abs(translation.width)
+            ? predictedEndTranslation.width : translation.width
+        if horizontal > 64,
+           abs(horizontal) > abs(predictedEndTranslation.height) * 0.82
+        {
+            return .previous
+        }
+        if horizontal < -64,
+           abs(horizontal) > abs(predictedEndTranslation.height) * 0.82
+        {
+            return .next
+        }
         guard abs(translation.width) < 18, abs(translation.height) < 18,
               width > 0
         else { return .none }
         return startX < width / 2 ? .previous : .next
+    }
+
+    static func scrubProgress(
+        startProgress: Double,
+        translationX: CGFloat,
+        width: CGFloat
+    ) -> Double {
+        guard width > 0 else {
+            return min(1, max(0, startProgress))
+        }
+        return min(
+            1,
+            max(0, startProgress + Double(translationX / width))
+        )
+    }
+}
+
+private struct StoryActionMenuRow: View {
+    let title: String
+    var subtitle: String? = nil
+    let systemImage: String
+    var tint = Color.white
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: systemImage)
+                .font(.system(size: 20, weight: .medium))
+                .frame(width: 26)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.58))
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(tint)
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 17)
+        .frame(maxWidth: .infinity, minHeight: subtitle == nil ? 54 : 66)
+        .contentShape(Rectangle())
+    }
+}
+
+@MainActor
+private final class StoryHapticEngine {
+    enum Event {
+        case selection
+        case navigation
+        case scrubStarted
+        case scrubEnded
+        case reaction
+        case dismissed
+    }
+
+    #if canImport(UIKit)
+    private let selection = UISelectionFeedbackGenerator()
+    private let soft = UIImpactFeedbackGenerator(style: .soft)
+    private let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    #endif
+    private var lastScrubMilestone: Int?
+
+    func prepare() {
+        #if canImport(UIKit)
+        selection.prepare()
+        soft.prepare()
+        rigid.prepare()
+        #endif
+        lastScrubMilestone = nil
+    }
+
+    func play(_ event: Event) {
+        #if canImport(UIKit)
+        switch event {
+        case .selection, .navigation:
+            selection.selectionChanged()
+            selection.prepare()
+        case .scrubStarted:
+            rigid.impactOccurred(intensity: 0.58)
+            rigid.prepare()
+        case .scrubEnded, .dismissed:
+            soft.impactOccurred(intensity: 0.62)
+            soft.prepare()
+        case .reaction:
+            rigid.impactOccurred(intensity: 0.72)
+            rigid.prepare()
+        }
+        #else
+        _ = event
+        #endif
+    }
+
+    func updateScrubMilestone(_ progress: Double) {
+        let milestone = Int((min(1, max(0, progress)) * 4).rounded())
+        guard lastScrubMilestone != milestone else { return }
+        if lastScrubMilestone != nil {
+            play(.selection)
+        }
+        lastScrubMilestone = milestone
     }
 }
 
@@ -689,67 +1490,322 @@ private struct StoryReactionBurstView: View {
 }
 
 #if canImport(AVKit)
+@MainActor
+@Observable
+private final class StoryVideoPlaybackController {
+    let player = AVPlayer()
+    private(set) var progress = 0.0
+    private(set) var isLoading = false
+    private(set) var isBuffering = false
+    private(set) var didFail = false
+    private(set) var finishedStoryID: String?
+
+    private var currentStoryID: String?
+    private var durationSeconds = 30.0
+    private var loadGeneration = UUID()
+    @ObservationIgnored private var playbackMonitorTask: Task<Void, Never>?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var failureObserver: NSObjectProtocol?
+
+    func load(
+        storyID: String,
+        url: URL,
+        fallbackDuration: Double
+    ) async {
+        let generation = UUID()
+        loadGeneration = generation
+        teardownPlayer(invalidateGeneration: false)
+        currentStoryID = storyID
+        durationSeconds = max(0.1, fallbackDuration)
+        progress = 0
+        finishedStoryID = nil
+        didFail = false
+        isBuffering = false
+        isLoading = true
+
+        do {
+            let playbackURL = try await NexusPlaybackResourceResolver.shared
+                .playbackURL(for: url)
+            try Task.checkCancellation()
+
+            let asset = AVURLAsset(url: playbackURL)
+            let isPlayable = try await asset.load(.isPlayable)
+            let duration = try await asset.load(.duration)
+            try Task.checkCancellation()
+            guard loadGeneration == generation,
+                  currentStoryID == storyID
+            else { return }
+            guard isPlayable else {
+                throw StoryVideoPlaybackError.notPlayable
+            }
+
+            let seconds = duration.seconds
+            if seconds.isFinite, seconds > 0 {
+                durationSeconds = seconds
+            }
+
+            let item = AVPlayerItem(asset: asset)
+            player.replaceCurrentItem(with: item)
+            installObservers(item: item, storyID: storyID)
+            isLoading = false
+        } catch is CancellationError {
+            return
+        } catch {
+            guard loadGeneration == generation,
+                  currentStoryID == storyID
+            else { return }
+            isLoading = false
+            didFail = true
+        }
+    }
+
+    func setPlayback(
+        isPaused: Bool,
+        rate: Double,
+        isMuted: Bool
+    ) {
+        player.isMuted = isMuted
+        guard player.currentItem != nil, !didFail else { return }
+        if isPaused {
+            player.pause()
+        } else {
+            player.playImmediately(atRate: Float(
+                min(2, max(0.5, rate))
+            ))
+        }
+    }
+
+    func seek(to requestedProgress: Double) {
+        guard player.currentItem != nil else { return }
+        let value = min(1, max(0, requestedProgress))
+        progress = value
+        let target = CMTime(
+            seconds: durationSeconds * value,
+            preferredTimescale: 600
+        )
+        player.seek(
+            to: target,
+            toleranceBefore: CMTime(seconds: 0.04, preferredTimescale: 600),
+            toleranceAfter: CMTime(seconds: 0.04, preferredTimescale: 600)
+        )
+    }
+
+    func stop() {
+        teardownPlayer(invalidateGeneration: true)
+        currentStoryID = nil
+        progress = 0
+        isLoading = false
+        isBuffering = false
+        didFail = false
+        finishedStoryID = nil
+    }
+
+    private func installObservers(
+        item: AVPlayerItem,
+        storyID: String
+    ) {
+        playbackMonitorTask?.cancel()
+        playbackMonitorTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .milliseconds(50))
+                } catch {
+                    return
+                }
+                guard let self,
+                      self.currentStoryID == storyID,
+                      self.player.currentItem === item
+                else { return }
+
+                let itemDuration = self.player.currentItem?.duration.seconds
+                if let itemDuration,
+                   itemDuration.isFinite,
+                   itemDuration > 0
+                {
+                    self.durationSeconds = itemDuration
+                }
+                let seconds = self.player.currentTime().seconds
+                if seconds.isFinite {
+                    self.progress = min(
+                        1,
+                        max(0, seconds / self.durationSeconds)
+                    )
+                }
+                if item.status == .failed {
+                    self.didFail = true
+                    self.isBuffering = false
+                    self.player.pause()
+                    return
+                }
+                self.isBuffering =
+                    self.player.timeControlStatus
+                        == .waitingToPlayAtSpecifiedRate
+            }
+        }
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.currentStoryID == storyID
+                else { return }
+                self.progress = 1
+                self.finishedStoryID = storyID
+            }
+        }
+
+        failureObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.currentStoryID == storyID
+                else { return }
+                self.didFail = true
+                self.isBuffering = false
+                self.player.pause()
+            }
+        }
+    }
+
+    private func teardownPlayer(invalidateGeneration: Bool) {
+        if invalidateGeneration {
+            loadGeneration = UUID()
+        }
+        player.pause()
+        playbackMonitorTask?.cancel()
+        playbackMonitorTask = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        if let failureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
+            self.failureObserver = nil
+        }
+        player.replaceCurrentItem(with: nil)
+    }
+}
+
+private enum StoryVideoPlaybackError: Error {
+    case notPlayable
+}
+
 private struct StoryVideoSurface: View {
-    let url: URL
-    let isPaused: Bool
-    @State private var playbackURL: URL?
-    @State private var didFail = false
+    let playback: StoryVideoPlaybackController
 
     var body: some View {
-        Group {
-            if let playbackURL {
-                PreparedStoryVideoSurface(url: playbackURL, isPaused: isPaused)
-            } else if didFail {
+        ZStack {
+            StoryPlayerLayer(player: playback.player)
+
+            if playback.didFail {
                 ContentUnavailableView(
                     "Видео недоступно",
                     systemImage: "video.slash",
-                    description: Text("Не удалось подготовить видео к воспроизведению")
+                    description: Text(
+                        "Не удалось подготовить видео к воспроизведению"
+                    )
                 )
-            } else {
+                .foregroundStyle(.white)
+                .background(.black.opacity(0.72))
+            } else if playback.isLoading {
                 ProgressView().tint(.white).controlSize(.large)
+            } else if playback.isBuffering {
+                ProgressView().tint(.white).controlSize(.small)
+                    .padding(12)
+                    .background(.black.opacity(0.42), in: Circle())
             }
         }
         .background(Color.black)
-        .task(id: url) {
-            playbackURL = nil
-            didFail = false
-            do {
-                playbackURL = try await NexusPlaybackResourceResolver.shared
-                    .playbackURL(for: url)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                didFail = true
-            }
-        }
         .accessibilityLabel("Видеоистория")
     }
 }
 
-private struct PreparedStoryVideoSurface: View {
-    @State private var player: AVPlayer
-    let isPaused: Bool
+#if canImport(UIKit)
+private struct StoryPlayerLayer: UIViewRepresentable {
+    let player: AVPlayer
 
-    init(url: URL, isPaused: Bool) {
-        _player = State(initialValue: AVPlayer(url: url))
-        self.isPaused = isPaused
+    func makeUIView(context: Context) -> StoryPlayerLayerView {
+        let view = StoryPlayerLayerView()
+        view.playerLayer.videoGravity = .resizeAspectFill
+        view.playerLayer.player = player
+        return view
     }
 
-    var body: some View {
-        VideoPlayer(player: player)
-            .onAppear { if !isPaused { player.play() } }
-            .onDisappear { player.pause() }
-            .onChange(of: isPaused) { _, paused in
-                paused ? player.pause() : player.play()
-            }
+    func updateUIView(_ view: StoryPlayerLayerView, context: Context) {
+        _ = context
+        if view.playerLayer.player !== player {
+            view.playerLayer.player = player
+        }
+    }
+
+    final class StoryPlayerLayerView: UIView {
+        override class var layerClass: AnyClass {
+            AVPlayerLayer.self
+        }
+
+        var playerLayer: AVPlayerLayer {
+            layer as! AVPlayerLayer
+        }
     }
 }
 #else
-private struct StoryVideoSurface: View {
-    let url: URL
-    let isPaused: Bool
+private struct StoryPlayerLayer: View {
+    let player: AVPlayer
+
     var body: some View {
+        VideoPlayer(player: player)
+    }
+}
+#endif
+#else
+@MainActor
+@Observable
+private final class StoryVideoPlaybackController {
+    var progress = 0.0
+    var finishedStoryID: String?
+    var didFail = false
+
+    func load(
+        storyID: String,
+        url: URL,
+        fallbackDuration: Double
+    ) async {
+        _ = storyID
+        _ = url
+        _ = fallbackDuration
+        didFail = true
+    }
+
+    func setPlayback(
+        isPaused: Bool,
+        rate: Double,
+        isMuted: Bool
+    ) {
+        _ = isPaused
+        _ = rate
+        _ = isMuted
+    }
+
+    func seek(to progress: Double) {
+        self.progress = progress
+    }
+
+    func stop() {
+        didFail = false
+    }
+}
+
+private struct StoryVideoSurface: View {
+    let playback: StoryVideoPlaybackController
+
+    var body: some View {
+        _ = playback
         ContentUnavailableView(
             "Видео недоступно",
             systemImage: "video.slash"
@@ -769,16 +1825,5 @@ private extension Color {
             green: Double((number >> 8) & 0xFF) / 255,
             blue: Double(number & 0xFF) / 255
         )
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func storyStatusBarHidden() -> some View {
-        #if os(iOS)
-        statusBarHidden()
-        #else
-        self
-        #endif
     }
 }

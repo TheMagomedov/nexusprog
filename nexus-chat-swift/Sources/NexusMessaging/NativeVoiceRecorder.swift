@@ -10,7 +10,8 @@ struct RecordedVoiceDraft: Sendable {
 
 @MainActor
 @Observable
-final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelegate {
+final class NativeVoiceRecorder: NSObject, AVAudioRecorderDelegate {
+    private(set) var isPreparing = false
     private(set) var isRecording = false
     private(set) var elapsedSeconds = 0
     private(set) var waveformSamples: [Double] = []
@@ -18,13 +19,27 @@ final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelega
 
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
+    @ObservationIgnored private var interruptionTask: Task<Void, Never>?
     @ObservationIgnored private var startedAt: Date?
     @ObservationIgnored private var fileURL: URL?
+    @ObservationIgnored private var startGeneration: UInt64 = 0
+    @ObservationIgnored private var isStoppingIntentionally = false
 
     func start() async {
-        guard !isRecording else { return }
+        guard !isPreparing, !isRecording else { return }
+        startGeneration &+= 1
+        let generation = startGeneration
+        isPreparing = true
         errorMessage = nil
-        guard await requestPermission() else {
+        defer {
+            if generation == startGeneration {
+                isPreparing = false
+            }
+        }
+
+        let permissionGranted = await requestPermission()
+        guard generation == startGeneration, !Task.isCancelled else { return }
+        guard permissionGranted else {
             errorMessage = "Разрешите доступ к микрофону в настройках iPhone"
             return
         }
@@ -41,6 +56,7 @@ final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelega
             #endif
 
             let target = try AttachmentDraftStager.makeVoiceDraftURL()
+            fileURL = target
             let value = try AVAudioRecorder(
                 url: target,
                 settings: [
@@ -61,12 +77,12 @@ final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelega
             )
             guard value.record() else { throw VoiceRecorderError.couldNotStart }
             recorder = value
-            fileURL = target
             startedAt = .now
             elapsedSeconds = 0
             waveformSamples = []
             isRecording = true
             startMetering()
+            observeAudioInterruptions()
         } catch {
             errorMessage = "Не удалось начать запись голоса"
             cleanup(deleteFile: true)
@@ -75,6 +91,7 @@ final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelega
 
     func finish() -> RecordedVoiceDraft? {
         guard isRecording, let recorder, let fileURL else { return nil }
+        startGeneration &+= 1
         let duration = max(
             1,
             Int(ceil(max(
@@ -82,6 +99,7 @@ final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelega
                 startedAt.map { Date.now.timeIntervalSince($0) } ?? 0
             )))
         )
+        isStoppingIntentionally = true
         recorder.stop()
         try? AttachmentDraftStager.applyCompleteFileProtection(
             toOwnedFile: fileURL
@@ -100,17 +118,57 @@ final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelega
     }
 
     func cancel() {
+        startGeneration &+= 1
+        isStoppingIntentionally = true
         recorder?.stop()
         cleanup(deleteFile: true)
     }
 
-    func audioRecorderEncodeErrorDidOccur(
+    nonisolated func audioRecorderEncodeErrorDidOccur(
         _ recorder: AVAudioRecorder,
         error: (any Error)?
     ) {
-        _ = recorder
         _ = error
+        let recorderID = ObjectIdentifier(recorder)
+        Task { @MainActor [weak self] in
+            self?.handleEncodeError(recorderID: recorderID)
+        }
+    }
+
+    nonisolated func audioRecorderDidFinishRecording(
+        _ recorder: AVAudioRecorder,
+        successfully flag: Bool
+    ) {
+        let recorderID = ObjectIdentifier(recorder)
+        Task { @MainActor [weak self] in
+            self?.handleUnexpectedFinish(
+                recorderID: recorderID,
+                successfully: flag
+            )
+        }
+    }
+
+    private func handleEncodeError(recorderID: ObjectIdentifier) {
+        guard self.recorder.map(ObjectIdentifier.init) == recorderID else {
+            return
+        }
+        startGeneration &+= 1
         errorMessage = "Запись была прервана"
+        cleanup(deleteFile: true)
+    }
+
+    private func handleUnexpectedFinish(
+        recorderID: ObjectIdentifier,
+        successfully: Bool
+    ) {
+        guard recorder.map(ObjectIdentifier.init) == recorderID,
+              isRecording,
+              !isStoppingIntentionally
+        else { return }
+        startGeneration &+= 1
+        errorMessage = successfully
+            ? "Запись неожиданно завершилась"
+            : "Запись была прервана"
         cleanup(deleteFile: true)
     }
 
@@ -150,13 +208,44 @@ final class NativeVoiceRecorder: NSObject, @preconcurrency AVAudioRecorderDelega
         #endif
     }
 
+    private func observeAudioInterruptions() {
+        #if os(iOS)
+        interruptionTask?.cancel()
+        interruptionTask = Task { [weak self] in
+            for await notification in NotificationCenter.default.notifications(
+                named: AVAudioSession.interruptionNotification
+            ) {
+                guard !Task.isCancelled,
+                      let typeValue = (notification.userInfo?[
+                          AVAudioSessionInterruptionTypeKey
+                      ] as? NSNumber)?.uintValue,
+                      AVAudioSession.InterruptionType(rawValue: typeValue)
+                          == .began,
+                      let self,
+                      self.isRecording
+                else { continue }
+                self.startGeneration &+= 1
+                self.errorMessage = "Запись была прервана"
+                self.isStoppingIntentionally = true
+                self.recorder?.stop()
+                self.cleanup(deleteFile: true)
+                return
+            }
+        }
+        #endif
+    }
+
     private func cleanup(deleteFile: Bool) {
         meterTask?.cancel()
         meterTask = nil
+        interruptionTask?.cancel()
+        interruptionTask = nil
         recorder = nil
+        isPreparing = false
         isRecording = false
         startedAt = nil
         elapsedSeconds = 0
+        isStoppingIntentionally = false
         if deleteFile, let fileURL {
             AttachmentDraftStager.discardOwnedFile(at: fileURL)
         }

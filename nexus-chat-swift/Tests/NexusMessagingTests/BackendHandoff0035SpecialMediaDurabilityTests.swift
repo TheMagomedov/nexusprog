@@ -292,7 +292,7 @@ struct BackendHandoff0035SpecialMediaDurabilityTests {
                     """#.utf8)
                 ),
             ],
-            reselectDelay: .milliseconds(40)
+            gatesReselectResponse: true
         )
         let store = SpecialMediaStore(
             conversation: conversation,
@@ -308,14 +308,13 @@ struct BackendHandoff0035SpecialMediaDurabilityTests {
                 from: .favorites
             )
         }
-        for _ in 0..<100 where await client.requests().count < 2 {
-            try? await Task.sleep(for: .milliseconds(1))
-        }
+        await client.waitUntilReselectRequest()
 
         #expect(
             store.gifLibrarySendPreparation
                 == .reselecting(itemID: item.id)
         )
+        await client.releaseReselectResponse()
         let selected = try await task.value
         #expect(selected.selectionToken == "fresh-chat-bound-token")
         #expect(selected.selectionToken != persisted.selectionToken)
@@ -617,27 +616,54 @@ actor TestDurableSpecialMediaSnapshotRepository:
 private actor DurableSpecialMediaHTTPClient: NexusHTTPClient {
     private var responses: [HTTPResponse]
     private var recorded: [APIRequest] = []
-    private let reselectDelay: Duration?
+    private let gatesReselectResponse: Bool
+    private var didReceiveReselectRequest = false
+    private var mayReturnReselectResponse = false
+    private var reselectRequestWaiters: [
+        CheckedContinuation<Void, Never>
+    ] = []
+    private var reselectResponseWaiter: CheckedContinuation<Void, Never>?
 
     init(
         responses: [HTTPResponse],
-        reselectDelay: Duration? = nil
+        gatesReselectResponse: Bool = false
     ) {
         self.responses = responses
-        self.reselectDelay = reselectDelay
+        self.gatesReselectResponse = gatesReselectResponse
     }
 
     func send(_ request: APIRequest) async throws -> HTTPResponse {
         recorded.append(request)
         guard !responses.isEmpty else { throw NexusError.transport }
         let response = responses.removeFirst()
-        if request.path == "/gifs/reselect", let reselectDelay {
-            try await Task.sleep(for: reselectDelay)
+        if request.path == "/gifs/reselect", gatesReselectResponse {
+            didReceiveReselectRequest = true
+            let requestWaiters = reselectRequestWaiters
+            reselectRequestWaiters.removeAll()
+            for waiter in requestWaiters { waiter.resume() }
+            if !mayReturnReselectResponse {
+                await withCheckedContinuation {
+                    reselectResponseWaiter = $0
+                }
+            }
         }
         return response
     }
 
     func requests() -> [APIRequest] { recorded }
+
+    func waitUntilReselectRequest() async {
+        if didReceiveReselectRequest { return }
+        await withCheckedContinuation {
+            reselectRequestWaiters.append($0)
+        }
+    }
+
+    func releaseReselectResponse() {
+        mayReturnReselectResponse = true
+        reselectResponseWaiter?.resume()
+        reselectResponseWaiter = nil
+    }
 }
 
 private func temporaryMessagingDatabasePath(_ prefix: String) -> String {

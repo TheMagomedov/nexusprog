@@ -8,6 +8,9 @@ xcuserdata/
 *.pem
 *.mobileprovision
 GoogleService-Info.plist
+# The iOS client configuration is a public app identifier bundle, not an APNs
+# or service-account private key. Keep the production copy reproducible.
+!NexusApp/GoogleService-Info.plist
 *service-account*.json
 firebase-adminsdk*.json
 .env

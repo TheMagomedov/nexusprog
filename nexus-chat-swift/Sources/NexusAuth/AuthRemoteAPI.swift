@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 import NexusCore
 import NexusDomain
@@ -103,7 +104,8 @@ public struct LiveAuthRemoteAPI: AuthRemoteAPIProtocol, Sendable {
             if let object = try? JSONSerialization.jsonObject(
                 with: response.body
             ), let dictionary = object as? [String: Any],
-               let rawTTL = dictionary["ttl"] as? NSNumber
+               let rawTTL = dictionary["ttl"] as? NSNumber,
+               CFGetTypeID(rawTTL) != CFBooleanGetTypeID()
             {
                 ttl = rawTTL.intValue
             }

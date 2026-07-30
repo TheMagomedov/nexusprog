@@ -8,7 +8,7 @@ Snapshot: 2026-07-19.
 
 ## Stop-ship credential findings
 
-1. The discovery audit found an APNs `.p8` private key in a local handoff directory. Its contents were not read or copied. Treat it as exposed: revoke/rotate it, remove all copies from handoffs/backups/artifacts and complete a history/artifact scan before release.
+1. The discovery audit found an APNs `.p8` private key in a local handoff directory. Its contents were not read or copied, and the ignored local copy was removed on 2026-07-26. Treat it as exposed: revoke/rotate it, remove any remaining handoff/backup/artifact copies and complete a history/artifact scan before release.
 2. A Figma access credential was supplied in the conversation. It was not copied into source, reports, fixtures or command logs. Because it crossed a chat boundary, rotate/revoke it and use OAuth or an approved secret store for future access.
 
 Neither replacement credential may be placed in the app bundle, source tree, prompt, fixture, log or build artifact.

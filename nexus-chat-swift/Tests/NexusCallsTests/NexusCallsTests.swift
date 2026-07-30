@@ -762,6 +762,60 @@ struct NexusCallsTests {
         ))
     }
 
+    @Test("reconciled cursor resumes only on the reset-blocked ready socket")
+    func reconciledCursorHandoffIsPhaseBound() {
+        #expect(
+            MainRealtimeReconciledCursorHandoffPolicy.action(
+                transportConfigured: true,
+                sessionMatches: true,
+                socketAvailable: true,
+                handshakeEstablished: true,
+                awaitingReplayCompletion: true,
+                resetObserved: true
+            ) == .resumeCurrentSocket
+        )
+
+        let reconnectPhases = [
+            (false, true, true, true),
+            (true, false, true, true),
+            (true, true, false, true),
+            (true, true, true, false),
+        ]
+        for phase in reconnectPhases {
+            #expect(
+                MainRealtimeReconciledCursorHandoffPolicy.action(
+                    transportConfigured: true,
+                    sessionMatches: true,
+                    socketAvailable: phase.0,
+                    handshakeEstablished: phase.1,
+                    awaitingReplayCompletion: phase.2,
+                    resetObserved: phase.3
+                ) == .reconnectTransport
+            )
+        }
+
+        #expect(
+            MainRealtimeReconciledCursorHandoffPolicy.action(
+                transportConfigured: false,
+                sessionMatches: false,
+                socketAvailable: false,
+                handshakeEstablished: false,
+                awaitingReplayCompletion: false,
+                resetObserved: false
+            ) == .transportUnavailable
+        )
+        #expect(
+            MainRealtimeReconciledCursorHandoffPolicy.action(
+                transportConfigured: true,
+                sessionMatches: false,
+                socketAvailable: true,
+                handshakeEstablished: true,
+                awaitingReplayCompletion: true,
+                resetObserved: true
+            ) == .sessionMismatch
+        )
+    }
+
     @Test("main realtime URL carries only build metadata and the applied cursor")
     func mainRealtimeURLUsesAppliedCursorWithoutQueryToken() throws {
         let tokenURL = try #require(

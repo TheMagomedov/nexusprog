@@ -781,7 +781,10 @@ private struct NexusBotAvatar: View {
                 )
             )
             if let avatarURL = presentation.avatarURL {
-                NexusRemoteImage(url: avatarURL) { phase in
+                NexusRemoteImage(
+                    url: avatarURL,
+                    targetSize: CGSize(width: size, height: size)
+                ) { phase in
                     switch phase {
                     case let .success(image):
                         image.resizable().scaledToFill()
@@ -857,7 +860,10 @@ private struct NexusBotPreviewTile: View {
     let preview: BotMediaPreview
 
     var body: some View {
-        NexusRemoteImage(url: preview.thumbnailURL) { phase in
+        NexusRemoteImage(
+            url: preview.thumbnailURL,
+            targetSize: CGSize(width: 400, height: 132)
+        ) { phase in
             switch phase {
             case let .success(image):
                 image.resizable().scaledToFill()

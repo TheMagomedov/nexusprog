@@ -39,6 +39,10 @@ public final class MessagingStore {
     public private(set) var phase: MessagingLoadPhase = .idle
     public private(set) var connectivity: MessagingConnectivity = .checking
     public private(set) var messages: [Message] = []
+    /// Stable presentation identities, published only when timeline membership
+    /// or order changes. Views can observe this without rebuilding an ID array
+    /// on every unrelated message-state update.
+    public private(set) var messageIdentities: [ClientMessageID] = []
     public private(set) var hasMore = false
     public private(set) var isRefreshing = false
     public private(set) var isLoadingEarlier = false
@@ -57,6 +61,7 @@ public final class MessagingStore {
     public private(set) var isLoadingForwardTargets = false
     public private(set) var isForwarding = false
     public private(set) var operationMessage: String?
+    public private(set) var isPresentationActive = false
     /// Once the server-authoritative chat context changes, this store must
     /// never become usable again. A SwiftUI destination or another caller can
     /// retain the old reference after the coordinator has installed its
@@ -123,6 +128,8 @@ public final class MessagingStore {
     @ObservationIgnored private let repository: any MessagingRepositoryProtocol
     @ObservationIgnored private let senderDirectory:
         (any MessageSenderDirectory)?
+    @ObservationIgnored private let presentationActivationHandler:
+        (@MainActor @Sendable () -> Void)?
     @ObservationIgnored private let pageSize: Int
     @ObservationIgnored private let draftDebounce: Duration
     @ObservationIgnored private var nextCursor: PageCursor?
@@ -130,13 +137,19 @@ public final class MessagingStore {
     @ObservationIgnored private var draftHydrated = false
     @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshGeneration = UUID()
+    @ObservationIgnored private var authoritativeRefreshGeneration: UUID?
     @ObservationIgnored private var earlierTask: Task<Void, Never>?
+    @ObservationIgnored private var earlierGeneration = UUID()
     @ObservationIgnored private var enqueueTask: Task<Void, Never>?
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
     @ObservationIgnored private var outboxTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchGeneration = UUID()
     @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored private var readGeneration = UUID()
     @ObservationIgnored private var forwardTargetsTask: Task<Void, Never>?
+    @ObservationIgnored private var forwardTargetsGeneration = UUID()
     @ObservationIgnored private var forwardTask: Task<Void, Never>?
     @ObservationIgnored private var actionTasks:
         [MessageID: Task<Void, Never>] = [:]
@@ -155,6 +168,7 @@ public final class MessagingStore {
         [AssetID: Task<Void, Never>] = [:]
     @ObservationIgnored private var shareRequestIDs: [AssetID: UUID] = [:]
     @ObservationIgnored private var senderDirectoryTask: Task<Void, Never>?
+    @ObservationIgnored private var senderDirectoryGeneration = UUID()
     @ObservationIgnored private var lastMarkedReadMessageID: MessageID?
     @ObservationIgnored private var lastMarkedReadSequence: Int64?
     @ObservationIgnored private var pendingReadTarget: Message?
@@ -162,6 +176,10 @@ public final class MessagingStore {
     @ObservationIgnored private var activeSubmissionID: ClientMessageID?
     @ObservationIgnored private var attachmentDrafts:
         [ClientMessageID: MessagingAttachmentDraft] = [:]
+    @ObservationIgnored private var messageIndexByClientID:
+        [ClientMessageID: Int] = [:]
+    @ObservationIgnored private var messageIndexByServerID:
+        [MessageID: Int] = [:]
 
     public init(
         repository: any MessagingRepositoryProtocol,
@@ -169,10 +187,13 @@ public final class MessagingStore {
         specialMedia: SpecialMediaStore? = nil,
         sendPolicy: MessagingSendPolicy = .allowed,
         pageSize: Int = 100,
-        draftDebounce: Duration = .milliseconds(350)
+        draftDebounce: Duration = .milliseconds(350),
+        presentationActivationHandler:
+            (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.repository = repository
         self.senderDirectory = senderDirectory
+        self.presentationActivationHandler = presentationActivationHandler
         self.specialMedia = specialMedia
         self.displaysSenderIdentity = senderDirectory != nil
         self.sendPolicy = sendPolicy
@@ -235,6 +256,102 @@ public final class MessagingStore {
         }
     }
 
+    /// Binds presentation-only work to the visible conversation without
+    /// coupling durable draft/outbox ownership to a SwiftUI view lifetime.
+    public func activatePresentation() {
+        guard !isRevoked, !isPresentationActive else { return }
+        isPresentationActive = true
+        presentationActivationHandler?()
+        if hasStarted {
+            specialMedia?.start()
+            loadSenderDirectoryIfNeeded()
+            refresh()
+        } else {
+            start()
+        }
+    }
+
+    /// Releases scroll/search/media work when a conversation leaves the
+    /// hierarchy. Durable sends, bootstrap recovery and the immediate draft
+    /// persistence requested by the view continue independently.
+    public func deactivatePresentation() {
+        guard isPresentationActive else { return }
+        isPresentationActive = false
+        refreshGeneration = UUID()
+        earlierGeneration = UUID()
+        searchGeneration = UUID()
+        readGeneration = UUID()
+        forwardTargetsGeneration = UUID()
+        senderDirectoryGeneration = UUID()
+        refreshTask?.cancel()
+        refreshTask = nil
+        isRefreshing = false
+        earlierTask?.cancel()
+        earlierTask = nil
+        isLoadingEarlier = false
+        searchTask?.cancel()
+        searchTask = nil
+        isSearching = false
+        readTask?.cancel()
+        readTask = nil
+        pendingReadTarget = nil
+        forwardTargetsTask?.cancel()
+        forwardTargetsTask = nil
+        isLoadingForwardTargets = false
+        if !isForwarding {
+            forwardTask?.cancel()
+            forwardTask = nil
+        }
+        senderDirectoryTask?.cancel()
+        senderDirectoryTask = nil
+        let activeMediaIDs = Set(mediaTasks.keys)
+            .union(posterTasks.keys)
+            .union(documentTasks.keys)
+            .union(shareTasks.keys)
+        for assetID in activeMediaIDs {
+            invalidateMediaResourceState(for: assetID)
+        }
+        specialMedia?.stop()
+    }
+
+    public var canEvictFromPresentationCache: Bool {
+        !isPresentationActive
+            && bootstrapTask == nil
+            && enqueueTask == nil
+            && draftSaveTask == nil
+            && outboxTask == nil
+            && activeSubmissionID == nil
+            && submissionQueue.isEmpty
+            && attachmentDrafts.isEmpty
+            && !isPreparingSend
+            && !isFlushingOutbox
+    }
+
+    /// O(1) lookup used by timeline rows and visibility tracking. Returning the
+    /// value from the canonical array keeps every delivery/media mutation
+    /// visible without duplicating message storage.
+    public func message(clientMessageID: ClientMessageID) -> Message? {
+        guard let index = messageIndexByClientID[clientMessageID],
+              messages.indices.contains(index)
+        else { return nil }
+        return messages[index]
+    }
+
+    public func message(clientMessageIDRawValue: String) -> Message? {
+        message(clientMessageID: ClientMessageID(clientMessageIDRawValue))
+    }
+
+    public func message(serverMessageID: MessageID) -> Message? {
+        guard let index = messageIndexByServerID[serverMessageID],
+              messages.indices.contains(index)
+        else { return nil }
+        return messages[index]
+    }
+
+    public func index(of clientMessageID: ClientMessageID) -> Int? {
+        messageIndexByClientID[clientMessageID]
+    }
+
     public func senderPresentation(
         for message: Message
     ) -> MessageSenderPresentation? {
@@ -254,25 +371,79 @@ public final class MessagingStore {
     private func loadSenderDirectoryIfNeeded() {
         guard !isRevoked, let senderDirectory, senderDirectoryTask == nil
         else { return }
+        let requestID = UUID()
+        senderDirectoryGeneration = requestID
         senderDirectoryTask = Task { [weak self] in
             do {
                 let values = try await senderDirectory.loadPresentations()
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.senderDirectoryGeneration == requestID
+                else { return }
                 self.senderPresentations = values
             } catch {
                 // Sender decoration is additive. A directory outage must not
                 // hide otherwise valid cached/server messages.
             }
-            self?.senderDirectoryTask = nil
+            guard let self, self.senderDirectoryGeneration == requestID
+            else { return }
+            self.senderDirectoryTask = nil
         }
     }
 
     public func refresh() {
-        refresh(retrySenderDirectory: true)
+        _ = scheduleRefresh(
+            retrySenderDirectory: true,
+            replacingCurrent: false
+        )
+    }
+
+    /// Forces a generation owned by this reconciliation call. An older
+    /// presentation refresh is cancelled because it may have started before
+    /// the realtime invalidation. Success is accepted only from the exact
+    /// request that remains active and visible through completion.
+    public func reconcileAuthoritatively() async -> Bool {
+        guard isPresentationActive, !isRevoked else { return false }
+        // `bootstrap` owns the initial cache snapshot and unconditionally
+        // installs it when it returns. Let that one-time cache phase finish
+        // before starting the authoritative generation, otherwise a delayed
+        // cache read can overwrite a newer REST snapshot after reconciliation
+        // has already been reported as complete.
+        let bootstrap = bootstrapTask
+        await bootstrap?.value
+        guard !Task.isCancelled, isPresentationActive, !isRevoked,
+              let expectedGeneration = scheduleRefresh(
+                  retrySenderDirectory: true,
+                  replacingCurrent: true
+              )
+        else { return false }
+        let task = refreshTask
+        await task?.value
+        return !Task.isCancelled
+            && isPresentationActive
+            && !isRevoked
+            && refreshGeneration == expectedGeneration
+            && authoritativeRefreshGeneration == expectedGeneration
     }
 
     private func refresh(retrySenderDirectory: Bool) {
-        guard !isRevoked, refreshTask == nil else { return }
+        _ = scheduleRefresh(
+            retrySenderDirectory: retrySenderDirectory,
+            replacingCurrent: false
+        )
+    }
+
+    @discardableResult
+    private func scheduleRefresh(
+        retrySenderDirectory: Bool,
+        replacingCurrent: Bool
+    ) -> UUID? {
+        guard !isRevoked else { return nil }
+        if refreshTask != nil {
+            guard replacingCurrent else { return nil }
+            refreshTask?.cancel()
+        }
+        let requestGeneration = UUID()
+        refreshGeneration = requestGeneration
         // A failed additive member-directory read is retried on the next
         // explicit/reconnect refresh. Successful adapters return their
         // coalesced chat-scoped cache without issuing an N+1 request.
@@ -287,7 +458,10 @@ public final class MessagingStore {
                     before: nil,
                     limit: limit
                 )
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.refreshGeneration == requestGeneration,
+                      !self.isRevoked
+                else { return }
                 let transient = self.transientAttachmentMessages()
                 self.installMessages(value.messages + transient)
                 self.applyRemoteActions(value.actions, replacing: true)
@@ -295,21 +469,30 @@ public final class MessagingStore {
                 self.hasMore = value.nextCursor != nil
                 self.connectivity = .online
                 self.updateContentPhase()
+                self.authoritativeRefreshGeneration = requestGeneration
                 self.enqueueDurableOutbox()
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.refreshGeneration == requestGeneration,
+                      !self.isRevoked
+                else { return }
                 self.applyRefreshFailure(error)
             }
-            guard let self else { return }
+            guard let self,
+                  self.refreshGeneration == requestGeneration
+            else { return }
             self.isRefreshing = false
             self.refreshTask = nil
         }
+        return requestGeneration
     }
 
     public func loadEarlier() {
         guard !isRevoked, earlierTask == nil, let cursor = nextCursor
         else { return }
         isLoadingEarlier = true
+        let requestID = UUID()
+        earlierGeneration = requestID
         let repository = repository
         let limit = pageSize
         earlierTask = Task { [weak self] in
@@ -318,20 +501,29 @@ public final class MessagingStore {
                     before: cursor,
                     limit: limit
                 )
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.earlierGeneration == requestID
+                else { return }
                 let transient = self.transientAttachmentMessages()
-                self.installMessages(value.messages + transient)
+                // Older pages are incremental. Retain the already materialized
+                // timeline while `installMessages` resolves duplicate client
+                // identities by version and preserves newer media documents.
+                self.installMessages(
+                    self.messages + value.messages + transient
+                )
                 self.applyRemoteActions(value.actions, replacing: false)
                 self.nextCursor = value.nextCursor
                 self.hasMore = value.nextCursor != nil
                 self.connectivity = .online
                 self.updateContentPhase()
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.earlierGeneration == requestID
+                else { return }
                 self.errorMessage = Self.copy(for: error)
                 if Self.isOffline(error) { self.connectivity = .offline }
             }
-            guard let self else { return }
+            guard let self, self.earlierGeneration == requestID else { return }
             self.isLoadingEarlier = false
             self.earlierTask = nil
         }
@@ -692,6 +884,8 @@ public final class MessagingStore {
     public func beginForward(_ message: Message) {
         guard !isRevoked, canForward(message), !isForwarding else { return }
         forwardTargetsTask?.cancel()
+        let requestID = UUID()
+        forwardTargetsGeneration = requestID
         forwardingMessage = message
         forwardTargets = []
         forwardSearchQuery = ""
@@ -707,14 +901,18 @@ public final class MessagingStore {
                     limit: 200
                 )
                 guard !Task.isCancelled, let self,
+                      self.forwardTargetsGeneration == requestID,
                       self.forwardingMessage?.messageID == message.messageID
                 else { return }
                 self.forwardTargets = targets
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.forwardTargetsGeneration == requestID
+                else { return }
                 self.errorMessage = Self.copy(for: error)
             }
-            guard let self else { return }
+            guard let self, self.forwardTargetsGeneration == requestID
+            else { return }
             self.isLoadingForwardTargets = false
             self.forwardTargetsTask = nil
         }
@@ -730,6 +928,7 @@ public final class MessagingStore {
     }
 
     public func cancelForward() {
+        forwardTargetsGeneration = UUID()
         forwardTargetsTask?.cancel()
         forwardTargetsTask = nil
         if !isForwarding { forwardTask?.cancel() }
@@ -829,6 +1028,7 @@ public final class MessagingStore {
         else { return }
         let originalActions = messageActions.removeValue(forKey: messageID)
         messages.removeAll { $0.clientMessageID == message.clientMessageID }
+        rebuildMessageIndexes()
         updateContentPhase()
         beginAction(messageID)
         let repository = repository
@@ -840,6 +1040,7 @@ public final class MessagingStore {
                     $0.messageID == messageID
                         || $0.clientMessageID == message.clientMessageID
                 }
+                self.rebuildMessageIndexes()
                 self.messageActions.removeValue(forKey: messageID)
                 if self.replyTarget?.messageID == messageID {
                     self.replyTarget = nil
@@ -852,6 +1053,7 @@ public final class MessagingStore {
                 }) {
                     self.messages.append(message)
                     self.messages = self.ordered(self.messages)
+                    self.rebuildMessageIndexes()
                 }
                 if let originalActions {
                     self.messageActions[messageID] = originalActions
@@ -875,12 +1077,11 @@ public final class MessagingStore {
         let remove = original.reactions.contains {
             $0.emoji == emoji && $0.isMine
         }
-        let optimistic = MessageActionMetadata(
-            reactions: Self.optimisticReactions(
-                original.reactions,
-                emoji: emoji,
-                remove: remove
-            )
+        var optimistic = original
+        optimistic.reactions = Self.optimisticReactions(
+            original.reactions,
+            emoji: emoji,
+            remove: remove
         )
         messageActions[messageID] = optimistic
         beginAction(messageID)
@@ -905,6 +1106,8 @@ public final class MessagingStore {
     }
 
     public func scheduleSearch(_ value: String) {
+        let requestID = UUID()
+        searchGeneration = requestID
         searchTask?.cancel()
         let query = value.trimmingCharacters(in: .whitespacesAndNewlines)
         searchQuery = query
@@ -931,6 +1134,7 @@ public final class MessagingStore {
               sendPolicy.hasVerifiedConversationContext
         else {
             isSearching = false
+            searchTask = nil
             return
         }
         isSearching = true
@@ -943,6 +1147,7 @@ public final class MessagingStore {
                     limit: 100
                 )
                 guard !Task.isCancelled, let self,
+                      self.searchGeneration == requestID,
                       self.searchQuery == query
                 else { return }
                 self.searchResults = self.mergeSearch(
@@ -952,10 +1157,14 @@ public final class MessagingStore {
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.searchGeneration == requestID
+                else { return }
                 self.errorMessage = Self.copy(for: error)
             }
-            guard let self, self.searchQuery == query else { return }
+            guard let self, self.searchGeneration == requestID,
+                  self.searchQuery == query
+            else { return }
             self.isSearching = false
             self.searchTask = nil
         }
@@ -996,11 +1205,15 @@ public final class MessagingStore {
             return
         }
         let repository = repository
+        let requestID = UUID()
+        readGeneration = requestID
         readTask = Task { [weak self] in
             var acknowledged = false
             do {
                 try await repository.markRead(through: message)
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self,
+                      self.readGeneration == requestID
+                else { return }
                 self.lastMarkedReadMessageID = messageID
                 self.lastMarkedReadSequence = message.sequence
                 acknowledged = true
@@ -1008,7 +1221,7 @@ public final class MessagingStore {
                 // A read receipt is best-effort and must not cover the chat
                 // with an error banner while offline.
             }
-            guard let self else { return }
+            guard let self, self.readGeneration == requestID else { return }
             self.readTask = nil
             let next = acknowledged ? self.pendingReadTarget : nil
             self.pendingReadTarget = nil
@@ -1435,11 +1648,18 @@ public final class MessagingStore {
     public func revoke() {
         guard !isRevoked else { return }
         isRevoked = true
+        isPresentationActive = false
         draftHydrated = false
         cancelAllTasks()
     }
 
     public func cancelAllTasks() {
+        refreshGeneration = UUID()
+        earlierGeneration = UUID()
+        searchGeneration = UUID()
+        readGeneration = UUID()
+        forwardTargetsGeneration = UUID()
+        senderDirectoryGeneration = UUID()
         if isRevoked {
             specialMedia?.revoke()
         } else {
@@ -1814,10 +2034,9 @@ public final class MessagingStore {
         acceptingCommittedMediaDocument: Bool = false,
         preservingActiveMediaResolutionsFor assetID: AssetID? = nil
     ) {
-        if let index = messages.firstIndex(where: {
-            $0.clientMessageID == message.clientMessageID
-                || (message.messageID != nil && $0.messageID == message.messageID)
-        }) {
+        if let index = messageIndexByClientID[message.clientMessageID]
+            ?? message.messageID.flatMap({ messageIndexByServerID[$0] })
+        {
             let current = messages[index]
             let replacement: Message
             if current.version > message.version {
@@ -1836,11 +2055,32 @@ public final class MessagingStore {
                 replacement: replacement,
                 preservingActiveMediaResolutionsFor: assetID
             )
-            messages[index] = replacement
+            guard replacement != current else { return }
+            if Self.isTimelineVisible(replacement),
+               current.sequence == replacement.sequence,
+               current.createdAt == replacement.createdAt,
+               current.clientMessageID == replacement.clientMessageID
+            {
+                if let oldServerID = current.messageID,
+                   oldServerID != replacement.messageID
+                {
+                    messageIndexByServerID.removeValue(forKey: oldServerID)
+                }
+                messages[index] = replacement
+                messageIndexByClientID[replacement.clientMessageID] = index
+                if let serverID = replacement.messageID {
+                    messageIndexByServerID[serverID] = index
+                }
+            } else {
+                messages[index] = replacement
+                messages = ordered(messages)
+                rebuildMessageIndexes()
+            }
         } else {
             messages.append(message)
+            messages = ordered(messages)
+            rebuildMessageIndexes()
         }
-        messages = ordered(messages)
         discardStaleGIFRecoverySelection()
     }
 
@@ -1861,7 +2101,27 @@ public final class MessagingStore {
             replacements: replacements
         )
         messages = replacements
+        rebuildMessageIndexes()
         discardStaleGIFRecoverySelection()
+    }
+
+    private func rebuildMessageIndexes() {
+        var client: [ClientMessageID: Int] = [:]
+        var server: [MessageID: Int] = [:]
+        client.reserveCapacity(messages.count)
+        server.reserveCapacity(messages.count)
+        for (index, message) in messages.enumerated() {
+            client[message.clientMessageID] = index
+            if let messageID = message.messageID {
+                server[messageID] = index
+            }
+        }
+        messageIndexByClientID = client
+        messageIndexByServerID = server
+        let identities = messages.map(\.clientMessageID)
+        if messageIdentities != identities {
+            messageIdentities = identities
+        }
     }
 
     private func discardStaleGIFRecoverySelection() {
@@ -1994,8 +2254,7 @@ public final class MessagingStore {
     private func ordered(_ values: [Message]) -> [Message] {
         var deduplicated: [ClientMessageID: Message] = [:]
         for value in values {
-            guard value.deliveryState != .deleted else { continue }
-            if case .deleted = value.content { continue }
+            guard Self.isTimelineVisible(value) else { continue }
             if let current = deduplicated[value.clientMessageID],
                current.version > value.version
             { continue }
@@ -2008,6 +2267,12 @@ public final class MessagingStore {
             if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
             return lhs.id < rhs.id
         }
+    }
+
+    private static func isTimelineVisible(_ message: Message) -> Bool {
+        guard message.deliveryState != .deleted else { return false }
+        if case .deleted = message.content { return false }
+        return true
     }
 
     private func updateContentPhase() {

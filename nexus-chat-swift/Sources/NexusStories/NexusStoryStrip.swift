@@ -20,6 +20,10 @@ import AppKit
 public struct NexusStoryStrip: View {
     @Environment(\.nexusTopChromeSlotPresentation) private var presentation
     @Environment(\.nexusTopChromeSlotIsActive) private var isActiveProjection
+    @Environment(\.nexusTopChromeStoryLaunchProgress)
+    private var storyLaunchProgress
+    @Environment(\.nexusTopChromeStoryLaunchRequest)
+    private var storyLaunchRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable private var store: NexusStoriesStore
     private let currentUser: StoryOwnerSummary?
@@ -27,6 +31,11 @@ public struct NexusStoryStrip: View {
 
     @State private var selection: StorySelection?
     @State private var showsComposer = false
+    @State private var storyRailPositionID: String? =
+        StoryRailPresentationPolicy.ownTileID
+    @State private var storyRailIsReady = false
+    @State private var pendingLaunchGroupID: String?
+    @State private var playedLaunchThresholdHaptic = false
     @Namespace private var storyTransition
 
     public init(
@@ -58,11 +67,51 @@ public struct NexusStoryStrip: View {
             .sheet(isPresented: $showsComposer) {
                 NexusStoryComposer(store: store)
             }
+            .preference(
+                key:
+                    NexusTopChromeStoryLaunchAvailabilityPreferenceKey.self,
+                value: hasLaunchablePeerStory
+            )
             .onChange(of: composerRequest) { oldValue, newValue in
                 guard isActiveProjection, newValue > oldValue else { return }
                 showsComposer = true
             }
+            .onChange(of: storyLaunchRequest) { oldValue, newValue in
+                guard newValue > oldValue else { return }
+                guard case .expanded = presentation else { return }
+                guard let groupID =
+                    StoryRailPresentationPolicy.automaticLaunchGroupID(
+                        groups: store.groups,
+                        currentUserID: store.currentUserID
+                    )
+                else { return }
+                pendingLaunchGroupID = groupID
+            }
+            .onChange(of: storyLaunchProgress) { _, newValue in
+                guard isActiveProjection else { return }
+                if playedLaunchThresholdHaptic {
+                    if newValue <= 0.01 {
+                        playedLaunchThresholdHaptic = false
+                    }
+                    return
+                }
+                guard newValue >= 1 else { return }
+                guard StoryRailPresentationPolicy.automaticLaunchGroupID(
+                    groups: store.groups,
+                    currentUserID: store.currentUserID
+                ) != nil else { return }
+                playedLaunchThresholdHaptic = true
+                playLaunchThresholdHaptic()
+            }
         )
+    }
+
+    private var hasLaunchablePeerStory: Bool {
+        guard case .expanded = presentation else { return false }
+        return StoryRailPresentationPolicy.automaticLaunchGroupID(
+            groups: store.groups,
+            currentUserID: store.currentUserID
+        ) != nil
     }
 
     private var presentationMotionKey: String {
@@ -182,37 +231,201 @@ public struct NexusStoryStrip: View {
     }
 
     private var storyRail: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 9) {
-                ownTile
-                    .transition(stripTransition)
-                ForEach(peerGroups) { group in
-                    StoryRailTile(
-                        title: group.displayTitle,
-                        avatarURL: group.displayAvatarURL,
-                        hasStory: true,
-                        hasUnviewed: group.hasUnviewed,
-                        viewedSegments: group.stories.map(\.viewedByMe),
-                        showsAddBadge: false,
-                        transitionID: group.id,
-                        transitionNamespace: storyTransition
+        let createTileIsReady = storyRailIsReady
+        let reducesCreateTileMotion = reduceMotion
+        return GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    LazyHStack(
+                        spacing: StoryCreateRevealPolicy.itemSpacing
                     ) {
-                        selection = StorySelection(id: group.id)
+                        StoryCreateRailTile {
+                            showsComposer = true
+                        }
+                        .padding(
+                            .leading,
+                            StoryCreateRevealPolicy.contentInset
+                        )
+                        .padding(
+                            .trailing,
+                            StoryCreateRevealPolicy.trailingGuard
+                        )
+                        .id(StoryRailPresentationPolicy.createTileID)
+                        .scrollTransition(.interactive, axis: .horizontal) {
+                            content, phase in
+                            content
+                                .opacity(
+                                    createTileIsReady
+                                        ? (
+                                            reducesCreateTileMotion
+                                                ? (phase.isIdentity ? 1 : 0)
+                                                : StoryCreateRevealPolicy
+                                                    .visualProgress(
+                                                        phaseValue: phase.value
+                                                    )
+                                        )
+                                        : 0
+                                )
+                                .scaleEffect(
+                                    reducesCreateTileMotion
+                                        ? 1
+                                        : 0.76 + (
+                                            0.24
+                                                * StoryCreateRevealPolicy
+                                                    .visualProgress(
+                                                        phaseValue: phase.value
+                                                    )
+                                        ),
+                                    anchor: .trailing
+                                )
+                                .offset(
+                                    x: reducesCreateTileMotion
+                                        ? 0 : -10 * (
+                                            1
+                                                - StoryCreateRevealPolicy
+                                                    .visualProgress(
+                                                        phaseValue: phase.value
+                                                    )
+                                        )
+                                )
+                        }
+                        .transition(stripTransition)
+
+                        ownTile
+                            .padding(
+                                .leading,
+                                StoryCreateRevealPolicy.contentInset
+                            )
+                            .id(StoryRailPresentationPolicy.ownTileID)
+                            .transition(stripTransition)
+
+                        let launchGroupID =
+                            StoryRailPresentationPolicy
+                                .automaticLaunchGroupID(
+                                    groups: store.groups,
+                                    currentUserID: store.currentUserID
+                                )
+                        ForEach(peerGroups) { group in
+                            StoryRailTile(
+                                title: group.displayTitle,
+                                avatarURL: group.displayAvatarURL,
+                                hasStory: true,
+                                hasUnviewed: group.hasUnviewed,
+                                viewedSegments: group.stories.map(\.viewedByMe),
+                                showsAddBadge: false,
+                                transitionID: group.id,
+                                transitionNamespace: storyTransition,
+                                emphasisProgress:
+                                    group.id == launchGroupID
+                                        ? storyLaunchProgress : 0
+                            ) {
+                                selection = StorySelection(id: group.id)
+                            }
+                            .id(
+                                StoryRailPresentationPolicy.peerTileID(
+                                    group.id
+                                )
+                            )
+                            .zIndex(group.id == launchGroupID ? 2 : 1)
+                            .transition(stripTransition)
+                        }
                     }
-                    .transition(stripTransition)
+                    .scrollTargetLayout()
+                    .padding(.trailing, StoryCreateRevealPolicy.contentInset)
+                    .padding(.vertical, 5)
+                    .frame(
+                        minWidth:
+                            StoryCreateRevealPolicy.minimumContentWidth(
+                                viewportWidth: geometry.size.width
+                            ),
+                        alignment: .leading
+                    )
                 }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.always, axes: .horizontal)
+                .scrollTargetBehavior(LeadingStoryCreateRevealBehavior())
+                .scrollPosition(
+                    id: $storyRailPositionID,
+                    anchor: .leading
+                )
+                .animation(
+                    NexusMotion.resolved(
+                        .standard,
+                        reduceMotion: reduceMotion
+                    ),
+                    value: store.groups.map(\.id)
+                )
+                .task {
+                    hideStoryCreateTile(using: proxy)
+                }
+                .onChange(of: isActiveProjection) { _, isActive in
+                    guard isActive else { return }
+                    guard case .expanded = presentation else { return }
+                    hideStoryCreateTile(using: proxy)
+                }
+                .onChange(of: showsComposer) { wasPresented, isPresented in
+                    guard wasPresented, !isPresented else { return }
+                    hideStoryCreateTile(using: proxy)
+                }
+                .onChange(of: pendingLaunchGroupID) { _, groupID in
+                    guard let groupID else { return }
+                    let targetID =
+                        StoryRailPresentationPolicy.peerTileID(groupID)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        storyRailPositionID = targetID
+                        proxy.scrollTo(targetID, anchor: .leading)
+                    }
+                    Task { @MainActor in
+                        await Task.yield()
+                        // `scrollTo` mutates the ScrollView transaction before
+                        // SwiftUI has placed the newly-visible matched source.
+                        // Give it one display frame, then revalidate the target
+                        // so the viewer never zooms from a removed tile.
+                        try? await Task.sleep(for: .milliseconds(20))
+                        guard !Task.isCancelled,
+                              pendingLaunchGroupID == groupID,
+                              store.groups.contains(where: {
+                                  $0.id == groupID
+                              })
+                        else {
+                            if pendingLaunchGroupID == groupID {
+                                pendingLaunchGroupID = nil
+                            }
+                            return
+                        }
+                        selection = StorySelection(id: groupID)
+                        pendingLaunchGroupID = nil
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Истории Nexus")
+                .accessibilityIdentifier("story-rail-scroll")
             }
-            .padding(.horizontal, NexusSpacing.md)
-            .padding(.vertical, 5)
         }
-        .scrollIndicators(.hidden)
-        .frame(height: 84)
-        .animation(
-            NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
-            value: store.groups.map(\.id)
+        .frame(
+            height: 84 + (30 * storyLaunchProgress),
+            alignment: .top
         )
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Истории Nexus")
+    }
+
+    private func hideStoryCreateTile(using proxy: ScrollViewProxy) {
+        storyRailIsReady = false
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            storyRailPositionID = StoryRailPresentationPolicy.ownTileID
+            proxy.scrollTo(
+                StoryRailPresentationPolicy.ownTileID,
+                anchor: .leading
+            )
+        }
+        Task { @MainActor in
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(20))
+            storyRailIsReady = true
+        }
     }
 
     private var ownTile: some View {
@@ -241,6 +454,14 @@ public struct NexusStoryStrip: View {
         store.groups.filter { group in
             group.isChannel || group.owner?.id != store.currentUserID
         }
+    }
+
+    private func playLaunchThresholdHaptic() {
+        #if os(iOS)
+        let generator = UIImpactFeedbackGenerator(style: .rigid)
+        generator.prepare()
+        generator.impactOccurred(intensity: 0.58)
+        #endif
     }
 
     private var loadingStrip: some View {
@@ -299,6 +520,117 @@ private struct StorySelection: Identifiable {
     let id: String
 }
 
+enum StoryRailPresentationPolicy {
+    static let createTileID = "nexus-story-create"
+    static let ownTileID = "nexus-story-own"
+
+    static func peerTileID(_ groupID: String) -> String {
+        "nexus-story-peer:\(groupID)"
+    }
+
+    static func automaticLaunchGroupID(
+        groups: [StoryGroup],
+        currentUserID: String
+    ) -> String? {
+        let peers = groups.filter {
+            $0.isChannel || $0.owner?.id != currentUserID
+        }
+        return peers.first(where: \.hasUnviewed)?.id ?? peers.first?.id
+    }
+
+    static func emphasisScale(for progress: CGFloat) -> CGFloat {
+        let bounded = min(1, max(0, progress))
+        let eased = bounded * bounded * (3 - (2 * bounded))
+        return 1 + (0.42 * eased)
+    }
+}
+
+enum StoryCreateRevealPolicy {
+    static let createTileWidth: CGFloat = 72
+    static let contentInset: CGFloat = 16
+    static let trailingGuard: CGFloat = 8
+    static let itemSpacing: CGFloat = 9
+    static let commitProgress: CGFloat = 0.72
+
+    /// The create tile owns a 16 pt leading inset and an 8 pt trailing guard.
+    /// Together with the regular item spacing this places "My Story" exactly
+    /// one reveal span away, with the create tile fully beyond the clip.
+    static let restOffset =
+        contentInset + createTileWidth + trailingGuard + itemSpacing
+
+    static func revealProgress(for proposedOffset: CGFloat) -> CGFloat {
+        let boundedOffset = min(restOffset, max(0, proposedOffset))
+        return (restOffset - boundedOffset) / restOffset
+    }
+
+    static func settledOffset(for proposedOffset: CGFloat) -> CGFloat {
+        revealProgress(for: proposedOffset) >= commitProgress
+            ? 0 : restOffset
+    }
+
+    static func visualProgress(phaseValue: Double) -> CGFloat {
+        1 - min(1, max(0, abs(CGFloat(phaseValue))))
+    }
+
+    static func minimumContentWidth(viewportWidth: CGFloat) -> CGFloat {
+        max(0, viewportWidth) + restOffset
+    }
+}
+
+private struct LeadingStoryCreateRevealBehavior: ScrollTargetBehavior {
+    func updateTarget(
+        _ target: inout ScrollTarget,
+        context: TargetContext
+    ) {
+        guard context.axes.contains(.horizontal) else { return }
+
+        let proposedOffset = target.rect.minX
+        guard proposedOffset <= StoryCreateRevealPolicy.restOffset else {
+            // Outside the create/own leading pair the story rail keeps the
+            // standard free-scroll projection and native deceleration.
+            return
+        }
+
+        target.rect.origin.x = StoryCreateRevealPolicy.settledOffset(
+            for: proposedOffset
+        )
+        target.anchor = .leading
+    }
+}
+
+private struct StoryCreateRailTile: View {
+    let action: () -> Void
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Button(action: action) {
+                Circle()
+                    .fill(NexusColor.electricBlue)
+                    .frame(width: 60, height: 60)
+                    .overlay {
+                        Image(systemName: "plus")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .contentShape(Circle())
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+
+            Text("Новая история")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .frame(width: 72)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("Новая история")
+        .accessibilityHint("Открывает редактор истории")
+        .accessibilityIdentifier("story-create-tile")
+        .accessibilityAction(named: "Создать") { action() }
+    }
+}
+
 private struct StoryRailTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -310,6 +642,7 @@ private struct StoryRailTile: View {
     let showsAddBadge: Bool
     let transitionID: String
     let transitionNamespace: Namespace.ID
+    let emphasisProgress: CGFloat
     let action: () -> Void
     let addAction: (() -> Void)?
 
@@ -322,6 +655,7 @@ private struct StoryRailTile: View {
         showsAddBadge: Bool,
         transitionID: String,
         transitionNamespace: Namespace.ID,
+        emphasisProgress: CGFloat = 0,
         action: @escaping () -> Void,
         addAction: (() -> Void)? = nil
     ) {
@@ -333,11 +667,15 @@ private struct StoryRailTile: View {
         self.showsAddBadge = showsAddBadge
         self.transitionID = transitionID
         self.transitionNamespace = transitionNamespace
+        self.emphasisProgress = emphasisProgress
         self.action = action
         self.addAction = addAction
     }
 
     var body: some View {
+        let scale = StoryRailPresentationPolicy.emphasisScale(
+            for: emphasisProgress
+        )
         VStack(spacing: 3) {
             ZStack(alignment: .bottomTrailing) {
                 Button(action: action) {
@@ -375,6 +713,18 @@ private struct StoryRailTile: View {
                     .accessibilityLabel("Добавить историю")
                 }
             }
+            .frame(width: 60, height: 60)
+            .scaleEffect(scale)
+            .shadow(
+                color: NexusColor.electricBlue.opacity(
+                    0.24 * min(1, max(0, emphasisProgress))
+                ),
+                radius: 10 * min(1, max(0, emphasisProgress))
+            )
+            .frame(
+                width: 60,
+                height: 60 + (25.2 * min(1, max(0, emphasisProgress)))
+            )
 
             Text(title)
                 .font(.system(size: 11, weight: .regular))
@@ -389,6 +739,7 @@ private struct StoryRailTile: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier("story-rail-\(transitionID)")
         .accessibilityAction(named: "Открыть") { action() }
     }
 
@@ -413,7 +764,8 @@ struct StoryAvatar: View {
                     url: url,
                     transaction: .init(
                         animation: reduceMotion ? nil : .easeOut(duration: 0.2)
-                    )
+                    ),
+                    targetSize: CGSize(width: size, height: size)
                 ) {
                     switch $0 {
                     case let .success(image): image.resizable().scaledToFill()

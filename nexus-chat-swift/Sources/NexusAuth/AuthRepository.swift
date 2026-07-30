@@ -222,8 +222,8 @@ public actor AuthRepository {
         let result = try await remote.verifyCode(
             email: challenge.email,
             code: normalizedCode,
-            deviceName: await device.deviceName,
-            deviceType: device.deviceType
+            deviceName: Self.normalizedDeviceName(await device.deviceName),
+            deviceType: Self.normalizedDeviceType(device.deviceType)
         )
         if result.isNewUser {
             guard let temporary = result.temporaryToken else {
@@ -299,6 +299,14 @@ public actor AuthRepository {
                     try await verificationRetrySleep(delay)
                     continue
                 }
+                if Self.isImmediatePostVerificationRace(error) {
+                    return await finishAcceptedVerificationWithoutProfile(
+                        result: result,
+                        challenge: challenge,
+                        tokenPair: pair,
+                        provisionalID: provisionalID
+                    )
+                }
                 if Self.isCredentialRejection(error) {
                     _ = try? await vault.invalidateActiveCredentialIfCurrent(
                         accountID: provisionalID,
@@ -307,31 +315,12 @@ public actor AuthRepository {
                     throw error
                 }
                 if Self.allowsAcceptedSessionRecovery(for: error) {
-                    guard let userID = result.userID else {
-                        // The token pair is already durably committed and the
-                        // OTP has already been consumed. Keep the user in a
-                        // dedicated session-recovery state until `/users/me`
-                        // supplies an authoritative ID; returning to code entry
-                        // would ask them to reuse an invalid one-time code.
-                        return .sessionRecovery
-                    }
-                    // `/verify-code` authoritatively bound this token pair to
-                    // `userID` and to the challenged email. Keep unknown
-                    // profile fields empty instead of inventing an identity;
-                    // bootstrap will replace this minimal snapshot from
-                    // `/users/me` when the transient outage/rate limit clears.
-                    let provisionalProfile = UserProfile(
-                        userID: userID,
-                        email: challenge.email,
-                        username: "",
-                        displayName: ""
-                    )
-                    try await persistProfile(
-                        provisionalProfile,
+                    return await finishAcceptedVerificationWithoutProfile(
+                        result: result,
+                        challenge: challenge,
                         tokenPair: pair,
-                        oldID: provisionalID
+                        provisionalID: provisionalID
                     )
-                    return .authenticated(provisionalProfile)
                 }
                 throw error
             }
@@ -352,8 +341,8 @@ public actor AuthRepository {
             temporaryToken: pending.temporaryToken,
             username: normalizedUsername,
             displayName: normalizedName,
-            deviceName: await device.deviceName,
-            deviceType: device.deviceType
+            deviceName: Self.normalizedDeviceName(await device.deviceName),
+            deviceType: Self.normalizedDeviceType(device.deviceType)
         )
         let knownUserID = result.userID ?? pending.userID
         let provisionalID = knownUserID.map {
@@ -405,6 +394,12 @@ public actor AuthRepository {
                     try await verificationRetrySleep(delay)
                     continue
                 }
+                if Self.isImmediatePostVerificationRace(error) {
+                    if let completedProfile {
+                        return .authenticated(completedProfile)
+                    }
+                    return .sessionRecovery
+                }
                 if Self.isCredentialRejection(error) {
                     _ = try? await vault.invalidateActiveCredentialIfCurrent(
                         accountID: provisionalID,
@@ -428,6 +423,15 @@ public actor AuthRepository {
             return .authenticated(completedProfile)
         }
         return .sessionRecovery
+    }
+
+    /// Abandons an unfinished registration without affecting any established
+    /// account. This gives profile setup a safe way back to the email step when
+    /// a temporary registration token has expired or the user chose the wrong
+    /// address.
+    public func cancelPendingProfileSetup() async throws {
+        try await vault.savePendingProfileCredential(nil)
+        try? await vault.savePendingChallenge(nil)
     }
 
     public func logout() async throws {
@@ -487,10 +491,39 @@ public actor AuthRepository {
         try await vault.setActiveAccountID(accountID)
     }
 
+    private func finishAcceptedVerificationWithoutProfile(
+        result: VerificationResult,
+        challenge: PendingAuthChallenge,
+        tokenPair: TokenPair,
+        provisionalID: AccountID
+    ) async -> AuthVerificationOutcome {
+        guard let userID = result.userID else {
+            // The token pair is durably committed and the OTP is consumed.
+            // Identity can only come from `/users/me`, so never return to OTP.
+            return .sessionRecovery
+        }
+        let provisionalProfile = UserProfile(
+            userID: userID,
+            email: challenge.email,
+            username: "",
+            displayName: ""
+        )
+        do {
+            try await persistProfile(
+                provisionalProfile,
+                tokenPair: tokenPair,
+                oldID: provisionalID
+            )
+            return .authenticated(provisionalProfile)
+        } catch {
+            // A failure to cache optional profile metadata must not turn a
+            // server-accepted one-time code into an invalid-code UI state.
+            return .sessionRecovery
+        }
+    }
+
     private static let postVerificationHydrationRetryDelays: [Duration] = [
         .milliseconds(800),
-        .milliseconds(1_600),
-        .milliseconds(2_400),
     ]
 
     private static var postVerificationHydrationAttemptCount: Int {
@@ -528,9 +561,35 @@ public actor AuthRepository {
         }
     }
 
+    private static func isImmediatePostVerificationRace(
+        _ error: Error
+    ) -> Bool {
+        (error as? NexusError) == .unauthenticated
+    }
+
     private static func isCredentialRejection(_ error: Error) -> Bool {
         guard let error = error as? NexusError else { return false }
         return error == .unauthenticated || error == .forbidden
+    }
+
+    private static func normalizedDeviceName(_ input: String) -> String {
+        var sanitized = ""
+        sanitized.reserveCapacity(min(100, input.count))
+        for scalar in input.unicodeScalars
+        where !CharacterSet.controlCharacters.contains(scalar) {
+            sanitized.unicodeScalars.append(scalar)
+        }
+        let trimmed = sanitized.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        let bounded = String(trimmed.prefix(100))
+        return bounded.isEmpty ? "Apple Device" : bounded
+    }
+
+    private static func normalizedDeviceType(_ input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bounded = String(trimmed.prefix(20))
+        return bounded.isEmpty ? "ios" : bounded
     }
 }
 

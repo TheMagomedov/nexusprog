@@ -1,6 +1,7 @@
 # Backend integration report
 
-Snapshot: 2026-07-19. This is a static contract/code audit, not a live production smoke test.
+Snapshot: 2026-07-19. Client status updated: 2026-07-26. This is a
+contract/code audit, not a live production smoke test.
 
 ## Coverage result
 
@@ -43,7 +44,15 @@ These are client integration gaps and are not duplicated in `BACKEND_GAPS_FINAL.
 
 ## Realtime
 
-The main WebSocket uses `nexus.auth` plus the access token, bounded acknowledgements and REST reconciliation. ACK is explicitly not a persistent replay cursor. Call signaling is a separate session socket with `/calls/{id}/setup` recovery. Unknown events are ignored safely and event payloads are not treated as authoritative domain state without reconciliation.
+The main WebSocket uses `nexus.auth` plus the access token. The client persists
+its replay cursor, event receipts and pending REST reconciliation scopes in
+SQLite, applies cursor compare-and-swap, and ACKs an allowlisted event only
+after durable commit. Replay reset rebuilds server-owned projections while
+preserving drafts/outbox. Call signaling is a separate session socket with
+`/calls/{id}/setup` recovery. Unknown events/scopes remain pending or fail
+closed, and event payloads are not treated as authoritative domain state
+without REST reconciliation. The complete backend event/version/retention
+catalog is still unqualified.
 
 ## Mock policy
 

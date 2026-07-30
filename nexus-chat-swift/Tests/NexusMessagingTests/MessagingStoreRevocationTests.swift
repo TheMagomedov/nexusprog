@@ -125,6 +125,127 @@ struct MessagingStoreRevocationTests {
         #expect(!store.canSend)
     }
 
+    @Test("deactivate and reactivate cannot let a stale refresh win")
+    func presentationRefreshGenerationRace() async {
+        let repository = RevocationRecordingMessagingRepository(
+            controlledRefreshes: true
+        )
+        let store = MessagingStore(
+            repository: repository,
+            sendPolicy: .allowed,
+            draftDebounce: .zero
+        )
+
+        store.activatePresentation()
+        await repository.waitForRefreshCount(1)
+        await repository.resumeRefresh(at: 1, messages: [])
+        for _ in 0..<100 where store.isRefreshing {
+            await Task.yield()
+        }
+
+        let staleResult = Task { @MainActor in
+            await store.reconcileAuthoritatively()
+        }
+        await repository.waitForRefreshCount(2)
+
+        store.deactivatePresentation()
+        store.activatePresentation()
+        await repository.waitForRefreshCount(3)
+        let newest = Self.message(
+            messageID: "new-server",
+            clientMessageID: "new-client"
+        )
+        await repository.resumeRefresh(at: 3, messages: [newest])
+        for _ in 0..<100 {
+            if store.messages.map(\.clientMessageID)
+                == [ClientMessageID("new-client")]
+            {
+                break
+            }
+            await Task.yield()
+        }
+
+        let stale = Self.message(
+            messageID: "old-server",
+            clientMessageID: "old-client"
+        )
+        await repository.resumeRefresh(at: 2, messages: [stale])
+
+        #expect(!(await staleResult.value))
+        #expect(store.messages.map(\.clientMessageID)
+            == [ClientMessageID("new-client")])
+        #expect(!store.isRefreshing)
+    }
+
+    @Test("presentation activation reliably resumes durable owner work")
+    func presentationActivationCallbackFollowsVisibleLifetime() async {
+        let repository = RevocationRecordingMessagingRepository()
+        var activationCount = 0
+        let store = MessagingStore(
+            repository: repository,
+            sendPolicy: .allowed,
+            draftDebounce: .zero,
+            presentationActivationHandler: {
+                activationCount += 1
+            }
+        )
+
+        store.activatePresentation()
+        store.activatePresentation()
+        #expect(activationCount == 1)
+
+        store.deactivatePresentation()
+        store.activatePresentation()
+        #expect(activationCount == 2)
+
+        store.revoke()
+        store.activatePresentation()
+        #expect(activationCount == 2)
+        await Task.yield()
+    }
+
+    @Test("authoritative reconciliation cannot race the cache bootstrap")
+    func authoritativeRefreshWaitsForBootstrap() async {
+        let repository = RevocationRecordingMessagingRepository(
+            controlledBootstrap: true,
+            controlledRefreshes: true
+        )
+        let store = MessagingStore(
+            repository: repository,
+            sendPolicy: .allowed,
+            draftDebounce: .zero
+        )
+
+        store.activatePresentation()
+        await repository.waitForBootstrapCount(1)
+        let reconciliation = Task { @MainActor in
+            await store.reconcileAuthoritatively()
+        }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(await repository.counts().refresh == 0)
+
+        let cached = Self.message(
+            messageID: "cached-server",
+            clientMessageID: "cached-client"
+        )
+        await repository.resumeBootstrap(messages: [cached])
+        // Bootstrap schedules its ordinary refresh first. Reconciliation must
+        // then replace that request with its own exact authoritative generation.
+        await repository.waitForRefreshCount(2)
+
+        let authoritative = Self.message(
+            messageID: "remote-server",
+            clientMessageID: "remote-client"
+        )
+        await repository.resumeRefresh(at: 2, messages: [authoritative])
+        #expect(await reconciliation.value)
+        await repository.resumeRefresh(at: 1, messages: [cached])
+        await Task.yield()
+
+        #expect(store.messages.map(\.clientMessageID)
+            == [ClientMessageID("remote-client")])
+    }
+
     private static func message(
         messageID: String = "server-message",
         clientMessageID: String = "client-message",
@@ -162,16 +283,54 @@ private actor RevocationRecordingMessagingRepository:
 
     private var value = Counts()
     private let bootstrapMessages: [Message]
+    private let controlledBootstrap: Bool
+    private let controlledRefreshes: Bool
+    private var bootstrapContinuation:
+        CheckedContinuation<MessagingBootstrap, Never>?
+    private var refreshContinuations:
+        [Int: CheckedContinuation<MessagingSnapshot, Never>] = [:]
 
-    init(bootstrapMessages: [Message] = []) {
+    init(
+        bootstrapMessages: [Message] = [],
+        controlledBootstrap: Bool = false,
+        controlledRefreshes: Bool = false
+    ) {
         self.bootstrapMessages = bootstrapMessages
+        self.controlledBootstrap = controlledBootstrap
+        self.controlledRefreshes = controlledRefreshes
     }
 
     func counts() -> Counts { value }
 
+    func waitForRefreshCount(_ expected: Int) async {
+        while value.refresh < expected { await Task.yield() }
+    }
+
+    func waitForBootstrapCount(_ expected: Int) async {
+        while value.bootstrap < expected { await Task.yield() }
+    }
+
+    func resumeBootstrap(messages: [Message]) {
+        bootstrapContinuation?.resume(
+            returning: MessagingBootstrap(messages: messages)
+        )
+        bootstrapContinuation = nil
+    }
+
+    func resumeRefresh(at index: Int, messages: [Message]) {
+        refreshContinuations.removeValue(forKey: index)?.resume(
+            returning: MessagingSnapshot(messages: messages, nextCursor: nil)
+        )
+    }
+
     func bootstrap(limit: Int) async throws -> MessagingBootstrap {
         _ = limit
         value.bootstrap += 1
+        if controlledBootstrap {
+            return await withCheckedContinuation { continuation in
+                bootstrapContinuation = continuation
+            }
+        }
         return MessagingBootstrap(messages: bootstrapMessages)
     }
 
@@ -181,6 +340,12 @@ private actor RevocationRecordingMessagingRepository:
         _ = before
         _ = limit
         value.refresh += 1
+        let index = value.refresh
+        if controlledRefreshes {
+            return await withCheckedContinuation { continuation in
+                refreshContinuations[index] = continuation
+            }
+        }
         return MessagingSnapshot(
             messages: bootstrapMessages,
             nextCursor: nil

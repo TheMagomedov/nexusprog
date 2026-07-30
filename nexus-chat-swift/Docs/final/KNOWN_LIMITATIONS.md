@@ -1,6 +1,6 @@
 # Known limitations
 
-Snapshot: 2026-07-19.
+Snapshot: 2026-07-19. Updated: 2026-07-26.
 
 - Visual parity: 41 implemented and 8 partial frame states; 0 of 49 are PASS.
 - The exact Figma variable collections/modes are absent from the export.
@@ -9,7 +9,10 @@ Snapshot: 2026-07-19.
 - GIF/custom emoji and typed sticker send are not verified.
 - Ordinary 2–4 item photo/GIF albums now have compact native rendering; mixed/protected/view-once albums remain deliberately fail-closed, while structured contact/location/poll/checklist sends and advanced media editing are incomplete.
 - Upload/download are foreground-oriented; durable resumable transfer is absent.
-- Main realtime has REST reconciliation rather than a persistent replay cursor.
+- Main realtime now persists its client cursor, receipts and pending REST
+  reconciliation scopes with cursor-CAS and replay-reset handling. The complete
+  backend event/version/retention catalog and signed reconnect matrix remain
+  unqualified; event bodies are still treated only as invalidation hints.
 - General recurring scheduling is absent.
 - Chat timeline uses SwiftUI `LazyVStack`; high-volume/120 Hz performance is unproven.
 - The remaining partial frame set is the eight backend-gated Bot/Mini App states.

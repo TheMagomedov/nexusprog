@@ -159,6 +159,152 @@ struct BackendHandoff0035RealtimePersistenceTests {
             ))
     }
 
+    @Test("Live scope clearing refuses a cursor race")
+    func conditionalScopeReconciliation() async throws {
+        let path = temporaryDatabasePath("realtime-scope-cas")
+        defer { removeDatabase(at: path) }
+        let database = try NexusDatabase(path: path)
+        let accountID = AccountID("account")
+
+        _ = try await database.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("event-1"),
+            cursor: 1,
+            pendingReconciliationScopes: ["messages"]
+        )
+        _ = try await database.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("event-2"),
+            cursor: 2,
+            pendingReconciliationScopes: ["messages"]
+        )
+
+        #expect(!(try await database.markRealtimeReconciled(
+            accountID: accountID,
+            scopes: ["messages"],
+            ifAppliedCursorEquals: 1
+        )))
+        #expect(try await database.realtimeCheckpoint(accountID: accountID)
+            == RealtimeCheckpoint(
+                appliedCursor: 2,
+                pendingReconciliationScopes: ["messages"]
+            ))
+        #expect(try await database.markRealtimeReconciled(
+            accountID: accountID,
+            scopes: ["messages"],
+            ifAppliedCursorEquals: 2
+        ))
+    }
+
+    @Test("Replay reset installs its cursor only after every other scope closes")
+    func replayResetCompletionBoundary() async throws {
+        let path = temporaryDatabasePath("realtime-reset-boundary")
+        defer { removeDatabase(at: path) }
+        let database = try NexusDatabase(path: path)
+        let accountID = AccountID("account")
+
+        _ = try await database.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("event"),
+            cursor: 5_000,
+            pendingReconciliationScopes: ["chats"]
+        )
+        try await database.requireRealtimeReconciliation(
+            accountID: accountID,
+            scopes: ["replay_reset"]
+        )
+
+        #expect(!(try await database.completeRealtimeReplayReset(
+            accountID: accountID,
+            reconciledCursor: 1_200,
+            ifAppliedCursorEquals: 5_000
+        )))
+        #expect(try await database.markRealtimeReconciled(
+            accountID: accountID,
+            scopes: ["chats"],
+            ifAppliedCursorEquals: 5_000
+        ))
+        #expect(try await database.completeRealtimeReplayReset(
+            accountID: accountID,
+            reconciledCursor: 1_200,
+            ifAppliedCursorEquals: 5_000
+        ))
+        #expect(try await database.realtimeCheckpoint(accountID: accountID)
+            == RealtimeCheckpoint(appliedCursor: 1_200))
+    }
+
+    @Test("Replay message invalidation preserves outbox, draft and checkpoint")
+    func replayMessageProjectionInvalidation() async throws {
+        let path = temporaryDatabasePath("realtime-message-invalidation")
+        defer { removeDatabase(at: path) }
+        let database = try NexusDatabase(path: path)
+        let accountID = AccountID("account")
+        let chatID = ChatID("chat")
+        let acceptedClientID = ClientMessageID("accepted-client")
+        let queuedClientID = ClientMessageID("queued-client")
+        let accepted = Message(
+            accountID: accountID,
+            chatID: chatID,
+            clientMessageID: acceptedClientID,
+            senderID: UserID("me"),
+            content: .text("accepted"),
+            createdAt: Date(timeIntervalSince1970: 1),
+            deliveryState: .submitting,
+            isOutgoing: true
+        )
+        let queued = Message(
+            accountID: accountID,
+            chatID: chatID,
+            clientMessageID: queuedClientID,
+            senderID: UserID("me"),
+            content: .text("queued"),
+            createdAt: Date(timeIntervalSince1970: 2),
+            deliveryState: .queued,
+            isOutgoing: true
+        )
+        try await database.upsert([accepted, queued])
+        try await database.acknowledge(
+            accountID: accountID,
+            chatID: chatID,
+            clientMessageID: acceptedClientID,
+            serverMessageID: MessageID("server-accepted"),
+            sequence: 10,
+            version: 1
+        )
+        try await database.saveDraft(
+            "draft",
+            accountID: accountID,
+            chatID: chatID
+        )
+        _ = try await database.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("reset-event"),
+            cursor: 50,
+            pendingReconciliationScopes: ["messages", "replay_reset"]
+        )
+
+        try await database.invalidateAuthoritativeMessageProjection(
+            accountID: accountID
+        )
+
+        let remaining = try await database.messages(
+            accountID: accountID,
+            chatID: chatID,
+            beforeSequence: nil,
+            limit: 20
+        )
+        #expect(remaining.map(\.clientMessageID) == [queuedClientID])
+        #expect(try await database.draft(
+            accountID: accountID,
+            chatID: chatID
+        ) == "draft")
+        #expect(try await database.realtimeCheckpoint(accountID: accountID)
+            == RealtimeCheckpoint(
+                appliedCursor: 50,
+                pendingReconciliationScopes: ["messages", "replay_reset"]
+            ))
+    }
+
     @Test("Version three migrates conservatively and survives a reopen")
     func migrationAndReopen() async throws {
         let path = temporaryDatabasePath("realtime-migration")

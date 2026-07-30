@@ -35,6 +35,50 @@ final class ChatListStoreTests: XCTestCase {
         XCTAssertNotNil(store.lastErrorMessage)
     }
 
+    func testAuthoritativeReconciliationRejectsCacheFallback() async {
+        let accountID = AccountID("account")
+        let repository = StubChatListRepository(
+            cached: [.inbox: [
+                makeChat(
+                    accountID: accountID,
+                    id: "cached",
+                    title: "Cached"
+                ),
+            ]],
+            refreshed: [:],
+            refreshError: .offline
+        )
+        let store = ChatListStore(
+            accountID: accountID,
+            repository: repository
+        )
+
+        let reconciled = await store.reconcileAuthoritatively()
+        XCTAssertFalse(reconciled)
+        XCTAssertEqual(store.dataOrigin, .cache)
+    }
+
+    func testAuthoritativeReconciliationAcceptsExactRemoteGeneration() async {
+        let accountID = AccountID("account")
+        let remote = makeChat(
+            accountID: accountID,
+            id: "remote",
+            title: "Remote"
+        )
+        let store = ChatListStore(
+            accountID: accountID,
+            repository: StubChatListRepository(
+                cached: [:],
+                refreshed: [.inbox: [remote]]
+            )
+        )
+
+        let reconciled = await store.reconcileAuthoritatively()
+        XCTAssertTrue(reconciled)
+        XCTAssertEqual(store.chats.map(\.chatID), [ChatID("remote")])
+        XCTAssertEqual(store.dataOrigin, .remote)
+    }
+
     func testRemoteRowsReplaceCacheAndUseStableOrdering() async {
         let accountID = AccountID("account")
         let cached = makeChat(

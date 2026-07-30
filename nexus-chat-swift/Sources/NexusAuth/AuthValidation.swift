@@ -12,13 +12,22 @@ public enum AuthInputValidator {
         let value = input
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
+        let addressParts = value.split(
+            separator: "@",
+            omittingEmptySubsequences: false
+        )
         guard value.count <= 254,
-              let separator = value.lastIndex(of: "@"),
-              separator != value.startIndex,
-              separator < value.index(before: value.endIndex),
-              value[value.index(after: separator)...].contains("."),
+              addressParts.count == 2,
+              !addressParts[0].isEmpty,
+              addressParts[0].count <= 64,
+              !addressParts[1].isEmpty,
+              addressParts[1].contains("."),
+              !addressParts[1].hasPrefix("."),
+              !addressParts[1].hasSuffix("."),
+              !value.contains(".."),
               !value.unicodeScalars.contains(where: {
-                  CharacterSet.controlCharacters.contains($0)
+                  CharacterSet.whitespacesAndNewlines.contains($0)
+                      || CharacterSet.controlCharacters.contains($0)
               })
         else { throw AuthValidationError.invalidEmail }
         return value

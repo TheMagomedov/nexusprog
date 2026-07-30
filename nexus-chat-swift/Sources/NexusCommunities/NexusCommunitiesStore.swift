@@ -46,6 +46,7 @@ public final class NexusCommunitiesStore {
   @ObservationIgnored private var userSearchTask: Task<Void, Never>?
   @ObservationIgnored private var userSearchGeneration = UUID()
   @ObservationIgnored private var generation = UUID()
+  @ObservationIgnored private var authoritativeRefreshGeneration: UUID?
 
   public init(
     currentUserID: String,
@@ -105,6 +106,24 @@ public final class NexusCommunitiesStore {
   }
 
   public func refresh() {
+    scheduleRefresh()
+  }
+
+  /// Reconciliation is stricter than the presentation refresh: both contacts
+  /// and communities must come from this exact remote generation. The regular
+  /// UI may retain partial content, but a partial response cannot close a
+  /// durable realtime scope.
+  public func reconcileAuthoritatively() async -> Bool {
+    let requestGeneration = scheduleRefresh()
+    let task = loadTask
+    await task?.value
+    return !Task.isCancelled
+      && generation == requestGeneration
+      && authoritativeRefreshGeneration == requestGeneration
+  }
+
+  @discardableResult
+  private func scheduleRefresh() -> UUID {
     loadTask?.cancel()
     let requestGeneration = UUID()
     generation = requestGeneration
@@ -112,6 +131,7 @@ public final class NexusCommunitiesStore {
       guard let self else { return }
       await self.performRefresh(generation: requestGeneration)
     }
+    return requestGeneration
   }
 
   public func cancel() {
@@ -973,6 +993,9 @@ public final class NexusCommunitiesStore {
     } else {
       errorMessage = firstError.map(Self.message(for:))
       updatePhase()
+    }
+    if firstError == nil {
+      authoritativeRefreshGeneration = requestGeneration
     }
     finishRefresh(generation: requestGeneration)
   }

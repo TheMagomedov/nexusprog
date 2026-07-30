@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Dispatch
 import Foundation
 import Observation
 
@@ -14,6 +15,7 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     private(set) var isPreparing = false
     private(set) var isRecording = false
     private(set) var elapsedSeconds = 0
+    private(set) var recordingStartedAt: Date?
     private(set) var errorMessage: String?
     private(set) var captureSession: AVCaptureSession?
     private(set) var completedDraft: RecordedVideoNoteDraft?
@@ -22,27 +24,37 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     @ObservationIgnored private var rotationCoordinator:
         AVCaptureDevice.RotationCoordinator?
     @ObservationIgnored private var meterTask: Task<Void, Never>?
-    @ObservationIgnored private var startedAt: Date?
     @ObservationIgnored private var fileURL: URL?
     @ObservationIgnored private var discardAfterRecording = false
     @ObservationIgnored private var finishContinuation:
         CheckedContinuation<RecordedVideoNoteDraft?, Never>?
+    @ObservationIgnored private var startGeneration: UInt64 = 0
 
     let maximumDurationSeconds = 60
 
     func start() async {
         guard !isPreparing, !isRecording else { return }
+        startGeneration &+= 1
+        let generation = startGeneration
         isPreparing = true
         errorMessage = nil
         completedDraft = nil
         discardAfterRecording = false
-        defer { isPreparing = false }
+        defer {
+            if generation == startGeneration {
+                isPreparing = false
+            }
+        }
 
-        guard await requestAccess(for: .video) else {
+        let hasVideoAccess = await requestAccess(for: .video)
+        guard generation == startGeneration, !Task.isCancelled else { return }
+        guard hasVideoAccess else {
             errorMessage = "Разрешите доступ к камере в настройках iPhone"
             return
         }
-        guard await requestAccess(for: .audio) else {
+        let hasAudioAccess = await requestAccess(for: .audio)
+        guard generation == startGeneration, !Task.isCancelled else { return }
+        guard hasAudioAccess else {
             errorMessage = "Разрешите доступ к микрофону в настройках iPhone"
             return
         }
@@ -52,10 +64,11 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
             captureSession = configured.session
             movieOutput = configured.output
             let session = configured.session
-            await Task.detached(priority: .userInitiated) {
-                session.startRunning()
-            }.value
-            try Task.checkCancellation()
+            await VideoNoteCaptureSessionExecutor.start(session)
+            guard generation == startGeneration, !Task.isCancelled else {
+                await VideoNoteCaptureSessionExecutor.stop(session)
+                return
+            }
 
             let target = try Self.makeTargetURL()
             fileURL = target
@@ -70,7 +83,7 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
             configured.output.maxRecordedFileSize =
                 MessagingAttachmentLimits.maximumUploadBytes
             configured.output.startRecording(to: target, recordingDelegate: self)
-            startedAt = .now
+            recordingStartedAt = .now
             elapsedSeconds = 0
             isRecording = true
             startElapsedTimer()
@@ -91,6 +104,7 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     }
 
     func cancel() {
+        startGeneration &+= 1
         discardAfterRecording = true
         if isRecording, let movieOutput {
             movieOutput.stopRecording()
@@ -128,7 +142,11 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
             1,
             min(
                 maximumDurationSeconds,
-                Int(ceil(startedAt.map { Date.now.timeIntervalSince($0) } ?? 0))
+                Int(ceil(
+                    recordingStartedAt.map {
+                        Date.now.timeIntervalSince($0)
+                    } ?? 0
+                ))
             )
         )
         let shouldKeep = successful
@@ -234,12 +252,21 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
         meterTask?.cancel()
         meterTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(150))
+                try? await Task.sleep(for: .milliseconds(100))
                 guard let self, self.isRecording else { return }
-                self.elapsedSeconds = min(
-                    self.maximumDurationSeconds,
-                    max(0, Int(Date.now.timeIntervalSince(self.startedAt ?? .now)))
+                let elapsed = min(
+                    Double(self.maximumDurationSeconds),
+                    max(
+                        0,
+                        Date.now.timeIntervalSince(
+                            self.recordingStartedAt ?? .now
+                        )
+                    )
                 )
+                let seconds = Int(elapsed)
+                if seconds != self.elapsedSeconds {
+                    self.elapsedSeconds = seconds
+                }
             }
         }
     }
@@ -264,8 +291,9 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
         captureSession = nil
         movieOutput = nil
         rotationCoordinator = nil
+        isPreparing = false
         isRecording = false
-        startedAt = nil
+        recordingStartedAt = nil
         elapsedSeconds = 0
         discardAfterRecording = false
         if deleteFile, let fileURL {
@@ -273,7 +301,7 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
         }
         fileURL = nil
         if let session {
-            Task.detached(priority: .utility) { session.stopRunning() }
+            VideoNoteCaptureSessionExecutor.scheduleStop(session)
         }
     }
 
@@ -288,6 +316,56 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
 
     nonisolated private static func makeTargetURL() throws -> URL {
         try AttachmentDraftStager.makeVideoNoteDraftURL()
+    }
+}
+
+private enum VideoNoteCaptureSessionExecutor {
+    private final class SessionBox: @unchecked Sendable {
+        let value: AVCaptureSession
+
+        init(_ value: AVCaptureSession) {
+            self.value = value
+        }
+    }
+
+    private static let queue = DispatchQueue(
+        label: "com.nexuscorp.chat.video-note.capture-session",
+        qos: .userInitiated
+    )
+
+    static func start(_ session: AVCaptureSession) async {
+        let box = SessionBox(session)
+        await withCheckedContinuation { continuation in
+            queue.async {
+                if !box.value.isRunning {
+                    box.value.startRunning()
+                }
+                continuation.resume()
+            }
+        }
+    }
+
+    static func stop(_ session: AVCaptureSession) async {
+        let box = SessionBox(session)
+        await withCheckedContinuation { continuation in
+            queue.async {
+                if box.value.isRunning {
+                    box.value.stopRunning()
+                }
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Enqueueing is synchronous, so a subsequent `start` from a new recorder
+    /// is ordered after this teardown even though UI cancellation stays fast.
+    static func scheduleStop(_ session: AVCaptureSession) {
+        let box = SessionBox(session)
+        queue.async {
+            if box.value.isRunning {
+                box.value.stopRunning()
+            }
+        }
     }
 }
 

@@ -82,6 +82,154 @@ struct ComposerCaptureStateMachineTests {
             #expect(machine.phase == .idle)
         }
     }
+
+    @Test("A moved pre-hold touch does not accidentally switch capture mode")
+    func movedTouchDoesNotToggleMode() {
+        var machine = ComposerCaptureStateMachine(mode: .voice)
+        var drag = ComposerCaptureDragState()
+
+        drag.begin()
+        _ = machine.pressBegan()
+        _ = drag.update(
+            horizontalTranslation: -20,
+            verticalTranslation: 0,
+            commitsMilestones: false
+        )
+
+        #expect(!drag.isTap)
+        #expect(machine.pressEnded(allowModeChange: drag.isTap) == .none)
+        #expect(machine.mode == .voice)
+        #expect(machine.phase == .idle)
+    }
+
+    @Test("Returning to the origin after a quick drag is not a tap")
+    func maximumTravelPreventsModeToggle() {
+        var machine = ComposerCaptureStateMachine(mode: .voice)
+        var drag = ComposerCaptureDragState()
+
+        drag.begin()
+        _ = machine.pressBegan()
+        _ = drag.update(
+            horizontalTranslation: -30,
+            verticalTranslation: 0,
+            commitsMilestones: false
+        )
+        _ = drag.update(
+            horizontalTranslation: 0,
+            verticalTranslation: 0,
+            commitsMilestones: false
+        )
+
+        #expect(drag.maximumTravel == 30)
+        #expect(!drag.isTap)
+        #expect(machine.pressEnded(allowModeChange: drag.isTap) == .none)
+        #expect(machine.mode == .voice)
+    }
+
+    @Test("An early upward drag locks when the hold is recognized")
+    func earlyDragIsReevaluatedAtRecognition() {
+        var drag = ComposerCaptureDragState()
+        drag.begin()
+
+        #expect(drag.update(
+            horizontalTranslation: -4,
+            verticalTranslation: -74,
+            commitsMilestones: false
+        ) == nil)
+        #expect(drag.axis == .vertical)
+        #expect(drag.lockProgress == 1)
+        #expect(!drag.isLocked)
+
+        #expect(drag.activate() == .locked)
+        #expect(drag.isLocked)
+        #expect(!drag.isCancelArmed)
+    }
+
+    @Test("The accessible lock action reaches the same locked state")
+    func accessibleLockAction() {
+        var drag = ComposerCaptureDragState()
+        drag.begin()
+
+        #expect(drag.lock() == .locked)
+        #expect(drag.isLocked)
+        #expect(drag.axis == .vertical)
+        #expect(drag.lockProgress == 1)
+        #expect(drag.lock() == nil)
+    }
+
+    @Test("Cancel threshold and hysteresis emit one milestone per crossing")
+    func cancelThresholdHysteresis() {
+        var drag = ComposerCaptureDragState()
+        drag.begin()
+
+        #expect(drag.update(
+            horizontalTranslation: -71,
+            verticalTranslation: -2,
+            commitsMilestones: true
+        ) == nil)
+        #expect(!drag.isCancelArmed)
+        #expect(drag.cancelProgress < 1)
+
+        #expect(drag.update(
+            horizontalTranslation: -72,
+            verticalTranslation: -2,
+            commitsMilestones: true
+        ) == .cancelArmed)
+        #expect(drag.isCancelArmed)
+        #expect(drag.cancelProgress == 1)
+
+        #expect(drag.update(
+            horizontalTranslation: -78,
+            verticalTranslation: -2,
+            commitsMilestones: true
+        ) == nil)
+        #expect(drag.update(
+            horizontalTranslation: -61,
+            verticalTranslation: -2,
+            commitsMilestones: true
+        ) == nil)
+        #expect(drag.isCancelArmed)
+        #expect(drag.cancelProgress == 1)
+
+        #expect(drag.update(
+            horizontalTranslation: -60,
+            verticalTranslation: -2,
+            commitsMilestones: true
+        ) == .cancelDisarmed)
+        #expect(!drag.isCancelArmed)
+    }
+
+    @Test("A diagonal drag stays neutral until one axis clearly dominates")
+    func diagonalAxisArbitration() {
+        var diagonal = ComposerCaptureDragState()
+        diagonal.begin()
+        #expect(diagonal.update(
+            horizontalTranslation: -90,
+            verticalTranslation: -90,
+            commitsMilestones: true
+        ) == nil)
+        #expect(diagonal.axis == .undecided)
+        #expect(!diagonal.isCancelArmed)
+        #expect(!diagonal.isLocked)
+
+        var horizontal = ComposerCaptureDragState()
+        horizontal.begin()
+        #expect(horizontal.update(
+            horizontalTranslation: -80,
+            verticalTranslation: -30,
+            commitsMilestones: true
+        ) == .cancelArmed)
+        #expect(horizontal.axis == .horizontal)
+
+        var vertical = ComposerCaptureDragState()
+        vertical.begin()
+        #expect(vertical.update(
+            horizontalTranslation: -28,
+            verticalTranslation: -70,
+            commitsMilestones: true
+        ) == .locked)
+        #expect(vertical.axis == .vertical)
+    }
 }
 
 @Suite("Composer accessory state machine")

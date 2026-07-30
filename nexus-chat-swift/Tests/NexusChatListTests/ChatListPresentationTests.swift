@@ -6,6 +6,10 @@ final class ChatListPresentationTests: XCTestCase {
     func testStructuredFigmaChatListMetricsRemainStable() {
         XCTAssertEqual(ChatListFigmaMetrics.titleBarHeight, 52)
         XCTAssertEqual(ChatListFigmaMetrics.expandedStoriesHeight, 101)
+        XCTAssertEqual(
+            ChatListFigmaMetrics.storyProjectionActivationProgress,
+            0.44
+        )
         XCTAssertEqual(ChatListFigmaMetrics.foldersRegionHeight, 51)
         XCTAssertEqual(ChatListFigmaMetrics.folderRailHeight, 41)
         XCTAssertEqual(ChatListFigmaMetrics.folderItemHeight, 35)
@@ -156,6 +160,149 @@ final class ChatListPresentationTests: XCTestCase {
         )
         XCTAssertEqual(ChatListStoryRailPolicy.collapseProgress(for: 78), 0)
         XCTAssertEqual(ChatListStoryRailPolicy.collapseProgress(for: 200), 0)
+    }
+
+    func testExpandedStoryGestureUsesALocalZeroInBothDirections() {
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.gestureOffset(
+                startOffset: -101,
+                translationY: 92,
+                restingExpanded: true
+            ),
+            -92
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.gestureOffset(
+                startOffset: -101,
+                translationY: -18,
+                restingExpanded: true
+            ),
+            18
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.collapseProgress(
+                for: ChatListStoryRailPolicy.gestureOffset(
+                    startOffset: -101,
+                    translationY: -18,
+                    restingExpanded: true
+                )
+            ),
+            ChatListStoryRailPolicy.collapseProgress(for: 18)
+        )
+    }
+
+    func testMidListDownwardScrollCanNeverLaunchStories() {
+        XCTAssertTrue(
+            ChatListStoryRailPolicy.startsAtVisualTop(
+                normalizedOffset: 17.9,
+                restingExpanded: true
+            ),
+            "The expanded hysteresis range is still the visual top"
+        )
+        XCTAssertFalse(
+            ChatListStoryRailPolicy.startsAtVisualTop(
+                normalizedOffset: 60,
+                restingExpanded: true
+            )
+        )
+        XCTAssertFalse(
+            ChatListStoryRailPolicy.startsAtVisualTop(
+                normalizedOffset: 17.9,
+                restingExpanded: false
+            )
+        )
+        XCTAssertFalse(
+            ChatListStoryRailPolicy.tracksPan(
+                translationY: 120,
+                startedAtTop: false,
+                restingExpanded: true
+            )
+        )
+        XCTAssertFalse(
+            ChatListStoryRailPolicy.tracksPan(
+                translationY: 120,
+                startedAtTop: false,
+                restingExpanded: false
+            )
+        )
+        XCTAssertTrue(
+            ChatListStoryRailPolicy.tracksPan(
+                translationY: -24,
+                startedAtTop: false,
+                restingExpanded: true
+            ),
+            "An upward list gesture may still collapse an open rail"
+        )
+        XCTAssertTrue(
+            ChatListStoryRailPolicy.tracksPan(
+                translationY: 120,
+                startedAtTop: true,
+                restingExpanded: true
+            )
+        )
+    }
+
+    func testStrongStoryPullHasASeparateViewerLaunchStage() {
+        let expansion = ChatListStoryRailPolicy.fullExpansionDistance
+        let launch = ChatListStoryRailPolicy.firstStoryLaunchDistance
+
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: 0,
+                restingExpanded: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: -expansion,
+                restingExpanded: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: -(expansion + (launch / 2)),
+                restingExpanded: false
+            ),
+            0.5,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: -(expansion + launch),
+                restingExpanded: false
+            ),
+            1
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: -(launch / 2),
+                restingExpanded: true
+            ),
+            0.5,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: -launch,
+                restingExpanded: true
+            ),
+            1
+        )
+        XCTAssertEqual(
+            ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: -1_000,
+                restingExpanded: false
+            ),
+            1
+        )
+        XCTAssertFalse(
+            ChatListStoryRailPolicy.shouldLaunchFirstStory(progress: 0.999)
+        )
+        XCTAssertTrue(
+            ChatListStoryRailPolicy.shouldLaunchFirstStory(progress: 1)
+        )
     }
 
     func testStoryRailSettlesWithStableHysteresis() {

@@ -6,8 +6,11 @@ Project: `Nexus.xcodeproj`, scheme `Nexus`
 
 ## Latest handoff 0035 verification — 2026-07-23
 
-The complete post-integration sequential package run passes **62 XCTest + 563
-Swift Testing = 625 tests**, with zero failures. This includes deterministic
+> This section is retained as dated build evidence. Current suite membership and
+> totals are reported by `Native Swift CI`, not by a mutable number in this file.
+
+The complete post-integration sequential package run completed with zero
+failures. This includes deterministic
 regressions for realtime/call lifecycle generations, replay and mandatory
 update gates, durable special-media CAS/context isolation, strict share/export
 capability refresh, account purge tombstones, logout completion and serialized
@@ -57,10 +60,10 @@ authenticated end-to-end acceptance: the handoff archive still supplies
 neither a runnable backend nor a staging/test account. The dated historical
 baselines below remain unchanged.
 
-## Latest regression addendum — 2026-07-19
+## Regression addendum — 2026-07-19
 
-After the Figma chat-list/conversation/profile slices and group-author data
-projection were integrated, the complete package suite passed **393/393**
+At that snapshot, after the Figma chat-list/conversation/profile slices and
+group-author data projection were integrated, the complete package suite passed **393/393**
 tests: **49 XCTest + 344 Swift Testing**, with zero failures. The package build
 also passes. This latest run covers the chat-scoped bulk member directory,
 coalescing/cache invalidation, current-directory-over-snapshot resolution,
@@ -358,10 +361,11 @@ still require backend/legal review against the shipped binary and operations.
 
 ## Remaining blockers and mandatory evidence
 
-1. **APNs credential incident:** the exposed APNs private key must be revoked
-   and rotated. Copies must be removed through the approved process, and secret
-   scanning must prevent recurrence. A successful build does not neutralize an
-   exposed credential.
+1. **APNs credential incident:** the ignored local `.p8` copy was removed on
+   2026-07-26 and native release verification now blocks tracked private-key
+   material. The exposed key still must be revoked/rotated by the environment
+   owner, with backup/artifact/history scans retained as evidence. A successful
+   build does not neutralize an exposed credential.
 2. **Account deletion qualification:** run the integrated challenge/confirm
    contract against a disposable staging account on a signed device and retain
    evidence for email delivery, retry/expiry/attempt limits, ambiguous timeout
@@ -376,12 +380,17 @@ still require backend/legal review against the shipped binary and operations.
    answer SDP after acceptance.
 5. **Signing and distribution:** complete signed device install, entitlements,
    PushKit/APNs, archive, TestFlight, install-over, and rollback tests.
-6. **Firebase production identity:** supply the authoritative production
-   Firebase project, matching `GoogleService-Info.plist`, Messaging dependency,
-   and confirmation that backend Admin SDK and APNs configuration match it.
-7. **Realtime durability:** supply the main-WebSocket replay cursor, durable ACK
-   boundary and session-revocation schema. Until then events remain bounded
-   REST invalidation hints and are not acknowledged as durable UI state.
+6. **Firebase production identity:** the exact Firebase Apple SDK 12.14.0
+   Messaging products and native client plist are now linked. The environment
+   owner must confirm that this is the authoritative production project,
+   restrict the client key, prove backend Admin SDK/APNs identity matches, and
+   retain a signed-device end-to-end FCM token/delivery trace.
+7. **Realtime backend qualification:** the client now persists the
+   main-WebSocket cursor, event receipts and pending REST scopes, uses cursor
+   CAS, completes replay reset atomically and ACKs only after durable commit.
+   Supply the complete versioned event/retention/session-revocation catalog and
+   signed offline/duplicate/out-of-order/reconnect evidence. Event bodies remain
+   bounded REST invalidation hints rather than direct UI state.
 8. **Structured sends and folders:** supply exact typed contact/location/poll/
    checklist send DTOs, mutation/error/idempotency fixtures, and an authoritative
    folder API. Receive-only cards are not evidence of typed-send support, and
@@ -430,8 +439,8 @@ before release or a claim of complete parity.
 ## 2026-07-18 incremental Figma conversation verification
 
 The structured conversation and chat-list slices were rebuilt with extracted
-toolbar, write-bar, message, background, row, folder and story metrics. The
-current Debug Simulator build passed, and the latest complete package suite
+toolbar, write-bar, message, background, row, folder and story metrics. That
+dated Debug Simulator build passed, and its recorded complete package suite
 passed `393/393` tests (`49` XCTest plus `344` Swift Testing). Normalized
 reference/actual/diff/overlay sets now exist under
 `artifacts/visual/conversation-personal/6802-19987/light` and

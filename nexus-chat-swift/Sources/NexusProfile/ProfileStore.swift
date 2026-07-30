@@ -1073,12 +1073,67 @@ public final class ProfileStore {
     public func waitForPhotoOperation() async { await photoTask?.value }
     public func waitForSessionOperation() async { await sessionTask?.value }
     public func waitForPrivacyOperation() async { await privacyTask?.value }
+    public func waitForBlockedUsersOperation() async { await blockedTask?.value }
     public func waitForDataOperation() async { await dataTask?.value }
     public func waitForMutation() async { await mutationTask?.value }
     public func waitForQRCodeOperation() async { await qrCodeTask?.value }
     public func waitForEntitlementsOperation() async { await entitlementsTask?.value }
     public func waitForBillingOperation() async { await billingTask?.value }
     public func waitForAppLockOperation() async { await appLockTask?.value }
+
+    /// Reloads every server-owned profile projection used by the profile
+    /// surface and succeeds only if neither exact request was superseded.
+    public func reconcileProfileAuthoritatively() async -> Bool {
+        loadProfile()
+        let expectedProfileGeneration = profileGeneration
+        let expectedProfileTask = profileTask
+        loadProfilePhotos()
+        let expectedPhotoGeneration = photoGeneration
+        let expectedPhotoTask = photoTask
+
+        await expectedProfileTask?.value
+        await expectedPhotoTask?.value
+        return !Task.isCancelled
+            && profileGeneration == expectedProfileGeneration
+            && photoGeneration == expectedPhotoGeneration
+            && profilePhase == .loaded
+            && photoPhase == .loaded
+    }
+
+    public func reconcileSessionsAuthoritatively() async -> Bool {
+        loadSessions()
+        let expectedGeneration = sessionGeneration
+        let expectedTask = sessionTask
+        await expectedTask?.value
+        return !Task.isCancelled
+            && sessionGeneration == expectedGeneration
+            && sessionsPhase == .loaded
+    }
+
+    /// The realtime `settings` projection spans privacy, app-lock and blocked
+    /// users in this store. All three exact remote operations must complete.
+    public func reconcileSettingsAuthoritatively() async -> Bool {
+        loadPrivacy()
+        let expectedPrivacyGeneration = privacyGeneration
+        let expectedPrivacyTask = privacyTask
+        loadAppLockState()
+        let expectedAppLockGeneration = appLockGeneration
+        let expectedAppLockTask = appLockTask
+        loadBlockedUsers()
+        let expectedBlockedGeneration = blockedGeneration
+        let expectedBlockedTask = blockedTask
+
+        await expectedPrivacyTask?.value
+        await expectedAppLockTask?.value
+        await expectedBlockedTask?.value
+        return !Task.isCancelled
+            && privacyGeneration == expectedPrivacyGeneration
+            && appLockGeneration == expectedAppLockGeneration
+            && blockedGeneration == expectedBlockedGeneration
+            && privacyPhase == .loaded
+            && appLockPhase == .loaded
+            && blockedUsersPhase == .loaded
+    }
 
     private func performProfileMutation(
         successNotice: String,

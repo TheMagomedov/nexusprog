@@ -32,6 +32,81 @@ struct NexusCommunitiesTests {
       == ["offline-alice", "offline-boris", "online-zed"])
   }
 
+  @Test("Member directory computes one stable ordered and filtered snapshot")
+  func memberDirectorySnapshot() {
+    let values = [
+      CommunityMember(
+        userID: "offline-first",
+        username: "vera",
+        displayName: "Вера",
+        isOnline: false
+      ),
+      CommunityMember(
+        userID: "online-first",
+        username: "alice",
+        displayName: "Алиса",
+        isOnline: true
+      ),
+      CommunityMember(
+        userID: "current",
+        username: "me",
+        displayName: "Я",
+        isOnline: false,
+        role: .owner
+      ),
+      CommunityMember(
+        userID: "online-second",
+        username: "boris",
+        displayName: "Борис",
+        isOnline: true
+      ),
+      CommunityMember(
+        userID: "offline-second",
+        username: "sergey",
+        displayName: "Сергей",
+        isOnline: false
+      ),
+    ]
+
+    let complete = CommunityMemberDirectorySnapshot(
+      members: values,
+      currentUserID: "current",
+      query: "  "
+    )
+    #expect(complete.orderedMembers.map(\.id) == [
+      "current",
+      "online-first",
+      "online-second",
+      "offline-first",
+      "offline-second",
+    ])
+    #expect(complete.visibleMembers == complete.orderedMembers)
+
+    let byName = CommunityMemberDirectorySnapshot(
+      members: values,
+      currentUserID: "current",
+      query: "  ЛИС  "
+    )
+    #expect(byName.visibleMembers.map(\.id) == ["online-first"])
+
+    let byUsername = CommunityMemberDirectorySnapshot(
+      members: values,
+      currentUserID: "current",
+      query: "SER"
+    )
+    #expect(byUsername.visibleMembers.map(\.id) == ["offline-second"])
+
+    let byID = CommunityMemberDirectorySnapshot(
+      members: values,
+      currentUserID: "current",
+      query: "SECOND"
+    )
+    #expect(byID.visibleMembers.map(\.id) == [
+      "online-second",
+      "offline-second",
+    ])
+  }
+
   @Test("Contact decoder accepts every confirmed legacy alias")
   func contactAliases() throws {
     let decoder = CommunitiesWireDecoder(
@@ -207,6 +282,26 @@ struct NexusCommunitiesTests {
     store.start()
     #expect(await eventually { store.phase != .idle && !store.isRefreshing })
     #expect(store.mutualGroups(with: "peer").map(\.id) == ["shared"])
+  }
+
+  @Test("Realtime reconciliation rejects a partial community refresh")
+  @MainActor
+  func authoritativeRefreshRequiresBothProjections() async {
+    let client = RecordingCommunitiesHTTPClient(responses: [
+      response("[]"),
+      response(#"{"detail":"offline"}"#, statusCode: 500),
+      response("[]"),
+      response("[]"),
+    ])
+    let store = NexusCommunitiesStore(
+      currentUserID: "me",
+      api: LiveNexusCommunitiesAPI(client: client)
+    )
+
+    #expect(!(await store.reconcileAuthoritatively()))
+    #expect(store.errorMessage != nil)
+    #expect(await store.reconcileAuthoritatively())
+    #expect(store.errorMessage == nil)
   }
 
   @Test("Chat decoder accepts nested list and confirmed aliases")

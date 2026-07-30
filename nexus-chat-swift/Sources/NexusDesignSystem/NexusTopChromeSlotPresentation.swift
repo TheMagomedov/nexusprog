@@ -17,6 +17,30 @@ private struct NexusTopChromeSlotIsActiveKey: EnvironmentKey {
     static let defaultValue = true
 }
 
+private struct NexusTopChromeStoryLaunchProgressKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+private struct NexusTopChromeStoryLaunchRequestKey: EnvironmentKey {
+    static let defaultValue = 0
+}
+
+/// Feature-owned chrome content reports whether a strong pull can resolve to
+/// real content. The host uses this preference to avoid stretching or
+/// committing a launch when Stories has no peer group to open.
+public struct NexusTopChromeStoryLaunchAvailabilityPreferenceKey:
+    PreferenceKey
+{
+    public static let defaultValue = false
+
+    public static func reduce(
+        value: inout Bool,
+        nextValue: () -> Bool
+    ) {
+        value = value || nextValue()
+    }
+}
+
 public extension EnvironmentValues {
     var nexusTopChromeSlotPresentation: NexusTopChromeSlotPresentation {
         get { self[NexusTopChromeSlotPresentationKey.self] }
@@ -29,5 +53,24 @@ public extension EnvironmentValues {
     var nexusTopChromeSlotIsActive: Bool {
         get { self[NexusTopChromeSlotIsActiveKey.self] }
         set { self[NexusTopChromeSlotIsActiveKey.self] = newValue }
+    }
+
+    /// Interactive progress after the story rail is fully expanded. The
+    /// injected stories feature uses it to emphasize the first unread story
+    /// while the host keeps ownership of the native vertical scroll gesture.
+    var nexusTopChromeStoryLaunchProgress: CGFloat {
+        get { self[NexusTopChromeStoryLaunchProgressKey.self] }
+        set {
+            self[NexusTopChromeStoryLaunchProgressKey.self] =
+                min(1, max(0, newValue))
+        }
+    }
+
+    /// Monotonic request emitted when a strong pull crosses its second
+    /// threshold. A request counter avoids coupling the reusable chrome slot
+    /// to any Stories model type.
+    var nexusTopChromeStoryLaunchRequest: Int {
+        get { self[NexusTopChromeStoryLaunchRequestKey.self] }
+        set { self[NexusTopChromeStoryLaunchRequestKey.self] = newValue }
     }
 }

@@ -25,6 +25,18 @@ public enum AuthSuccessNotice: Equatable, Sendable {
     case codeSent
 }
 
+public enum AuthOperation: Equatable, Sendable {
+    case bootstrap
+    case sendEmail
+    case verifyCode
+    case completeProfile
+    case recoverSession
+    case changeEmail
+    case restartRegistration
+    case resendCode
+    case logout
+}
+
 @MainActor
 @Observable
 public final class AuthStore {
@@ -34,11 +46,13 @@ public final class AuthStore {
     public var username = ""
     public var displayName = ""
     public private(set) var isWorking = false
+    public private(set) var activeOperation: AuthOperation?
     public private(set) var errorMessage: String?
+    public private(set) var suggestedEmailMode: AuthMode?
     public private(set) var successNotice: AuthSuccessNotice?
     public private(set) var sendCodeCooldownSeconds = 0
     public private(set) var sendCodeCooldownIsServerEnforced = false
-    public private(set) var resendAttemptsRemaining = 2
+    public private(set) var resendAttemptsRemaining = 3
     public private(set) var verificationCooldownSeconds = 0
 
     private let repository: AuthRepository
@@ -46,21 +60,44 @@ public final class AuthStore {
     private var operationID: UUID?
     private var sendCodeCooldownTask: Task<Void, Never>?
     private var sendCodeCooldownID: UUID?
+    private var sendCodeCooldownDeadline: Date?
     private var verificationCooldownTask: Task<Void, Never>?
     private var verificationCooldownID: UUID?
+    private var verificationCooldownDeadline: Date?
     private var rateLimitErrorID: UUID?
     private var successNoticeTask: Task<Void, Never>?
     private var successNoticeID: UUID?
+    private var successfulResendCount = 0
     private var hasStarted = false
 
     public init(repository: AuthRepository) {
         self.repository = repository
     }
 
+    public var canSubmitEmail: Bool {
+        (try? AuthInputValidator.email(email)) != nil
+    }
+
+    public var canSubmitCode: Bool {
+        (try? AuthInputValidator.code(code)) != nil
+    }
+
+    public var canSubmitProfile: Bool {
+        (try? AuthInputValidator.username(username)) != nil
+            && (try? AuthInputValidator.displayName(displayName)) != nil
+    }
+
+    public var hasProfileDraft: Bool {
+        !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !displayName.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            ).isEmpty
+    }
+
     public func start() {
         guard !hasStarted else { return }
         hasStarted = true
-        run { [repository] in
+        run(.bootstrap) { [repository] in
             let result = await repository.bootstrap()
             guard !Task.isCancelled else { return }
             await MainActor.run {
@@ -78,9 +115,14 @@ public final class AuthStore {
 
     public func submitEmail() {
         guard case let .email(mode) = route else { return }
+        guard !isWorking else { return }
         guard sendCodeCooldownSeconds == 0 else { return }
+        guard canSubmitEmail else {
+            show(AuthValidationError.invalidEmail)
+            return
+        }
         let value = email
-        run { [repository] in
+        run(.sendEmail) { [repository] in
             do {
                 let challenge = try await repository.sendCode(
                     email: value,
@@ -91,7 +133,7 @@ public final class AuthStore {
                     self.email = challenge.email
                     self.code = ""
                     self.route = .code(challenge)
-                    self.resetResendBurst()
+                    self.startInitialResendCooldown()
                     self.showCodeSentNotice()
                 }
             } catch {
@@ -103,10 +145,15 @@ public final class AuthStore {
 
     public func submitCode() {
         guard case let .code(challenge) = route else { return }
+        guard !isWorking else { return }
         guard verificationCooldownSeconds == 0 else { return }
+        guard canSubmitCode else {
+            show(AuthValidationError.invalidCode)
+            return
+        }
         dismissSuccessNotice()
         let value = code
-        run { [repository] in
+        run(.verifyCode) { [repository] in
             do {
                 let outcome = try await repository.verifyCode(
                     challenge: challenge,
@@ -154,9 +201,19 @@ public final class AuthStore {
 
     public func submitProfile() {
         guard case .profileSetup = route else { return }
+        guard !isWorking else { return }
+        guard verificationCooldownSeconds == 0 else { return }
+        guard canSubmitProfile else {
+            if (try? AuthInputValidator.displayName(displayName)) == nil {
+                show(AuthValidationError.invalidDisplayName)
+            } else {
+                show(AuthValidationError.invalidUsername)
+            }
+            return
+        }
         let username = username
         let displayName = displayName
-        run { [repository] in
+        run(.completeProfile) { [repository] in
             do {
                 let outcome = try await repository.completeProfile(
                     username: username,
@@ -176,7 +233,7 @@ public final class AuthStore {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                await self.show(error)
+                await self.show(error, rateLimitTarget: .profile)
             }
         }
     }
@@ -186,7 +243,7 @@ public final class AuthStore {
     /// cannot consume or replay an OTP.
     public func retrySessionRecovery() {
         guard case .sessionRecovery = route else { return }
-        run { [repository] in
+        run(.recoverSession) { [repository] in
             let result = await repository.bootstrap()
             guard !Task.isCancelled else { return }
             await MainActor.run {
@@ -205,7 +262,7 @@ public final class AuthStore {
         }
         dismissSuccessNotice()
         stopVerificationCooldown()
-        run { [repository] in
+        run(.changeEmail) { [repository] in
             do {
                 try await repository.cancelPendingChallenge()
                 guard !Task.isCancelled else { return }
@@ -220,12 +277,34 @@ public final class AuthStore {
         }
     }
 
+    public func restartRegistration() {
+        guard case .profileSetup = route, !isWorking else { return }
+        dismissSuccessNotice()
+        run(.restartRegistration) { [repository] in
+            do {
+                try await repository.cancelPendingProfileSetup()
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self.code = ""
+                    self.username = ""
+                    self.displayName = ""
+                    self.stopVerificationCooldown()
+                    self.route = .email(.registration)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await self.show(error)
+            }
+        }
+    }
+
     public func resendCode() {
         guard case let .code(challenge) = route else { return }
+        guard !isWorking else { return }
         guard sendCodeCooldownSeconds == 0 else { return }
-        guard resendAttemptsRemaining > 0 else { return }
         dismissSuccessNotice()
-        run { [repository] in
+        let codeAtRequestStart = code
+        run(.resendCode) { [repository] in
             do {
                 let refreshed = try await repository.sendCode(
                     email: challenge.email,
@@ -233,7 +312,12 @@ public final class AuthStore {
                 )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    self.code = ""
+                    // AutoFill can deliver the newly requested OTP while the
+                    // resend request is still in flight. Clear only the old
+                    // value that existed when the request began.
+                    if self.code == codeAtRequestStart {
+                        self.code = ""
+                    }
                     self.route = .code(refreshed)
                     self.recordSuccessfulResend()
                     self.showCodeSentNotice()
@@ -252,7 +336,8 @@ public final class AuthStore {
     ) {
         operation?.cancel()
         isWorking = false
-        run { [repository] in
+        activeOperation = nil
+        run(.logout) { [repository] in
             do {
                 try await repository.logout()
                 guard !Task.isCancelled else {
@@ -301,6 +386,7 @@ public final class AuthStore {
         operation = nil
         operationID = nil
         isWorking = false
+        activeOperation = nil
         route = .email(.signIn)
         code = ""
         username = ""
@@ -318,6 +404,7 @@ public final class AuthStore {
         operation = nil
         operationID = nil
         isWorking = false
+        activeOperation = nil
         route = .email(.signIn)
         email = ""
         code = ""
@@ -334,6 +421,7 @@ public final class AuthStore {
         operation = nil
         operationID = nil
         isWorking = false
+        activeOperation = nil
         dismissSuccessNotice()
     }
 
@@ -346,6 +434,7 @@ public final class AuthStore {
         operationID = nil
         hasStarted = true
         isWorking = false
+        activeOperation = nil
         errorMessage = nil
         dismissSuccessNotice()
         stopSendCodeCooldown()
@@ -357,6 +446,30 @@ public final class AuthStore {
     public func clearError() {
         rateLimitErrorID = nil
         errorMessage = nil
+        suggestedEmailMode = nil
+    }
+
+    public func emailInputDidChange() {
+        guard case .email = route else { return }
+        clearEditableInputError()
+    }
+
+    public func codeInputDidChange() {
+        guard case .code = route else { return }
+        clearEditableInputError()
+    }
+
+    public func profileInputDidChange() {
+        guard case .profileSetup = route else { return }
+        clearEditableInputError()
+    }
+
+    /// Clears a stale field/server error as soon as the user corrects input.
+    /// An active server Retry-After notice remains authoritative.
+    private func clearEditableInputError() {
+        guard rateLimitErrorID == nil else { return }
+        errorMessage = nil
+        suggestedEmailMode = nil
     }
 
     public func dismissSuccessNotice() {
@@ -367,12 +480,15 @@ public final class AuthStore {
     }
 
     private func run(
+        _ activeOperation: AuthOperation,
         _ work: @escaping @Sendable () async -> Void
     ) {
         guard !isWorking else { return }
         isWorking = true
+        self.activeOperation = activeOperation
         rateLimitErrorID = nil
         errorMessage = nil
+        suggestedEmailMode = nil
         operation?.cancel()
         let id = UUID()
         operationID = id
@@ -380,6 +496,7 @@ public final class AuthStore {
             await work()
             guard let self, self.operationID == id else { return }
             self.isWorking = false
+            self.activeOperation = nil
             self.operation = nil
             self.operationID = nil
         }
@@ -422,6 +539,7 @@ public final class AuthStore {
         rateLimitTarget: RateLimitTarget = .none
     ) {
         rateLimitErrorID = nil
+        suggestedEmailMode = nil
         switch error {
         case AuthValidationError.invalidEmail:
             errorMessage = "Введите корректный email"
@@ -433,8 +551,10 @@ public final class AuthStore {
             errorMessage = "Введите отображаемое имя"
         case AuthRemoteError.accountNotFound:
             errorMessage = "Аккаунт не найден. Создайте новый."
+            suggestedEmailMode = .registration
         case AuthRemoteError.emailAlreadyRegistered:
             errorMessage = "Этот email уже зарегистрирован. Войдите в аккаунт."
+            suggestedEmailMode = .signIn
         case AuthRemoteError.accountBlocked:
             errorMessage = "Аккаунт заблокирован"
         case AuthRemoteError.invalidOrExpiredCode:
@@ -462,6 +582,11 @@ public final class AuthStore {
                     serverEnforced: true
                 )
                 startVerificationCooldown(seconds: seconds)
+            case .profile:
+                // Profile completion already owns a consumed temporary token.
+                // Keep all entered fields and block only duplicate completion
+                // requests until the authoritative server limit expires.
+                startVerificationCooldown(seconds: seconds)
             case .none:
                 errorMessage = Self.rateLimitMessage(seconds: seconds)
             }
@@ -479,10 +604,15 @@ public final class AuthStore {
         displaysError: Bool,
         serverEnforced: Bool
     ) {
-        let seconds = max(
-            sendCodeCooldownSeconds,
-            max(1, min(3_600, seconds))
+        let requestedSeconds = max(1, min(3_600, seconds))
+        let requestedDeadline = Date().addingTimeInterval(
+            TimeInterval(requestedSeconds)
         )
+        let deadline = max(
+            sendCodeCooldownDeadline ?? requestedDeadline,
+            requestedDeadline
+        )
+        let seconds = Self.remainingCooldownSeconds(until: deadline)
         let authoritativeServerLimit =
             sendCodeCooldownIsServerEnforced || serverEnforced
         if let previousID = sendCodeCooldownID,
@@ -494,19 +624,23 @@ public final class AuthStore {
         sendCodeCooldownTask?.cancel()
         let id = UUID()
         sendCodeCooldownID = id
+        sendCodeCooldownDeadline = deadline
         sendCodeCooldownSeconds = seconds
         sendCodeCooldownIsServerEnforced = authoritativeServerLimit
-        resendAttemptsRemaining = 0
         if displaysError {
             rateLimitErrorID = id
             errorMessage = Self.rateLimitMessage(seconds: seconds)
         }
         sendCodeCooldownTask = Task { [weak self] in
-            for remaining in stride(from: seconds, through: 1, by: -1) {
+            while true {
                 guard !Task.isCancelled,
                       let self,
                       self.sendCodeCooldownID == id
                 else { return }
+                let remaining = Self.remainingCooldownSeconds(
+                    until: deadline
+                )
+                guard remaining > 0 else { break }
                 self.sendCodeCooldownSeconds = remaining
                 if displaysError, self.rateLimitErrorID == id {
                     self.errorMessage = Self.rateLimitMessage(
@@ -522,8 +656,8 @@ public final class AuthStore {
             else { return }
             self.sendCodeCooldownSeconds = 0
             self.sendCodeCooldownIsServerEnforced = false
-            self.resendAttemptsRemaining = Self.resendBurstLimit
             self.sendCodeCooldownID = nil
+            self.sendCodeCooldownDeadline = nil
             self.sendCodeCooldownTask = nil
             if displaysError, self.rateLimitErrorID == id {
                 self.rateLimitErrorID = nil
@@ -537,9 +671,11 @@ public final class AuthStore {
         sendCodeCooldownTask?.cancel()
         sendCodeCooldownTask = nil
         sendCodeCooldownID = nil
+        sendCodeCooldownDeadline = nil
         sendCodeCooldownSeconds = 0
         sendCodeCooldownIsServerEnforced = false
-        resendAttemptsRemaining = Self.resendBurstLimit
+        successfulResendCount = 0
+        resendAttemptsRemaining = Self.resendEscalationThreshold
         if let id, rateLimitErrorID == id {
             rateLimitErrorID = nil
             errorMessage = nil
@@ -547,10 +683,15 @@ public final class AuthStore {
     }
 
     private func startVerificationCooldown(seconds: Int) {
-        let seconds = max(
-            verificationCooldownSeconds,
-            max(1, min(3_600, seconds))
+        let requestedSeconds = max(1, min(3_600, seconds))
+        let requestedDeadline = Date().addingTimeInterval(
+            TimeInterval(requestedSeconds)
         )
+        let deadline = max(
+            verificationCooldownDeadline ?? requestedDeadline,
+            requestedDeadline
+        )
+        let seconds = Self.remainingCooldownSeconds(until: deadline)
         if let previousID = verificationCooldownID,
            rateLimitErrorID == previousID
         {
@@ -560,15 +701,20 @@ public final class AuthStore {
         verificationCooldownTask?.cancel()
         let id = UUID()
         verificationCooldownID = id
+        verificationCooldownDeadline = deadline
         rateLimitErrorID = id
         verificationCooldownSeconds = seconds
         errorMessage = Self.rateLimitMessage(seconds: seconds)
         verificationCooldownTask = Task { [weak self] in
-            for remaining in stride(from: seconds, through: 1, by: -1) {
+            while true {
                 guard !Task.isCancelled,
                       let self,
                       self.verificationCooldownID == id
                 else { return }
+                let remaining = Self.remainingCooldownSeconds(
+                    until: deadline
+                )
+                guard remaining > 0 else { break }
                 self.verificationCooldownSeconds = remaining
                 if self.rateLimitErrorID == id {
                     self.errorMessage = Self.rateLimitMessage(
@@ -584,6 +730,7 @@ public final class AuthStore {
             else { return }
             self.verificationCooldownSeconds = 0
             self.verificationCooldownID = nil
+            self.verificationCooldownDeadline = nil
             self.verificationCooldownTask = nil
             if self.rateLimitErrorID == id {
                 self.rateLimitErrorID = nil
@@ -597,6 +744,7 @@ public final class AuthStore {
         verificationCooldownTask?.cancel()
         verificationCooldownTask = nil
         verificationCooldownID = nil
+        verificationCooldownDeadline = nil
         verificationCooldownSeconds = 0
         if let id, rateLimitErrorID == id {
             rateLimitErrorID = nil
@@ -636,28 +784,53 @@ public final class AuthStore {
         return "\(minutes):\(padded)"
     }
 
-    private func resetResendBurst() {
+    private func startInitialResendCooldown() {
         stopSendCodeCooldown()
-    }
-
-    private func recordSuccessfulResend() {
-        resendAttemptsRemaining = max(0, resendAttemptsRemaining - 1)
-        guard resendAttemptsRemaining == 0 else { return }
         startSendCodeCooldown(
-            seconds: Self.resendBurstCooldownSeconds,
+            seconds: Self.resendCooldownSeconds(
+                afterSuccessfulResends: successfulResendCount
+            ),
             displaysError: false,
             serverEnforced: false
         )
     }
 
-    /// The first accepted send plus two immediate resends form one burst of
-    /// three server-accepted requests.
-    private static let resendBurstLimit = 2
-    private static let resendBurstCooldownSeconds = 60
+    private func recordSuccessfulResend() {
+        successfulResendCount += 1
+        resendAttemptsRemaining = max(
+            0,
+            Self.resendEscalationThreshold - successfulResendCount
+        )
+        startSendCodeCooldown(
+            seconds: Self.resendCooldownSeconds(
+                afterSuccessfulResends: successfulResendCount
+            ),
+            displaysError: false,
+            serverEnforced: false
+        )
+    }
+
+    /// Initial send and the first two successful resends wait 30 seconds.
+    /// Starting with the third successful resend, every interval is one minute.
+    nonisolated static func resendCooldownSeconds(
+        afterSuccessfulResends count: Int
+    ) -> Int {
+        count >= resendEscalationThreshold ? 60 : 30
+    }
+
+    private nonisolated static func remainingCooldownSeconds(
+        until deadline: Date,
+        now: Date = Date()
+    ) -> Int {
+        max(0, Int(ceil(deadline.timeIntervalSince(now))))
+    }
+
+    private nonisolated static let resendEscalationThreshold = 3
 
     private enum RateLimitTarget {
         case none
         case sendCode
         case verification
+        case profile
     }
 }

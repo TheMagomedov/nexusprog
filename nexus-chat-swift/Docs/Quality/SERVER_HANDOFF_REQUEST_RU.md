@@ -44,15 +44,14 @@ evidence, что успешный terminal ответ означает заве�
 
 ## 3. Firebase/APNs
 
-Текущий app target не содержит Firebase Messaging SDK и production
-`GoogleService-Info.plist`, поэтому условный bridge не может получить реальный
-FCM registration token и обычные push нельзя считать квалифицированными. Нужны
-утверждённые production Firebase project/bundle identity для
-`com.nexuscorp.chat`, одобренная версия Firebase Messaging SPM, клиентский
-`GoogleService-Info.plist` от владельца окружения и подтверждение, что backend
-Admin SDK и APNs key/team/topic относятся к этому же окружению. Нельзя
-придумывать или подменять значения конфигурации и нельзя отправлять raw APNs
-device token вместо FCM token.
+App target теперь содержит exact Firebase Apple SDK 12.14.0
+(`FirebaseCore`/`FirebaseMessaging`) и native `GoogleService-Info.plist` для
+`com.nexuscorp.chat`, поэтому FCM bridge входит в production build. От владельца
+окружения всё ещё нужны подтверждение авторитетного Firebase project, API-key
+restrictions и доказательство, что backend Admin SDK и APNs key/team/topic
+относятся к тому же окружению. Нужен signed-device trace реального FCM token и
+доставки. Нельзя подменять значения конфигурации или отправлять raw APNs device
+token вместо FCM token.
 
 Старый обнаруженный `.p8` необходимо отозвать и заменить; новый APNs private
 key, Firebase service-account и другие серверные credentials iOS-разработчику и

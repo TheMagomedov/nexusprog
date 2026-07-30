@@ -112,14 +112,23 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         )
         let page = remotePage.page
         try await cache.upsert(page.items)
-        let merged = try await cache.messages(
-            accountID: context.accountID,
-            chatID: context.chatID,
-            beforeSequence: nil,
-            limit: boundedCacheLimit(max(limit * 4, 200))
-        )
+        let messages: [Message]
+        if before == nil {
+            messages = try await cache.messages(
+                accountID: context.accountID,
+                chatID: context.chatID,
+                beforeSequence: nil,
+                limit: boundedCacheLimit(max(limit * 4, 200))
+            )
+        } else {
+            // An older-page response is incremental, not a replacement
+            // snapshot. Reading the newest bounded cache window here would
+            // exclude the page that was just persisted once a conversation
+            // exceeded that window, while still advancing its remote cursor.
+            messages = page.items
+        }
         return MessagingSnapshot(
-            messages: ordered(merged),
+            messages: ordered(messages),
             nextCursor: page.next,
             actions: remotePage.actions
         )

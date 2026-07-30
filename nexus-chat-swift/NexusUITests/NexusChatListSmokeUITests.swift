@@ -109,9 +109,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         let pullStart = list.coordinate(
             withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
         )
-        let pullEnd = list.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70)
-        )
+        let pullEnd = pullStart.withOffset(CGVector(dx: 0, dy: 68))
         pullStart.press(
             forDuration: 0.15,
             thenDragTo: pullEnd,
@@ -156,6 +154,295 @@ final class NexusChatListSmokeUITests: XCTestCase {
         XCTAssertTrue(
             alexandra.isHittable,
             "Story gestures must not leave an overlay above chat rows"
+        )
+    }
+
+    func testStoriesCanCollapseImmediatelyAfterReveal() {
+        continueAfterFailure = false
+        let app = makePreviewApplication()
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let list = app.collectionViews["chat-list-scroll"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        let pull = list.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
+        )
+        pull.press(
+            forDuration: 0.12,
+            thenDragTo: pull.withOffset(CGVector(dx: 0, dy: 68)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.05
+        )
+
+        let expanded = app.descendants(matching: .any)
+            .matching(identifier: "chat-list-stories-expanded")
+            .firstMatch
+        XCTAssertTrue(expanded.waitForExistence(timeout: 3))
+
+        let reverse = list.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)
+        )
+        reverse.press(
+            forDuration: 0.08,
+            thenDragTo: reverse.withOffset(CGVector(dx: 0, dy: -32)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0
+        )
+
+        let compact = app.descendants(matching: .any)
+            .matching(identifier: "chat-list-stories-compact")
+            .firstMatch
+        XCTAssertTrue(
+            compact.waitForExistence(timeout: 4),
+            "The first reverse gesture must collapse without a stale inset"
+        )
+        XCTAssertTrue(expanded.waitForNonExistence(timeout: 3))
+    }
+
+    func testStoryViewerScrubNavigationReactionsMenuAndDismiss() {
+        continueAfterFailure = false
+        let app = makePreviewApplication()
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let list = app.collectionViews["chat-list-scroll"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        list.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
+        ).press(
+            forDuration: 0.15,
+            thenDragTo: list.coordinate(
+                withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
+            ).withOffset(CGVector(dx: 0, dy: 68)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.8
+        )
+
+        let tile = app.descendants(matching: .any)
+            .matching(identifier: "story-rail-preview-16bit-team")
+            .firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.tap()
+
+        let viewer = app.descendants(matching: .any)
+            .matching(identifier: "story-viewer")
+            .firstMatch
+        XCTAssertTrue(viewer.waitForExistence(timeout: 5))
+        let card = viewer
+        XCTAssertTrue(app.staticTexts["16Bit Team"].waitForExistence(timeout: 3))
+
+        let scrubStart = card.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.42, dy: 0.50)
+        )
+        let scrubEnd = card.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.72, dy: 0.50)
+        )
+        scrubStart.press(
+            forDuration: 0.34,
+            thenDragTo: scrubEnd,
+            withVelocity: .slow,
+            thenHoldForDuration: 0.1
+        )
+        XCTAssertTrue(
+            app.staticTexts["16Bit Team"].waitForExistence(timeout: 2),
+            "A recognized hold-drag must scrub, not navigate"
+        )
+
+        card.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.82, dy: 0.50)
+        ).tap()
+        XCTAssertTrue(
+            app.staticTexts["Dog"].waitForExistence(timeout: 4),
+            "A right-side tap must advance to the next story group"
+        )
+
+        card.swipeLeft(velocity: .fast)
+        XCTAssertTrue(
+            app.staticTexts["Pepe"].waitForExistence(timeout: 4),
+            "A left swipe must advance to the neighboring story"
+        )
+
+        app.buttons["story-viewer-actions"].tap()
+        let shareAction = app.buttons["Поделиться"]
+        XCTAssertTrue(shareAction.waitForExistence(timeout: 3))
+        XCTAssertFalse(
+            app.staticTexts["Пожаловаться"].exists,
+            "Unsupported backend actions must stay hidden"
+        )
+
+        let menuAttachment = XCTAttachment(screenshot: app.screenshot())
+        menuAttachment.name = "Backend-supported story actions"
+        menuAttachment.lifetime = .keepAlways
+        add(menuAttachment)
+
+        card.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.12, dy: 0.55)
+        ).tap()
+        XCTAssertTrue(shareAction.waitForNonExistence(timeout: 3))
+
+        app.buttons["Выбрать реакцию"].tap()
+        XCTAssertTrue(
+            app.buttons["Реакция 👍"].waitForExistence(timeout: 3)
+        )
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Telegram-style native story viewer"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        card.swipeDown(velocity: .fast)
+        XCTAssertTrue(
+            viewer.waitForNonExistence(timeout: 5),
+            "A downward swipe must dismiss the story viewer"
+        )
+    }
+
+    func testStrongStoryPullOpensFirstUnreadAndReturnsToExpandedRail() {
+        continueAfterFailure = false
+        let app = makePreviewApplication()
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let list = app.collectionViews["chat-list-scroll"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        let ordinaryPull = list.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
+        )
+        ordinaryPull.press(
+            forDuration: 0.12,
+            thenDragTo: ordinaryPull.withOffset(CGVector(dx: 0, dy: 68)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.2
+        )
+
+        let expanded = app.descendants(matching: .any)
+            .matching(identifier: "chat-list-stories-expanded")
+            .firstMatch
+        XCTAssertTrue(expanded.waitForExistence(timeout: 5))
+
+        let strongPull = list.coordinate(
+            // The expanded rail now occupies the upper part of the List's
+            // frame. Begin inside chat content so the native vertical pan,
+            // not the nested horizontal story scroller, owns the gesture.
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)
+        )
+        strongPull.press(
+            forDuration: 0.12,
+            thenDragTo: strongPull.withOffset(CGVector(dx: 0, dy: 120)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.12
+        )
+
+        let viewer = app.descendants(matching: .any)
+            .matching(identifier: "story-viewer")
+            .firstMatch
+        XCTAssertTrue(
+            viewer.waitForExistence(timeout: 6),
+            "A strong second-stage pull must open the first unread story"
+        )
+        XCTAssertTrue(
+            app.staticTexts["16Bit Team"].waitForExistence(timeout: 3)
+        )
+
+        viewer.swipeDown(velocity: .fast)
+        XCTAssertTrue(viewer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(
+            expanded.waitForExistence(timeout: 5),
+            "Dismissing the auto-opened story must return to the open rail"
+        )
+    }
+
+    func testLeadingStoryScrollRevealsCreateTileBeforeOpeningComposer() {
+        continueAfterFailure = false
+        let app = makePreviewApplication()
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let list = app.collectionViews["chat-list-scroll"]
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        let ordinaryPull = list.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
+        )
+        ordinaryPull.press(
+            forDuration: 0.12,
+            thenDragTo: ordinaryPull.withOffset(CGVector(dx: 0, dy: 68)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.2
+        )
+
+        let rail = app.descendants(matching: .any)
+            .matching(identifier: "chat-list-stories-expanded")
+            .firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
+
+        let create = app.descendants(matching: .any)
+            .matching(identifier: "story-create-tile")
+            .firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 3))
+        let initialVisibleWidth = visibleWidth(of: create, inside: rail)
+        XCTAssertLessThanOrEqual(
+            initialVisibleWidth,
+            1,
+            "The create tile must be completely hidden at rest"
+        )
+
+        let leadingPull = rail.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)
+        )
+        leadingPull.press(
+            forDuration: 0.08,
+            thenDragTo: leadingPull.withOffset(
+                CGVector(dx: 32, dy: 0)
+            ),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.06
+        )
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertLessThanOrEqual(
+            visibleWidth(of: create, inside: rail),
+            1,
+            "An incomplete pull must spring back and hide the create tile"
+        )
+
+        leadingPull.press(
+            forDuration: 0.08,
+            thenDragTo: leadingPull.withOffset(
+                CGVector(dx: 100, dy: 0)
+            ),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.08
+        )
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
+        let revealedVisibleWidth = visibleWidth(of: create, inside: rail)
+        XCTAssertGreaterThan(
+            revealedVisibleWidth,
+            68,
+            "A completed leading pull must reveal the full create tile"
+        )
+        XCTAssertTrue(create.isHittable)
+        XCTAssertFalse(
+            app.descendants(matching: .any)
+                .matching(identifier: "story-viewer")
+                .firstMatch.exists,
+            "Revealing the create tile must not open a story"
+        )
+
+        create.tap()
+        let composer = app.navigationBars["Новая история"]
+        XCTAssertTrue(
+            composer.waitForExistence(timeout: 5),
+            "Tapping the committed tile must open the real story composer"
+        )
+        app.buttons["Отмена"].tap()
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rail.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(
+            visibleWidth(of: create, inside: rail),
+            1,
+            "Closing the composer must restore the hidden resting position"
         )
     }
 
@@ -232,6 +519,69 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
     }
 
+    func testVoiceCaptureLongPressLocksAndFinishes() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-chat"],
+            prefersLight: false
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let capture = app.descendants(matching: .any)
+            .matching(identifier: "composer-capture-button")
+            .firstMatch
+        XCTAssertTrue(
+            capture.waitForExistence(timeout: 10),
+            "The conversation composer must expose its capture control"
+        )
+        XCTAssertTrue(capture.isHittable)
+
+        let activeCapture = app.descendants(matching: .any)
+            .matching(identifier: "voice-recording-active")
+            .firstMatch
+        let performLockGesture = {
+            let start = capture.coordinate(
+                withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
+            )
+            start.press(
+                forDuration: 0.38,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -96)),
+                withVelocity: .slow,
+                thenHoldForDuration: 0.15
+            )
+        }
+        performLockGesture()
+        if !activeCapture.waitForExistence(timeout: 2),
+           dismissNotificationPermissionIfNeeded()
+        {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            performLockGesture()
+        }
+
+        let finish = app.buttons["composer-capture-finish"]
+        XCTAssertTrue(
+            activeCapture.waitForExistence(timeout: 5),
+            "An upward long-press must leave voice capture active"
+        )
+        XCTAssertTrue(
+            finish.waitForExistence(timeout: 3),
+            "Locked voice capture must expose a dedicated finish control"
+        )
+        XCTAssertTrue(finish.isHittable)
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Locked voice capture"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        finish.tap()
+        XCTAssertTrue(
+            activeCapture.waitForNonExistence(timeout: 5),
+            "Finishing a locked recording must restore the composer"
+        )
+    }
+
     func testComposeButtonOpensRecipientChooser() {
         continueAfterFailure = false
         let app = makePreviewApplication()
@@ -249,6 +599,72 @@ final class NexusChatListSmokeUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Создать группу"].exists)
         XCTAssertTrue(app.buttons["Создать контакт"].exists)
         XCTAssertTrue(app.buttons["Создать канал"].exists)
+    }
+
+    func testContactReportSheetUsesCompactMessengerLayout() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-contacts"],
+            prefersLight: false
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let contact = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", "Penguin")
+        ).firstMatch
+        XCTAssertTrue(contact.waitForExistence(timeout: 10))
+        XCTAssertTrue(contact.isHittable)
+        contact.tap()
+
+        let more = app.buttons["Ещё"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+
+        let reportAction = app.buttons["Пожаловаться"]
+        XCTAssertTrue(reportAction.waitForExistence(timeout: 5))
+        reportAction.tap()
+
+        let sheet = app.descendants(matching: .any)
+            .matching(identifier: "contact-report-sheet")
+            .firstMatch
+        let reason = app.textViews["contact-report-reason-field"]
+        let submit = app.buttons["contact-report-submit"]
+        let counter = app.staticTexts["contact-report-counter"]
+
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        XCTAssertTrue(reason.waitForExistence(timeout: 3))
+        XCTAssertTrue(submit.waitForExistence(timeout: 3))
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertGreaterThanOrEqual(submit.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(
+            reason.frame.minX - sheet.frame.minX,
+            15,
+            "The report editor must keep the messenger's edge inset"
+        )
+        XCTAssertGreaterThanOrEqual(
+            sheet.frame.maxX - reason.frame.maxX,
+            15,
+            "The report editor must not touch the sheet edge"
+        )
+
+        let restingAttachment = XCTAttachment(screenshot: app.screenshot())
+        restingAttachment.name = "Compact Nexus contact report sheet at rest"
+        restingAttachment.lifetime = .keepAlways
+        add(restingAttachment)
+
+        reason.tap()
+        reason.typeText("Навязчивые сообщения")
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(counter.label.contains("20"))
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Compact Nexus contact report sheet with keyboard"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        app.buttons["Отмена"].tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
     }
 
     func testAddContactSearchUsesCompactGuidanceAndClearControl() {
@@ -412,7 +828,8 @@ final class NexusChatListSmokeUITests: XCTestCase {
     func testIncomingMessageLongPressOpensContextActions() {
         continueAfterFailure = false
         let app = makePreviewApplication(
-            additionalArguments: ["--nexus-ui-preview-chat"]
+            additionalArguments: ["--nexus-ui-preview-chat"],
+            prefersLight: false
         )
         app.launch()
         dismissNotificationPermissionIfNeeded()
@@ -441,12 +858,74 @@ final class NexusChatListSmokeUITests: XCTestCase {
         }
         XCTAssertFalse(app.buttons["Изменить"].exists)
 
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 3))
+        for identifier in [
+            "message-context-reactions",
+            "message-context-action-menu",
+        ] {
+            let surface = app.descendants(matching: .any)
+                .matching(identifier: identifier)
+                .firstMatch
+            XCTAssertTrue(
+                surface.waitForExistence(timeout: 3),
+                "Context surface \(identifier) must expose stable geometry"
+            )
+            XCTAssertGreaterThanOrEqual(
+                surface.frame.minX,
+                window.frame.minX + 12,
+                "Context surfaces must not merge into the left screen edge"
+            )
+            XCTAssertLessThanOrEqual(
+                surface.frame.maxX,
+                window.frame.maxX - 12,
+                "Context surfaces must stay inside the right screen edge"
+            )
+        }
+
         // Let the bounded stagger finish before preserving visual evidence.
         Thread.sleep(forTimeInterval: 0.8)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Incoming message Liquid Glass context menu"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+
+        app.buttons["Переслать"].tap()
+
+        let forwardSheet = app.descendants(matching: .any)
+            .matching(identifier: "forward-message-sheet")
+            .firstMatch
+        XCTAssertTrue(
+            forwardSheet.waitForExistence(timeout: 5),
+            "Forward action must present the compact chat picker"
+        )
+
+        let targetIDs = [
+            "forward-target-preview-saved",
+            "forward-target-preview-nexus-team",
+            "forward-target-preview-design-lab",
+        ]
+        for identifier in targetIDs {
+            let target = app.buttons[identifier]
+            XCTAssertTrue(
+                target.waitForExistence(timeout: 5),
+                "Forward picker is missing \(identifier)"
+            )
+            XCTAssertLessThanOrEqual(
+                target.frame.height,
+                64,
+                "Forward targets must retain the compact chat-row rhythm"
+            )
+        }
+        XCTAssertTrue(
+            app.searchFields["Поиск чата"].waitForExistence(timeout: 3),
+            "Forward picker must keep chat search available"
+        )
+
+        let forwardScreenshot = XCTAttachment(screenshot: app.screenshot())
+        forwardScreenshot.name = "Forward message compact chat picker"
+        forwardScreenshot.lifetime = .keepAlways
+        add(forwardScreenshot)
     }
 
     func testAppearanceExposesBundledAndGalleryChatBackgrounds() {
@@ -568,18 +1047,26 @@ final class NexusChatListSmokeUITests: XCTestCase {
 
         if (primary.value as? String) != "Выбрано" {
             primary.tap()
-            dismissFirstAlertIfNeeded(in: app)
+            restoreAppIconPickerAfterSystemTransition(in: app)
+            XCTAssertTrue(
+                waitForAccessibilityValue(
+                    "Выбрано",
+                    on: primary,
+                    timeout: 8
+                ),
+                "The operating system did not restore the primary AppIcon"
+            )
         }
 
         cyan.tap()
-        dismissFirstAlertIfNeeded(in: app)
+        restoreAppIconPickerAfterSystemTransition(in: app)
         XCTAssertTrue(
             waitForAccessibilityValue("Выбрано", on: cyan, timeout: 8),
             "The operating system did not activate NexusCyan"
         )
 
         primary.tap()
-        dismissFirstAlertIfNeeded(in: app)
+        restoreAppIconPickerAfterSystemTransition(in: app)
         XCTAssertTrue(
             waitForAccessibilityValue("Выбрано", on: primary, timeout: 8),
             "The operating system did not restore the primary AppIcon"
@@ -608,10 +1095,19 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
     }
 
-    private func dismissFirstAlertIfNeeded(in app: XCUIApplication) {
-        let alert = app.alerts.firstMatch
-        if alert.waitForExistence(timeout: 3) {
-            alert.buttons.firstMatch.tap()
+    private func restoreAppIconPickerAfterSystemTransition(
+        in app: XCUIApplication
+    ) {
+        // iOS may move the application to the background while SpringBoard
+        // replaces its icon. Querying `app.alerts` in that state can block
+        // XCUI snapshots, so first restore the target and its deterministic
+        // preview route.
+        app.activate()
+        dismissNotificationPermissionIfNeeded()
+        if !app.navigationBars["Иконка приложения"]
+            .waitForExistence(timeout: 3)
+        {
+            openAppIconPicker(in: app)
         }
     }
 
@@ -631,16 +1127,29 @@ final class NexusChatListSmokeUITests: XCTestCase {
         ) == .completed
     }
 
+    private func visibleWidth(
+        of element: XCUIElement,
+        inside container: XCUIElement
+    ) -> CGFloat {
+        let intersection = element.frame.intersection(container.frame)
+        guard !intersection.isNull, !intersection.isEmpty else { return 0 }
+        return intersection.width
+    }
+
     private func makePreviewApplication(
-        additionalArguments: [String] = []
+        additionalArguments: [String] = [],
+        prefersLight: Bool = true
     ) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = [
-            "--nexus-ui-preview",
-            "--nexus-ui-preview-light",
+        var previewArguments = ["--nexus-ui-preview"]
+        if prefersLight {
+            previewArguments.append("--nexus-ui-preview-light")
+        }
+        app.launchArguments = previewArguments + [
             "-AppleLanguages", "(ru)",
             "-AppleLocale", "ru_RU",
         ] + additionalArguments
+        app.launchEnvironment["NEXUS_UI_TEST_PREVIEW"] = "1"
         return app
     }
 
@@ -666,7 +1175,8 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
     }
 
-    private func dismissNotificationPermissionIfNeeded() {
+    @discardableResult
+    private func dismissNotificationPermissionIfNeeded() -> Bool {
         let springboard = XCUIApplication(
             bundleIdentifier: "com.apple.springboard"
         )
@@ -674,8 +1184,9 @@ final class NexusChatListSmokeUITests: XCTestCase {
             let button = springboard.buttons[label]
             if button.waitForExistence(timeout: 1) {
                 button.tap()
-                return
+                return true
             }
         }
+        return false
     }
 }

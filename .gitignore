@@ -25,6 +25,10 @@
 **/*.keystore
 **/*.jks
 **/GoogleService-Info.plist
+# The native app must remain buildable from a clean checkout. Firebase client
+# configuration is intentionally tracked; private APNs/service-account keys
+# remain covered by the rules above and below.
+!nexus-chat-swift/NexusApp/GoogleService-Info.plist
 **/google-services.json
 **/*service-account*.json
 **/*service_account*.json

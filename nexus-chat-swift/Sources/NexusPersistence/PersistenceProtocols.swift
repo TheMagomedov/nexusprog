@@ -174,6 +174,24 @@ public protocol RealtimeCheckpointStore: Sendable {
         accountID: AccountID,
         scopes: Set<String>
     ) async throws
+
+    /// Compare-and-swap variant used by live reconciliation. It refuses to
+    /// clear work if another durable event advanced the account cursor while
+    /// the authoritative REST requests were in flight.
+    func markRealtimeReconciled(
+        accountID: AccountID,
+        scopes: Set<String>,
+        ifAppliedCursorEquals expectedCursor: Int64?
+    ) async throws -> Bool
+
+    /// Atomically installs the cursor supplied by a replay-reset boundary only
+    /// when every other scope is already closed and no newer durable event
+    /// raced the rebuild.
+    func completeRealtimeReplayReset(
+        accountID: AccountID,
+        reconciledCursor: Int64,
+        ifAppliedCursorEquals expectedCursor: Int64?
+    ) async throws -> Bool
 }
 
 /// Persistence owns only an opaque, bounded payload. The typed GIF/sticker

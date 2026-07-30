@@ -12,54 +12,44 @@ import UIKit
 struct NexusApp: App {
     @UIApplicationDelegateAdaptor(NexusApplicationDelegate.self)
     private var applicationDelegate
-    private let coordinator: NexusAppCoordinator?
-    private let bootstrapError: String?
-
-    init() {
-        let outcome: (NexusAppCoordinator?, String?)
-        do {
-            let value = try NexusAppComposition.production(
-                rollout: .bundledProduction
-            )
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--nexus-ui-preview") {
-                value.activateDevelopmentPreview()
-            }
-            #endif
-            outcome = (value, nil)
-        } catch {
-            outcome = (nil, error.localizedDescription)
-        }
-
-        coordinator = outcome.0
-        bootstrapError = outcome.1
-
-        if let value = outcome.0 {
-            applicationDelegate.notificationHandler = { [weak value] data, tap in
-                value?.receiveRemoteNotification(
-                    data,
-                    openedBySystemTap: tap
-                )
-            }
-            applicationDelegate.messagingTokenHandler = { [weak value] token in
-                value?.receiveFCMRegistrationToken(token)
-            }
-            applicationDelegate.deepLinkHandler = { [weak value] url in
-                value?.receiveDeepLink(url)
-            }
-        }
-    }
+    @State private var coordinator: NexusAppCoordinator?
+    @State private var bootstrapError: String?
+    @State private var isBootstrapping = false
 
     var body: some Scene {
         WindowGroup {
             Group {
                 if let coordinator {
                     NexusAppRootView(coordinator: coordinator)
+                } else if let bootstrapError {
+                    BootstrapFailureView(message: bootstrapError)
                 } else {
-                    BootstrapFailureView(
-                        message: bootstrapError ?? "Неизвестная ошибка запуска"
-                    )
+                    BootstrapProgressView()
                 }
+            }
+            .task {
+                guard coordinator == nil, bootstrapError == nil,
+                      !isBootstrapping
+                else { return }
+                isBootstrapping = true
+                do {
+                    let value = try await NexusAppComposition.productionAsync(
+                        rollout: .bundledProduction
+                    )
+                    #if DEBUG && targetEnvironment(simulator)
+                    let process = ProcessInfo.processInfo
+                    if process.arguments.contains("--nexus-ui-preview"),
+                       process.environment["NEXUS_UI_TEST_PREVIEW"] == "1"
+                    {
+                        value.activateDevelopmentPreview()
+                    }
+                    #endif
+                    applicationDelegate.install(coordinator: value)
+                    coordinator = value
+                } catch {
+                    bootstrapError = error.localizedDescription
+                }
+                isBootstrapping = false
             }
             .onOpenURL { url in
                 applicationDelegate.handleDeepLink(url)
@@ -83,6 +73,40 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     private var retryTask: Task<Void, Never>?
     private var failedAttempt = 0
     private var notificationsDenied = false
+    private var pendingNotifications: [([AnyHashable: Any], Bool)] = []
+    private var pendingMessagingToken: String?
+    private var pendingDeepLinks: [URL] = []
+
+    func install(coordinator: NexusAppCoordinator) {
+        notificationHandler = { [weak coordinator] data, tap in
+            coordinator?.receiveRemoteNotification(
+                data,
+                openedBySystemTap: tap
+            )
+        }
+        messagingTokenHandler = { [weak coordinator] token in
+            coordinator?.receiveFCMRegistrationToken(token)
+        }
+        deepLinkHandler = { [weak coordinator] url in
+            coordinator?.receiveDeepLink(url)
+        }
+
+        let notifications = pendingNotifications
+        let messagingToken = pendingMessagingToken
+        let deepLinks = pendingDeepLinks
+        pendingNotifications.removeAll(keepingCapacity: false)
+        pendingMessagingToken = nil
+        pendingDeepLinks.removeAll(keepingCapacity: false)
+        for (data, openedBySystemTap) in notifications {
+            notificationHandler?(data, openedBySystemTap)
+        }
+        if let messagingToken {
+            messagingTokenHandler?(messagingToken)
+        }
+        for url in deepLinks {
+            deepLinkHandler?(url)
+        }
+    }
 
     func application(
         _ application: UIApplication,
@@ -127,7 +151,7 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
             @escaping (UIBackgroundFetchResult) -> Void
     ) {
         _ = application
-        notificationHandler?(userInfo, false)
+        deliverNotification(userInfo, openedBySystemTap: false)
         completionHandler(.noData)
     }
 
@@ -157,7 +181,16 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     @discardableResult
     func handleDeepLink(_ url: URL) -> Bool {
         guard NexusDeepLinkParser.parse(url) != nil else { return false }
-        deepLinkHandler?(url)
+        if let deepLinkHandler {
+            deepLinkHandler(url)
+        } else {
+            pendingDeepLinks.append(url)
+            if pendingDeepLinks.count > 8 {
+                pendingDeepLinks.removeFirst(
+                    pendingDeepLinks.count - 8
+                )
+            }
+        }
         return true
     }
 
@@ -168,9 +201,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
             @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         _ = center
-        notificationHandler?(
+        deliverNotification(
             notification.request.content.userInfo,
-            false
+            openedBySystemTap: false
         )
         completionHandler([.banner, .list, .badge, .sound])
     }
@@ -181,11 +214,27 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         _ = center
-        notificationHandler?(
+        deliverNotification(
             response.notification.request.content.userInfo,
-            true
+            openedBySystemTap: true
         )
         completionHandler()
+    }
+
+    private func deliverNotification(
+        _ userInfo: [AnyHashable: Any],
+        openedBySystemTap: Bool
+    ) {
+        if let notificationHandler {
+            notificationHandler(userInfo, openedBySystemTap)
+        } else {
+            pendingNotifications.append((userInfo, openedBySystemTap))
+            if pendingNotifications.count > 16 {
+                pendingNotifications.removeFirst(
+                    pendingNotifications.count - 16
+                )
+            }
+        }
     }
 
     private func inspectAuthorization(
@@ -267,10 +316,20 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
                 self.failedAttempt = 0
                 self.retryTask?.cancel()
                 self.retryTask = nil
-                self.messagingTokenHandler?(clean)
+                if let clean {
+                    self.deliverMessagingToken(clean)
+                }
             }
         }
         #endif
+    }
+
+    private func deliverMessagingToken(_ token: String) {
+        if let messagingTokenHandler {
+            messagingTokenHandler(token)
+        } else {
+            pendingMessagingToken = token
+        }
     }
 
     private func scheduleRetry() {
@@ -311,10 +370,30 @@ extension NexusApplicationDelegate: @MainActor MessagingDelegate {
         failedAttempt = 0
         retryTask?.cancel()
         retryTask = nil
-        messagingTokenHandler?(clean)
+        if let clean {
+            deliverMessagingToken(clean)
+        }
     }
 }
 #endif
+
+private struct BootstrapProgressView: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color.black, Color(red: 0.03, green: 0.08, blue: 0.18)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+            ProgressView()
+                .tint(.white)
+                .controlSize(.large)
+                .accessibilityLabel("Запуск Nexus")
+        }
+        .preferredColorScheme(.dark)
+    }
+}
 
 private struct BootstrapFailureView: View {
     let message: String

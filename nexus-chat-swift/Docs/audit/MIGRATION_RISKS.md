@@ -1,6 +1,6 @@
 # Nexus iOS — риски миграции
 
-Дата аудита: 2026-07-18.  
+Дата аудита: 2026-07-18. Актуализировано: 2026-07-26.
 Контекст: постепенная миграция Nexus с legacy Flutter-клиента на текущие Swift vertical slices с сохранением пользователей, account state и backend compatibility.
 
 ## Главный вывод
@@ -18,7 +18,7 @@
 | MR-005 | Medium | High | Cached chats/messages расходятся с server после destructive mutations | Clear history/delete/leave offline/reconnect | Получить tombstone/cursor contract; transactionally purge by account/chat; reconciliation tests |
 | MR-006 | High | Critical | Native slices включены локально без remote kill switch | Production-only regression после rollout | Signed remote manifest до cohort rollout; staged percentages; old route retained; kill-switch drill |
 | MR-007 | Medium | Critical | Response/event от старого account применяется после switch | Long request, WS reconnect, call/media operation | Immutable expected-account guards everywhere; per-call owner; cancel tasks; race tests |
-| MR-008 | High | High | Main realtime теряет/дублирует изменения | Offline/reconnect/out-of-order without durable cursor | Оставить REST invalidation mode; не включать direct projection до versioned replay/ACK contract |
+| MR-008 | Medium | High | Неполный backend realtime catalog приводит к пропуску неизвестной projection | Offline/reconnect/out-of-order/future scope вне опубликованного event contract | Сохранить durable cursor/receipts/pending-scope CAS и REST invalidation mode; неизвестные scopes не очищать; direct payload projection не включать до versioned backend catalog и signed matrix |
 | MR-009 | Medium | Critical | E2EE migration делает ciphertext/state несовместимыми или теряет keys | Core/binary upgrade, device migration, rollback | Flags off; immutable vectors; key backup policy; crypto-erasure tests; independent review |
 | MR-010 | Medium | Critical | Calls работают в Simulator, но ломаются в background/locked/network transition | Physical rollout | Signed Android↔iPhone matrix; backend record assertions; cohort flag; old path rollback |
 | MR-011 | High | High | Vendored XCFramework не соответствует checked-in source/docs | Manual rebuild or binary replacement | Reproducible build, pinned toolchain/source revision, checksums/SBOM, symbol verification |
@@ -82,4 +82,3 @@
 ## Решение по текущему состоянию
 
 Разрешено продолжать modular vertical-slice implementation и локальную visual work. Production cohort/cutover остаётся заблокирован до закрытия P0/P1 из `CRITICAL_BUGS.md`, появления remote rollback и прохождения install-over/signed-device/backend qualification.
-

@@ -1,6 +1,6 @@
 # Nexus iOS — targets, schemes и build-конфигурации
 
-Дата аудита: 2026-07-18.
+Дата аудита: 2026-07-18. Актуализировано: 2026-07-26.
 
 ## Xcode app project
 
@@ -22,7 +22,10 @@
 | Warnings as errors | enabled |
 | Supported platforms | iPhoneOS + iPhoneSimulator |
 
-App target напрямую линкует продукт `NexusAppFeature` локального Swift package; остальные package-модули подключаются транзитивно. Entry point находится в `NexusApp/NexusApp.swift`.
+App target напрямую линкует `NexusAppFeature` локального Swift package и exact
+Firebase Apple SDK `12.14.0` продукты `FirebaseCore`/`FirebaseMessaging`.
+Транзитивный remote graph фиксируется workspace `Package.resolved`. Entry point
+находится в `NexusApp/NexusApp.swift`.
 
 ### Scheme `Nexus`
 
@@ -70,13 +73,15 @@ Xcode обнаруживает schemes для всех 16 library products:
 
 ## Test topology
 
-Объявлено 15 SwiftPM test targets — по одному на каждый модуль, кроме `NexusDesignSystem`:
+Объявлено 16 SwiftPM test targets — по одному на каждый модуль, включая
+`NexusDesignSystem`:
 
 - NexusCoreTests;
 - NexusDomainTests;
 - NexusNetworkingTests;
 - NexusSecurityTests;
 - NexusPersistenceTests;
+- NexusDesignSystemTests;
 - NexusAuthTests;
 - NexusChatListTests;
 - NexusMessagingTests;
@@ -88,10 +93,9 @@ Xcode обнаруживает schemes для всех 16 library products:
 - NexusProfileTests;
 - NexusAppFeatureTests.
 
-Фактическая test tree содержит 35 Swift-файлов и 15 692 строки. App project
-теперь содержит `NexusUITests` с первым deterministic chat-list smoke;
-отдельных snapshot и performance test targets нет. `NexusDesignSystem` не
-имеет собственного test target.
+App project содержит `NexusUITests`; отдельного snapshot target и
+детерминированного performance-budget target пока нет. Текущий изменяемый
+suite total публикует Native Swift CI, а не этот документ.
 
 ## App metadata/capabilities
 
@@ -108,7 +112,9 @@ Entitlements разделены по конфигурации:
 
 ## Verification status
 
-Артефакт `Docs/Quality/NATIVE_BUILD_REPORT.md` фиксирует baseline от 2026-07-15: 260 package tests, Debug/Release Simulator build и unsigned device build прошли. Этот аудит не перезаписывает baseline.
+Артефакт `Docs/Quality/NATIVE_BUILD_REPORT.md` сохраняет датированные build
+baseline. Текущая release-проверка выполняется через
+`scripts/verify_native_release.sh` и `.github/workflows/native-swift-ci.yml`.
 
 Повторная проверка 2026-07-19: `plutil -lint` и `xcodebuild -list`
 подтвердили валидный project с targets `Nexus` и `NexusUITests`. Targeted
@@ -118,8 +124,9 @@ Simulator run `NexusChatListSmokeUITests` завершился `TEST SUCCEEDED` 
 ## Конфигурационные пробелы
 
 - Нет Staging/Demo Xcode configuration.
-- `NexusUITests` пока покрывает только chat-list launch/tap/scroll smoke;
-  полного UI regression набора ещё нет.
+- `NexusUITests` покрывает основные smoke/gesture/motion paths, но полного
+  snapshot/accessibility/performance regression набора ещё нет.
 - App scheme не запускает package tests.
-- Нет CI, который связывает format/lint/build/unit/UI/snapshot gates.
+- Native CI связывает boundary/secret checks, Swift tests + Release app build и
+  Rust audit; UI/snapshot/performance/SBOM gates ещё не входят в hosted workflow.
 - Нет отдельного signing/distribution validation workflow в репозитории.

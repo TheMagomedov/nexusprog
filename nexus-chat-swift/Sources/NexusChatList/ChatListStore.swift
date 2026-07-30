@@ -55,6 +55,7 @@ public final class ChatListStore {
     @ObservationIgnored private var globalSearchTask: Task<Void, Never>?
     @ObservationIgnored private var mutationTasks: [ChatID: Task<Void, Never>] = [:]
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var authoritativeLoadGeneration: UUID?
     @ObservationIgnored private var globalSearchGeneration = UUID()
     @ObservationIgnored private var globalSearchCache: [String: GlobalSearchResults] = [:]
     @ObservationIgnored private var globalSearchCacheOrder: [String] = []
@@ -170,6 +171,18 @@ public final class ChatListStore {
         scheduleLoad()
     }
 
+    /// Starts a fresh request and reports success only when this exact
+    /// generation reached the authoritative remote projection. A rendered
+    /// cache fallback is intentionally not reconciliation success.
+    public func reconcileAuthoritatively() async -> Bool {
+        let expectedGeneration = scheduleLoad()
+        let task = loadTask
+        await task?.value
+        return !Task.isCancelled
+            && generation == expectedGeneration
+            && authoritativeLoadGeneration == expectedGeneration
+    }
+
     public func retryGlobalSearch() {
         guard isGlobalSearchEligible else { return }
         scheduleGlobalSearch()
@@ -225,7 +238,8 @@ public final class ChatListStore {
         await task?.value
     }
 
-    private func scheduleLoad() {
+    @discardableResult
+    private func scheduleLoad() -> UUID {
         loadTask?.cancel()
         let nextGeneration = UUID()
         generation = nextGeneration
@@ -234,6 +248,7 @@ public final class ChatListStore {
             guard let self else { return }
             await self.performLoad(scope: scope, generation: nextGeneration)
         }
+        return nextGeneration
     }
 
     private func scheduleGlobalSearch() {
@@ -477,6 +492,8 @@ public final class ChatListStore {
                 // duplicate `/chats/` request.
                 await loadArchivedPreview(generation: expectedGeneration)
             }
+            guard isCurrent(expectedGeneration) else { return }
+            authoritativeLoadGeneration = expectedGeneration
         } catch {
             guard !Self.isCancellation(error), isCurrent(expectedGeneration)
             else { return }

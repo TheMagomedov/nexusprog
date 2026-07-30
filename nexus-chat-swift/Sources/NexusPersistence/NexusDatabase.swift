@@ -262,6 +262,41 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         }
     }
 
+    /// Drops only server-backed message projections for a replay reset.
+    /// Optimistic/outbox rows (`server_id IS NULL`), drafts, event receipts and
+    /// the realtime checkpoint remain intact.
+    public func invalidateAuthoritativeMessageProjection(
+        accountID: AccountID
+    ) throws {
+        guard !accountID.isEmpty else {
+            throw NexusError.invalidInput(
+                field: "account_id",
+                message: "Некорректный идентификатор аккаунта"
+            )
+        }
+        try withAccountWritePermit(accountID, denied: ()) {
+            try transaction {
+                let bindings: [DatabaseValue] = [
+                    .text(accountID.rawValue),
+                ]
+                try execute(
+                    """
+                    DELETE FROM messages
+                    WHERE account_id = ? AND server_id IS NOT NULL
+                    """,
+                    bindings: bindings
+                )
+                try execute(
+                    """
+                    DELETE FROM entity_versions
+                    WHERE account_id = ? AND entity_key LIKE 'message:%'
+                    """,
+                    bindings: bindings
+                )
+            }
+        }
+    }
+
     public func purgeChatCache(_ accountID: AccountID) throws {
         let binding: [DatabaseValue] = [.text(accountID.rawValue)]
         try transaction {
@@ -1387,6 +1422,114 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                         .text(accountID.rawValue),
                     ]
                 )
+            }
+        }
+    }
+
+    public func markRealtimeReconciled(
+        accountID: AccountID,
+        scopes: Set<String>,
+        ifAppliedCursorEquals expectedCursor: Int64?
+    ) throws -> Bool {
+        guard !accountID.isEmpty, expectedCursor.map({ $0 >= 0 }) ?? true
+        else {
+            throw NexusError.invalidInput(
+                field: "account_id",
+                message: "Некорректная realtime-граница"
+            )
+        }
+        let completed = try Self.validatedRealtimeScopes(scopes)
+        guard !completed.isEmpty else { return true }
+        return try withAccountWritePermit(accountID, denied: false) {
+            try transaction {
+                let bindings: [DatabaseValue] = [.text(accountID.rawValue)]
+                let currentCursor = try optionalInteger(
+                    """
+                    SELECT applied_cursor FROM realtime_state
+                    WHERE account_id = ?
+                    """,
+                    bindings: bindings
+                )
+                guard currentCursor == expectedCursor,
+                      let data = try blobs(
+                          """
+                          SELECT pending_scopes FROM realtime_state
+                          WHERE account_id = ?
+                          """,
+                          bindings: bindings
+                      ).first
+                else { return false }
+                let existing = try Self.validatedRealtimeScopes(
+                    Set(try decode([String].self, from: data))
+                )
+                let remaining = existing.subtracting(completed).sorted()
+                try execute(
+                    """
+                    UPDATE realtime_state
+                    SET pending_scopes = ?, updated_at = ?
+                    WHERE account_id = ?
+                    """,
+                    bindings: [
+                        .blob(try encode(remaining)),
+                        .double(Date().timeIntervalSince1970),
+                        .text(accountID.rawValue),
+                    ]
+                )
+                return true
+            }
+        }
+    }
+
+    public func completeRealtimeReplayReset(
+        accountID: AccountID,
+        reconciledCursor: Int64,
+        ifAppliedCursorEquals expectedCursor: Int64?
+    ) throws -> Bool {
+        guard !accountID.isEmpty, reconciledCursor >= 0,
+              expectedCursor.map({ $0 >= 0 }) ?? true
+        else {
+            throw NexusError.invalidInput(
+                field: "cursor",
+                message: "Некорректная realtime-граница"
+            )
+        }
+        return try withAccountWritePermit(accountID, denied: false) {
+            try transaction {
+                let bindings: [DatabaseValue] = [.text(accountID.rawValue)]
+                let currentCursor = try optionalInteger(
+                    """
+                    SELECT applied_cursor FROM realtime_state
+                    WHERE account_id = ?
+                    """,
+                    bindings: bindings
+                )
+                guard currentCursor == expectedCursor,
+                      let data = try blobs(
+                          """
+                          SELECT pending_scopes FROM realtime_state
+                          WHERE account_id = ?
+                          """,
+                          bindings: bindings
+                      ).first
+                else { return false }
+                let pending = try Self.validatedRealtimeScopes(
+                    Set(try decode([String].self, from: data))
+                )
+                guard pending == ["replay_reset"] else { return false }
+                try execute(
+                    """
+                    UPDATE realtime_state
+                    SET applied_cursor = ?, pending_scopes = ?, updated_at = ?
+                    WHERE account_id = ?
+                    """,
+                    bindings: [
+                        .integer(reconciledCursor),
+                        .blob(try encode([String]())),
+                        .double(Date().timeIntervalSince1970),
+                        .text(accountID.rawValue),
+                    ]
+                )
+                return true
             }
         }
     }

@@ -1602,7 +1602,10 @@ private struct ContactProfilePhotoTile: View {
 
   var body: some View {
     ZStack(alignment: .topTrailing) {
-      NexusRemoteImage(url: photo.url) { phase in
+      NexusRemoteImage(
+        url: photo.url,
+        targetSize: CGSize(width: 512, height: 190)
+      ) { phase in
         if case .success(let image) = phase {
           image.resizable().scaledToFill()
         } else {
@@ -1748,19 +1751,24 @@ private struct ContactProfilePhotoPresentation: ViewModifier {
 
 private struct ContactReportView: View {
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable var store: NexusCommunitiesStore
   let userID: String
   let displayName: String
 
   @State private var reason = ""
   @State private var isSubmitting = false
+  @FocusState private var reasonIsFocused: Bool
 
   var body: some View {
     NavigationStack {
       ZStack {
-        NexusAmbientBackground()
+        canvas.ignoresSafeArea()
         ScrollView {
-          VStack(spacing: NexusSpacing.md) {
+          VStack(alignment: .leading, spacing: NexusSpacing.lg) {
+            reportHeader
+
             if let message = store.errorMessage {
               CommunitiesFeedbackBanner(
                 message: message,
@@ -1769,69 +1777,36 @@ private struct ContactReportView: View {
               )
             }
 
-            CommunitiesPanel {
-              VStack(alignment: .leading, spacing: NexusSpacing.md) {
-                Label("Жалоба на \(displayName)", systemImage: "flag.fill")
-                  .font(.headline)
-                  .foregroundStyle(NexusColor.warning)
-
-                Text("Опишите причину. Сообщение будет отправлено модераторам.")
-                  .font(.subheadline)
-                  .foregroundStyle(NexusColor.textSecondary)
-
-                TextField(
-                  "Причина жалобы",
-                  text: $reason,
-                  axis: .vertical
-                )
-                .lineLimit(4...8)
-                .textFieldStyle(.plain)
-                .padding(NexusSpacing.sm)
-                .background(
-                  Color.primary.opacity(0.06),
-                  in: RoundedRectangle(
-                    cornerRadius: NexusRadius.control,
-                    style: .continuous
-                  )
-                )
-                .onChange(of: reason) { _, value in
-                  if value.count > CommunityReportReason.maximumLength {
-                    reason = String(
-                      value.prefix(
-                        CommunityReportReason.maximumLength
-                      )
-                    )
-                  }
-                }
-
-                HStack {
-                  Text("Не добавляйте пароли и секретные данные")
-                  Spacer(minLength: NexusSpacing.sm)
-                  Text("\(reason.count)/\(CommunityReportReason.maximumLength)")
-                    .monospacedDigit()
-                }
-                .font(.caption)
-                .foregroundStyle(NexusColor.textSecondary)
-
-                NexusGlassButton(
-                  prominence: .prominent,
-                  isLoading: isSubmitting
-                ) {
-                  submit()
-                } label: {
-                  Label("Отправить жалобу", systemImage: "paperplane.fill")
-                }
-                .disabled(!canSubmit || isSubmitting)
-              }
+            VStack(alignment: .leading, spacing: NexusSpacing.sm) {
+              reportReasonField
+              reportGuidance
             }
+
+            NexusGlassButton(
+              prominence: .prominent,
+              isLoading: isSubmitting
+            ) {
+              submit()
+            } label: {
+              Label("Отправить жалобу", systemImage: "paperplane.fill")
+            }
+            .disabled(!canSubmit || isSubmitting)
+            .accessibilityIdentifier("contact-report-submit")
           }
           .frame(maxWidth: 620)
           .frame(maxWidth: .infinity)
-          .padding(NexusSpacing.md)
+          .padding(.horizontal, NexusSpacing.md)
+          .padding(.top, NexusSpacing.md)
+          .padding(.bottom, NexusSpacing.xl)
         }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("contact-report-scroll")
       }
       .navigationTitle("Пожаловаться")
       .modifier(CommunitiesInlineNavigationTitle())
+      .tint(NexusColor.electricBlue)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Отмена") { dismiss() }
@@ -1841,6 +1816,147 @@ private struct ContactReportView: View {
       .interactiveDismissDisabled(isSubmitting)
     }
     .presentationDetents([.medium, .large])
+    .presentationDragIndicator(.visible)
+    #if os(iOS)
+    .presentationCornerRadius(NexusRadius.panel)
+    #endif
+    .accessibilityIdentifier("contact-report-sheet")
+  }
+
+  private var reportHeader: some View {
+    HStack(alignment: .top, spacing: NexusSpacing.sm) {
+      ZStack {
+        Circle()
+          .fill(NexusColor.danger.opacity(
+            colorScheme == .dark ? 0.18 : 0.11
+          ))
+        Image(systemName: "flag.fill")
+          .font(.system(size: 18, weight: .semibold))
+          .foregroundStyle(NexusColor.danger)
+      }
+      .frame(
+        width: NexusControlMetric.minimumTouch,
+        height: NexusControlMetric.minimumTouch
+      )
+      .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+        Text("Жалоба на \(displayName)")
+          .font(.title3.weight(.semibold))
+          .foregroundStyle(NexusColor.textPrimary)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+
+        Text("Опишите, что произошло. Жалоба будет отправлена модераторам.")
+          .font(.subheadline)
+          .foregroundStyle(NexusColor.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private var reportReasonField: some View {
+    NexusLiquidPanel(
+      cornerRadius: 22,
+      isInteractive: true
+    ) {
+      ZStack(alignment: .topLeading) {
+        if reason.isEmpty {
+          Text("Опишите причину жалобы")
+            .font(.body)
+            .foregroundStyle(Color.secondary.opacity(0.72))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 8)
+            .allowsHitTesting(false)
+        }
+
+        configuredReasonEditor
+      }
+      .padding(NexusSpacing.sm)
+      .frame(
+        minHeight: dynamicTypeSize.isAccessibilitySize ? 176 : 146,
+        alignment: .topLeading
+      )
+      .contentShape(
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+      )
+      .onTapGesture { reasonIsFocused = true }
+    }
+    .onChange(of: reason) { _, value in
+      if value.count > CommunityReportReason.maximumLength {
+        reason = String(
+          value.prefix(CommunityReportReason.maximumLength)
+        )
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var configuredReasonEditor: some View {
+    #if os(iOS)
+    baseReasonEditor.textInputAutocapitalization(.sentences)
+    #else
+    baseReasonEditor
+    #endif
+  }
+
+  private var baseReasonEditor: some View {
+    TextEditor(text: $reason)
+      .font(.body)
+      .scrollContentBackground(.hidden)
+      .focused($reasonIsFocused)
+      .accessibilityLabel("Причина жалобы")
+      .accessibilityHint(
+        "Опишите нарушение, не указывая пароли и секретные данные"
+      )
+      .accessibilityIdentifier("contact-report-reason-field")
+  }
+
+  private var reportGuidance: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: NexusSpacing.sm) {
+        privacyGuidance
+        Spacer(minLength: NexusSpacing.sm)
+        characterCounter
+      }
+
+      VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+        privacyGuidance
+        characterCounter
+          .frame(maxWidth: .infinity, alignment: .trailing)
+      }
+    }
+  }
+
+  private var privacyGuidance: some View {
+    Label(
+      "Не добавляйте пароли и секретные данные",
+      systemImage: "lock.shield.fill"
+    )
+    .font(.footnote)
+    .foregroundStyle(NexusColor.textSecondary)
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private var characterCounter: some View {
+    Text("\(reason.count)/\(CommunityReportReason.maximumLength)")
+      .font(.caption.monospacedDigit())
+      .foregroundStyle(
+        reason.count >= CommunityReportReason.maximumLength
+          ? NexusColor.warning : NexusColor.textSecondary
+      )
+      .contentTransition(.numericText())
+      .accessibilityLabel(
+        "Введено \(reason.count) из \(CommunityReportReason.maximumLength) символов"
+      )
+      .accessibilityIdentifier("contact-report-counter")
+  }
+
+  private var canvas: Color {
+    colorScheme == .dark
+      ? NexusColor.ink
+      : Color(red: 0.965, green: 0.972, blue: 0.985)
   }
 
   private var canSubmit: Bool {
@@ -2335,6 +2451,50 @@ private enum NexusCommunityProfileMetric {
   static let accent = Color(red: 0, green: 139 / 255, blue: 1)
 }
 
+struct CommunityMemberDirectorySnapshot: Equatable {
+  let orderedMembers: [CommunityMember]
+  let visibleMembers: [CommunityMember]
+
+  init(
+    members: [CommunityMember],
+    currentUserID: String,
+    query: String
+  ) {
+    // Match the profile directory's confirmed presentation state without
+    // inventing a last-seen value: current account first, then users explicitly
+    // marked online, preserving server order inside each bucket.
+    var currentMembers: [CommunityMember] = []
+    var onlineMembers: [CommunityMember] = []
+    var offlineMembers: [CommunityMember] = []
+    currentMembers.reserveCapacity(1)
+    onlineMembers.reserveCapacity(members.count / 2)
+    offlineMembers.reserveCapacity(members.count / 2)
+    for member in members {
+      if member.userID == currentUserID {
+        currentMembers.append(member)
+      } else if member.isOnline {
+        onlineMembers.append(member)
+      } else {
+        offlineMembers.append(member)
+      }
+    }
+    orderedMembers = currentMembers + onlineMembers + offlineMembers
+
+    let normalizedQuery = query.trimmingCharacters(
+      in: .whitespacesAndNewlines
+    )
+    guard !normalizedQuery.isEmpty else {
+      visibleMembers = orderedMembers
+      return
+    }
+    visibleMembers = orderedMembers.filter { member in
+      member.resolvedName.localizedCaseInsensitiveContains(normalizedQuery)
+        || member.username.localizedCaseInsensitiveContains(normalizedQuery)
+        || member.userID.localizedCaseInsensitiveContains(normalizedQuery)
+    }
+  }
+}
+
 private struct CommunityDetailView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2659,38 +2819,6 @@ private struct CommunityDetailView: View {
 
   private var policy: CommunityAccessPolicy {
     store.accessPolicy(communityID: communityID)
-  }
-
-  private var orderedMembers: [CommunityMember] {
-    // Match the profile directory's confirmed presentation state without
-    // inventing a last-seen value: keep the current account first, then users
-    // explicitly marked online, while preserving server order inside each
-    // bucket. Offline recency is not available in the backend contract.
-    store.members(communityID: communityID)
-      .enumerated()
-      .sorted { lhs, rhs in
-        let lhsRank = memberPresentationRank(lhs.element)
-        let rhsRank = memberPresentationRank(rhs.element)
-        return lhsRank == rhsRank ? lhs.offset < rhs.offset : lhsRank < rhsRank
-      }
-      .map(\.element)
-  }
-
-  private func memberPresentationRank(_ member: CommunityMember) -> Int {
-    if member.userID == store.currentUserID { return 0 }
-    return member.isOnline ? 1 : 2
-  }
-
-  private var visibleMembers: [CommunityMember] {
-    let query = memberQuery.trimmingCharacters(
-      in: .whitespacesAndNewlines
-    )
-    guard !query.isEmpty else { return orderedMembers }
-    return orderedMembers.filter { member in
-      member.resolvedName.localizedCaseInsensitiveContains(query)
-        || member.username.localizedCaseInsensitiveContains(query)
-        || member.userID.localizedCaseInsensitiveContains(query)
-    }
   }
 
   private func communityHeader(_ community: Community) -> some View {
@@ -3342,8 +3470,17 @@ private struct CommunityDetailView: View {
 
   @ViewBuilder
   private var membersPanel: some View {
+    let snapshot = CommunityMemberDirectorySnapshot(
+      members: store.members(communityID: communityID),
+      currentUserID: store.currentUserID,
+      query: memberQuery
+    )
+    let orderedMembers = snapshot.orderedMembers
+    let visibleMembers = snapshot.visibleMembers
+    let lastVisibleMemberID = visibleMembers.last?.id
+
     CommunityProfileGroupedPanel {
-      VStack(alignment: .leading, spacing: 0) {
+      LazyVStack(alignment: .leading, spacing: 0) {
         if policy.canAddMembers {
           Button { showsAddMember = true } label: {
             HStack(spacing: 10) {
@@ -3439,8 +3576,7 @@ private struct CommunityDetailView: View {
           .frame(maxWidth: .infinity)
           .padding(.vertical, NexusSpacing.lg)
         } else {
-          ForEach(Array(visibleMembers.enumerated()), id: \.element.id) {
-            index, member in
+          ForEach(visibleMembers) { member in
             CommunityMemberRow(
               member: member,
               isCurrentUser: member.userID == store.currentUserID,
@@ -3452,7 +3588,7 @@ private struct CommunityDetailView: View {
                 mutation: action
               )
             }
-            if index < visibleMembers.count - 1 {
+            if member.id != lastVisibleMemberID {
               memberDivider
             }
           }
@@ -5470,7 +5606,10 @@ private struct CommunitiesAvatar: View {
     ZStack(alignment: .bottomTrailing) {
       Group {
         if let url {
-          NexusRemoteImage(url: url) { phase in
+          NexusRemoteImage(
+            url: url,
+            targetSize: CGSize(width: size, height: size)
+          ) { phase in
             if case .success(let image) = phase {
               image.resizable().scaledToFill()
             } else {

@@ -13,7 +13,7 @@ The native Swift client is a substantial integrated implementation, but the requ
 | Visual parity | 0 PASS; all 49 require review |
 | Confirmed backend integration | broad core coverage; exact gaps remain |
 | Production fake data | prohibited; missing capabilities fail closed |
-| Final package/Simulator regression | 61 XCTest + 380 Swift Testing = 441 passed, 0 failed; Debug and Release Simulator `BUILD SUCCEEDED` |
+| Final package/Simulator regression | dated package run passed with 0 failures; exact current suite membership belongs to `Native Swift CI`; Debug and Release Simulator `BUILD SUCCEEDED` |
 | Final chat-list/search UI smoke | `TEST SUCCEEDED`: 5 executed, 4 pass, 1 explicit skip, 0 failures |
 | Signed physical-device qualification | not verified |
 | Release security gate | blocked by unresolved credential incident and device testing |
@@ -45,7 +45,7 @@ Architecture details are in [CURRENT_ARCHITECTURE.md](../audit/CURRENT_ARCHITECT
 1. Forty-nine reference states have not passed deterministic visual comparison.
 2. Eight Bot/Mini App frame states remain partial and backend-gated in the current matrix.
 3. Backend gaps remain for bots/Mini Apps, gifts/wallet, custom folders, GIF/custom emoji, structured send types, durable transfer, generic scheduling and durable realtime replay.
-4. Unsigned/signed device builds, broader UI coverage and backend integration suites remain pending; the package-wide 441-test run, Debug/Release Simulator builds and final chat-list/search smoke are green.
+4. Unsigned/signed device builds, broader UI coverage and backend integration suites remain pending; the dated package run, Debug/Release Simulator builds and final chat-list/search smoke are green. Current package-suite authority is the `Native Swift CI` run and its retained logs.
 5. Physical-device push, CallKit/WebRTC, camera/microphone, Data Protection and migration matrices have not passed.
 6. The exposed APNs-key incident and the credential shared during the design handoff require rotation/closure.
 7. The Community UI Kit's binary assets do not have shipping provenance; 1,019 extracted assets remain reference-only or `DO_NOT_SHIP`.

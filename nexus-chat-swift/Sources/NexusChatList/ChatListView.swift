@@ -29,6 +29,10 @@ public struct ChatListView: View {
     @State private var isStoryRailExpanded = false
     @State private var storyPullProgress: CGFloat = 0
     @State private var storyPullPeakProgress: CGFloat = 0
+    @State private var storyLaunchProgress: CGFloat = 0
+    @State private var storyLaunchPeakProgress: CGFloat = 0
+    @State private var storyLaunchRequest = 0
+    @State private var canAutoLaunchFirstStory = false
     @State private var isEditingChats = false
     @State private var selectedChatIDs = Set<ChatID>()
     @State private var searchCategory = ChatListSearchCategory.chats
@@ -71,12 +75,11 @@ public struct ChatListView: View {
                 #if os(iOS)
                 if header != nil {
                     ChatListStoryPanProbe(
-                        enabled: store.scope == .inbox
-                            && !isSearchPresented
-                            && !isEditingChats,
+                        enabled: storyGestureIsEnabled,
                         restingExpanded: isStoryRailExpanded,
                         offsetChanged: updateStoryRail,
-                        scrollingSettled: settleStoryRail
+                        scrollingSettled: settleStoryRail,
+                        interactionCancelled: cancelStoryRailInteraction
                     )
                     .frame(height: 0)
                     .listRowInsets(EdgeInsets())
@@ -232,10 +235,23 @@ public struct ChatListView: View {
             if !query.isEmpty { endEditing() }
         }
         .onChange(of: isSearchPresented) { _, isPresented in
+            if isPresented {
+                cancelStoryRailInteraction()
+            }
             guard isPresented else { return }
             Task { @MainActor in
                 await Task.yield()
                 isSearchFieldFocused = true
+            }
+        }
+        .onChange(of: storyGestureIsEnabled) { _, enabled in
+            if !enabled {
+                cancelStoryRailInteraction()
+            }
+        }
+        .onChange(of: canAutoLaunchFirstStory) { _, isAvailable in
+            if !isAvailable {
+                cancelStoryRailInteraction()
             }
         }
     }
@@ -262,26 +278,34 @@ public struct ChatListView: View {
                             )
                             .environment(
                                 \.nexusTopChromeSlotIsActive,
-                                storyVisualExpansionProgress < 0.5
+                                storyVisualExpansionProgress
+                                    < ChatListFigmaMetrics
+                                        .storyProjectionActivationProgress
                             )
                             .frame(
                                 width: ChatListFigmaMetrics.compactStoriesWidth,
                                 height: ChatListFigmaMetrics.compactStoriesHeight
                             )
                             .clipped()
-                            .opacity(1 - storyVisualExpansionProgress)
+                            .opacity(storyCompactOpacity)
                             .scaleEffect(
-                                1 - (storyVisualExpansionProgress * 0.12),
+                                1 - ((1 - storyCompactOpacity) * 0.12),
                                 anchor: .center
                             )
                             .allowsHitTesting(
-                                storyVisualExpansionProgress < 0.5
+                                storyVisualExpansionProgress
+                                    < ChatListFigmaMetrics
+                                        .storyProjectionActivationProgress
                             )
                             .accessibilityHidden(
-                                storyVisualExpansionProgress >= 0.5
+                                storyVisualExpansionProgress
+                                    >= ChatListFigmaMetrics
+                                        .storyProjectionActivationProgress
                             )
                             .accessibilityIdentifier(
-                                storyVisualExpansionProgress < 0.5
+                                storyVisualExpansionProgress
+                                    < ChatListFigmaMetrics
+                                        .storyProjectionActivationProgress
                                     ? "chat-list-stories-compact"
                                     : "chat-list-stories-compact-inactive"
                             )
@@ -321,26 +345,49 @@ public struct ChatListView: View {
                     )
                     .environment(
                         \.nexusTopChromeSlotIsActive,
-                        storyVisualExpansionProgress >= 0.5
+                        storyVisualExpansionProgress
+                            >= ChatListFigmaMetrics
+                                .storyProjectionActivationProgress
+                    )
+                    .environment(
+                        \.nexusTopChromeStoryLaunchProgress,
+                        storyVisualLaunchProgress
+                    )
+                    .environment(
+                        \.nexusTopChromeStoryLaunchRequest,
+                        storyLaunchRequest
                     )
                     .frame(
                         height: ChatListFigmaMetrics.expandedStoriesHeight
-                            * storyVisualExpansionProgress,
+                            * storyVisualExpansionProgress
+                            + ChatListFigmaMetrics.storyLaunchStretch
+                                * storyVisualLaunchProgress,
                         alignment: .top
                     )
                     .clipped()
-                    .opacity(storyVisualExpansionProgress)
+                    .opacity(storyExpandedOpacity)
+                    .offset(
+                        y: -12 * (1 - storyVisualExpansionProgress)
+                    )
                     .scaleEffect(
-                        x: 0.92 + (storyVisualExpansionProgress * 0.08),
-                        y: 0.92 + (storyVisualExpansionProgress * 0.08),
+                        x: 0.84 + (storyVisualExpansionProgress * 0.16),
+                        y: 0.84 + (storyVisualExpansionProgress * 0.16),
                         anchor: .top
                     )
-                    .allowsHitTesting(storyVisualExpansionProgress >= 0.5)
+                    .allowsHitTesting(
+                        storyVisualExpansionProgress
+                            >= ChatListFigmaMetrics
+                                .storyProjectionActivationProgress
+                    )
                     .accessibilityHidden(
-                        storyVisualExpansionProgress < 0.5
+                        storyVisualExpansionProgress
+                            < ChatListFigmaMetrics
+                                .storyProjectionActivationProgress
                     )
                     .accessibilityIdentifier(
-                        storyVisualExpansionProgress >= 0.5
+                        storyVisualExpansionProgress
+                            >= ChatListFigmaMetrics
+                                .storyProjectionActivationProgress
                             ? "chat-list-stories-expanded"
                             : "chat-list-stories-expanded-inactive"
                     )
@@ -358,6 +405,11 @@ public struct ChatListView: View {
         .background {
             topChromeBackground
                 .ignoresSafeArea(edges: .top)
+        }
+        .onPreferenceChange(
+            NexusTopChromeStoryLaunchAvailabilityPreferenceKey.self
+        ) { isAvailable in
+            canAutoLaunchFirstStory = isAvailable
         }
     }
 
@@ -569,10 +621,21 @@ public struct ChatListView: View {
             for: offset,
             restingExpanded: isStoryRailExpanded
         )
+        let launchProgress = canAutoLaunchFirstStory
+            ? ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                for: offset,
+                restingExpanded: isStoryRailExpanded
+            )
+            : 0
         storyPullProgress = progress
+        storyLaunchProgress = launchProgress
         if !isStoryRailExpanded {
             storyPullPeakProgress = max(storyPullPeakProgress, progress)
         }
+        storyLaunchPeakProgress = max(
+            storyLaunchPeakProgress,
+            launchProgress
+        )
     }
 
     private func settleStoryRail(_ offset: CGFloat) {
@@ -590,10 +653,54 @@ public struct ChatListView: View {
             progress: releaseProgress,
             wasExpanded: isStoryRailExpanded
         )
+        let launchProgress = canAutoLaunchFirstStory
+            ? max(
+                ChatListStoryRailPolicy.firstStoryLaunchProgress(
+                    for: offset,
+                    restingExpanded: isStoryRailExpanded
+                ),
+                storyLaunchPeakProgress
+            )
+            : 0
+        let launchesFirstStory =
+            ChatListStoryRailPolicy.shouldLaunchFirstStory(
+                progress: launchProgress
+        )
         storyPullPeakProgress = 0
+        storyLaunchPeakProgress = 0
+
+        if launchesFirstStory {
+            isStoryRailExpanded = true
+            storyPullProgress = 1
+            storyLaunchProgress = 1
+            Task { @MainActor in
+                // Commit the enlarged source before the expanded Stories
+                // projection receives the presentation request.
+                await Task.yield()
+                storyLaunchRequest &+= 1
+                try? await Task.sleep(for: .milliseconds(520))
+                withAnimation(
+                    NexusLiquidMotion.morph(reduceMotion: reduceMotion)
+                ) {
+                    storyLaunchProgress = 0
+                }
+            }
+            return
+        }
+
         withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
             isStoryRailExpanded = settlesExpanded
             storyPullProgress = settlesExpanded ? 1 : 0
+            storyLaunchProgress = 0
+        }
+    }
+
+    private func cancelStoryRailInteraction() {
+        storyPullPeakProgress = 0
+        storyLaunchPeakProgress = 0
+        withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+            storyPullProgress = isStoryRailExpanded ? 1 : 0
+            storyLaunchProgress = 0
         }
     }
 
@@ -607,11 +714,44 @@ public struct ChatListView: View {
         reduceMotion ? (isStoryRailExpanded ? 1 : 0) : storyExpansionProgress
     }
 
+    private var storyVisualLaunchProgress: CGFloat {
+        reduceMotion
+            ? (storyLaunchProgress >= 1 ? 1 : 0)
+            : storyLaunchProgress
+    }
+
+    private var storyCompactOpacity: CGFloat {
+        let progress = min(
+            1,
+            max(0, storyVisualExpansionProgress / 0.44)
+        )
+        return 1 - smoothStep(progress)
+    }
+
+    private var storyExpandedOpacity: CGFloat {
+        let progress = min(
+            1,
+            max(0, (storyVisualExpansionProgress - 0.12) / 0.72)
+        )
+        return smoothStep(progress)
+    }
+
+    private func smoothStep(_ value: CGFloat) -> CGFloat {
+        value * value * (3 - (2 * value))
+    }
+
     private var shouldRenderStories: Bool {
         header != nil
             && store.scope == .inbox
             && !isSearchPresented
             && store.searchQuery.isEmpty
+    }
+
+    private var storyGestureIsEnabled: Bool {
+        header != nil
+            && store.scope == .inbox
+            && !isSearchPresented
+            && !isEditingChats
     }
 
     private var shouldShowFilters: Bool {
@@ -2013,7 +2153,8 @@ private struct GlobalSearchRow: View {
                 url: avatarURL,
                 transaction: Transaction(
                     animation: reduceMotion ? nil : NexusMotion.quick
-                )
+                ),
+                targetSize: CGSize(width: 50, height: 50)
             ) { phase in
                 if case let .success(image) = phase {
                     image.resizable().scaledToFill()
@@ -2049,6 +2190,10 @@ private struct GlobalSearchRow: View {
 enum ChatListFigmaMetrics {
     static let titleBarHeight: CGFloat = 52
     static let expandedStoriesHeight: CGFloat = 101
+    static let storyLaunchStretch: CGFloat = 30
+    /// The compact projection is fully transparent at this point, so
+    /// interaction ownership must transfer in the same frame.
+    static let storyProjectionActivationProgress: CGFloat = 0.44
     static let foldersRegionHeight: CGFloat = 51
     static let folderRailHeight: CGFloat = 41
     static let folderItemHeight: CGFloat = 35
@@ -2245,13 +2390,15 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
     let restingExpanded: Bool
     let offsetChanged: @MainActor (CGFloat) -> Void
     let scrollingSettled: @MainActor (CGFloat) -> Void
+    let interactionCancelled: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             enabled: enabled,
             restingExpanded: restingExpanded,
             offsetChanged: offsetChanged,
-            scrollingSettled: scrollingSettled
+            scrollingSettled: scrollingSettled,
+            interactionCancelled: interactionCancelled
         )
     }
 
@@ -2270,7 +2417,8 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
             enabled: enabled,
             restingExpanded: restingExpanded,
             offsetChanged: offsetChanged,
-            scrollingSettled: scrollingSettled
+            scrollingSettled: scrollingSettled,
+            interactionCancelled: interactionCancelled
         )
         context.coordinator.attach(from: view)
     }
@@ -2304,10 +2452,12 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
         private var restingExpanded: Bool
         private var offsetChanged: @MainActor (CGFloat) -> Void
         private var scrollingSettled: @MainActor (CGFloat) -> Void
+        private var interactionCancelled: @MainActor () -> Void
 
         private var startedAtTop = false
         private var acceptedVerticalDirection = false
         private var rejectedDirection = false
+        private var didUpdateStoryRail = false
         private var startOffset: CGFloat = 0
         private var lastEffectiveOffset: CGFloat = 0
 
@@ -2315,24 +2465,28 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
             enabled: Bool,
             restingExpanded: Bool,
             offsetChanged: @escaping @MainActor (CGFloat) -> Void,
-            scrollingSettled: @escaping @MainActor (CGFloat) -> Void
+            scrollingSettled: @escaping @MainActor (CGFloat) -> Void,
+            interactionCancelled: @escaping @MainActor () -> Void
         ) {
             self.enabled = enabled
             self.restingExpanded = restingExpanded
             self.offsetChanged = offsetChanged
             self.scrollingSettled = scrollingSettled
+            self.interactionCancelled = interactionCancelled
         }
 
         func update(
             enabled: Bool,
             restingExpanded: Bool,
             offsetChanged: @escaping @MainActor (CGFloat) -> Void,
-            scrollingSettled: @escaping @MainActor (CGFloat) -> Void
+            scrollingSettled: @escaping @MainActor (CGFloat) -> Void,
+            interactionCancelled: @escaping @MainActor () -> Void
         ) {
             self.enabled = enabled
             self.restingExpanded = restingExpanded
             self.offsetChanged = offsetChanged
             self.scrollingSettled = scrollingSettled
+            self.interactionCancelled = interactionCancelled
             if enabled {
                 scrollView?.alwaysBounceVertical = true
             } else {
@@ -2386,9 +2540,13 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
             case .began:
                 startOffset = nativeOffset
                 lastEffectiveOffset = nativeOffset
-                startedAtTop = nativeOffset <= 1
+                startedAtTop = ChatListStoryRailPolicy.startsAtVisualTop(
+                    normalizedOffset: nativeOffset,
+                    restingExpanded: restingExpanded
+                )
                 acceptedVerticalDirection = false
                 rejectedDirection = false
+                didUpdateStoryRail = false
 
             case .changed:
                 guard !rejectedDirection else { return }
@@ -2402,29 +2560,52 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
                     acceptedVerticalDirection = true
                 }
 
-                let translatedOffset = startOffset - translation.y
-                let isCollapsing = translatedOffset > startOffset
-                guard startedAtTop || (restingExpanded && isCollapsing) else {
+                let tracksStoryPan = ChatListStoryRailPolicy.tracksPan(
+                    translationY: translation.y,
+                    startedAtTop: startedAtTop,
+                    restingExpanded: restingExpanded
+                )
+                guard tracksStoryPan else {
                     return
                 }
+                let translatedOffset =
+                    ChatListStoryRailPolicy.gestureOffset(
+                        startOffset: startOffset,
+                        translationY: translation.y,
+                        restingExpanded: restingExpanded
+                    )
 
-                let effectiveOffset =
-                    translatedOffset < startOffset
-                        ? min(nativeOffset, translatedOffset)
-                        : max(nativeOffset, translatedOffset)
+                // Once expanded, use a gesture-local zero in both directions.
+                // This remains stable while the safe-area inset catches up and
+                // makes an immediate reverse swipe feel identical to a later
+                // collapse. Compact expansion still follows the native rubber
+                // band so short lists retain their normal resistance.
+                let effectiveOffset = restingExpanded
+                    ? translatedOffset
+                    : (
+                        translatedOffset < startOffset
+                            ? min(nativeOffset, translatedOffset)
+                            : max(nativeOffset, translatedOffset)
+                    )
                 lastEffectiveOffset = effectiveOffset
+                didUpdateStoryRail = true
                 offsetChanged(effectiveOffset)
 
-            case .ended, .cancelled, .failed:
-                let isCollapsing = lastEffectiveOffset > startOffset
+            case .ended:
                 let acceptedInteraction =
                     acceptedVerticalDirection
-                        && (startedAtTop
-                            || (restingExpanded && isCollapsing))
+                        && didUpdateStoryRail
                 let releaseOffset = lastEffectiveOffset
                 resetInteraction()
                 if acceptedInteraction {
                     scrollingSettled(releaseOffset)
+                }
+
+            case .cancelled, .failed:
+                let shouldRestorePresentation = didUpdateStoryRail
+                resetInteraction()
+                if shouldRestorePresentation {
+                    interactionCancelled()
                 }
 
             default:
@@ -2436,6 +2617,7 @@ private struct ChatListStoryPanProbe: UIViewRepresentable {
             startedAtTop = false
             acceptedVerticalDirection = false
             rejectedDirection = false
+            didUpdateStoryRail = false
             startOffset = 0
             lastEffectiveOffset = 0
         }
@@ -2687,7 +2869,8 @@ private struct ChatListAvatar: View {
                         url: avatarURL,
                         transaction: Transaction(
                             animation: reduceMotion ? nil : NexusMotion.quick
-                        )
+                        ),
+                        targetSize: CGSize(width: size, height: size)
                     ) { phase in
                         if case let .success(image) = phase {
                             image.resizable().scaledToFill()

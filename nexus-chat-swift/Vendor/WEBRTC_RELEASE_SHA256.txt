@@ -1,0 +1,27 @@
+# Full-tree digest covers every regular file and symlink under
+# Vendor/WebRTC.xcframework. It is generated from C-locale sorted records:
+#   file <relative-path> <sha256>
+#   link <relative-path> <link-target>
+# tree-sha256: ca7c67d5529081c8be090b8f982bcad780412a9b079305b2080e9aa0fb628a49
+77b882fbb80f4038d2b4af3930d960ef5b31d13c79f962296bd56626cc1ffbb1  Vendor/WebRTC.xcframework/Info.plist
+ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482  Vendor/WebRTC.xcframework/LICENSE
+3264fec2410386c40f6a9756be8c43cfdabf2a5185c9d1c6fc022e870253cb0d  Vendor/WebRTC.xcframework/ios-arm64/WebRTC.framework/Headers/WebRTC.h
+cb1da22ff7797deabee5a0a1eb1fccf0132eb5f33bd735b366239226d2471489  Vendor/WebRTC.xcframework/ios-arm64/WebRTC.framework/Info.plist
+3cb671b4908a77ed66fa372f5d29b7939faf6a9a82dfe76e084cc54f6aa48739  Vendor/WebRTC.xcframework/ios-arm64/WebRTC.framework/Modules/module.modulemap
+bf0ba22a5a3025f16e308da531b62beb722d7f97a15656af6a8b6180ec319606  Vendor/WebRTC.xcframework/ios-arm64/WebRTC.framework/PrivacyInfo.xcprivacy
+f2c422736c059ef872e75a97089b145dd8de86f463c30bf2f7603a82880f65d4  Vendor/WebRTC.xcframework/ios-arm64/WebRTC.framework/WebRTC
+3264fec2410386c40f6a9756be8c43cfdabf2a5185c9d1c6fc022e870253cb0d  Vendor/WebRTC.xcframework/ios-arm64_x86_64-maccatalyst/WebRTC.framework/Versions/A/Headers/WebRTC.h
+3cb671b4908a77ed66fa372f5d29b7939faf6a9a82dfe76e084cc54f6aa48739  Vendor/WebRTC.xcframework/ios-arm64_x86_64-maccatalyst/WebRTC.framework/Versions/A/Modules/module.modulemap
+2eb6ce06c8b3bf161d32737dbd9cfd871370ee8f696c67a039b7e93b32d16c7a  Vendor/WebRTC.xcframework/ios-arm64_x86_64-maccatalyst/WebRTC.framework/Versions/A/Resources/Info.plist
+bf0ba22a5a3025f16e308da531b62beb722d7f97a15656af6a8b6180ec319606  Vendor/WebRTC.xcframework/ios-arm64_x86_64-maccatalyst/WebRTC.framework/Versions/A/Resources/PrivacyInfo.xcprivacy
+7ef5609a1d90e9d562c5858f0c7edc79b4999e7ce5baa2515aaf6593beea3300  Vendor/WebRTC.xcframework/ios-arm64_x86_64-maccatalyst/WebRTC.framework/Versions/A/WebRTC
+3264fec2410386c40f6a9756be8c43cfdabf2a5185c9d1c6fc022e870253cb0d  Vendor/WebRTC.xcframework/ios-arm64_x86_64-simulator/WebRTC.framework/Headers/WebRTC.h
+cc33c06888062f403198b2d072e6ee5f5949bf8d8c2a9a4d95a84279d6d09225  Vendor/WebRTC.xcframework/ios-arm64_x86_64-simulator/WebRTC.framework/Info.plist
+3cb671b4908a77ed66fa372f5d29b7939faf6a9a82dfe76e084cc54f6aa48739  Vendor/WebRTC.xcframework/ios-arm64_x86_64-simulator/WebRTC.framework/Modules/module.modulemap
+bf0ba22a5a3025f16e308da531b62beb722d7f97a15656af6a8b6180ec319606  Vendor/WebRTC.xcframework/ios-arm64_x86_64-simulator/WebRTC.framework/PrivacyInfo.xcprivacy
+6c0e5954feb2dc0c43d60f9d4390b34a75897c7e2c4bd3a2318337b6f5ee3b1c  Vendor/WebRTC.xcframework/ios-arm64_x86_64-simulator/WebRTC.framework/WebRTC
+e39944c83d5e5b8a018edec75fe82b94d7a80d55002c7623a5f83a59c9bdff15  Vendor/WebRTC.xcframework/macos-arm64_x86_64/WebRTC.framework/Versions/A/Headers/WebRTC.h
+3cb671b4908a77ed66fa372f5d29b7939faf6a9a82dfe76e084cc54f6aa48739  Vendor/WebRTC.xcframework/macos-arm64_x86_64/WebRTC.framework/Versions/A/Modules/module.modulemap
+d1c319eed3bdc88ea1a95fad2267f4a042aeee0a22622999773a346b81f69869  Vendor/WebRTC.xcframework/macos-arm64_x86_64/WebRTC.framework/Versions/A/Resources/Info.plist
+bf0ba22a5a3025f16e308da531b62beb722d7f97a15656af6a8b6180ec319606  Vendor/WebRTC.xcframework/macos-arm64_x86_64/WebRTC.framework/Versions/A/Resources/PrivacyInfo.xcprivacy
+279a2ee0ae5b857db8fdfc5d6dc2d02d07436d6c98b10573911d70d2ff40d789  Vendor/WebRTC.xcframework/macos-arm64_x86_64/WebRTC.framework/Versions/A/WebRTC

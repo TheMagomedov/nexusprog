@@ -161,6 +161,40 @@ struct NotificationSettingsTests {
         #expect(await cache.value(for: AccountID("another-account")) == nil)
     }
 
+    @Test("Realtime reconciliation accepts remote settings only")
+    @MainActor
+    func authoritativeStoreReconciliation() async {
+        let accountID = AccountID("reconcile-owner")
+        let cached = NotificationSettings.allDisabled
+        let fallbackStore = NotificationSettingsStore(
+            repository: NotificationSettingsRepository(
+                accountID: accountID,
+                remote: NotificationSettingsRemoteStub(
+                    loaded: .failure(.transport),
+                    updated: .failure(.transport)
+                ),
+                cache: MemoryNotificationSettingsCache(
+                    values: [accountID: cached]
+                )
+            )
+        )
+        #expect(!(await fallbackStore.reconcileAuthoritatively()))
+        #expect(fallbackStore.source == .cache)
+
+        let remoteStore = NotificationSettingsStore(
+            repository: NotificationSettingsRepository(
+                accountID: accountID,
+                remote: NotificationSettingsRemoteStub(
+                    loaded: .success(.allEnabled),
+                    updated: .failure(.transport)
+                ),
+                cache: MemoryNotificationSettingsCache()
+            )
+        )
+        #expect(await remoteStore.reconcileAuthoritatively())
+        #expect(remoteStore.source == .remote)
+    }
+
     @Test("Failed server save rolls UI and persistent fallback back")
     @MainActor
     func failedSaveRollsBack() async throws {

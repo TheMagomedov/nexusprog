@@ -1,12 +1,14 @@
 # Nexus Native iOS
 
-Native Swift/SwiftUI rewrite of Nexus Chat, developed alongside the existing
-Flutter client through reversible vertical slices and parity gates.
+This is the canonical and only release-eligible Nexus client implementation in
+this repository. The application is native Swift/SwiftUI; its source boundary is
+defined in the repository-level
+[project manifest](../PROJECT_MANIFEST.md).
 
-The Flutter implementation remains the production reference until a native
-slice passes contract, migration, security, accessibility, performance, device,
-and rollback checks. The legacy tree is preserved; this project does not depend
-on deleting or overwriting it.
+The former Flutter client is frozen historical and migration evidence. It is not
+a build input, release fallback, or second supported implementation. The tree is
+preserved without deletion under the
+[legacy freeze policy](Docs/LEGACY_FREEZE_POLICY.md).
 
 ## Current stage
 
@@ -16,14 +18,22 @@ search destination. It is no longer a single-screen migration demo.
 User-facing modules below use legacy REST routes covered by native contract
 tests and preserve offline/account boundaries.
 
-This is still **not a claim of complete Flutter parity or App Store readiness**.
-Unknown destructive or cryptographic contracts remain fail-closed, and the
-physical Android↔iPhone qualification matrix is still required.
+The application and UI source boundary is now native Swift/SwiftUI with no
+Flutter/Dart runtime or release fallback. The reviewed Rust E2EE core remains a
+deliberate cryptographic implementation exception behind the Swift
+`NexusE2EE` adapter; rewriting audited protocol code only to change language
+would increase security and interoperability risk. This is still **not an App
+Store readiness claim**: unknown destructive or cryptographic contracts remain
+fail-closed, and the physical Android↔iPhone qualification matrix is still
+required.
 
 Implemented in the current native targets:
 
 - Swift 6 modules with strict-concurrency boundaries, typed identifiers,
   networking, security, SQLite persistence, and SwiftUI composition.
+- Application bootstrap opens and migrates SQLite off the main actor, while
+  launch-time push/deep-link events remain bounded and are replayed after the
+  native coordinator is installed.
 - Native SwiftUI app shell and a system-first Liquid Glass design system with
   accessibility fallbacks.
 - Shared bounded motion primitives now cover shell/auth transitions, tab and
@@ -55,7 +65,15 @@ Implemented in the current native targets:
   use a bounded, foreground-only account-scoped download and native Quick Look/
   share presentation. Each live media-resource session retains at most eight
   prepared documents and 256 MiB, evicting the oldest files first; the per-file
-  limit remains 128 MiB.
+  limit remains 128 MiB. Still-image requests are coalesced, decoded to
+  display-size buckets for fixed-size avatars/thumbnails, retained in a shared
+  64 MiB decoded LRU, and release both encoded and decoded memory on an iOS
+  memory warning.
+- Long conversations retain every cursor page instead of collapsing back to a
+  bounded newest-message cache window. Timeline identity/server lookups are
+  indexed, visibility/read work scales with materialized rows, and inactive
+  conversation stores release presentation tasks through a 12-entry LRU while
+  durable draft/outbox work remains owned by the store.
 - Handoff-0035 GIF/sticker models and REST adapters cover capability status,
   search/trending, opaque pagination, library/hash sync, favorites/reselect,
   sticker catalog/install/order/recent, and stable-identity sends. Plain special
@@ -107,10 +125,11 @@ Implemented in the current native targets:
   and its timer begins only after RTC reaches `connected`. Local and remote ICE
   deduplication use a bounded FIFO window of 256 candidates per call.
 - Account-scoped FCM registration/deletion and notification/deep-link routing.
-  The bridge is fail-closed because the app target does not yet include the
-  approved Firebase Messaging SDK or production `GoogleService-Info.plist`.
-  Until both are supplied by the Firebase environment owner, the app cannot
-  obtain a real FCM registration token; a raw APNs token is never sent as FCM.
+  The app target now links the exact Firebase Apple SDK 12.14.0
+  `FirebaseCore`/`FirebaseMessaging` products and bundles the native client
+  `GoogleService-Info.plist`, so the bridge is compiled into the production
+  app. Environment ownership and real-device token delivery still require
+  qualification; a raw APNs token is never sent as FCM.
 - The ordinary application WebSocket implements bounded protocol-v2 control,
   cursor resume/replay, durable event deduplication and `event_ack` only after
   account-scoped SQLite checkpoint/reconciliation commit. Recognized events are
@@ -125,9 +144,10 @@ Implemented in the current native targets:
   reason API declarations and conservative non-tracking app-functionality data
   categories. This is an implementation artifact, not legal approval of
   retention, processing purposes or the App Store privacy label.
-- Debug preview data is available only behind the explicit
-  `--nexus-ui-preview` launch argument; normal Debug and Release launches use
-  real authentication, persistence and network services. The production
+- Debug preview data is available only to XCUI tests that provide both the
+  `--nexus-ui-preview` launch argument and the isolated
+  `NEXUS_UI_TEST_PREVIEW=1` environment gate; normal Debug and Release launches
+  use real authentication, persistence and network services. The production
   settings/search/community surfaces omit unsupported interactive rows instead
   of routing to generic “unavailable” alerts, and the final Release binary
   contains no preview identities or preview launch arguments.
@@ -154,23 +174,25 @@ Snapshot: 2026-07-23
   Empty success schemas, absent operation-level errors/headers, missing native
   call bodies and incomplete WebSocket payload schemas remain documented
   contract blockers.
-- The imported locked Rust suite passes 10/10 host tests. The generated
+- The imported locked Rust suite passes its committed host tests. The generated
   XCFramework manifest passes 7/7 hashes and contains device `arm64` plus
   Simulator `arm64`/`x86_64` slices. This is build/package evidence, not real
   Android↔iPhone interoperability or cryptographic approval.
 - The app marketing/build version is `1.0.249 (256)`.
-- The final sequential package run passes **62 XCTest + 563 Swift Testing =
-  625 tests**, with zero failures. The auth regressions cover registration
-  responses whose stable user ID arrives only from `/set-profile`, the bounded
+- The dated final sequential package run completed with zero failures. The exact
+  whole-suite total is intentionally not a release invariant; use the current
+  `Native Swift CI` run and retained logs as authority. The auth regressions
+  cover registration responses whose stable user ID arrives only from
+  `/set-profile`, the bounded
   post-verification `/users/me` consistency retry, accepted-session recovery
   without replaying the OTP, and the three-send OTP burst with authoritative
   server `Retry-After`. Six bundled chat backgrounds are account-scoped, with
   theme-adaptive defaults and a bounded local gallery import. Debug Simulator,
   Release universal
   Simulator, unsigned iPhoneOS Debug and Xcode Analyze all exit successfully.
-- On iPhone 17 Pro Simulator 26.5, the XCUI smoke suite passes 7 active tests,
-  skips its one explicitly unsupported physical-swipe assertion, and has zero
-  failures. The added coverage exercises the detached search close control,
+- On iPhone 17 Pro Simulator 26.5, the dated XCUI smoke suite completed with its
+  explicitly unsupported physical-swipe assertion skipped and zero failures.
+  The added coverage exercises the detached search close control,
   both empty call-history states and the message Liquid Glass context menu.
   The final process is a normal production-composition launch without preview
   arguments; its screenshot is preserved at
@@ -210,6 +232,9 @@ boundaries and historical build results.
 
 ## Project map
 
+- [Canonical repository manifest](../PROJECT_MANIFEST.md)
+- [Legacy client freeze policy](Docs/LEGACY_FREEZE_POLICY.md)
+- [Local Swift/Rust verifier](scripts/verify_native_release.sh)
 - [Discovery packet](Docs/Discovery/DISCOVERY_PACKET.md)
 - [Acceptance matrix](Docs/Discovery/ACCEPTANCE_MATRIX.md)
 - [Prompt requirements traceability](Docs/Discovery/PROMPT_REQUIREMENTS_TRACEABILITY.md)
@@ -228,8 +253,10 @@ boundaries and historical build results.
 
 ## Production blockers
 
-- Revoke/rotate the exposed local APNs private key, remove every copy through
-  the approved incident process, and add secret scanning.
+- The ignored local APNs `.p8` copy was removed on 2026-07-26 and tracked-secret
+  scanning is now release-blocking. The environment owner must still
+  revoke/rotate the exposed key and complete handoff, backup, artifact and
+  history scans through the approved incident process.
 - Obtain the runnable pinned server source/image, complete migration chain
   through `0050`, referenced static sticker/GIF assets and reproducible backend
   tests. Handoff 0035 contains contracts and migrations `0046...0050`, not a
@@ -244,10 +271,11 @@ boundaries and historical build results.
   review are accepted and the signed Android↔real-iPhone matrix passes.
 - Complete the signed physical-device Android↔iPhone audio/video/background/
   network-change call matrix and add the still-unverified group-call surface.
-- Resolve the authoritative Firebase project/environment identity, add the
-  approved Firebase Messaging SDK and production `GoogleService-Info.plist` to
-  the app target, and verify a real FCM token end to end. No Firebase Admin,
-  APNs private key or other server credential belongs in this repository.
+- Confirm that the bundled Firebase client identity is the authoritative
+  production project, restrict its client API key, and verify an FCM token
+  end to end on a signed device against the matching backend Admin SDK/APNs
+  environment. No Firebase Admin, APNs private key or other server credential
+  belongs in this repository.
 - Supply versioned schemas/fixtures for every durable main-WebSocket event and
   every outbound operation payload, plus an authoritative atomic REST-rebuild
   cursor baseline for replay reset. Cursor/ACK transport is implemented, but
@@ -265,7 +293,8 @@ boundaries and historical build results.
 - Have backend/legal validate `PrivacyInfo.xcprivacy`, retention and processing
   purposes against the App Store privacy label and all shipped dependencies.
 - Implement and verify signed remote feature flags and kill switches.
-- Establish a clean, pinned, reproducible Flutter reference baseline.
+- Qualify install-over migration from every supported legacy client version,
+  then retire compatibility readers only after the approved rollback window.
 - Complete current Release, physical-device, TestFlight, CI, install-over,
   performance, localization, and full accessibility/parity gates before any
   production cohort is enabled.

@@ -155,6 +155,28 @@ struct ProfileSettingsFigmaMetricsTests {
       ProfileAvatarPickerMetrics.regularMinimumCellWidth
         > ProfileAvatarPickerMetrics.regularAvatarSize
     )
+    #expect(
+      ProfileAvatarPickerMetrics.previewAvatarSize
+        > ProfileAvatarPickerMetrics.accessibilityAvatarSize
+    )
+    #expect(
+      ProfileAvatarPickerMetrics.previewHeight
+        > ProfileAvatarPickerMetrics.previewAvatarSize
+    )
+  }
+
+  @Test("Nexi avatar collection has a stable inclusive preview label")
+  func nexiAvatarPickerCopy() {
+    #expect(ProfileAvatarPickerCopy.collectionTitle == "Nexi и друзья")
+    #expect(
+      ProfileAvatarPickerCopy.previewTitle(for: nil)
+        == ProfileAvatarPickerCopy.previewPrompt
+    )
+    #expect(
+      ProfileAvatarPickerCopy.previewTitle(
+        for: ProfileSuggestedAvatar.all[1]
+      ) == "Волшебник"
+    )
   }
 
   @Test("Every suggested Nexi avatar is unique and packaged as a valid upload")

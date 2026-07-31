@@ -1,5 +1,6 @@
 import Foundation
 import NexusDesignSystem
+import NexusMascot
 import Observation
 import SwiftUI
 
@@ -119,6 +120,17 @@ enum ProfileAvatarPickerMetrics {
   static let regularMinimumCellWidth: CGFloat = 102
   static let accessibilityMinimumCellWidth: CGFloat = 136
   static let cardRadius: CGFloat = 22
+  static let previewHeight: CGFloat = 204
+  static let previewAvatarSize: CGFloat = 148
+}
+
+enum ProfileAvatarPickerCopy {
+  static let collectionTitle = "Nexi и друзья"
+  static let previewPrompt = "Выберите образ"
+
+  static func previewTitle(for avatar: ProfileSuggestedAvatar?) -> String {
+    avatar?.title ?? previewPrompt
+  }
 }
 
 struct ProfileAvatarPickerView: View {
@@ -147,6 +159,8 @@ struct ProfileAvatarPickerView: View {
           if let error = store.errorMessage {
             errorNotice(error)
           }
+
+          avatarPreviewStage
 
           #if canImport(PhotosUI)
             libraryPicker
@@ -228,10 +242,99 @@ struct ProfileAvatarPickerView: View {
     }
   #endif
 
+  private var avatarPreviewStage: some View {
+    let avatar = selectedAvatar
+    let label = ProfileAvatarPickerCopy.previewTitle(for: avatar)
+
+    return VStack(spacing: 10) {
+      ZStack {
+        RoundedRectangle(
+          cornerRadius: ProfileAvatarPickerMetrics.cardRadius,
+          style: .continuous
+        )
+        .fill(
+          LinearGradient(
+            colors: [
+              NexusColor.electricBlue.opacity(
+                colorScheme == .dark ? 0.18 : 0.10
+              ),
+              NexusColor.cyan.opacity(
+                colorScheme == .dark ? 0.10 : 0.055
+              ),
+              Color.primary.opacity(0.025),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+        )
+        .overlay {
+          RoundedRectangle(
+            cornerRadius: ProfileAvatarPickerMetrics.cardRadius,
+            style: .continuous
+          )
+          .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+        }
+
+        if let avatar {
+          Image(avatar.resourceName, bundle: .module)
+            .resizable()
+            .interpolation(.high)
+            .scaledToFit()
+            .frame(
+              width: ProfileAvatarPickerMetrics.previewAvatarSize,
+              height: ProfileAvatarPickerMetrics.previewAvatarSize
+            )
+            .clipShape(Circle())
+            .shadow(
+              color: NexusColor.electricBlue.opacity(0.24),
+              radius: 18,
+              y: 8
+            )
+            .id(avatar.id)
+            .transition(
+              reduceMotion
+                ? .opacity
+                : .scale(scale: 0.88).combined(with: .opacity)
+            )
+            .accessibilityHidden(true)
+        } else {
+          NexiView(
+            mood: .greeting,
+            size: 172,
+            isInteractive: false
+          )
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+          .transition(
+            NexusMotion.presentationTransition(
+              reduceMotion: reduceMotion
+            )
+          )
+        }
+      }
+      .frame(
+        maxWidth: .infinity,
+        minHeight: ProfileAvatarPickerMetrics.previewHeight
+      )
+
+      Text(label)
+        .font(.headline)
+        .foregroundStyle(.primary)
+        .contentTransition(reduceMotion ? .identity : .interpolate)
+    }
+    .animation(
+      NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+      value: selectedAvatarID
+    )
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("Предпросмотр аватара: \(label)")
+    .accessibilityIdentifier("profile.avatar.preview")
+  }
+
   private var suggestedAvatarSection: some View {
     VStack(alignment: .leading, spacing: 14) {
       VStack(alignment: .leading, spacing: 4) {
-        Text("Аватары Nexi")
+        Text(ProfileAvatarPickerCopy.collectionTitle)
           .font(.title3.weight(.bold))
           .accessibilityAddTraits(.isHeader)
         Text("Выберите готовый образ и подтвердите выбор")
@@ -402,6 +505,13 @@ struct ProfileAvatarPickerView: View {
     colorScheme == .dark
       ? NexusColor.ink
       : Color(red: 0.96, green: 0.97, blue: 0.99)
+  }
+
+  private var selectedAvatar: ProfileSuggestedAvatar? {
+    guard let selectedAvatarID else { return nil }
+    return ProfileSuggestedAvatar.all.first {
+      $0.id == selectedAvatarID
+    }
   }
 
   @MainActor

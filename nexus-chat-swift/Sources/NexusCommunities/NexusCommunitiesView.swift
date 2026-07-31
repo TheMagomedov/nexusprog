@@ -1,4 +1,5 @@
 import NexusDesignSystem
+import NexusMascot
 import SwiftUI
 
 public struct NexusCommunitiesView: View {
@@ -288,9 +289,8 @@ public struct NexusCommunitiesView: View {
   @ViewBuilder
   private var contactsContent: some View {
     if store.visibleContacts.isEmpty {
-      CommunitiesStatusView(
-        systemImage: store.searchQuery.isEmpty
-          ? "person.crop.circle.badge.plus" : "magnifyingglass",
+      CommunitiesMascotStatusView(
+        mood: store.searchQuery.isEmpty ? .greeting : .searching,
         title: store.searchQuery.isEmpty
           ? "Контактов пока нет" : "Контакты не найдены",
         detail: store.searchQuery.isEmpty
@@ -338,8 +338,8 @@ public struct NexusCommunitiesView: View {
       .listRowBackground(Color.clear)
       .listRowSeparator(.hidden)
     } else if hasQuery, store.discoveryResults.isEmpty {
-      CommunitiesStatusView(
-        systemImage: "magnifyingglass",
+      CommunitiesMascotStatusView(
+        mood: .searching,
         title: "Ничего не найдено",
         detail: "Измените запрос или вступите по приглашению"
       )
@@ -359,8 +359,8 @@ public struct NexusCommunitiesView: View {
     } else {
       let values = store.joinedCommunities(kind: kind)
       if values.isEmpty {
-        CommunitiesStatusView(
-          systemImage: kind.systemImage,
+        CommunitiesMascotStatusView(
+          mood: .exploring,
           title: "Нет \(kind.pluralTitle.lowercased())",
           detail: "Создайте \(kind.title.lowercased()) или найдите открытую через поиск"
         )
@@ -5765,6 +5765,26 @@ private struct CommunitiesStatusView: View {
       .padding(.vertical, NexusSpacing.lg)
       .accessibilityElement(children: .combine)
     }
+  }
+}
+
+private struct CommunitiesMascotStatusView: View {
+  let mood: NexiMood
+  let title: String
+  let detail: String
+
+  var body: some View {
+    CommunitiesPanel {
+      NexiStateView(
+        mood: mood,
+        title: title,
+        message: detail,
+        mascotSize: 138
+      )
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, NexusSpacing.xs)
+    }
+    .nexusEntrance(offset: 10)
   }
 }
 

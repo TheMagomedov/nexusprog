@@ -1,5 +1,6 @@
 import NexusDesignSystem
 import NexusDomain
+import NexusMascot
 import SwiftUI
 
 #if os(iOS)
@@ -1091,6 +1092,18 @@ public struct ChatListView: View {
             .listRowBackground(chatListBackground)
             .listRowSeparator(.hidden)
 
+            if recentSearchChats.isEmpty {
+                mascotStatus(
+                    mood: ChatListMascotPresentation.mood(
+                        for: .recentSearch
+                    ),
+                    title: "История поиска пуста",
+                    detail: "Открытые из поиска чаты появятся здесь",
+                    mascotSize: 136
+                )
+                .accessibilityIdentifier("chat-list-search-empty-recents")
+            }
+
             ForEach(recentSearchChats) { chat in
                 Button {
                     recordLocalRecentSelection(chat)
@@ -1308,8 +1321,10 @@ public struct ChatListView: View {
         } else if store.phase == .failed, !shouldShowArchiveEntry {
             errorState(store.lastErrorMessage ?? "Не удалось загрузить чаты")
         } else if unsuppressedChats.isEmpty, !shouldShowArchiveEntry {
-            status(
-                icon: store.scope == .archive ? "archivebox" : "bubble.left",
+            mascotStatus(
+                mood: ChatListMascotPresentation.mood(
+                    for: store.scope == .archive ? .archive : .inbox
+                ),
                 title: store.scope == .archive ? "Архив пуст" : "Пока нет чатов",
                 detail: store.scope == .archive
                     ? "Архивированные переписки появятся здесь"
@@ -1320,8 +1335,8 @@ public struct ChatListView: View {
                 action: emptyStateAction
             )
         } else if displayedChats.isEmpty, !shouldShowArchiveEntry {
-            status(
-                icon: "magnifyingglass",
+            mascotStatus(
+                mood: ChatListMascotPresentation.mood(for: .filteredSearch),
                 title: "Ничего не найдено",
                 detail: "Измените запрос или фильтр",
                 actionTitle: "Показать все",
@@ -1523,8 +1538,8 @@ public struct ChatListView: View {
                   store.globalSearchResults.isEmpty,
                   store.globalSearchErrorMessage == nil
         {
-            status(
-                icon: "magnifyingglass",
+            mascotStatus(
+                mood: ChatListMascotPresentation.mood(for: .globalSearch),
                 title: "Ничего не найдено",
                 detail: "Проверьте запрос или попробуйте другое имя",
                 actionTitle: "Очистить поиск",
@@ -2180,6 +2195,31 @@ public struct ChatListView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func mascotStatus(
+        mood: NexiMood,
+        title: String,
+        detail: String,
+        actionTitle: String? = nil,
+        mascotSize: CGFloat = 156,
+        action: (() -> Void)? = nil
+    ) -> some View {
+        NexiStateView(
+            mood: mood,
+            title: title,
+            message: detail,
+            actionTitle: actionTitle,
+            mascotSize: mascotSize,
+            action: action
+        )
+        .tint(NexusColor.electricBlue)
+        .frame(maxWidth: .infinity)
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .nexusEntrance(offset: 12)
+        .accessibilityElement(children: .contain)
+    }
+
     private func errorState(_ message: String) -> some View {
         VStack(spacing: 12) {
             Image(systemName: "wifi.exclamationmark")
@@ -2201,6 +2241,29 @@ public struct ChatListView: View {
         .listRowSeparator(.hidden)
         .nexusEntrance(offset: 12)
         .accessibilityElement(children: .contain)
+    }
+}
+
+enum ChatListMascotContext: Sendable {
+    case inbox
+    case archive
+    case filteredSearch
+    case globalSearch
+    case recentSearch
+}
+
+enum ChatListMascotPresentation {
+    static func mood(for context: ChatListMascotContext) -> NexiMood {
+        switch context {
+        case .inbox:
+            .greeting
+        case .archive:
+            .sleeping
+        case .filteredSearch, .globalSearch:
+            .searching
+        case .recentSearch:
+            .exploring
+        }
     }
 }
 

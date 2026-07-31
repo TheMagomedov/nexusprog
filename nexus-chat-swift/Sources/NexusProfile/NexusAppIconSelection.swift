@@ -37,6 +37,12 @@ enum NexusAppIconCatalog {
             title: "Циан"
         ),
         NexusAppIconChoice(
+            id: "nexus-nexi",
+            alternateIconName: "NexusNexi",
+            previewAssetName: "IconPreview_NexusNexi",
+            title: "Nexi"
+        ),
+        NexusAppIconChoice(
             id: "nexus-teal",
             alternateIconName: "NexusTeal",
             previewAssetName: "IconPreview_NexusTeal",
@@ -279,6 +285,7 @@ public struct ProfileAppIconView: View {
             }
         }
         .profileGroupedListStyle()
+        .padding(.bottom, 112)
         .navigationTitle("Иконка приложения")
         .profileCompactNavigationTitle()
         .task { store.refresh() }

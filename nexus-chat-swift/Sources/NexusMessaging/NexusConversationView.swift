@@ -4,6 +4,7 @@ import Combine
 import MapKit
 import NexusDesignSystem
 import NexusDomain
+import NexusMascot
 import NexusNetworking
 import Observation
 import SwiftUI
@@ -407,6 +408,7 @@ public struct NexusConversationView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.nexusConversationHostIsVisible)
     private var conversationHostIsVisible
@@ -497,6 +499,7 @@ public struct NexusConversationView: View {
     private let title: String
     private let subtitle: String?
     private let avatarURL: URL?
+    private let chatKind: ChatKind
     private let profileAction: (() -> Void)?
     private let callAction: (@MainActor (Bool) async throws -> Void)?
     private let capabilities: MessagingCapabilityPolicy
@@ -507,6 +510,7 @@ public struct NexusConversationView: View {
         title: String,
         subtitle: String? = nil,
         avatarURL: URL? = nil,
+        chatKind: ChatKind = .unknown,
         profileAction: (() -> Void)? = nil,
         callAction: (@MainActor (Bool) async throws -> Void)? = nil,
         initialMessageID: String? = nil,
@@ -520,6 +524,7 @@ public struct NexusConversationView: View {
         self.title = title
         self.subtitle = subtitle
         self.avatarURL = avatarURL
+        self.chatKind = chatKind
         self.profileAction = profileAction
         self.callAction = callAction
         _pendingInitialMessageID = State(initialValue: initialMessageID)
@@ -1922,13 +1927,7 @@ public struct NexusConversationView: View {
                 action: store.refresh
             )
         case .empty where store.messages.isEmpty:
-            stateView(
-                icon: "sparkles",
-                title: copy(
-                    "Начните разговор с текстового сообщения",
-                    "Start with a text message"
-                )
-            )
+            emptyConversationState
         default:
             ScrollViewReader { proxy in
                 ScrollView {
@@ -2853,6 +2852,65 @@ public struct NexusConversationView: View {
                 highlightedMessageID = nil
             }
         }
+    }
+
+    private var emptyConversationState: some View {
+        let isSavedMessages = ConversationMascotPresentation.isSavedMessages(
+            chatKind: chatKind,
+            title: title
+        )
+        let mascotAccessibilityLabel = isSavedMessages
+            ? copy("Nexi читает", "Nexi is reading")
+            : copy(
+                "Nexi отправляет сообщение",
+                "Nexi is sending a message"
+            )
+
+        return GeometryReader { geometry in
+            ScrollView {
+                NexiStateView(
+                    mood: ConversationMascotPresentation.mood(
+                        for: chatKind,
+                        title: title
+                    ),
+                    title: isSavedMessages
+                        ? copy("Сохраняйте важное", "Keep what matters")
+                        : copy(
+                            "Начните разговор с текстового сообщения",
+                            "Start with a text message"
+                        ),
+                    message: isSavedMessages
+                        ? copy(
+                            "Отправляйте сюда сообщения, файлы и заметки — они всегда будут под рукой.",
+                            "Send messages, files, and notes here to keep them close."
+                        )
+                        : copy(
+                            "Напишите первое сообщение — оно появится здесь.",
+                            "Write the first message and it will appear here."
+                        ),
+                    mascotSize: dynamicTypeSize.isAccessibilitySize
+                        ? 120 : 168,
+                    mascotAccessibilityLabel: mascotAccessibilityLabel
+                )
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: max(
+                    0,
+                    geometry.size.height
+                        - timelineTopClearance
+                        - timelineBottomClearance
+                ))
+                .padding(.top, timelineTopClearance)
+                .padding(.bottom, timelineBottomClearance)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .nexusEntrance(offset: 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(
+            isSavedMessages
+                ? "conversation-empty-saved-messages"
+                : "conversation-empty"
+        )
     }
 
     private func stateView(
@@ -4243,6 +4301,34 @@ public struct NexusConversationView: View {
 
     private func copy(_ ru: String, _ en: String) -> String {
         locale.language.languageCode?.identifier == "ru" ? ru : en
+    }
+}
+
+enum ConversationMascotPresentation {
+    static func mood(for chatKind: ChatKind, title: String = "") -> NexiMood {
+        isSavedMessages(chatKind: chatKind, title: title)
+            ? .reading : .sending
+    }
+
+    static func isSavedMessages(
+        chatKind: ChatKind,
+        title: String
+    ) -> Bool {
+        if chatKind == .saved { return true }
+        let normalizedTitle = title
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(
+                options: [.caseInsensitive, .diacriticInsensitive],
+                locale: nil
+            )
+            .lowercased()
+        return [
+            "saved messages",
+            "saved message",
+            "избранное",
+            "сохраненные сообщения",
+            "сохранённые сообщения",
+        ].contains(normalizedTitle)
     }
 }
 

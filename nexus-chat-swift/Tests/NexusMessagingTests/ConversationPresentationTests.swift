@@ -5,6 +5,40 @@ import Testing
 
 @Suite("Conversation presentation")
 struct ConversationPresentationTests {
+    @Test("Saved Messages and regular chats use distinct Nexi moods")
+    func emptyConversationMascotMatchesChatKind() {
+        #expect(
+            ConversationMascotPresentation.mood(for: .saved).rawValue
+                == "reading"
+        )
+        #expect(
+            ConversationMascotPresentation.mood(for: .personal).rawValue
+                == "sending"
+        )
+        #expect(
+            ConversationMascotPresentation.mood(for: .unknown).rawValue
+                == "sending"
+        )
+        #expect(
+            ConversationMascotPresentation.mood(
+                for: .personal,
+                title: "Saved Messages"
+            ).rawValue == "reading"
+        )
+        #expect(
+            ConversationMascotPresentation.mood(
+                for: .unknown,
+                title: "  СОХРАНЁННЫЕ СООБЩЕНИЯ  "
+            ).rawValue == "reading"
+        )
+        #expect(
+            ConversationMascotPresentation.mood(
+                for: .personal,
+                title: "Saved summer plans"
+            ).rawValue == "sending"
+        )
+    }
+
     @Test("Short consecutive messages from one sender form one visual group")
     func consecutiveMessagesGroupOnlyWhenPresentationIdentityMatches() {
         let first = message(

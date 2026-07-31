@@ -436,6 +436,13 @@ final class NexusChatListSmokeUITests: XCTestCase {
             composer.waitForExistence(timeout: 5),
             "Tapping the committed tile must open the real story composer"
         )
+        let nexiEmptyComposer = app.descendants(matching: .any)
+            .matching(identifier: "story-composer-nexi-empty")
+            .firstMatch
+        XCTAssertTrue(
+            nexiEmptyComposer.waitForExistence(timeout: 3),
+            "The empty media composer should expose its Nexi create state"
+        )
         app.buttons["Отмена"].tap()
         XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
         XCTAssertTrue(rail.waitForExistence(timeout: 5))
@@ -952,6 +959,13 @@ final class NexusChatListSmokeUITests: XCTestCase {
             emptyTitle.waitForExistence(timeout: 10),
             "The calls tab must render its empty state after synchronization"
         )
+        let nexiEmptyState = app.descendants(matching: .any)
+            .matching(identifier: "call-history-empty-nexi")
+            .firstMatch
+        XCTAssertTrue(
+            nexiEmptyState.waitForExistence(timeout: 3),
+            "The recoverable calls empty state should be led by Nexi"
+        )
 
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Calls empty state full-width separator"
@@ -1139,6 +1153,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
             "primary",
             "nexus-blue",
             "nexus-cyan",
+            "nexus-nexi",
             "nexus-teal",
             "nexus-violet",
             "nexus-aurora",
@@ -1166,6 +1181,39 @@ final class NexusChatListSmokeUITests: XCTestCase {
 
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Appearance alternate app icon gallery"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
+    func testSettingsExposeTheLocalNexiAboutExperience() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-settings"]
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let nexiRow = app.descendants(matching: .any)[
+            "settings.nexi.about"
+        ]
+        for _ in 0..<6 where !nexiRow.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(
+            nexiRow.waitForExistence(timeout: 8),
+            "Settings must expose the local Nexi experience"
+        )
+        nexiRow.tap()
+
+        let aboutScreen = app.descendants(matching: .any)[
+            "nexi.about.screen"
+        ]
+        XCTAssertTrue(aboutScreen.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Привет, я Nexi"].exists)
+        XCTAssertTrue(app.staticTexts["Лисёнок и маскот NexusChat"].exists)
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Nexi local about experience"
         screenshot.lifetime = .keepAlways
         add(screenshot)
     }

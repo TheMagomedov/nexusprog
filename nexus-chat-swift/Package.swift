@@ -17,6 +17,7 @@ let package = Package(
         .library(name: "NexusSecurity", targets: ["NexusSecurity"]),
         .library(name: "NexusPersistence", targets: ["NexusPersistence"]),
         .library(name: "NexusDesignSystem", targets: ["NexusDesignSystem"]),
+        .library(name: "NexusMascot", targets: ["NexusMascot"]),
         .library(name: "NexusAuth", targets: ["NexusAuth"]),
         .library(name: "NexusChatList", targets: ["NexusChatList"]),
         .library(name: "NexusMessaging", targets: ["NexusMessaging"]),
@@ -52,24 +53,31 @@ let package = Package(
             dependencies: ["NexusCore", "NexusNetworking"]
         ),
         .target(
+            name: "NexusMascot",
+            dependencies: ["NexusDesignSystem"],
+            resources: [
+                .process("Resources"),
+            ]
+        ),
+        .target(
             name: "NexusAuth",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusSecurity", "NexusDesignSystem",
+                "NexusSecurity", "NexusDesignSystem", "NexusMascot",
             ]
         ),
         .target(
             name: "NexusChatList",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusPersistence", "NexusDesignSystem",
+                "NexusPersistence", "NexusDesignSystem", "NexusMascot",
             ]
         ),
         .target(
             name: "NexusMessaging",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusPersistence", "NexusDesignSystem",
+                "NexusPersistence", "NexusDesignSystem", "NexusMascot",
             ]
         ),
         .binaryTarget(
@@ -101,7 +109,7 @@ let package = Package(
             name: "NexusCalls",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusSecurity", "NexusDesignSystem",
+                "NexusSecurity", "NexusDesignSystem", "NexusMascot",
                 .target(
                     name: "WebRTC",
                     condition: .when(platforms: [.iOS])
@@ -112,13 +120,14 @@ let package = Package(
             name: "NexusCommunities",
             dependencies: [
                 "NexusCore", "NexusNetworking", "NexusDesignSystem",
+                "NexusMascot",
             ]
         ),
         .target(
             name: "NexusProfile",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusDesignSystem", "NexusSettings",
+                "NexusDesignSystem", "NexusMascot", "NexusSettings",
             ],
             resources: [
                 .process("Resources"),
@@ -126,7 +135,9 @@ let package = Package(
         ),
         .target(
             name: "NexusStories",
-            dependencies: ["NexusNetworking", "NexusDesignSystem"]
+            dependencies: [
+                "NexusNetworking", "NexusDesignSystem", "NexusMascot",
+            ]
         ),
         .target(
             name: "NexusAppFeature",
@@ -155,6 +166,10 @@ let package = Package(
         .testTarget(
             name: "NexusDesignSystemTests",
             dependencies: ["NexusDesignSystem"]
+        ),
+        .testTarget(
+            name: "NexusMascotTests",
+            dependencies: ["NexusMascot"]
         ),
         .testTarget(
             name: "NexusAuthTests",

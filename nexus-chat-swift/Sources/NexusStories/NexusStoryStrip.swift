@@ -1,4 +1,5 @@
 import NexusDesignSystem
+import NexusMascot
 import Observation
 import SwiftUI
 
@@ -1094,9 +1095,8 @@ private struct NexusStoryComposer: View {
                         photoLibrary: .shared()
                     ) {
                         VStack(spacing: NexusSpacing.md) {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.system(size: 48, weight: .light))
-                                .foregroundStyle(NexusColor.electricBlue)
+                            StoryComposerNexiEmptyArtwork()
+
                             Text("Выбрать фото или видео")
                                 .font(.headline)
                             Text("Будет опубликован только выбранный файл")
@@ -1107,6 +1107,9 @@ private struct NexusStoryComposer: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(NexusLiquidPressStyle())
+                    .accessibilityLabel("Выбрать фото или видео")
+                    .accessibilityHint("Открывает медиатеку для новой истории")
+                    .accessibilityIdentifier("story-composer-nexi-empty")
                     .onChange(of: pickerItem) { _, item in
                         guard let item else { return }
                         prepare(item)
@@ -1313,6 +1316,20 @@ private struct NexusStoryComposer: View {
         }
     }
     #endif
+}
+
+private struct StoryComposerNexiEmptyArtwork: View {
+    nonisolated init() {}
+
+    var body: some View {
+        NexiView(
+            mood: .camera,
+            size: 156,
+            isInteractive: false
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 private struct PreparedStoryMedia {

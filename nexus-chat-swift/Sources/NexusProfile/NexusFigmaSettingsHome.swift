@@ -1,5 +1,6 @@
 import NexusDesignSystem
 import NexusDomain
+import NexusMascot
 import NexusSettings
 import Observation
 import SwiftUI
@@ -230,6 +231,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       accountToolsGroup
       preferencesGroup
       subscriptionGroup
+      mascotGroup
 
       footer
         .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
@@ -384,6 +386,23 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         )
       }
       .settingsRowButtonStyle()
+    }
+  }
+
+  private var mascotGroup: some View {
+    FigmaSettingsGroup {
+      NavigationLink {
+        NexiAboutView()
+      } label: {
+        FigmaSettingsRow(
+          title: "Nexi",
+          value: "Маскот NexusChat",
+          systemImage: "pawprint.fill",
+          tint: NexusColor.cyan
+        )
+      }
+      .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.nexi.about")
     }
   }
 
@@ -562,6 +581,98 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       showsExpandedHero = expands
       heroExpansionProgress = expands ? 1 : 0
     }
+  }
+}
+
+private struct NexiAboutView: View {
+  var body: some View {
+    ScrollView {
+      VStack(spacing: NexusSpacing.lg) {
+        NexiView(
+          mood: .greeting,
+          size: 212,
+          accessibilityLabel: "Nexi, маскот NexusChat"
+        )
+        .nexusEntrance(offset: 10)
+
+        VStack(spacing: NexusSpacing.xs) {
+          Text("Привет, я Nexi")
+            .font(.largeTitle.bold())
+            .multilineTextAlignment(.center)
+
+          Text("Лисёнок и маскот NexusChat")
+            .font(.headline)
+            .foregroundStyle(NexusColor.electricBlue)
+        }
+
+        NexusLiquidPanel(cornerRadius: 24) {
+          VStack(alignment: .leading, spacing: NexusSpacing.md) {
+            NexiAboutRow(
+              systemImage: "sparkles",
+              title: "Помогаю по делу",
+              message:
+                "Появляюсь в пустых и обучающих состояниях, не отвлекая от переписки."
+            )
+
+            Divider()
+
+            NexiAboutRow(
+              systemImage: "figure.roll",
+              title: "Уважаю ваши настройки",
+              message:
+                "Движение автоматически становится статичным при включённом уменьшении анимации или энергосбережении."
+            )
+
+            Divider()
+
+            NexiAboutRow(
+              systemImage: "lock.shield.fill",
+              title: "Живу на устройстве",
+              message:
+                "Базовые образы и реакции Nexi входят в приложение и не требуют отдельного подключения к серверу."
+            )
+          }
+          .padding(NexusSpacing.lg)
+        }
+      }
+      .frame(maxWidth: 520)
+      .frame(maxWidth: .infinity)
+      .padding(.horizontal, NexusSpacing.md)
+      .padding(.top, NexusSpacing.lg)
+      .padding(.bottom, 112)
+    }
+    .background(Color.primary.opacity(0.025).ignoresSafeArea())
+    .navigationTitle("О Nexi")
+    #if os(iOS)
+      .navigationBarTitleDisplayMode(.inline)
+    #endif
+    .accessibilityIdentifier("nexi.about.screen")
+  }
+}
+
+private struct NexiAboutRow: View {
+  let systemImage: String
+  let title: String
+  let message: String
+
+  var body: some View {
+    HStack(alignment: .top, spacing: NexusSpacing.sm) {
+      Image(systemName: systemImage)
+        .font(.system(size: 18, weight: .semibold))
+        .foregroundStyle(NexusColor.electricBlue)
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
+
+      VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
+        Text(title)
+          .font(.headline)
+        Text(message)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .accessibilityElement(children: .combine)
   }
 }
 

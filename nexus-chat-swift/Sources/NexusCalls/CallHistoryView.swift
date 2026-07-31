@@ -1,4 +1,5 @@
 import NexusDesignSystem
+import NexusMascot
 import SwiftUI
 
 public struct CallHistoryView: View {
@@ -145,25 +146,34 @@ public struct CallHistoryView: View {
           NexusMotion.presentationTransition(reduceMotion: reduceMotion)
         )
     } else if let error = store.errorMessage, store.records.isEmpty {
-      ContentUnavailableView(
-        "История недоступна",
-        systemImage: "phone.badge.exclamationmark",
-        description: Text(error)
+      NexiStateView(
+        mood: .surprised,
+        title: "История недоступна",
+        message: error,
+        actionTitle: "Повторить",
+        mascotSize: 142,
+        action: store.refresh
       )
       .callHistoryStateRow()
       .id("error")
+      .accessibilityIdentifier("call-history-error-nexi")
       .nexusEntrance(offset: 12)
       .transition(
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)
       )
     } else if store.visibleRecords.isEmpty {
-      ContentUnavailableView(
-        store.filter == .missed ? "Нет пропущенных" : "История пуста",
-        systemImage: "phone",
-        description: Text("Звонки появятся здесь после синхронизации")
+      NexiStateView(
+        mood: store.filter == .missed ? .sleeping : .phone,
+        title: store.filter == .missed
+          ? "Нет пропущенных" : "История пуста",
+        message: store.filter == .missed
+          ? "Отлично — вы не пропустили ни одного звонка"
+          : "Звонки появятся здесь после синхронизации",
+        mascotSize: 142
       )
       .callHistoryStateRow()
       .id("empty-\(store.filter.rawValue)")
+      .accessibilityIdentifier("call-history-empty-nexi")
       .nexusEntrance(offset: 12)
       .transition(
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)

@@ -1101,6 +1101,7 @@ private struct NexusAuthenticatedShell: View {
                         title: route.chat.title,
                         subtitle: conversationSubtitle(for: route.chat),
                         avatarURL: route.chat.avatarURL,
+                        chatKind: route.chat.kind,
                         profileAction: conversationProfileAction(
                             for: route.chat
                         ),

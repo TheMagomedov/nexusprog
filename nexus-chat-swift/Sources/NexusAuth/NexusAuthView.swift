@@ -1,5 +1,6 @@
 import NexusDesignSystem
 import NexusDomain
+import NexusMascot
 import Observation
 import SwiftUI
 
@@ -19,7 +20,6 @@ public struct NexusAuthView: View {
     @FocusState private var focusedField: AuthFocusField?
     @State private var confirmsRegistrationRestart = false
     @State private var confirmsSessionRestart = false
-    @ScaledMetric(relativeTo: .body) private var brandSize = 76
 
     public init(store: AuthStore) {
         self.store = store
@@ -256,7 +256,15 @@ public struct NexusAuthView: View {
 
     private func emailStep(mode: AuthMode) -> some View {
         VStack(spacing: 0) {
-            NexusBrandMark(size: min(92, brandSize))
+            NexiView(
+                mood: AuthMascotPresentation.mood(for: .email),
+                size: 112,
+                isInteractive: true,
+                accessibilityLabel: copy(
+                    "Nexi приветствует вас в Nexus",
+                    "Nexi welcomes you to Nexus"
+                )
+            )
                 .padding(.top, NexusSpacing.xs)
                 .nexusStaggeredEntrance(index: 0, offset: 8)
 
@@ -325,12 +333,17 @@ public struct NexusAuthView: View {
 
     private func codeStep(challenge: PendingAuthChallenge) -> some View {
         VStack(spacing: 0) {
-            stepSymbol("envelope.badge", accessibilityLabel: copy(
-                "Письмо с кодом отправлено",
-                "Verification email sent"
-            ))
-            .padding(.bottom, NexusSpacing.lg)
-            .nexusStaggeredEntrance(index: 0, offset: 8)
+            NexiView(
+                mood: AuthMascotPresentation.mood(for: .code),
+                size: 116,
+                isInteractive: true,
+                accessibilityLabel: copy(
+                    "Письмо с кодом отправлено",
+                    "Verification email sent"
+                )
+            )
+                .padding(.bottom, NexusSpacing.lg)
+                .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
                 title: copy("Введите код", "Enter code"),
@@ -420,12 +433,17 @@ public struct NexusAuthView: View {
 
     private var profileStep: some View {
         VStack(spacing: 0) {
-            stepSymbol("person.crop.circle.badge.plus", accessibilityLabel: copy(
-                "Настройка профиля",
-                "Profile setup"
-            ))
-            .padding(.bottom, NexusSpacing.lg)
-            .nexusStaggeredEntrance(index: 0, offset: 8)
+            NexiView(
+                mood: AuthMascotPresentation.mood(for: .profile),
+                size: 116,
+                isInteractive: true,
+                accessibilityLabel: copy(
+                    "Настройка профиля",
+                    "Profile setup"
+                )
+            )
+                .padding(.bottom, NexusSpacing.lg)
+                .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
                 title: copy("Ваш профиль", "Your profile"),
@@ -563,7 +581,15 @@ public struct NexusAuthView: View {
 
     private var bootstrappingView: some View {
         VStack(spacing: NexusSpacing.lg) {
-            NexusBrandMark(size: min(92, brandSize))
+            NexiView(
+                mood: AuthMascotPresentation.mood(for: .bootstrapping),
+                size: 116,
+                isInteractive: false,
+                accessibilityLabel: copy(
+                    "Nexi восстанавливает вашу сессию",
+                    "Nexi is restoring your session"
+                )
+            )
             Text("Nexus")
                 .font(.title.bold())
             ProgressView()
@@ -825,6 +851,28 @@ public struct NexusAuthView: View {
             return
         }
         confirmsRegistrationRestart = true
+    }
+}
+
+enum AuthMascotStep: Sendable {
+    case bootstrapping
+    case email
+    case code
+    case profile
+}
+
+enum AuthMascotPresentation {
+    static func mood(for step: AuthMascotStep) -> NexiMood {
+        switch step {
+        case .bootstrapping:
+            .thinking
+        case .email:
+            .greeting
+        case .code:
+            .sending
+        case .profile:
+            .working
+        }
     }
 }
 

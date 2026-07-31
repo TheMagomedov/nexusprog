@@ -3,6 +3,29 @@ import XCTest
 @testable import NexusChatList
 
 final class ChatListPresentationTests: XCTestCase {
+    func testEmptySurfacesUseDistinctSemanticNexiMoods() {
+        XCTAssertEqual(
+            ChatListMascotPresentation.mood(for: .inbox).rawValue,
+            "greeting"
+        )
+        XCTAssertEqual(
+            ChatListMascotPresentation.mood(for: .archive).rawValue,
+            "sleeping"
+        )
+        XCTAssertEqual(
+            ChatListMascotPresentation.mood(for: .filteredSearch).rawValue,
+            "searching"
+        )
+        XCTAssertEqual(
+            ChatListMascotPresentation.mood(for: .globalSearch).rawValue,
+            "searching"
+        )
+        XCTAssertEqual(
+            ChatListMascotPresentation.mood(for: .recentSearch).rawValue,
+            "exploring"
+        )
+    }
+
     func testStructuredFigmaChatListMetricsRemainStable() {
         XCTAssertEqual(ChatListFigmaMetrics.titleBarHeight, 52)
         XCTAssertEqual(ChatListFigmaMetrics.expandedStoriesHeight, 101)

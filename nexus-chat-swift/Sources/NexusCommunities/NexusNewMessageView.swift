@@ -1,4 +1,5 @@
 import NexusDesignSystem
+import NexusMascot
 import SwiftUI
 
 /// Server-backed recipient chooser opened exclusively from the compose
@@ -219,10 +220,14 @@ public struct NexusNewMessageView: View {
     private var contacts: some View {
         if store.visibleContacts.isEmpty {
             NexusLiquidPanel(cornerRadius: 24) {
-                VStack(spacing: 10) {
-                    Image(systemName: "person.2")
-                        .font(.system(size: 32, weight: .medium))
-                        .foregroundStyle(NexusColor.electricBlue)
+                VStack(spacing: 8) {
+                    NexiView(
+                        mood: store.searchQuery.isEmpty
+                            ? .greeting : .searching,
+                        size: 118,
+                        isInteractive: false
+                    )
+                    .accessibilityHidden(true)
                     Text(store.searchQuery.isEmpty
                          ? "Контактов пока нет" : "Ничего не найдено")
                         .font(.headline)

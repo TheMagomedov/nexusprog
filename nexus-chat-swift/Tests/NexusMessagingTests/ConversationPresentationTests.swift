@@ -408,6 +408,55 @@ struct ConversationPresentationTests {
         #expect(state.isEmpty)
     }
 
+    @Test("Initial unread planning anchors the loaded incoming backlog")
+    func initialUnreadPlanNeverAcknowledgesAnUnseenTailByDefault() {
+        let firstIncoming = message(
+            sender: "peer",
+            outgoing: false,
+            createdAt: Date(timeIntervalSince1970: 1)
+        )
+        let outgoing = message(
+            sender: "me",
+            outgoing: true,
+            createdAt: Date(timeIntervalSince1970: 2)
+        )
+        let secondIncoming = message(
+            sender: "peer",
+            outgoing: false,
+            createdAt: Date(timeIntervalSince1970: 3)
+        )
+        let thirdIncoming = message(
+            sender: "peer",
+            outgoing: false,
+            createdAt: Date(timeIntervalSince1970: 4)
+        )
+        let values = [
+            firstIncoming, outgoing, secondIncoming, thirdIncoming,
+        ]
+
+        let recent = ConversationInitialUnreadPlan.resolve(
+            messages: values,
+            unreadCount: 2
+        )
+        #expect(recent?.targetMessageID == secondIncoming.id)
+        #expect(recent?.unreadMessageIDs == [
+            secondIncoming.id, thirdIncoming.id,
+        ])
+
+        let longerThanPage = ConversationInitialUnreadPlan.resolve(
+            messages: values,
+            unreadCount: 99
+        )
+        #expect(longerThanPage?.targetMessageID == firstIncoming.id)
+        #expect(longerThanPage?.unreadMessageIDs == [
+            firstIncoming.id, secondIncoming.id, thirdIncoming.id,
+        ])
+        #expect(ConversationInitialUnreadPlan.resolve(
+            messages: values,
+            unreadCount: 0
+        ) == nil)
+    }
+
     @Test("Localized live subtitles map to stable animated states")
     func liveStatusClassificationIsLocalizedAndConservative() {
         #expect(
@@ -586,6 +635,50 @@ struct ConversationPresentationTests {
             predictedEndTranslation: CGSize(width: 160, height: 0),
             isEnabled: false
         ))
+    }
+
+    @Test("Wide-area back follows the finger, resists past completion, and cancels safely")
+    func wideAreaBackGestureInteractivePresentationIsBounded() {
+        let centerStart = CGPoint(x: 180, y: 360)
+
+        #expect(ConversationWideAreaBackGesturePolicy.interactiveOffset(
+            startLocation: centerStart,
+            translation: CGSize(width: 48, height: 2),
+            isEnabled: true
+        ) == 48)
+        #expect(ConversationWideAreaBackGesturePolicy.interactiveOffset(
+            startLocation: centerStart,
+            translation: CGSize(width: 188, height: 2),
+            isEnabled: true
+        ) < 188)
+        #expect(ConversationWideAreaBackGesturePolicy.interactiveOffset(
+            startLocation: centerStart,
+            translation: CGSize(width: 1_000, height: 2),
+            isEnabled: true
+        ) == ConversationWideAreaBackGesturePolicy.maximumInteractiveOffset)
+        #expect(ConversationWideAreaBackGesturePolicy.interactiveOffset(
+            startLocation: centerStart,
+            translation: CGSize(width: 60, height: 60),
+            isEnabled: true
+        ) == 0)
+        #expect(ConversationWideAreaBackGesturePolicy.interactiveOffset(
+            startLocation: CGPoint(x: 12, y: 360),
+            translation: CGSize(width: 60, height: 0),
+            isEnabled: true
+        ) == 0)
+
+        #expect(!ConversationWideAreaBackGesturePolicy.hasCrossedThreshold(
+            interactiveOffset: 87.9
+        ))
+        #expect(ConversationWideAreaBackGesturePolicy.hasCrossedThreshold(
+            interactiveOffset: 88
+        ))
+        #expect(ConversationWideAreaBackGesturePolicy.progress(
+            interactiveOffset: -.infinity
+        ) == 0)
+        #expect(ConversationWideAreaBackGesturePolicy.progress(
+            interactiveOffset: 1_000
+        ) == 1)
     }
 
     private func message(

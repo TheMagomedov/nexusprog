@@ -168,14 +168,17 @@ public struct HiddenChatsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Bindable private var store: ChatManagementStore
     private let onOpenChat: (ChatSummary) -> Void
+    private let navigationTransitionNamespace: Namespace.ID?
     @State private var access: HiddenChatsAccess = .locked
     @State private var pending: PendingChatManagement?
 
     public init(
         store: ChatManagementStore,
+        navigationTransitionNamespace: Namespace.ID? = nil,
         onOpenChat: @escaping (ChatSummary) -> Void
     ) {
         self.store = store
+        self.navigationTransitionNamespace = navigationTransitionNamespace
         self.onOpenChat = onOpenChat
     }
 
@@ -258,6 +261,10 @@ public struct HiddenChatsView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .nexusChatNavigationTransitionSource(
+                            chat: chat,
+                            namespace: navigationTransitionNamespace
+                        )
                         .disabled(!HiddenChatNavigationPolicy.allowsOpen(
                             chat,
                             expectedAccountID: store.accountID,

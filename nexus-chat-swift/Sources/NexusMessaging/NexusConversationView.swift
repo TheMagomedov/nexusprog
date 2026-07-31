@@ -99,10 +99,10 @@ private struct TimelineMessageInsertionMotion: ViewModifier {
             .opacity(isPresented || reduceMotion ? 1 : 0)
             .offset(
                 x: isPresented || reduceMotion ? 0 : insertionOffset,
-                y: isPresented || reduceMotion ? 0 : 4
+                y: isPresented || reduceMotion ? 0 : insertionVerticalOffset
             )
             .scaleEffect(
-                isPresented || reduceMotion ? 1 : 0.975,
+                isPresented || reduceMotion ? 1 : insertionScale,
                 anchor: insertionAnchor
             )
             .onAppear {
@@ -113,7 +113,10 @@ private struct TimelineMessageInsertionMotion: ViewModifier {
                 hasPendingInsertionAnimation = false
                 withAnimation(reduceMotion
                     ? nil
-                    : .spring(response: 0.27, dampingFraction: 0.88)) {
+                    : .spring(
+                        response: isOutgoing ? 0.34 : 0.27,
+                        dampingFraction: isOutgoing ? 0.86 : 0.88
+                    )) {
                     isPresented = true
                 }
             }
@@ -121,7 +124,19 @@ private struct TimelineMessageInsertionMotion: ViewModifier {
 
     private var insertionOffset: CGFloat {
         let trailingSign: CGFloat = layoutDirection == .leftToRight ? 1 : -1
-        return (isOutgoing ? trailingSign : -trailingSign) * 14
+        return (isOutgoing ? trailingSign : -trailingSign)
+            * (isOutgoing ? 24 : 14)
+    }
+
+    private var insertionVerticalOffset: CGFloat {
+        // A new outgoing bubble starts visibly closer to the write bar,
+        // preserving the causal connection between the send action and the
+        // row without rendering a duplicate text snapshot over the timeline.
+        isOutgoing ? 18 : 4
+    }
+
+    private var insertionScale: CGFloat {
+        isOutgoing ? 0.91 : 0.975
     }
 
     private var insertionAnchor: UnitPoint {
@@ -438,6 +453,7 @@ public struct NexusConversationView: View {
     @State private var attachmentImportTask: Task<Void, Never>?
     @State private var accessoryPresentationTask: Task<Void, Never>?
     @State private var composerFocusTask: Task<Void, Never>?
+    @State private var initialPositionCommitTask: Task<Void, Never>?
     @State private var finishVoiceAfterStart = false
     @State private var captureDragState = ComposerCaptureDragState()
     @State private var captureHaptics = CaptureHapticEngine()
@@ -448,6 +464,7 @@ public struct NexusConversationView: View {
     @State private var timelineViewportHeight: CGFloat = 0
     @State private var timelineBottomY: CGFloat = .greatestFiniteMagnitude
     @State private var timelineMessageFrames: [String: CGRect] = [:]
+    @State private var timelineScrollPositionID: String?
     @State private var timelineFrameCoalescer =
         ConversationTimelineFrameCoalescer()
     @State private var chromeMeasurementCoalescer =
@@ -465,6 +482,11 @@ public struct NexusConversationView: View {
     @State private var measuredReplyPanelHeight =
         NexusConversationMetric.writeBarReplyHeight
     @State private var measuredPinnedBannerHeight: CGFloat = 51
+    @State private var wideAreaBackTranslation: CGFloat = 0
+    @State private var wideAreaBackCrossedThreshold = false
+    @State private var pendingInitialMessageID: String?
+    @State private var pendingInitialUnreadCount: Int
+    @State private var hasCommittedInitialTimelinePosition = false
     @Namespace private var composerActionNamespace
     @FocusState private var isComposerFocused: Bool
 #if canImport(PhotosUI)
@@ -477,7 +499,6 @@ public struct NexusConversationView: View {
     private let avatarURL: URL?
     private let profileAction: (() -> Void)?
     private let callAction: (@MainActor (Bool) async throws -> Void)?
-    private let initialMessageID: String?
     private let capabilities: MessagingCapabilityPolicy
     private let chatBackgroundAccountID: String?
 
@@ -489,6 +510,7 @@ public struct NexusConversationView: View {
         profileAction: (() -> Void)? = nil,
         callAction: (@MainActor (Bool) async throws -> Void)? = nil,
         initialMessageID: String? = nil,
+        initialUnreadCount: Int = 0,
         chatBackgroundAccountID: String? = nil,
         capabilities: MessagingCapabilityPolicy = .verifiedFoundation,
         initialAccessorySurface: ComposerAccessorySurface = .none,
@@ -500,7 +522,10 @@ public struct NexusConversationView: View {
         self.avatarURL = avatarURL
         self.profileAction = profileAction
         self.callAction = callAction
-        self.initialMessageID = initialMessageID
+        _pendingInitialMessageID = State(initialValue: initialMessageID)
+        _pendingInitialUnreadCount = State(
+            initialValue: max(0, initialUnreadCount)
+        )
         self.chatBackgroundAccountID = chatBackgroundAccountID
         self.capabilities = capabilities
         _accessoryMachine = State(initialValue: ComposerAccessoryStateMachine(
@@ -519,19 +544,56 @@ public struct NexusConversationView: View {
             conversationBackground.ignoresSafeArea()
             ConversationWallpaper(accountID: chatBackgroundAccountID)
             Group {
+                // Keep the timeline mounted while the full emoji browser is
+                // open. Removing the ScrollView discards its reading anchor
+                // and makes collapse jump to the newest message.
+                timeline
+                    .simultaneousGesture(wideAreaBackGesture)
+                    .opacity(
+                        accessoryMachine.surface == .emojiFull ? 0 : 1
+                    )
+                    .allowsHitTesting(
+                        accessoryMachine.surface != .emojiFull
+                    )
+                    .accessibilityHidden(
+                        accessoryMachine.surface == .emojiFull
+                    )
+
                 if accessoryMachine.surface == .emojiFull {
                     fullEmojiSurface
+                        .transition(reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .scale(
+                                scale: 0.985,
+                                anchor: .bottom
+                            )))
                 } else {
                     // The timeline owns the full conversation viewport. The
                     // top toolbar and write bar float above it as independent
                     // glass controls, allowing messages to travel underneath
                     // them while scrolling instead of being clipped.
-                    timeline
-                        .simultaneousGesture(wideAreaBackGesture)
-
                     conversationChrome
                 }
             }
+            .animation(
+                NexusMotion.resolved(
+                    .quick,
+                    reduceMotion: reduceMotion
+                ),
+                value: accessoryMachine.surface == .emojiFull
+            )
+            .offset(x: wideAreaBackTranslation)
+            .scaleEffect(
+                reduceMotion ? 1 : wideAreaBackScale,
+                anchor: .trailing
+            )
+            .opacity(reduceMotion ? 1 : wideAreaBackOpacity)
+            .shadow(
+                color: reduceMotion || wideAreaBackTranslation <= 0
+                    ? .clear : Color.black.opacity(0.16),
+                radius: 18,
+                x: -8
+            )
             .accessibilityHidden(showsVideoNoteRecorder)
 
             Group {
@@ -667,6 +729,8 @@ public struct NexusConversationView: View {
             accessoryPresentationTask = nil
             composerFocusTask?.cancel()
             composerFocusTask = nil
+            initialPositionCommitTask?.cancel()
+            initialPositionCommitTask = nil
             mediaPlaybackCoordinator.stopAll()
             store.persistDraftNow()
             store.deactivatePresentation()
@@ -685,6 +749,8 @@ public struct NexusConversationView: View {
             captureDragState.reset()
             finishVoiceAfterStart = false
             accessoryMachine.dismiss()
+            wideAreaBackTranslation = 0
+            wideAreaBackCrossedThreshold = false
         }
 #if canImport(PhotosUI)
         .photosPicker(
@@ -1894,11 +1960,15 @@ public struct NexusConversationView: View {
                             .buttonStyle(.plain)
                             .foregroundStyle(NexusColor.cyan)
                             .frame(minHeight: NexusControlMetric.minimumTouch)
+                            .onAppear {
+                                guard !store.isLoadingEarlier else { return }
+                                store.loadEarlier()
+                            }
                         }
-                        ForEach(store.messages) { message in
-                            let index = store.index(
-                                of: message.clientMessageID
-                            ) ?? 0
+                        ForEach(
+                            Array(store.messages.enumerated()),
+                            id: \.element.id
+                        ) { index, message in
                             let previous = index > 0
                                 ? store.messages[index - 1] : nil
                             let groupPresentation =
@@ -2117,6 +2187,7 @@ public struct NexusConversationView: View {
                             .allowsHitTesting(false)
                             .id("timeline-bottom")
                     }
+                    .scrollTargetLayout()
                     .padding(.vertical, 3)
                 }
                 .coordinateSpace(name: "conversation-timeline")
@@ -2130,6 +2201,10 @@ public struct NexusConversationView: View {
                 }
                 .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.interactively)
+                .scrollPosition(
+                    id: $timelineScrollPositionID,
+                    anchor: .top
+                )
                 .defaultScrollAnchor(.bottom)
                 .onPreferenceChange(
                     ConversationTimelineViewportPreferenceKey.self
@@ -2143,13 +2218,15 @@ public struct NexusConversationView: View {
                           let newest = store.messages.last,
                           newest.id == newID
                     else { return }
-                    if isTimelineNearBottom || newest.isOutgoing {
+                    if hasCommittedInitialTimelinePosition,
+                       isTimelineNearBottom || newest.isOutgoing
+                    {
                         withAnimation(reduceMotion ? nil : NexusMotion.quick) {
                             unseenMessages.markCaughtUp()
                             proxy.scrollTo("timeline-bottom", anchor: .bottom)
                         }
                     }
-                    scrollToInitialMessageIfAvailable(proxy)
+                    resolveInitialTimelinePosition(proxy)
                 }
                 .onChange(of: requestedMessageID) { _, value in
                     guard let value else { return }
@@ -2158,8 +2235,14 @@ public struct NexusConversationView: View {
                     }
                     requestedMessageID = nil
                 }
+                .onChange(of: store.messageIdentities) { _, _ in
+                    resolveInitialTimelinePosition(proxy)
+                }
+                .onChange(of: store.phase) { _, _ in
+                    resolveInitialTimelinePosition(proxy)
+                }
                 .onAppear {
-                    scrollToInitialMessageIfAvailable(proxy)
+                    resolveInitialTimelinePosition(proxy)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     Group {
@@ -2397,14 +2480,83 @@ public struct NexusConversationView: View {
             || store.operationMessage != nil
     }
 
-    private func scrollToInitialMessageIfAvailable(
+    private func resolveInitialTimelinePosition(
         _ proxy: ScrollViewProxy
     ) {
-        guard let initialMessageID,
-              store.messages.contains(where: { $0.id == initialMessageID })
+        guard !hasCommittedInitialTimelinePosition,
+              initialPositionCommitTask == nil
         else { return }
-        withAnimation(reduceMotion ? nil : NexusMotion.quick) {
-            proxy.scrollTo(initialMessageID, anchor: .center)
+
+        if let initialMessageID = pendingInitialMessageID {
+            guard store.messages.contains(where: {
+                $0.id == initialMessageID
+            }) else { return }
+            pendingInitialMessageID = nil
+            performInitialTimelineScroll(
+                to: initialMessageID,
+                proxy: proxy
+            )
+            return
+        }
+
+        if pendingInitialUnreadCount > 0 {
+            if let plan = ConversationInitialUnreadPlan.resolve(
+                messages: store.messages,
+                unreadCount: pendingInitialUnreadCount
+            ) {
+                var seeded = ConversationUnseenMessagesState()
+                for messageID in plan.unreadMessageIDs {
+                    seeded.register(
+                        messageID: messageID,
+                        isIncoming: true,
+                        isNearBottom: false
+                    )
+                }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    unseenMessages = seeded
+                    isTimelineNearBottom = false
+                }
+                pendingInitialUnreadCount = 0
+                performInitialTimelineScroll(
+                    to: plan.targetMessageID,
+                    proxy: proxy
+                )
+                return
+            }
+
+            // Keep receipts blocked while the unread page is still loading.
+            guard !store.messages.isEmpty || store.phase == .empty
+            else { return }
+            pendingInitialUnreadCount = 0
+        }
+
+        hasCommittedInitialTimelinePosition = true
+        markVisibleIncomingRead(timelineMessageFrames)
+    }
+
+    private func performInitialTimelineScroll(
+        to messageID: String,
+        proxy: ScrollViewProxy
+    ) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(messageID, anchor: .center)
+        }
+
+        initialPositionCommitTask = Task { @MainActor in
+            // Let ScrollViewReader apply the requested anchor and publish the
+            // resulting row frames before visibility is allowed to acknowledge
+            // any server message.
+            await Task.yield()
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            initialPositionCommitTask = nil
+            hasCommittedInitialTimelinePosition = true
+            updateTimelineBottomState()
+            markVisibleIncomingRead(timelineMessageFrames)
         }
     }
 
@@ -2417,7 +2569,10 @@ public struct NexusConversationView: View {
         if isTimelineNearBottom != nearBottom {
             isTimelineNearBottom = nearBottom
         }
-        if nearBottom, !unseenMessages.isEmpty {
+        if hasCommittedInitialTimelinePosition,
+           nearBottom,
+           !unseenMessages.isEmpty
+        {
             withAnimation(reduceMotion ? nil : NexusMotion.quick) {
                 unseenMessages.markCaughtUp()
             }
@@ -2427,17 +2582,70 @@ public struct NexusConversationView: View {
     private var wideAreaBackGesture: some Gesture {
         DragGesture(
             minimumDistance:
-                ConversationWideAreaBackGesturePolicy.minimumDragDistance
+                ConversationWideAreaBackGesturePolicy.minimumDragDistance,
+            coordinateSpace: .global
         )
+        .onChanged { value in
+            let translation =
+                ConversationWideAreaBackGesturePolicy.interactiveOffset(
+                    startLocation: value.startLocation,
+                    translation: value.translation,
+                    isEnabled: permitsWideAreaBackGesture
+                )
+            wideAreaBackTranslation = translation
+
+            let crossed =
+                ConversationWideAreaBackGesturePolicy.hasCrossedThreshold(
+                    interactiveOffset: translation
+                )
+            if crossed, !wideAreaBackCrossedThreshold {
+                messageHaptics.play(.dismissThreshold)
+            }
+            wideAreaBackCrossedThreshold = crossed
+        }
         .onEnded { value in
-            guard ConversationWideAreaBackGesturePolicy.shouldDismiss(
+            let shouldDismiss =
+                ConversationWideAreaBackGesturePolicy.shouldDismiss(
                 startLocation: value.startLocation,
                 translation: value.translation,
                 predictedEndTranslation: value.predictedEndTranslation,
                 isEnabled: permitsWideAreaBackGesture
-            ) else { return }
-            dismiss()
+            )
+            if shouldDismiss {
+                if !wideAreaBackCrossedThreshold {
+                    messageHaptics.play(.navigation)
+                }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    wideAreaBackTranslation = 0
+                }
+                dismiss()
+            } else {
+                withAnimation(
+                    reduceMotion
+                        ? nil
+                        : .spring(response: 0.28, dampingFraction: 0.88)
+                ) {
+                    wideAreaBackTranslation = 0
+                }
+            }
+            wideAreaBackCrossedThreshold = false
         }
+    }
+
+    private var wideAreaBackProgress: CGFloat {
+        ConversationWideAreaBackGesturePolicy.progress(
+            interactiveOffset: wideAreaBackTranslation
+        )
+    }
+
+    private var wideAreaBackScale: CGFloat {
+        1 - wideAreaBackProgress * 0.012
+    }
+
+    private var wideAreaBackOpacity: Double {
+        Double(1 - wideAreaBackProgress * 0.08)
     }
 
     private var permitsWideAreaBackGesture: Bool {
@@ -2471,7 +2679,8 @@ public struct NexusConversationView: View {
     }
 
     private func markVisibleIncomingRead(_ frames: [String: CGRect]) {
-        guard ConversationReadVisibilityGate.permitsRead(
+        guard hasCommittedInitialTimelinePosition,
+              ConversationReadVisibilityGate.permitsRead(
             isConversationPresented: isConversationPresented,
             isSceneActive: scenePhase == .active,
             isObscured: conversationIsLocallyObscured
@@ -2842,6 +3051,7 @@ public struct NexusConversationView: View {
                                         .writeBarMaximumVisibleLines
                                 )
                                 .font(.body)
+                                .submitLabel(.send)
                                 .padding(.leading, 6)
                                 .padding(.vertical, 7)
                                 .fixedSize(
@@ -5267,6 +5477,8 @@ private struct MessageContextOverlay: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     let message: Message
     let metadata: MessageActionMetadata
@@ -5308,39 +5520,10 @@ private struct MessageContextOverlay: View {
                     .ignoresSafeArea()
                     .onTapGesture(perform: dismiss)
 
-                NexusLiquidContainer(spacing: 7) {
-                    VStack(
-                        alignment: message.isOutgoing ? .trailing : .leading,
-                        spacing: 7
-                    ) {
-                        if canReact {
-                            reactionStrip
-                            if showsExtendedReactions {
-                                extendedReactionStrip
-                                    .transition(.opacity.combined(
-                                        with: .scale(scale: 0.96)
-                                    ))
-                            }
-                        }
-                        preview
-                        actionMenu
-                    }
-                }
-                .frame(
+                positionedPanel(
                     width: contextWidth,
-                    alignment: message.isOutgoing ? .trailing : .leading
+                    availableHeight: geometry.size.height
                 )
-                .frame(
-                    maxWidth: .infinity,
-                    maxHeight: .infinity,
-                    alignment: message.isOutgoing
-                        ? .bottomTrailing : .bottomLeading
-                )
-                .padding(
-                    .horizontal,
-                    MessageContextLayout.horizontalInset
-                )
-                .padding(.bottom, MessageContextLayout.bottomInset)
             }
         }
         .animation(
@@ -5352,6 +5535,77 @@ private struct MessageContextOverlay: View {
             value: showsExtendedReactions
         )
         .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, dismiss)
+    }
+
+    @ViewBuilder
+    private func positionedPanel(
+        width: CGFloat,
+        availableHeight: CGFloat
+    ) -> some View {
+        if dynamicTypeSize.isAccessibilitySize
+            || verticalSizeClass == .compact
+            || availableHeight < 620
+        {
+            ScrollView(.vertical) {
+                panel(width: width)
+                    .frame(
+                        maxWidth: .infinity,
+                        alignment: message.isOutgoing
+                            ? .trailing : .leading
+                    )
+                    .padding(
+                        .horizontal,
+                        MessageContextLayout.horizontalInset
+                    )
+                    .padding(.vertical, 12)
+            }
+            .scrollIndicators(.hidden)
+            .defaultScrollAnchor(.bottom)
+            .safeAreaPadding(.top, 8)
+            .safeAreaPadding(
+                .bottom,
+                MessageContextLayout.bottomInset
+            )
+        } else {
+            panel(width: width)
+                .frame(
+                    maxWidth: .infinity,
+                    maxHeight: .infinity,
+                    alignment: message.isOutgoing
+                        ? .bottomTrailing : .bottomLeading
+                )
+                .padding(
+                    .horizontal,
+                    MessageContextLayout.horizontalInset
+                )
+                .padding(.bottom, MessageContextLayout.bottomInset)
+        }
+    }
+
+    private func panel(width: CGFloat) -> some View {
+        NexusLiquidContainer(spacing: 7) {
+            VStack(
+                alignment: message.isOutgoing ? .trailing : .leading,
+                spacing: 7
+            ) {
+                if canReact {
+                    reactionStrip
+                    if showsExtendedReactions {
+                        extendedReactionStrip
+                            .transition(.opacity.combined(
+                                with: .scale(scale: 0.96)
+                            ))
+                    }
+                }
+                preview
+                actionMenu
+            }
+        }
+        .frame(
+            width: width,
+            alignment: message.isOutgoing ? .trailing : .leading
+        )
     }
 
     @ViewBuilder
@@ -5516,7 +5770,7 @@ private struct MessageContextOverlay: View {
                 Text(previewText)
                     .font(.body)
                     .foregroundStyle(NexusColor.textPrimary)
-                    .lineLimit(8)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 8)
                     .multilineTextAlignment(.leading)
             } icon: {
                 if let previewIcon {
@@ -10137,6 +10391,7 @@ private struct NativeVideoAttachment: View {
     @State private var player: AVPlayer?
     @State private var didFail = false
     @State private var presentsViewer = false
+    @State private var playbackToken = MediaPlaybackCoordinator.Token()
     @Namespace private var mediaViewerTransitionNamespace
     @Environment(\.nexusVideoNotePresentation) private var isVideoNote
     @Environment(\.nexusLoopingSilentVideoPresentation)
@@ -10216,6 +10471,7 @@ private struct NativeVideoAttachment: View {
                 if let player, let playbackURL {
                     OrdinaryVideoPreviewSheet(
                         player: player,
+                        playbackToken: playbackToken,
                         playbackURL: playbackURL,
                         title: viewerTitle,
                         date: messageDate,
@@ -10258,6 +10514,7 @@ private struct NativeVideoAttachment: View {
                     ZStack(alignment: .topTrailing) {
                         PreparedVideoAttachment(
                             player: player,
+                            playbackToken: playbackToken,
                             failure: failure
                         )
                         Button {
@@ -10328,13 +10585,17 @@ private extension EnvironmentValues {
 
 private struct PreparedVideoAttachment: View {
     @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
-    @State private var playbackToken: MediaPlaybackCoordinator.Token
+    let playbackToken: MediaPlaybackCoordinator.Token
     let player: AVPlayer
     let failure: () -> Void
 
-    init(player: AVPlayer, failure: @escaping () -> Void) {
+    init(
+        player: AVPlayer,
+        playbackToken: MediaPlaybackCoordinator.Token,
+        failure: @escaping () -> Void
+    ) {
         self.player = player
-        _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
+        self.playbackToken = playbackToken
         self.failure = failure
     }
 
@@ -10389,6 +10650,8 @@ private struct PreparedLoopingVideoAttachment: View {
     @State private var isPlaying = false
     @State private var hasPresentedVideoFrame = false
     @State private var posterDidSettle = false
+    @State private var isVisible = false
+    @State private var playbackGeneration: UInt64 = 0
 
     var body: some View {
         ZStack {
@@ -10411,7 +10674,7 @@ private struct PreparedLoopingVideoAttachment: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            guard reduceMotion, posterDidSettle else { return }
+            guard isVisible, reduceMotion, posterDidSettle else { return }
             if isPlaying {
                 player.pause()
             } else {
@@ -10420,11 +10683,15 @@ private struct PreparedLoopingVideoAttachment: View {
             isPlaying.toggle()
         }
         .onAppear {
+            isVisible = true
+            playbackGeneration &+= 1
             player.isMuted = true
             player.actionAtItemEnd = .none
             synchronizePosterPhase(posterPhase)
         }
         .onDisappear {
+            isVisible = false
+            playbackGeneration &+= 1
             player.pause()
             isPlaying = false
         }
@@ -10465,7 +10732,7 @@ private struct PreparedLoopingVideoAttachment: View {
             object: player.currentItem
         )) { _ in
             player.seek(to: .zero)
-            if !reduceMotion || isPlaying { player.play() }
+            if isVisible, !reduceMotion || isPlaying { player.play() }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .AVPlayerItemFailedToPlayToEndTime,
@@ -10543,12 +10810,17 @@ private struct PreparedLoopingVideoAttachment: View {
     }
 
     private func beginPlaybackAfterPosterPresentation() {
-        guard posterDidSettle, !reduceMotion else { return }
+        guard isVisible, posterDidSettle, !reduceMotion else { return }
+        let generation = playbackGeneration
         // Yield one main-actor turn so SwiftUI can commit the decoded poster
         // before AVPlayer is allowed to replace it with its first frame.
         Task { @MainActor in
             await Task.yield()
-            guard posterDidSettle, !reduceMotion else { return }
+            guard isVisible,
+                  playbackGeneration == generation,
+                  posterDidSettle,
+                  !reduceMotion
+            else { return }
             player.play()
             isPlaying = true
         }
@@ -11580,6 +11852,7 @@ private struct OrdinaryImagePreviewSheet: View {
 /// surfaces, so opening the viewer never creates duplicate playback sessions.
 private struct OrdinaryVideoPreviewSheet: View {
     let player: AVPlayer
+    let playbackToken: MediaPlaybackCoordinator.Token
     let playbackURL: URL
     let title: String
     let date: Date
@@ -11593,7 +11866,6 @@ private struct OrdinaryVideoPreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
-    @State private var playbackToken = MediaPlaybackCoordinator.Token()
     @State private var isPlaying = false
     @State private var currentSeconds = 0.0
     @State private var durationSeconds = 0.0

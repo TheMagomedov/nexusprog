@@ -71,6 +71,47 @@ struct ConversationReadVisibilityTests {
         store.cancelAllTasks()
     }
 
+    @Test("A transient offline read failure retries the newest visible target")
+    @MainActor
+    func readReceiptRetriesAfterReconnect() async {
+        let first = incoming(id: "server-1", clientID: "client-1", sequence: 1)
+        let second = incoming(id: "server-2", clientID: "client-2", sequence: 2)
+        let repository = ReadVisibilityRepository(
+            messages: [first, second],
+            readFailures: 1
+        )
+        let store = MessagingStore(
+            repository: repository,
+            draftDebounce: .zero
+        )
+
+        store.activatePresentation()
+        #expect(await readEventually {
+            store.phase == .ready && store.connectivity == .online
+        })
+
+        store.markIncomingRead(through: first)
+        #expect(await readEventually {
+            let attempts = await repository.attemptedIDs()
+            return store.connectivity == .offline
+                && attempts == [MessageID("server-1")]
+        })
+
+        // Visibility can advance while offline. Only the newest target should
+        // be retried once a successful refresh proves connectivity is back.
+        store.markIncomingRead(through: second)
+        store.refresh()
+
+        #expect(await readEventually {
+            await repository.markedIDs() == [MessageID("server-2")]
+        })
+        #expect(await repository.attemptedIDs() == [
+            MessageID("server-1"), MessageID("server-2"),
+        ])
+        #expect(store.errorMessage == nil)
+        store.cancelAllTasks()
+    }
+
     private func incoming(
         id: String,
         clientID: String,
@@ -94,9 +135,14 @@ struct ConversationReadVisibilityTests {
 private actor ReadVisibilityRepository: MessagingRepositoryProtocol {
     let messagingContext: MessagingContext? = nil
     private let values: [Message]
+    private var remainingReadFailures: Int
+    private var attempted: [MessageID] = []
     private var marked: [MessageID] = []
 
-    init(messages: [Message]) { values = messages }
+    init(messages: [Message], readFailures: Int = 0) {
+        values = messages
+        remainingReadFailures = max(0, readFailures)
+    }
 
     func bootstrap(limit: Int) async throws -> MessagingBootstrap {
         _ = limit
@@ -146,7 +192,13 @@ private actor ReadVisibilityRepository: MessagingRepositoryProtocol {
     }
 
     func markRead(through message: Message) async throws {
-        if let id = message.messageID { marked.append(id) }
+        guard let id = message.messageID else { return }
+        attempted.append(id)
+        if remainingReadFailures > 0 {
+            remainingReadFailures -= 1
+            throw NexusError.transport
+        }
+        marked.append(id)
     }
 
     func searchMessages(_ query: String, limit: Int) async throws -> [Message] {
@@ -192,6 +244,7 @@ private actor ReadVisibilityRepository: MessagingRepositoryProtocol {
     func saveDraft(_ value: String) async throws { _ = value }
 
     func markedIDs() -> [MessageID] { marked }
+    func attemptedIDs() -> [MessageID] { attempted }
 }
 
 @MainActor

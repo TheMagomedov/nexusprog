@@ -193,6 +193,10 @@ public struct NexusStoryStrip: View {
                             title: group.displayTitle,
                             viewed: group.stories.map(\.viewedByMe)
                         )
+                        .storyTransitionSource(
+                            id: group.id,
+                            namespace: storyTransition
+                        )
                     }
                     .buttonStyle(NexusLiquidPressStyle())
                     .scaleEffect(fan.scale)

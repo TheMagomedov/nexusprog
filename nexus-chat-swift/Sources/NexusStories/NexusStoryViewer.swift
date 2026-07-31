@@ -31,7 +31,9 @@ public struct NexusStoryViewer: View {
     @State private var didResolveInitialIndex = false
     @State private var pullOffset: CGFloat = 0
     @State private var reactionBursts: [StoryReactionBurst] = []
+    @State private var pendingReactions: [String: StoryPendingReaction] = [:]
     @State private var showsActionsMenu = false
+    @State private var holdIsActive = false
     @State private var scrubIsActive = false
     @State private var scrubStartProgress = 0.0
     @State private var gestureIsActive = false
@@ -39,7 +41,7 @@ public struct NexusStoryViewer: View {
     @State private var gestureTranslation = CGSize.zero
     @State private var gestureMaximumTravel: CGFloat = 0
     @State private var pullThresholdIsArmed = false
-    @State private var scrubHoldTask: Task<Void, Never>?
+    @State private var holdRecognitionTask: Task<Void, Never>?
     @State private var seekRequest: StoryVideoSeekRequest?
     @State private var playbackRate = 1.0
     @State private var isMuted = false
@@ -189,13 +191,13 @@ public struct NexusStoryViewer: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase != .active, gestureIsActive else { return }
-            scrubHoldTask?.cancel()
-            scrubHoldTask = nil
+            holdRecognitionTask?.cancel()
+            holdRecognitionTask = nil
             resetGestureState()
         }
         .onDisappear {
-            scrubHoldTask?.cancel()
-            scrubHoldTask = nil
+            holdRecognitionTask?.cancel()
+            holdRecognitionTask = nil
             localMessageTask?.cancel()
             localMessageTask = nil
             videoPlayback.stop()
@@ -253,13 +255,19 @@ public struct NexusStoryViewer: View {
         viewportHeight: CGFloat
     ) -> some View {
         let swipe = StoryViewerGestureResolver.presentation(
-            translationX: reduceMotion ? 0 : gestureTranslation.width
+            translationX: gestureTranslation.width,
+            reduceMotion: reduceMotion
         )
+        let hidesChrome = holdIsActive && !scrubIsActive
         return VStack(spacing: 10) {
             ZStack {
                 storyContent(story)
                     .id(story.id)
                     .transition(storyTransition)
+                    .scaleEffect(swipe.contentScale)
+                    .offset(
+                        x: scrubIsActive ? 0 : swipe.contentParallaxOffset
+                    )
 
                 LinearGradient(
                     colors: [
@@ -272,11 +280,18 @@ public struct NexusStoryViewer: View {
                 )
                 .frame(maxHeight: 190)
                 .frame(maxHeight: .infinity, alignment: .top)
+                .opacity(hidesChrome ? 0 : 1)
                 .allowsHitTesting(false)
 
                 navigationLayer(viewportHeight: viewportHeight)
                 swipeNavigationCue
                 storyChrome(group: group, story: story)
+                    .offset(
+                        x: scrubIsActive ? 0 : swipe.chromeParallaxOffset
+                    )
+                    .opacity(hidesChrome ? 0 : 1)
+                    .allowsHitTesting(!hidesChrome)
+                    .accessibilityHidden(hidesChrome)
 
                 if showsActionsMenu {
                     actionsMenuOverlay(story)
@@ -308,9 +323,10 @@ public struct NexusStoryViewer: View {
 
             interactionBar(story)
                 .frame(minHeight: 52)
-                .opacity(scrubIsActive ? 0 : 1)
-                .allowsHitTesting(!scrubIsActive)
-                .accessibilityHidden(scrubIsActive)
+                .offset(x: swipe.chromeParallaxOffset)
+                .opacity(scrubIsActive || hidesChrome ? 0 : 1)
+                .allowsHitTesting(!scrubIsActive && !hidesChrome)
+                .accessibilityHidden(scrubIsActive || hidesChrome)
         }
         .padding(.top, 4)
         .padding(.bottom, 5)
@@ -327,8 +343,12 @@ public struct NexusStoryViewer: View {
             y: pull.displayedOffset
         )
         .animation(
-            NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
+            storyNavigationAnimation,
             value: currentStory?.id
+        )
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: hidesChrome
         )
         .animation(
             NexusLiquidMotion.morph(reduceMotion: reduceMotion),
@@ -336,8 +356,14 @@ public struct NexusStoryViewer: View {
         )
     }
 
+    private var storyNavigationAnimation: Animation? {
+        reduceMotion
+            ? .easeInOut(duration: 0.14)
+            : NexusMotion.resolved(.standard, reduceMotion: false)
+    }
+
     private var storyTransition: AnyTransition {
-        guard !reduceMotion else { return .identity }
+        guard !reduceMotion else { return .opacity }
         switch navigationDirection {
         case .forward:
             return .asymmetric(
@@ -455,23 +481,23 @@ public struct NexusStoryViewer: View {
             gestureAxis = .undetermined
             pullThresholdIsArmed = false
             haptics.prepare()
-            scrubHoldTask?.cancel()
-            scrubHoldTask = Task { @MainActor in
+            holdRecognitionTask?.cancel()
+            holdRecognitionTask = Task { @MainActor in
                 do {
-                    try await Task.sleep(for: .milliseconds(220))
+                    try await Task.sleep(for: .milliseconds(160))
                 } catch {
                     return
                 }
                 guard gestureIsActive,
-                      gestureMaximumTravel < 18,
                       pullOffset == 0,
-                      gestureAxis == .undetermined
+                      StoryViewerGestureResolver.canActivateHold(
+                        maximumTravel: gestureMaximumTravel,
+                        axis: gestureAxis
+                      )
                 else { return }
-                scrubIsActive = true
+                holdIsActive = true
                 showsReactionTray = false
                 replyIsFocused = false
-                haptics.play(.scrubStarted)
-                seekRequest = StoryVideoSeekRequest(progress: progress)
             }
         }
 
@@ -480,6 +506,19 @@ public struct NexusStoryViewer: View {
             value.translation.height
         )
         gestureMaximumTravel = max(gestureMaximumTravel, travel)
+
+        if holdIsActive,
+           !scrubIsActive,
+           StoryViewerGestureResolver.shouldBeginScrubbing(
+                whileHolding: value.translation
+           )
+        {
+            scrubIsActive = true
+            showsReactionTray = false
+            replyIsFocused = false
+            haptics.play(.scrubStarted)
+            seekRequest = StoryVideoSeekRequest(progress: progress)
+        }
 
         if scrubIsActive {
             progress = StoryViewerGestureResolver.scrubProgress(
@@ -494,15 +533,25 @@ public struct NexusStoryViewer: View {
             return
         }
 
-        if travel > 18 {
-            scrubHoldTask?.cancel()
-            scrubHoldTask = nil
+        if holdIsActive {
+            gestureTranslation = .zero
+            pullOffset = 0
+            return
         }
 
-        gestureAxis = StoryViewerGestureResolver.lockedAxis(
+        let resolvedAxis = StoryViewerGestureResolver.lockedAxis(
             current: gestureAxis,
             translation: value.translation
         )
+        if !StoryViewerGestureResolver.canActivateHold(
+            maximumTravel: gestureMaximumTravel,
+            axis: resolvedAxis
+        ) {
+            holdRecognitionTask?.cancel()
+            holdRecognitionTask = nil
+        }
+
+        gestureAxis = resolvedAxis
         switch gestureAxis {
         case .vertical:
             pullOffset = value.translation.height
@@ -533,12 +582,17 @@ public struct NexusStoryViewer: View {
         _ value: DragGesture.Value,
         viewportSize: CGSize
     ) {
-        scrubHoldTask?.cancel()
-        scrubHoldTask = nil
+        holdRecognitionTask?.cancel()
+        holdRecognitionTask = nil
 
         if scrubIsActive {
             seekRequest = StoryVideoSeekRequest(progress: progress)
             haptics.play(.scrubEnded)
+            resetGestureState()
+            return
+        }
+
+        if holdIsActive {
             resetGestureState()
             return
         }
@@ -583,6 +637,7 @@ public struct NexusStoryViewer: View {
 
     private func completeGestureForDismissal() {
         interactionIsPaused = true
+        holdIsActive = false
         scrubIsActive = false
         gestureIsActive = false
         gestureMaximumTravel = 0
@@ -593,6 +648,7 @@ public struct NexusStoryViewer: View {
 
     private func resetGestureState() {
         interactionIsPaused = false
+        holdIsActive = false
         scrubIsActive = false
         gestureIsActive = false
         gestureMaximumTravel = 0
@@ -848,6 +904,7 @@ public struct NexusStoryViewer: View {
 
     @ViewBuilder
     private func interactionBar(_ story: StoryItem) -> some View {
+        let displayedReaction = displayedReaction(for: story)
         if store.canManage(story) {
             HStack(spacing: NexusSpacing.md) {
                 Label("\(story.viewsCount)", systemImage: "eye.fill")
@@ -955,20 +1012,27 @@ public struct NexusStoryViewer: View {
                     }
                 } label: {
                     Group {
-                        if let reaction = story.myReaction {
+                        if let reaction = displayedReaction {
                             Text(reaction).font(.title3)
                         } else {
                             Image(systemName: "heart")
                                 .font(.system(size: 20, weight: .medium))
                         }
                     }
+                    .id(displayedReaction ?? "nexus-story-no-reaction")
                     .foregroundStyle(.white)
                     .frame(width: 48, height: 48)
+                    .scaleEffect(
+                        pendingReactions[story.id] == nil ? 1 : 1.08
+                    )
                 }
                 .buttonStyle(NexusLiquidPressStyle())
                 .disabled(store.busyStoryIDs.contains(story.id))
-                .accessibilityLabel(story.myReaction == nil ? "Выбрать реакцию" : "Изменить реакцию")
-                .accessibilityValue(story.myReaction ?? "Не выбрана")
+                .accessibilityLabel(
+                    displayedReaction == nil
+                        ? "Выбрать реакцию" : "Изменить реакцию"
+                )
+                .accessibilityValue(displayedReaction ?? "Не выбрана")
                 .accessibilityIdentifier("story-viewer-reactions")
             }
             .padding(.horizontal, 10)
@@ -981,61 +1045,25 @@ public struct NexusStoryViewer: View {
             )
             .animation(
                 NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-                value: story.myReaction
+                value: displayedReaction
             )
         }
     }
 
     private func reactionTray(_ story: StoryItem) -> some View {
-        HStack(spacing: 4) {
+        let selectedReaction = displayedReaction(for: story)
+        return HStack(spacing: 4) {
             ForEach(Array(reactions.enumerated()), id: \.element) {
                 reactionIndex, emoji in
                 Button {
-                    Task {
-                        let targetStoryID = story.id
-                        store.dismissMessage()
-                        let wasSelected = story.myReaction == emoji
-                        await store.toggleReaction(
-                            emoji,
-                            storyID: targetStoryID
-                        )
-                        guard currentStory?.id == targetStoryID else {
-                            return
-                        }
-                        if !store.messageIsError {
-                            if !wasSelected,
-                               store.story(id: targetStoryID)?.myReaction
-                                == emoji
-                            {
-                                withAnimation(
-                                    NexusMotion.resolved(
-                                        .quick,
-                                        reduceMotion: reduceMotion
-                                    )
-                                ) {
-                                    reactionBursts.append(
-                                        StoryReactionBurst(emoji: emoji)
-                                    )
-                                }
-                            }
-                            withAnimation(
-                                NexusMotion.resolved(
-                                    .quick,
-                                    reduceMotion: reduceMotion
-                                )
-                            ) {
-                                showsReactionTray = false
-                            }
-                            haptics.play(.reaction)
-                        }
-                    }
+                    react(with: emoji, to: story)
                 } label: {
                     Text(emoji)
                         .font(.system(size: 27))
                         .frame(width: 42, height: 42)
-                        .scaleEffect(story.myReaction == emoji ? 1.12 : 1)
+                        .scaleEffect(selectedReaction == emoji ? 1.12 : 1)
                         .background(
-                            story.myReaction == emoji
+                            selectedReaction == emoji
                                 ? NexusColor.electricBlue.opacity(0.55)
                                 : Color.clear,
                             in: Circle()
@@ -1059,10 +1087,48 @@ public struct NexusStoryViewer: View {
         .shadow(color: .black.opacity(0.24), radius: 14, y: 6)
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: story.myReaction
+            value: selectedReaction
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("story-viewer-reaction-tray")
+    }
+
+    private func displayedReaction(for story: StoryItem) -> String? {
+        if let pending = pendingReactions[story.id] {
+            return pending.emoji
+        }
+        return story.myReaction
+    }
+
+    private func react(with emoji: String, to story: StoryItem) {
+        let targetStoryID = story.id
+        let wasSelected = displayedReaction(for: story) == emoji
+        let pending = StoryPendingReaction(
+            emoji: wasSelected ? nil : emoji
+        )
+        store.dismissMessage()
+        pendingReactions[targetStoryID] = pending
+
+        withAnimation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
+        ) {
+            showsReactionTray = false
+            if !wasSelected {
+                reactionBursts.append(StoryReactionBurst(emoji: emoji))
+            }
+        }
+        haptics.play(.reaction)
+
+        Task {
+            await store.toggleReaction(emoji, storyID: targetStoryID)
+            guard pendingReactions[targetStoryID]?.id == pending.id else {
+                return
+            }
+            pendingReactions[targetStoryID] = nil
+            if store.messageIsError {
+                haptics.play(.reactionFailure)
+            }
+        }
     }
 
     private func actionsMenuOverlay(_ story: StoryItem) -> some View {
@@ -1435,8 +1501,8 @@ public struct NexusStoryViewer: View {
         localMessage = nil
         localMessageTask?.cancel()
         localMessageTask = nil
-        scrubHoldTask?.cancel()
-        scrubHoldTask = nil
+        holdRecognitionTask?.cancel()
+        holdRecognitionTask = nil
         resetGestureState()
     }
 
@@ -1495,11 +1561,17 @@ struct StorySwipePresentation: Equatable {
     let xOffset: CGFloat
     let scale: CGFloat
     let rotationDegrees: Double
+    let contentParallaxOffset: CGFloat
+    let chromeParallaxOffset: CGFloat
+    let contentScale: CGFloat
 
     static let identity = StorySwipePresentation(
         xOffset: 0,
         scale: 1,
-        rotationDegrees: 0
+        rotationDegrees: 0,
+        contentParallaxOffset: 0,
+        chromeParallaxOffset: 0,
+        contentScale: 1
     )
 }
 
@@ -1542,6 +1614,27 @@ struct StoryVideoSeekRequest: Equatable {
 }
 
 enum StoryViewerGestureResolver {
+    static func canActivateHold(
+        maximumTravel: CGFloat,
+        axis: StoryViewerGestureAxis
+    ) -> Bool {
+        guard maximumTravel.isFinite, maximumTravel >= 0 else {
+            return false
+        }
+        return axis == .undetermined && maximumTravel < 14
+    }
+
+    static func shouldBeginScrubbing(
+        whileHolding translation: CGSize
+    ) -> Bool {
+        guard translation.width.isFinite,
+              translation.height.isFinite
+        else { return false }
+        let horizontal = abs(translation.width)
+        let vertical = abs(translation.height)
+        return horizontal >= 12 && horizontal >= vertical * 1.2
+    }
+
     static func lockedAxis(
         current: StoryViewerGestureAxis,
         translation: CGSize
@@ -1553,7 +1646,7 @@ enum StoryViewerGestureResolver {
 
         let horizontal = abs(translation.width)
         let vertical = abs(translation.height)
-        guard max(horizontal, vertical) >= 9 else {
+        guard max(horizontal, vertical) >= 12 else {
             return .undetermined
         }
         if vertical >= horizontal * 1.12 {
@@ -1603,16 +1696,37 @@ enum StoryViewerGestureResolver {
     }
 
     static func presentation(
-        translationX: CGFloat
+        translationX: CGFloat,
+        reduceMotion: Bool = false
     ) -> StorySwipePresentation {
         guard translationX.isFinite else { return .identity }
-        let distance = min(abs(translationX), 140)
-        return StorySwipePresentation(
-            xOffset: min(34, max(-34, translationX * 0.18)),
-            scale: 1 - (0.012 * distance / 140),
-            rotationDegrees: Double(
-                min(1.6, max(-1.6, translationX / 90))
+        let xOffset = min(64, max(-64, translationX * 0.42))
+        if reduceMotion {
+            return StorySwipePresentation(
+                xOffset: xOffset,
+                scale: 1,
+                rotationDegrees: 0,
+                contentParallaxOffset: 0,
+                chromeParallaxOffset: 0,
+                contentScale: 1
             )
+        }
+        let distance = min(abs(translationX), 180)
+        return StorySwipePresentation(
+            xOffset: xOffset,
+            scale: 1 - (0.018 * distance / 180),
+            rotationDegrees: Double(
+                min(1.8, max(-1.8, translationX / 110))
+            ),
+            contentParallaxOffset: min(
+                10,
+                max(-10, -translationX * 0.055)
+            ),
+            chromeParallaxOffset: min(
+                4,
+                max(-4, -translationX * 0.022)
+            ),
+            contentScale: 1 + (0.008 * distance / 180)
         )
     }
 
@@ -1747,6 +1861,7 @@ private final class StoryHapticEngine {
         case scrubStarted
         case scrubEnded
         case reaction
+        case reactionFailure
         case dismissed
     }
 
@@ -1754,6 +1869,7 @@ private final class StoryHapticEngine {
     private let selection = UISelectionFeedbackGenerator()
     private let soft = UIImpactFeedbackGenerator(style: .soft)
     private let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    private let notification = UINotificationFeedbackGenerator()
     #endif
     private var lastScrubMilestone: Int?
 
@@ -1762,6 +1878,7 @@ private final class StoryHapticEngine {
         selection.prepare()
         soft.prepare()
         rigid.prepare()
+        notification.prepare()
         #endif
         lastScrubMilestone = nil
     }
@@ -1781,6 +1898,9 @@ private final class StoryHapticEngine {
         case .reaction:
             rigid.impactOccurred(intensity: 0.72)
             rigid.prepare()
+        case .reactionFailure:
+            notification.notificationOccurred(.error)
+            notification.prepare()
         }
         #else
         _ = event
@@ -1795,6 +1915,11 @@ private final class StoryHapticEngine {
         }
         lastScrubMilestone = milestone
     }
+}
+
+private struct StoryPendingReaction: Identifiable {
+    let id = UUID()
+    let emoji: String?
 }
 
 private struct StoryReactionBurst: Identifiable {

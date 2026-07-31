@@ -140,6 +140,38 @@ struct ConversationUnseenMessagesState: Equatable, Sendable {
     }
 }
 
+/// Best local fallback for opening a chat at its unread seam until the backend
+/// exposes an authoritative first-unread message ID or read sequence.
+///
+/// `ChatSummary.unreadCount` counts incoming messages. The initial page can be
+/// shorter than that backlog, so every loaded incoming row is treated as
+/// unread when the count exceeds the available page instead of silently
+/// jumping to the tail and acknowledging unseen history.
+struct ConversationInitialUnreadPlan: Equatable, Sendable {
+    let targetMessageID: String
+    let unreadMessageIDs: [String]
+
+    static func resolve(
+        messages: [Message],
+        unreadCount: Int
+    ) -> ConversationInitialUnreadPlan? {
+        guard unreadCount > 0 else { return nil }
+        let incoming = messages.filter {
+            !$0.isOutgoing
+                && $0.messageID != nil
+                && $0.deliveryState != .deleted
+        }
+        guard !incoming.isEmpty else { return nil }
+        let count = min(unreadCount, incoming.count)
+        let ids = incoming.suffix(count).map(\.id)
+        guard let target = ids.first else { return nil }
+        return ConversationInitialUnreadPlan(
+            targetMessageID: target,
+            unreadMessageIDs: ids
+        )
+    }
+}
+
 enum ConversationLiveStatusKind: Equatable, Sendable {
     case regular
     case online
@@ -368,6 +400,44 @@ struct ConversationWideAreaBackGesturePolicy: Equatable, Sendable {
     static let completionDistance: CGFloat = 88
     static let projectedCompletionDistance: CGFloat = 132
     static let horizontalDominance: CGFloat = 1.25
+    static let maximumInteractiveOffset: CGFloat = 124
+    static let postThresholdResistance: CGFloat = 0.24
+
+    static func interactiveOffset(
+        startLocation: CGPoint,
+        translation: CGSize,
+        isEnabled: Bool
+    ) -> CGFloat {
+        guard isEnabled,
+              startLocation.x.isFinite,
+              startLocation.x >= systemEdgeExclusion,
+              translation.width.isFinite,
+              translation.height.isFinite,
+              translation.width > 0,
+              translation.width
+                > abs(translation.height) * horizontalDominance
+        else { return 0 }
+
+        guard translation.width > completionDistance else {
+            return translation.width
+        }
+        let resisted = completionDistance
+            + (translation.width - completionDistance)
+                * postThresholdResistance
+        return min(maximumInteractiveOffset, resisted)
+    }
+
+    static func hasCrossedThreshold(
+        interactiveOffset: CGFloat
+    ) -> Bool {
+        interactiveOffset.isFinite
+            && interactiveOffset >= completionDistance
+    }
+
+    static func progress(interactiveOffset: CGFloat) -> CGFloat {
+        guard interactiveOffset.isFinite else { return 0 }
+        return min(1, max(0, interactiveOffset / completionDistance))
+    }
 
     static func shouldDismiss(
         startLocation: CGPoint,

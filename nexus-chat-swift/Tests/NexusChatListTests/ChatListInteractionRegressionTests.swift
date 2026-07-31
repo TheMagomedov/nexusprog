@@ -96,6 +96,84 @@ final class ChatListInteractionRegressionTests: XCTestCase {
         )
     }
 
+    func testNavigationTransitionIdentityIgnoresMutablePresentationFields() {
+        let accountID = AccountID("account")
+        var original = regressionChat(
+            accountID: accountID,
+            id: "server-chat-42",
+            kind: .personal,
+            title: "Before",
+            unread: 1,
+            version: 1
+        )
+        let source = ChatNavigationTransitionID(chat: original)
+
+        original.title = "After"
+        original.subtitle = "Changed preview"
+        original.unreadCount = 99
+        original.isPinned = true
+        original.version = 2
+
+        XCTAssertEqual(ChatNavigationTransitionID(chat: original), source)
+        XCTAssertNotEqual(
+            ChatNavigationTransitionID(
+                accountID: AccountID("another-account"),
+                chatID: original.chatID
+            ),
+            source,
+            "The same server chat token in another account is not one row"
+        )
+    }
+
+    func testNavigationSharedElementMotionHonorsReduceMotion() {
+        XCTAssertTrue(
+            ChatNavigationMotionPolicy.allowsSharedElementMotion(
+                reduceMotion: false
+            )
+        )
+        XCTAssertFalse(
+            ChatNavigationMotionPolicy.allowsSharedElementMotion(
+                reduceMotion: true
+            )
+        )
+    }
+
+    func testScrollContinuityKeepsIndependentPositionsAcrossNavigation() {
+        let inboxSurface = ChatListScrollSurface.chats(.inbox)
+        let archiveSurface = ChatListScrollSurface.chats(.archive)
+        let searchSurface = ChatListScrollSurface.search(.inbox)
+        let inboxAnchor = ChatID("inbox-visible-row")
+        let archiveAnchor = ChatID("archive-visible-row")
+        let searchAnchor = ChatID("search-visible-row")
+        var state = ChatListScrollContinuityState()
+
+        state.record(inboxAnchor, for: inboxSurface)
+        state.record(archiveAnchor, for: archiveSurface)
+        state.record(searchAnchor, for: searchSurface)
+        state.record(nil, for: inboxSurface)
+
+        XCTAssertEqual(state.anchor(for: inboxSurface), inboxAnchor)
+        XCTAssertEqual(state.anchor(for: archiveSurface), archiveAnchor)
+        XCTAssertEqual(state.anchor(for: searchSurface), searchAnchor)
+
+        state.reconcile(
+            availableChatIDs: [ChatID("other"), inboxAnchor],
+            for: inboxSurface
+        )
+        XCTAssertEqual(state.anchor(for: inboxSurface), inboxAnchor)
+
+        state.reconcile(
+            availableChatIDs: [ChatID("other")],
+            for: inboxSurface
+        )
+        XCTAssertNil(state.anchor(for: inboxSurface))
+        XCTAssertEqual(
+            state.anchor(for: archiveSurface),
+            archiveAnchor,
+            "Removing an inbox row must not disturb the archive position"
+        )
+    }
+
     func testNativeSwipeCapabilitiesAreCompleteAndFailClosedWhenUnverified() {
         let accountID = AccountID("account")
         let ordinary = regressionChat(

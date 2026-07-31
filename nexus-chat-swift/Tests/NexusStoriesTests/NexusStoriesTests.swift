@@ -633,6 +633,12 @@ struct NexusStoriesTests {
         #expect(
             StoryViewerGestureResolver.lockedAxis(
                 current: .undetermined,
+                translation: CGSize(width: 10, height: 0)
+            ) == .undetermined
+        )
+        #expect(
+            StoryViewerGestureResolver.lockedAxis(
+                current: .undetermined,
                 translation: CGSize(width: 11, height: 28)
             ) == .vertical
         )
@@ -741,18 +747,84 @@ struct NexusStoriesTests {
         let forward = StoryViewerGestureResolver.presentation(
             translationX: -400
         )
-        #expect(forward.xOffset == -34)
-        #expect(abs(forward.scale - 0.988) < 0.0001)
-        #expect(forward.rotationDegrees == -1.6)
+        #expect(forward.xOffset == -64)
+        #expect(abs(forward.scale - 0.982) < 0.0001)
+        #expect(forward.rotationDegrees == -1.8)
+        #expect(forward.contentParallaxOffset == 10)
+        #expect(forward.chromeParallaxOffset == 4)
+        #expect(abs(forward.contentScale - 1.008) < 0.0001)
 
         let backward = StoryViewerGestureResolver.presentation(
             translationX: 100
         )
-        #expect(backward.xOffset == 18)
+        #expect(backward.xOffset == 42)
         #expect(backward.scale < 1)
-        #expect(backward.scale >= 0.988)
+        #expect(backward.scale >= 0.982)
         #expect(backward.rotationDegrees > 0)
-        #expect(backward.rotationDegrees <= 1.6)
+        #expect(backward.rotationDegrees <= 1.8)
+        #expect(abs(backward.contentParallaxOffset + 5.5) < 0.0001)
+        #expect(abs(backward.chromeParallaxOffset + 2.2) < 0.0001)
+        #expect(backward.contentScale > 1)
+        #expect(backward.contentScale <= 1.008)
+
+        let reduced = StoryViewerGestureResolver.presentation(
+            translationX: 100,
+            reduceMotion: true
+        )
+        #expect(reduced.xOffset == 42)
+        #expect(reduced.scale == 1)
+        #expect(reduced.rotationDegrees == 0)
+        #expect(reduced.contentParallaxOffset == 0)
+        #expect(reduced.chromeParallaxOffset == 0)
+        #expect(reduced.contentScale == 1)
+    }
+
+    @Test("Story hold owns the gesture until deliberate horizontal scrub")
+    func viewerHoldGestureArbitration() {
+        #expect(
+            StoryViewerGestureResolver.canActivateHold(
+                maximumTravel: 0,
+                axis: .undetermined
+            )
+        )
+        #expect(
+            StoryViewerGestureResolver.canActivateHold(
+                maximumTravel: 13.9,
+                axis: .undetermined
+            )
+        )
+        #expect(
+            !StoryViewerGestureResolver.canActivateHold(
+                maximumTravel: 14,
+                axis: .undetermined
+            )
+        )
+        #expect(
+            !StoryViewerGestureResolver.canActivateHold(
+                maximumTravel: 4,
+                axis: .horizontal
+            )
+        )
+        #expect(
+            StoryViewerGestureResolver.shouldBeginScrubbing(
+                whileHolding: CGSize(width: 12, height: 0)
+            )
+        )
+        #expect(
+            StoryViewerGestureResolver.shouldBeginScrubbing(
+                whileHolding: CGSize(width: -20, height: 10)
+            )
+        )
+        #expect(
+            !StoryViewerGestureResolver.shouldBeginScrubbing(
+                whileHolding: CGSize(width: 10, height: 30)
+            )
+        )
+        #expect(
+            !StoryViewerGestureResolver.shouldBeginScrubbing(
+                whileHolding: CGSize(width: 20, height: 18)
+            )
+        )
     }
 
     @Test("Story scrub mapping is continuous and clamps to media bounds")

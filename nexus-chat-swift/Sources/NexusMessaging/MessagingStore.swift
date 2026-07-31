@@ -37,7 +37,13 @@ private struct OrdinaryMediaAttachmentSignature: Equatable {
 @Observable
 public final class MessagingStore {
     public private(set) var phase: MessagingLoadPhase = .idle
-    public private(set) var connectivity: MessagingConnectivity = .checking
+    public private(set) var connectivity: MessagingConnectivity = .checking {
+        didSet {
+            if connectivity == .online {
+                retryPendingReadIfPossible()
+            }
+        }
+    }
     public private(set) var messages: [Message] = []
     /// Stable presentation identities, published only when timeline membership
     /// or order changes. Views can observe this without rebuilding an ID array
@@ -87,7 +93,9 @@ public final class MessagingStore {
 
     public var draft = "" {
         didSet {
-            guard !isRevoked, draftHydrated, draft != oldValue else { return }
+            guard draft != oldValue else { return }
+            draftRevision &+= 1
+            guard !isRevoked, draftHydrated else { return }
             scheduleDraftSave()
         }
     }
@@ -135,6 +143,7 @@ public final class MessagingStore {
     @ObservationIgnored private var nextCursor: PageCursor?
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var draftHydrated = false
+    @ObservationIgnored private var draftRevision: UInt64 = 0
     @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var refreshGeneration = UUID()
@@ -147,7 +156,9 @@ public final class MessagingStore {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var searchGeneration = UUID()
     @ObservationIgnored private var readTask: Task<Void, Never>?
+    @ObservationIgnored private var readRetryTask: Task<Void, Never>?
     @ObservationIgnored private var readGeneration = UUID()
+    @ObservationIgnored private var readRetryAttempt = 0
     @ObservationIgnored private var forwardTargetsTask: Task<Void, Never>?
     @ObservationIgnored private var forwardTargetsGeneration = UUID()
     @ObservationIgnored private var forwardTask: Task<Void, Never>?
@@ -171,6 +182,7 @@ public final class MessagingStore {
     @ObservationIgnored private var senderDirectoryGeneration = UUID()
     @ObservationIgnored private var lastMarkedReadMessageID: MessageID?
     @ObservationIgnored private var lastMarkedReadSequence: Int64?
+    @ObservationIgnored private var activeReadTarget: Message?
     @ObservationIgnored private var pendingReadTarget: Message?
     @ObservationIgnored private var submissionQueue: [ClientMessageID] = []
     @ObservationIgnored private var activeSubmissionID: ClientMessageID?
@@ -210,6 +222,7 @@ public final class MessagingStore {
         outboxTask?.cancel()
         searchTask?.cancel()
         readTask?.cancel()
+        readRetryTask?.cancel()
         forwardTargetsTask?.cancel()
         forwardTask?.cancel()
         for task in actionTasks.values { task.cancel() }
@@ -262,6 +275,7 @@ public final class MessagingStore {
         guard !isRevoked, !isPresentationActive else { return }
         isPresentationActive = true
         presentationActivationHandler?()
+        retryPendingReadIfPossible()
         if hasStarted {
             specialMedia?.start()
             loadSenderDirectoryIfNeeded()
@@ -292,9 +306,14 @@ public final class MessagingStore {
         searchTask?.cancel()
         searchTask = nil
         isSearching = false
+        if let activeReadTarget {
+            rememberPendingReadTarget(activeReadTarget)
+        }
         readTask?.cancel()
         readTask = nil
-        pendingReadTarget = nil
+        activeReadTarget = nil
+        readRetryTask?.cancel()
+        readRetryTask = nil
         forwardTargetsTask?.cancel()
         forwardTargetsTask = nil
         isLoadingForwardTargets = false
@@ -320,6 +339,9 @@ public final class MessagingStore {
             && enqueueTask == nil
             && draftSaveTask == nil
             && outboxTask == nil
+            && readTask == nil
+            && readRetryTask == nil
+            && pendingReadTarget == nil
             && activeSubmissionID == nil
             && submissionQueue.isEmpty
             && attachmentDrafts.isEmpty
@@ -551,6 +573,7 @@ public final class MessagingStore {
         }
         guard canSend, enqueueTask == nil else { return }
         let text = draft
+        let sendingDraftRevision = draftRevision
         let replyMessageID = replyTarget?.messageID
         isPreparingSend = true
         errorMessage = nil
@@ -568,8 +591,10 @@ public final class MessagingStore {
                 }
                 guard !Task.isCancelled, let self else { return }
                 self.replace(message)
-                self.draftSaveTask?.cancel()
-                self.draft = ""
+                if self.draftRevision == sendingDraftRevision {
+                    self.draftSaveTask?.cancel()
+                    self.draft = ""
+                }
                 if self.replyTarget?.messageID == replyMessageID {
                     self.replyTarget = nil
                 }
@@ -1196,17 +1221,20 @@ public final class MessagingStore {
                   lastMarkedReadSequence.map { sequence > $0 } ?? true
               }) ?? true
         else { return }
-        if readTask != nil {
-            if pendingReadTarget.map({ Self.isLater(message, than: $0) })
-                ?? true
-            {
-                pendingReadTarget = message
-            }
+        if connectivity == .offline {
+            rememberPendingReadTarget(message)
             return
         }
+        if readTask != nil {
+            rememberPendingReadTarget(message)
+            return
+        }
+        readRetryTask?.cancel()
+        readRetryTask = nil
         let repository = repository
         let requestID = UUID()
         readGeneration = requestID
+        activeReadTarget = message
         readTask = Task { [weak self] in
             var acknowledged = false
             do {
@@ -1220,12 +1248,73 @@ public final class MessagingStore {
             } catch {
                 // A read receipt is best-effort and must not cover the chat
                 // with an error banner while offline.
+                guard !Task.isCancelled, let self,
+                      self.readGeneration == requestID
+                else { return }
+                if Self.isOffline(error) {
+                    self.connectivity = .offline
+                }
             }
             guard let self, self.readGeneration == requestID else { return }
             self.readTask = nil
-            let next = acknowledged ? self.pendingReadTarget : nil
-            self.pendingReadTarget = nil
-            if let next { self.markIncomingRead(through: next) }
+            self.activeReadTarget = nil
+            if !acknowledged {
+                self.rememberPendingReadTarget(message)
+            } else {
+                self.readRetryAttempt = 0
+            }
+            if acknowledged {
+                let next = self.pendingReadTarget
+                self.pendingReadTarget = nil
+                if let next {
+                    self.markIncomingRead(through: next)
+                }
+            } else {
+                self.schedulePendingReadRetry()
+            }
+        }
+    }
+
+    private func rememberPendingReadTarget(_ message: Message) {
+        if pendingReadTarget.map({ Self.isLater(message, than: $0) })
+            ?? true
+        {
+            pendingReadTarget = message
+        }
+    }
+
+    private func retryPendingReadIfPossible() {
+        guard !isRevoked,
+              isPresentationActive,
+              connectivity == .online,
+              readTask == nil,
+              let target = pendingReadTarget
+        else { return }
+        readRetryTask?.cancel()
+        readRetryTask = nil
+        pendingReadTarget = nil
+        markIncomingRead(through: target)
+    }
+
+    private func schedulePendingReadRetry() {
+        guard !isRevoked,
+              isPresentationActive,
+              connectivity != .offline,
+              readTask == nil,
+              readRetryTask == nil,
+              pendingReadTarget != nil
+        else { return }
+
+        let exponent = min(5, readRetryAttempt)
+        let delayMilliseconds = min(30_000, 750 * (1 << exponent))
+        readRetryAttempt = min(6, readRetryAttempt + 1)
+        readRetryTask = Task { [weak self] in
+            try? await Task.sleep(
+                for: .milliseconds(delayMilliseconds)
+            )
+            guard !Task.isCancelled, let self else { return }
+            self.readRetryTask = nil
+            self.retryPendingReadIfPossible()
         }
     }
 
@@ -1673,6 +1762,7 @@ public final class MessagingStore {
         outboxTask?.cancel()
         searchTask?.cancel()
         readTask?.cancel()
+        readRetryTask?.cancel()
         forwardTargetsTask?.cancel()
         forwardTask?.cancel()
         senderDirectoryTask?.cancel()
@@ -1699,7 +1789,10 @@ public final class MessagingStore {
         shareResourcePhases.removeAll()
         pendingActionMessageIDs.removeAll()
         pendingExpiredGIFRecoveryID = nil
+        activeReadTarget = nil
         pendingReadTarget = nil
+        readRetryTask = nil
+        readRetryAttempt = 0
         submissionQueue.removeAll()
         activeSubmissionID = nil
         for draft in attachmentDrafts.values {

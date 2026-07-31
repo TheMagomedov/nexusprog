@@ -65,6 +65,34 @@ struct NexusMessagingTests {
         #expect(text == "Привет, Nexus")
     }
 
+    @Test("A completed send never erases text typed for the next message")
+    func sendPreservesNewerDraft() async {
+        let repository = MockMessagingRepository(
+            bootstrap: MessagingBootstrap(messages: []),
+            refresh: MessagingSnapshot(messages: [], nextCursor: nil),
+            enqueueDelay: .milliseconds(80),
+            submission: .accept
+        )
+        let store = MessagingStore(
+            repository: repository,
+            draftDebounce: .milliseconds(150)
+        )
+        store.start()
+        #expect(await eventually { store.connectivity == .online })
+
+        store.draft = "Первое сообщение"
+        store.send()
+        store.draft = "Уже печатаю следующее"
+
+        #expect(await eventually {
+            store.messages.count == 1 && !store.isPreparingSend
+        })
+        #expect(store.draft == "Уже печатаю следующее")
+        #expect(await eventually {
+            await repository.latestSavedDraft() == "Уже печатаю следующее"
+        })
+    }
+
     @Test("Transport failure keeps a durable queued message for retry")
     func sendQueuesOffline() async {
         let repository = MockMessagingRepository(
@@ -1486,6 +1514,7 @@ private actor MockMessagingRepository: MessagingRepositoryProtocol {
     private let bootstrapValue: MessagingBootstrap
     private let refreshValue: MessagingSnapshot
     private let refreshError: NexusError?
+    private let enqueueDelay: Duration?
     private let submission: MockSubmission
     private var sequence: Int64 = 10
     private var submissions = 0
@@ -1495,11 +1524,13 @@ private actor MockMessagingRepository: MessagingRepositoryProtocol {
         bootstrap: MessagingBootstrap,
         refresh: MessagingSnapshot,
         refreshError: NexusError? = nil,
+        enqueueDelay: Duration? = nil,
         submission: MockSubmission = .accept
     ) {
         bootstrapValue = bootstrap
         refreshValue = refresh
         self.refreshError = refreshError
+        self.enqueueDelay = enqueueDelay
         self.submission = submission
     }
 
@@ -1518,6 +1549,9 @@ private actor MockMessagingRepository: MessagingRepositoryProtocol {
     }
 
     func enqueueText(_ text: String) async throws -> Message {
+        if let enqueueDelay {
+            try await Task.sleep(for: enqueueDelay)
+        }
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else {
             throw NexusError.invalidInput(field: "message", message: "empty")

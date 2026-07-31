@@ -621,6 +621,7 @@ private struct NexusAuthenticatedShell: View {
     @State private var showsNewMessageComposer = false
     @State private var storyComposerRequest = 0
     @State private var showsLogoutConfirmation = false
+    @Namespace private var chatNavigationNamespace
 
     var body: some View {
         newMessagePresentation(rootSurface)
@@ -1059,6 +1060,7 @@ private struct NexusAuthenticatedShell: View {
                 allowsHiddenChats:
                     profileStore.entitlements?.allows("hidden_chats") == true,
                 initiallyPresentsSearch: initiallyPresentsSearch,
+                navigationTransitionNamespace: chatNavigationNamespace,
                 onOpenGlobalSearchResult: openGlobalSearchResult,
                 onOpenCommunities: {
                     showsCommunityDirectory = true
@@ -1073,7 +1075,11 @@ private struct NexusAuthenticatedShell: View {
                     if initiallyPresentsSearch { dismissDetachedSearch() }
                 }
             ) { chat in
-                selectedChatRoute = SelectedChatRoute(chat: chat)
+                selectedChatRoute = SelectedChatRoute(
+                    chat: chat,
+                    navigationTransitionID:
+                        ChatNavigationTransitionID(chat: chat)
+                )
             }
             .navigationDestination(isPresented: $showsCommunityDirectory) {
                 NexusCommunitiesView(
@@ -1104,6 +1110,7 @@ private struct NexusAuthenticatedShell: View {
                         // root message instead of silently discarding the ID.
                         initialMessageID: route.messageID
                             ?? route.threadRootMessageID,
+                        initialUnreadCount: route.chat.unreadCount,
                         chatBackgroundAccountID:
                             route.chat.accountID.rawValue,
                         initialAccessorySurface:
@@ -1115,6 +1122,10 @@ private struct NexusAuthenticatedShell: View {
                     // not a cosmetic view update. Reset all destination-local
                     // state and run `store.start()` for the replacement store.
                     .id(route.id)
+                    // Keep the native horizontal push/pop as the only shell
+                    // transform. The conversation owns its interior wide-area
+                    // fallback, while UIKit owns the cancelable screen edge;
+                    // layering a zoom transition here would move both twice.
                     .nexusSystemInteractivePopGesture()
 #if os(iOS)
                     .toolbar(.hidden, for: .navigationBar)
@@ -1527,17 +1538,20 @@ struct SelectedChatRoute: Identifiable, Equatable {
     let chat: ChatSummary
     let messageID: String?
     let threadRootMessageID: String?
+    let navigationTransitionID: ChatNavigationTransitionID?
 
     init(
         id: UUID = UUID(),
         chat: ChatSummary,
         messageID: String? = nil,
-        threadRootMessageID: String? = nil
+        threadRootMessageID: String? = nil,
+        navigationTransitionID: ChatNavigationTransitionID? = nil
     ) {
         self.id = id
         self.chat = chat
         self.messageID = messageID
         self.threadRootMessageID = threadRootMessageID
+        self.navigationTransitionID = navigationTransitionID
     }
 }
 
@@ -1581,7 +1595,8 @@ enum SelectedChatRouteRefreshPolicy {
             id: authorizationGenerationChanged ? UUID() : route.id,
             chat: candidate,
             messageID: route.messageID,
-            threadRootMessageID: route.threadRootMessageID
+            threadRootMessageID: route.threadRootMessageID,
+            navigationTransitionID: route.navigationTransitionID
         )
     }
 

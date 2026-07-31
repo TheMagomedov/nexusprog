@@ -121,11 +121,13 @@ struct MessagingStoreContextReuseTests {
             version: 1
         )
         let routeID = UUID()
+        let transitionID = ChatNavigationTransitionID(chat: personal)
         let route = SelectedChatRoute(
             id: routeID,
             chat: personal,
             messageID: "message-1",
-            threadRootMessageID: "thread-1"
+            threadRootMessageID: "thread-1",
+            navigationTransitionID: transitionID
         )
 
         var secret = personal
@@ -138,6 +140,7 @@ struct MessagingStoreContextReuseTests {
         #expect(protected.id != routeID)
         #expect(protected.messageID == route.messageID)
         #expect(protected.threadRootMessageID == route.threadRootMessageID)
+        #expect(protected.navigationTransitionID == transitionID)
     }
 
     @Test("route policy blocks stale role escalation and applies demotion")

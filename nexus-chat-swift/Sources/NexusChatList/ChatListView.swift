@@ -22,6 +22,7 @@ public struct ChatListView: View {
     private let header: AnyView?
     private let allowsHiddenChats: Bool
     private let initiallyPresentsSearch: Bool
+    private let navigationTransitionNamespace: Namespace.ID?
     @State private var openingSearchSelection: GlobalSearchSelection?
     @State private var selectionErrorMessage: String?
     @State private var pendingManagement: PendingChatManagement?
@@ -38,6 +39,7 @@ public struct ChatListView: View {
     @State private var presentedChatRowIDs = Set<ChatID>()
     @State private var searchCategory = ChatListSearchCategory.chats
     @State private var localRecentHistory = ChatListLocalRecentHistory()
+    @State private var scrollContinuity = ChatListScrollContinuityState()
     @State private var showsClearRecentConfirmation = false
     @Namespace private var filterSelectionNamespace
     @Namespace private var searchCategorySelectionNamespace
@@ -48,6 +50,7 @@ public struct ChatListView: View {
         header: AnyView? = nil,
         allowsHiddenChats: Bool = false,
         initiallyPresentsSearch: Bool = false,
+        navigationTransitionNamespace: Namespace.ID? = nil,
         onOpenGlobalSearchResult:
             (@MainActor (GlobalSearchSelection) async throws -> Void)? = nil,
         onOpenCommunities: (() -> Void)? = nil,
@@ -60,6 +63,7 @@ public struct ChatListView: View {
         self.header = header
         self.allowsHiddenChats = allowsHiddenChats
         self.initiallyPresentsSearch = initiallyPresentsSearch
+        self.navigationTransitionNamespace = navigationTransitionNamespace
         _isSearchPresented = State(initialValue: initiallyPresentsSearch)
         self.onOpenGlobalSearchResult = onOpenGlobalSearchResult
         self.onOpenCommunities = onOpenCommunities
@@ -70,6 +74,7 @@ public struct ChatListView: View {
     }
 
     public var body: some View {
+        let scrollSurface = currentScrollSurface
         ZStack {
             chatListBackground.ignoresSafeArea()
             List {
@@ -137,6 +142,10 @@ public struct ChatListView: View {
             // does not fill the viewport.
             .scrollBounceBehavior(.always, axes: .vertical)
             .scrollDismissesKeyboard(.interactively)
+            .scrollPosition(
+                id: scrollAnchorBinding(for: scrollSurface),
+                anchor: .top
+            )
         }
         // Give inbox and archive independent native large-title hosts. Search
         // deliberately keeps the same identity: replacing the entire List on
@@ -200,6 +209,12 @@ public struct ChatListView: View {
         .onAppear {
             guard initiallyPresentsSearch, !isSearchPresented else { return }
             presentSearch()
+        }
+        .onChange(of: activeScrollChatIDs, initial: true) { _, chatIDs in
+            reconcileScrollAnchor(chatIDs, for: scrollSurface)
+        }
+        .onChange(of: store.dataOrigin) { _, _ in
+            reconcileScrollAnchor(activeScrollChatIDs, for: scrollSurface)
         }
         .modifier(ChatManagementConfirmationModifier(
             pending: $pendingManagement,
@@ -569,7 +584,12 @@ public struct ChatListView: View {
 
             if allowsHiddenChats, let manager = store.managementStore {
                 NavigationLink {
-                    HiddenChatsView(store: manager, onOpenChat: onOpenChat)
+                    HiddenChatsView(
+                        store: manager,
+                        navigationTransitionNamespace:
+                            navigationTransitionNamespace,
+                        onOpenChat: onOpenChat
+                    )
                 } label: {
                     Label("Скрытые чаты", systemImage: "eye.slash")
                 }
@@ -1079,8 +1099,13 @@ public struct ChatListView: View {
                     ChatListSearchRecentRow(chat: chat)
                 }
                 .buttonStyle(ChatListRowPressStyle())
+                .nexusChatNavigationTransitionSource(
+                    chat: chat,
+                    namespace: navigationTransitionNamespace
+                )
                 .modifier(ChatListScrollTransitionModifier())
                 .transition(chatRowTransition)
+                .id(chat.chatID)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(chatListBackground)
                 .listRowSeparator(.hidden)
@@ -1518,8 +1543,13 @@ public struct ChatListView: View {
                 ChatListSearchRecentRow(chat: chat)
             }
             .buttonStyle(ChatListRowPressStyle())
+            .nexusChatNavigationTransitionSource(
+                chat: chat,
+                namespace: navigationTransitionNamespace
+            )
             .modifier(ChatListScrollTransitionModifier())
             .transition(chatRowTransition)
+            .id(chat.chatID)
             .listRowBackground(chatListBackground)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets())
@@ -1567,6 +1597,10 @@ public struct ChatListView: View {
                 }
             }
             .buttonStyle(ChatListRowPressStyle())
+            .nexusChatNavigationTransitionSource(
+                chat: chat,
+                namespace: navigationTransitionNamespace
+            )
             .modifier(ChatListScrollTransitionModifier())
             .modifier(ChatListInitialRowEntranceModifier(
                 index: item.index,
@@ -1589,6 +1623,7 @@ public struct ChatListView: View {
             // server chat ID so accessibility/UI tests never tap a story by
             // accident after the compact stories rail morphs into the title.
             .accessibilityIdentifier("chat-row-\(chat.chatID.rawValue)")
+            .id(chat.chatID)
             .contextMenu {
                 if !isEditingChats { mutationMenu(for: chat) }
             }
@@ -1886,6 +1921,44 @@ public struct ChatListView: View {
         // selected folder must not hide a matching personal chat or community.
         guard !store.isGlobalSearchEligible else { return filtered }
         return filtered.filter(store.filter.includes)
+    }
+
+    private var currentScrollSurface: ChatListScrollSurface {
+        isSearchPresented
+            ? .search(store.scope)
+            : .chats(store.scope)
+    }
+
+    private var activeScrollChatIDs: [ChatID] {
+        guard isSearchPresented else {
+            return displayedChats.map(\.chatID)
+        }
+        return store.searchQuery.isEmpty
+            ? recentSearchChats.map(\.chatID)
+            : searchDisplayedChats.map(\.chatID)
+    }
+
+    private func scrollAnchorBinding(
+        for surface: ChatListScrollSurface
+    ) -> Binding<ChatID?> {
+        Binding(
+            get: { scrollContinuity.anchor(for: surface) },
+            set: { scrollContinuity.record($0, for: surface) }
+        )
+    }
+
+    private func reconcileScrollAnchor(
+        _ availableChatIDs: [ChatID],
+        for surface: ChatListScrollSurface
+    ) {
+        // Scope changes intentionally clear the projection before cache/network
+        // hydration. Only an authoritative response may invalidate a retained
+        // row identity from the previous visit to this surface.
+        guard store.dataOrigin == .remote else { return }
+        scrollContinuity.reconcile(
+            availableChatIDs: availableChatIDs,
+            for: surface
+        )
     }
 
     private var globalCommunityResults: [GlobalSearchChatResult] {

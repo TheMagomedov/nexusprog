@@ -8,11 +8,11 @@ import UIKit
 import AppKit
 #endif
 
-/// A lightweight, power-aware SwiftUI renderer for the NexusChat mascot.
+/// A power-aware, frame-driven SwiftUI renderer for the NexusChat mascot.
 ///
-/// The current artwork is a flattened illustration, so animation is composed
-/// from restrained character motion, lighting and mood-specific particles.
-/// There is exactly one image renderer and one Canvas in the hierarchy.
+/// Nexi uses a registered transparent key-pose rig on a 60 fps timeline.
+/// Semantic moods select authored three-second motion programs instead of
+/// moving circular avatar artwork as one rigid image.
 public struct NexiView: View {
     @Environment(\.accessibilityDimFlashingLights)
     private var dimFlashingLights
@@ -22,6 +22,7 @@ public struct NexiView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var isVisible = false
+    @State private var isInViewport = true
     @State private var lowPowerMode = ProcessInfo.processInfo
         .isLowPowerModeEnabled
     @State private var thermalConstrained = Self
@@ -36,8 +37,7 @@ public struct NexiView: View {
     private let size: CGFloat
     private let isInteractive: Bool
     private let accessibilityLabel: String?
-    private let moodArtwork: Image?
-    private let heroArtwork: NexiHeroFrames?
+    private let rigArtwork: NexiRigFrames
 
     public init(
         mood: NexiMood,
@@ -49,22 +49,26 @@ public struct NexiView: View {
         self.size = max(72, size)
         self.isInteractive = isInteractive
         self.accessibilityLabel = accessibilityLabel
-        self.moodArtwork = mood == .greeting
-            ? nil
-            : Self.loadBundledImage(named: mood.resourceName)
-        self.heroArtwork = mood == .greeting
-            ? NexiHeroFrames(
-                base: Self.loadBundledImage(
-                    named: NexiHeroArtwork.baseResourceName
-                ),
-                wave: Self.loadBundledImage(
-                    named: NexiHeroArtwork.waveResourceName
-                ),
-                blink: Self.loadBundledImage(
-                    named: NexiHeroArtwork.blinkResourceName
-                )
+        self.rigArtwork = NexiRigFrames(
+            neutral: Self.loadBundledImage(
+                named: NexiRigFrame.neutral.rawValue
+            ),
+            anticipation: Self.loadBundledImage(
+                named: NexiRigFrame.anticipation.rawValue
+            ),
+            bounce: Self.loadBundledImage(
+                named: NexiRigFrame.bounce.rawValue
+            ),
+            blink: Self.loadBundledImage(
+                named: NexiRigFrame.blink.rawValue
+            ),
+            waveMid: Self.loadBundledImage(
+                named: NexiRigFrame.waveMid.rawValue
+            ),
+            waveHigh: Self.loadBundledImage(
+                named: NexiRigFrame.waveHigh.rawValue
             )
-            : nil
+        )
     }
 
     public var body: some View {
@@ -78,61 +82,94 @@ public struct NexiView: View {
                 0,
                 timeline.date.timeIntervalSince(animationEpoch)
             )
-            let pose = shouldAnimate
-                ? mood.motionPose(at: seconds)
-                : NexiMotionPose(
-                    horizontalOffset: 0,
-                    verticalOffset: 0,
-                    rotationDegrees: 0,
-                    scale: 1
+            let sample = shouldAnimate
+                ? mood.motionSample(
+                    at: seconds,
+                    interactionProgress: Double(
+                        interactionBurstProgress
+                    )
+                )
+                : NexiMotionSample(
+                    pose: .identity,
+                    frameBlend: mood == .sleeping
+                        ? .sleeping : .neutral,
+                    effectIntensity: mood == .sleeping ? 0.24 : 0.16
                 )
 
             ZStack {
-                ambientHalo(seconds: seconds)
+                groundShadow(sample: sample)
 
                 NexiParticleCanvas(
                     effect: mood.particleEffect,
                     seconds: seconds,
                     isAnimated: shouldAnimate,
                     suppressFlashing: dimFlashingLights,
-                    interactionBurstProgress: interactionBurstProgress
+                    interactionBurstProgress: interactionBurstProgress,
+                    effectIntensity: sample.effectIntensity
                 )
                 .zIndex(mood == .sleeping ? 2 : 0)
 
-                mascotArtwork(seconds: seconds)
+                mascotArtwork(frame: sample.frameBlend.dominantFrame)
                 .frame(
-                    width: mood == .greeting ? size * 0.94 : size * 0.82,
-                    height: mood == .greeting ? size * 0.94 : size * 0.82
+                    width: size * 1.18,
+                    height: size * 1.18
+                )
+                .blur(
+                    radius: size * 0.005
+                        * sample.frameBlend.transitionIntensity
                 )
                 .shadow(
-                    color: NexusColor.cyan.opacity(
-                        mood == .greeting ? 0.18 : 0.11
-                    ),
-                    radius: size * (
-                        mood == .greeting ? 0.055 : 0.036
-                    ),
-                    y: size * 0.025
+                    color: .black.opacity(0.10),
+                    radius: size * 0.026,
+                    y: size * 0.018
                 )
-                .scaleEffect(pose.scale * tapScale)
+                .scaleEffect(
+                    x: sample.pose.scaleX * tapScale,
+                    y: sample.pose.scaleY * tapScale,
+                    anchor: .bottom
+                )
                 .rotationEffect(
-                    .degrees(pose.rotationDegrees + tapRotation)
+                    .degrees(
+                        sample.pose.rotationDegrees + tapRotation
+                    ),
+                    anchor: .bottom
                 )
                 .offset(
-                    x: pose.horizontalOffset,
-                    y: pose.verticalOffset
+                    x: sample.pose.horizontalOffset,
+                    y: sample.pose.verticalOffset
                 )
                 .zIndex(1)
             }
             .frame(width: size, height: size)
-            .contentShape(Circle())
+            .contentShape(Rectangle())
         }
         .onTapGesture {
             reactToTap()
         }
         .allowsHitTesting(isInteractive)
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: NexiViewportFramePreferenceKey.self,
+                    value: proxy.frame(in: .global)
+                )
+            }
+        }
+        .onPreferenceChange(
+            NexiViewportFramePreferenceKey.self
+        ) { frame in
+            guard !frame.isNull, !frame.isInfinite else { return }
+            isInViewport = frame.intersects(
+                Self.viewportBounds.insetBy(
+                    dx: -size,
+                    dy: -size
+                )
+            )
+        }
         .onAppear {
             animationEpoch = Date()
             isVisible = true
+            isInViewport = true
             refreshPowerState()
         }
         .onDisappear {
@@ -164,11 +201,12 @@ public struct NexiView: View {
         .accessibilityLabel(
             accessibilityLabel ?? mood.accessibilityDescription
         )
+        .accessibilityAddTraits(isInteractive ? .isButton : [])
     }
 
     private var shouldAnimate: Bool {
         NexiPlaybackPolicy.shouldAnimate(
-            isVisible: isVisible,
+            isVisible: isVisible && isInViewport,
             sceneIsActive: scenePhase == .active,
             reduceMotion: reduceMotion,
             playAnimatedImages: playAnimatedImages,
@@ -177,60 +215,39 @@ public struct NexiView: View {
         )
     }
 
-    private func ambientHalo(seconds: TimeInterval) -> some View {
-        let pulse = shouldAnimate
-            ? (sin(seconds * 1.35) + 1) * 0.5
-            : 0.35
-
-        return Circle()
+    private func groundShadow(sample: NexiMotionSample) -> some View {
+        Ellipse()
             .fill(
-                RadialGradient(
+                LinearGradient(
                     colors: [
-                        NexusColor.cyan.opacity(0.16 + pulse * 0.055),
+                        NexusColor.cyan.opacity(0.16),
                         NexusColor.electricBlue.opacity(0.055),
-                        .clear,
                     ],
-                    center: .center,
-                    startRadius: 0,
-                    endRadius: size * 0.47
+                    startPoint: .leading,
+                    endPoint: .trailing
                 )
             )
-            .frame(width: size * 0.96, height: size * 0.96)
-            .scaleEffect(0.97 + pulse * 0.025)
-            .blur(radius: size * 0.018)
+            .frame(width: size * 0.39, height: size * 0.052)
+            .scaleEffect(
+                x: 1.04 - min(
+                    0.16,
+                    abs(sample.pose.verticalOffset)
+                        / max(1, size) * 2.4
+                ),
+                y: 1,
+                anchor: .center
+            )
+            .offset(y: size * 0.39)
+            .blur(radius: size * 0.013)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
-    @ViewBuilder
-    private func mascotArtwork(seconds: TimeInterval) -> some View {
-        if let heroArtwork {
-            let opacity = heroFrameOpacity(
-                seconds: shouldAnimate ? seconds : 0
-            )
-
-            ZStack {
-                heroFrame(heroArtwork.base)
-                    .opacity(opacity.base)
-                heroFrame(heroArtwork.wave)
-                    .opacity(opacity.wave)
-                heroFrame(heroArtwork.blink)
-                    .opacity(opacity.blink)
-            }
-        } else if let moodArtwork {
-            moodArtwork
-            .resizable()
-            .interpolation(.high)
-            .antialiased(true)
-            .scaledToFit()
-        } else {
-            Image(systemName: "pawprint.fill")
-                .resizable()
-                .scaledToFit()
-        }
+    private func mascotArtwork(frame: NexiRigFrame) -> some View {
+        rigFrame(rigArtwork.image(for: frame))
     }
 
-    private func heroFrame(_ image: Image) -> some View {
+    private func rigFrame(_ image: Image) -> some View {
         image
             .resizable()
             .interpolation(.high)
@@ -267,64 +284,6 @@ public struct NexiView: View {
         #endif
     }
 
-    private func heroFrameOpacity(
-        seconds: TimeInterval
-    ) -> (base: Double, wave: Double, blink: Double) {
-        guard shouldAnimate else {
-            return (base: 1, wave: 0, blink: 0)
-        }
-
-        let cycle = seconds.truncatingRemainder(dividingBy: 5.2)
-        let ambientWave = max(
-            frameWindow(
-                cycle,
-                start: 0.38,
-                end: 0.66,
-                fade: 0.04
-            ),
-            frameWindow(
-                cycle,
-                start: 0.82,
-                end: 1.08,
-                fade: 0.04
-            )
-        )
-        let interactionProgress = Double(interactionBurstProgress)
-        let interactionWave = max(
-            frameWindow(
-                interactionProgress,
-                start: 0.08,
-                end: 0.36,
-                fade: 0.045
-            ),
-            frameWindow(
-                interactionProgress,
-                start: 0.52,
-                end: 0.80,
-                fade: 0.045
-            )
-        )
-        let wave = max(ambientWave, interactionWave)
-        let blink = max(0, 1 - abs(cycle - 3.62) / 0.095)
-        let blend = NexiHeroFrameBlend.normalized(
-            wave: wave,
-            blink: blink
-        )
-        return (blend.base, blend.wave, blend.blink)
-    }
-
-    private func frameWindow(
-        _ value: Double,
-        start: Double,
-        end: Double,
-        fade: Double
-    ) -> Double {
-        guard value >= start, value <= end else { return 0 }
-        let fadeIn = min(1, (value - start) / fade)
-        let fadeOut = min(1, (end - value) / fade)
-        return max(0, min(fadeIn, fadeOut))
-    }
-
     private func reactToTap() {
         guard isInteractive else { return }
 
@@ -342,12 +301,12 @@ public struct NexiView: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
 
-            withAnimation(.easeOut(duration: 0.52)) {
+            withAnimation(.linear(duration: 0.92)) {
                 interactionBurstProgress = 1
             }
             withAnimation(.spring(duration: 0.18, bounce: 0.15)) {
-                tapScale = 0.925
-                tapRotation = mood == .sleeping ? -1.2 : -2.2
+                tapScale = 0.955
+                tapRotation = mood == .sleeping ? -0.4 : -0.7
             }
 
             do {
@@ -401,12 +360,55 @@ public struct NexiView: View {
             true
         }
     }
+
+    private static var viewportBounds: CGRect {
+        #if canImport(UIKit)
+        UIScreen.main.bounds
+        #elseif canImport(AppKit)
+        NSScreen.main?.frame ?? CGRect(
+            x: 0,
+            y: 0,
+            width: 1_024,
+            height: 768
+        )
+        #else
+        CGRect(x: 0, y: 0, width: 1_024, height: 768)
+        #endif
+    }
 }
 
-private struct NexiHeroFrames {
-    let base: Image
-    let wave: Image
+private struct NexiRigFrames {
+    let neutral: Image
+    let anticipation: Image
+    let bounce: Image
     let blink: Image
+    let waveMid: Image
+    let waveHigh: Image
+
+    func image(for frame: NexiRigFrame) -> Image {
+        switch frame {
+        case .neutral:
+            neutral
+        case .anticipation:
+            anticipation
+        case .bounce:
+            bounce
+        case .blink:
+            blink
+        case .waveMid:
+            waveMid
+        case .waveHigh:
+            waveHigh
+        }
+    }
+}
+
+private struct NexiViewportFramePreferenceKey: PreferenceKey {
+    static let defaultValue = CGRect.null
+
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        value = nextValue()
+    }
 }
 
 #if canImport(UIKit) || canImport(AppKit)
@@ -424,8 +426,8 @@ private final class NexiPlatformImageCache: @unchecked Sendable {
     private let storage = NSCache<NSString, NexiPlatformImage>()
 
     private init() {
-        storage.countLimit = 20
-        storage.totalCostLimit = 32 * 1_024 * 1_024
+        storage.countLimit = 12
+        storage.totalCostLimit = 16 * 1_024 * 1_024
     }
 
     func image(named name: String, url: URL) -> NexiPlatformImage? {
@@ -466,30 +468,100 @@ private struct NexiParticleCanvas: View {
     let isAnimated: Bool
     let suppressFlashing: Bool
     let interactionBurstProgress: CGFloat
+    let effectIntensity: Double
 
     var body: some View {
         Canvas(opaque: false, rendersAsynchronously: true) { context, size in
             let time = isAnimated ? seconds : 0.45
+            var effectContext = context
+            effectContext.opacity = min(1, max(0, effectIntensity))
 
             switch effect {
-            case .bubbles:
-                drawBubbles(context: context, size: size, time: time)
-            case .cameraFlash:
-                if suppressFlashing {
-                    drawStars(context: context, size: size, time: 0.45)
-                } else {
-                    drawCameraFlash(context: context, size: size, time: time)
-                }
+            case .camera:
+                drawCameraScene(
+                    context: effectContext,
+                    size: size,
+                    time: time,
+                    suppressFlashing: suppressFlashing
+                )
             case .confetti:
-                drawConfetti(context: context, size: size, time: time)
+                drawConfetti(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .exploring:
+                drawExploring(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .greeting:
+                drawSparkles(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
             case .paperPlane:
-                drawPaperPlane(context: context, size: size, time: time)
+                drawPaperPlane(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .phone:
+                drawPhone(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .privacy:
+                drawPrivacy(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
             case .question:
-                drawQuestionParticles(context: context, size: size, time: time)
-            case .sparkles:
-                drawSparkles(context: context, size: size, time: time)
-            case .stars:
-                drawStars(context: context, size: size, time: time)
+                drawQuestionParticles(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .reading:
+                drawReading(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .searching:
+                drawSearching(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .sleeping:
+                drawSleeping(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .success:
+                drawSuccess(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .surprised:
+                drawSurprised(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
+            case .working:
+                drawWorking(
+                    context: effectContext,
+                    size: size,
+                    time: time
+                )
             }
 
             if interactionBurstProgress < 1 {
@@ -502,6 +574,40 @@ private struct NexiParticleCanvas: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private func drawFloatingSymbol(
+        _ name: String,
+        context: GraphicsContext,
+        size: CGSize,
+        center: CGPoint,
+        side: CGFloat,
+        color: Color,
+        opacity: Double,
+        rotationDegrees: Double = 0
+    ) {
+        guard opacity > 0.001 else { return }
+
+        var symbol = context.resolve(
+            Image(systemName: name)
+                .symbolRenderingMode(.hierarchical)
+        )
+        symbol.shading = .color(color)
+
+        var item = context
+        item.opacity = min(1, max(0, opacity))
+        item.translateBy(x: center.x, y: center.y)
+        item.rotate(by: .degrees(rotationDegrees))
+        item.translateBy(x: -center.x, y: -center.y)
+        item.draw(
+            symbol,
+            in: CGRect(
+                x: center.x - side / 2,
+                y: center.y - side / 2,
+                width: side,
+                height: side
+            )
+        )
     }
 
     private func drawInteractionBurst(
@@ -549,54 +655,118 @@ private struct NexiParticleCanvas: View {
         }
     }
 
-    private func drawBubbles(
+    private func drawPhone(
         context: GraphicsContext,
         size: CGSize,
         time: TimeInterval
     ) {
-        for index in 0..<4 {
-            let progress = loopProgress(
-                time: time,
-                speed: 0.09,
-                offset: Double(index) / 4
-            )
-            let diameter = size.width * (0.022 + Double(index) * 0.004)
-            let point = CGPoint(
-                x: size.width * (0.22 + Double(index) * 0.17),
-                y: size.height * (0.79 - progress * 0.56)
-            )
-            var item = context
-            item.opacity = sin(progress * .pi) * 0.48
-            item.stroke(
-                Path(
-                    ellipseIn: CGRect(
-                        x: point.x - diameter / 2,
-                        y: point.y - diameter / 2,
-                        width: diameter,
-                        height: diameter
-                    )
-                ),
-                with: .color(NexusColor.cyan),
-                lineWidth: max(1, size.width * 0.007)
-            )
-        }
+        let ring = (1 - cos(time * .pi * 3.2)) * 0.5
+        drawFloatingSymbol(
+            "phone.fill",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * (0.79 + sin(time * 9) * 0.008),
+                y: size.height * (0.67 - ring * 0.035)
+            ),
+            side: size.width * 0.135,
+            color: NexusColor.cyan,
+            opacity: 0.42 + ring * 0.50,
+            rotationDegrees: -14 + ring * 28
+        )
     }
 
-    private func drawCameraFlash(
+    private func drawReading(
         context: GraphicsContext,
         size: CGSize,
         time: TimeInterval
     ) {
+        let page = (1 - cos(time * .pi * 1.5)) * 0.5
+        drawFloatingSymbol(
+            "book.closed.fill",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * 0.78,
+                y: size.height * (0.68 - page * 0.025)
+            ),
+            side: size.width * 0.15,
+            color: NexusColor.electricBlue,
+            opacity: 0.54 + page * 0.38,
+            rotationDegrees: -8 + page * 7
+        )
+    }
+
+    private func drawWorking(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval
+    ) {
+        let pulse = (1 - cos(time * .pi * 2)) * 0.5
+        drawFloatingSymbol(
+            "laptopcomputer",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * 0.50,
+                y: size.height * (0.81 - pulse * 0.012)
+            ),
+            side: size.width * 0.22,
+            color: NexusColor.cyan,
+            opacity: 0.46 + pulse * 0.42
+        )
+    }
+
+    private func drawSearching(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval
+    ) {
+        let sweep = sin(time * .pi * 1.25)
+        drawFloatingSymbol(
+            "magnifyingglass",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * (0.77 + sweep * 0.045),
+                y: size.height * (0.59 + abs(sweep) * 0.025)
+            ),
+            side: size.width * 0.16,
+            color: NexusColor.cyan,
+            opacity: 0.76,
+            rotationDegrees: -16 + sweep * 20
+        )
+    }
+
+    private func drawCameraScene(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval,
+        suppressFlashing: Bool
+    ) {
         let cycle = loopProgress(time: time, speed: 0.18, offset: 0)
-        let flash = max(0, 1 - abs(cycle - 0.12) * 15)
-        let center = CGPoint(x: size.width * 0.72, y: size.height * 0.38)
+        let flash = suppressFlashing
+            ? 0
+            : max(0, 1 - abs(cycle - 0.12) * 15)
+        let center = CGPoint(x: size.width * 0.76, y: size.height * 0.58)
+
+        drawFloatingSymbol(
+            "camera.fill",
+            context: context,
+            size: size,
+            center: center,
+            side: size.width * 0.16,
+            color: NexusColor.electricBlue,
+            opacity: 0.64 + flash * 0.30,
+            rotationDegrees: -5 + sin(time * 2.4) * 2
+        )
+
         var item = context
         item.opacity = flash * 0.8
-
         for ray in 0..<8 {
             let angle = Double(ray) * .pi / 4
-            let inner = size.width * 0.075
-            let outer = inner + size.width * (0.04 + flash * 0.035)
+            let inner = size.width * 0.105
+            let outer = inner + size.width * (0.035 + flash * 0.03)
             var path = Path()
             path.move(to: CGPoint(
                 x: center.x + cos(angle) * inner,
@@ -610,7 +780,7 @@ private struct NexiParticleCanvas: View {
                 path,
                 with: .color(.white),
                 style: StrokeStyle(
-                    lineWidth: max(1.5, size.width * 0.011),
+                    lineWidth: max(1.5, size.width * 0.009),
                     lineCap: .round
                 )
             )
@@ -727,6 +897,124 @@ private struct NexiParticleCanvas: View {
                 )
             )
         }
+    }
+
+    private func drawSuccess(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval
+    ) {
+        let cycle = loopProgress(time: time, speed: 0.26, offset: 0)
+        let pop = sin(cycle * .pi)
+        drawFloatingSymbol(
+            "checkmark",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * 0.78,
+                y: size.height * (0.58 - pop * 0.04)
+            ),
+            side: size.width * (0.12 + pop * 0.035),
+            color: NexusColor.cyan,
+            opacity: pop * 0.86,
+            rotationDegrees: -12 + pop * 12
+        )
+        drawSparkles(context: context, size: size, time: time)
+    }
+
+    private func drawSleeping(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval
+    ) {
+        for index in 0..<3 {
+            let progress = loopProgress(
+                time: time,
+                speed: 0.10,
+                offset: Double(index) / 3
+            )
+            let text = context.resolve(
+                Text("Z")
+                    .font(.system(
+                        size: size.width * (0.06 + Double(index) * 0.018),
+                        weight: .bold,
+                        design: .rounded
+                    ))
+                    .foregroundStyle(NexusColor.cyan)
+            )
+            var item = context
+            item.opacity = sin(progress * .pi) * 0.66
+            item.draw(
+                text,
+                at: CGPoint(
+                    x: size.width * (0.70 + progress * 0.14),
+                    y: size.height * (0.67 - progress * 0.42)
+                )
+            )
+        }
+    }
+
+    private func drawSurprised(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval
+    ) {
+        let cycle = loopProgress(time: time, speed: 0.24, offset: 0)
+        let pop = sin(cycle * .pi)
+        drawFloatingSymbol(
+            "exclamationmark",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * 0.79,
+                y: size.height * (0.48 - pop * 0.05)
+            ),
+            side: size.width * (0.11 + pop * 0.045),
+            color: NexusColor.warning,
+            opacity: pop * 0.88
+        )
+    }
+
+    private func drawPrivacy(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval
+    ) {
+        let pulse = (1 - cos(time * .pi * 1.4)) * 0.5
+        drawFloatingSymbol(
+            "lock.shield.fill",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * 0.78,
+                y: size.height * (0.62 - pulse * 0.025)
+            ),
+            side: size.width * (0.13 + pulse * 0.012),
+            color: NexusColor.cyan,
+            opacity: 0.58 + pulse * 0.32
+        )
+    }
+
+    private func drawExploring(
+        context: GraphicsContext,
+        size: CGSize,
+        time: TimeInterval
+    ) {
+        let orbit = time * .pi * 0.72
+        drawFloatingSymbol(
+            "binoculars.fill",
+            context: context,
+            size: size,
+            center: CGPoint(
+                x: size.width * (0.77 + cos(orbit) * 0.025),
+                y: size.height * (0.58 + sin(orbit) * 0.025)
+            ),
+            side: size.width * 0.16,
+            color: NexusColor.electricBlue,
+            opacity: 0.72,
+            rotationDegrees: sin(orbit) * 7
+        )
+        drawStars(context: context, size: size, time: time)
     }
 
     private func drawSparkles(

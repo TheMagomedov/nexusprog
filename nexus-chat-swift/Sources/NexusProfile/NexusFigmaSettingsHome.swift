@@ -600,7 +600,7 @@ private struct NexiAboutView: View {
             .font(.largeTitle.bold())
             .multilineTextAlignment(.center)
 
-          Text("Лисёнок и маскот NexusChat")
+          Text("Маскот NexusChat")
             .font(.headline)
             .foregroundStyle(NexusColor.electricBlue)
         }

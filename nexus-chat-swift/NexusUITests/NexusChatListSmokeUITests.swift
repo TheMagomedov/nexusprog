@@ -1188,7 +1188,8 @@ final class NexusChatListSmokeUITests: XCTestCase {
     func testSettingsExposeTheLocalNexiAboutExperience() {
         continueAfterFailure = false
         let app = makePreviewApplication(
-            additionalArguments: ["--nexus-ui-preview-settings"]
+            additionalArguments: ["--nexus-ui-preview-settings"],
+            prefersLight: false
         )
         app.launch()
         dismissNotificationPermissionIfNeeded()
@@ -1210,7 +1211,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         ]
         XCTAssertTrue(aboutScreen.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Привет, я Nexi"].exists)
-        XCTAssertTrue(app.staticTexts["Лисёнок и маскот NexusChat"].exists)
+        XCTAssertTrue(app.staticTexts["Маскот NexusChat"].exists)
 
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Nexi local about experience"

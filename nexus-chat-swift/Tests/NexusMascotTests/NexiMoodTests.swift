@@ -1,62 +1,104 @@
+import CoreGraphics
+import ImageIO
 import Testing
 @testable import NexusMascot
 
 @Suite("Nexi mascot")
 struct NexiMoodTests {
-    @Test("Every semantic mood maps to unique bundled artwork")
-    func everyMoodHasUniqueBundledArtwork() {
-        let moods = NexiMood.allCases
-        let resourceNames = moods.map(\.resourceName)
-
-        #expect(Set(resourceNames).count == moods.count)
-        for mood in moods {
+    @Test("Every semantic mood uses the bundled transparent rig")
+    func everyMoodUsesBundledRig() {
+        for mood in NexiMood.allCases {
             #expect(mood.hasBundledArtwork)
         }
     }
 
-    @Test("Canonical resource mapping remains stable")
-    func resourceMapping() {
-        #expect(NexiMood.greeting.resourceName == "01_wave_256x256")
-        #expect(NexiMood.success.resourceName == "05_thumbs_up_256x256")
-        #expect(NexiMood.phone.resourceName == "07_with_phone_256x256")
-        #expect(NexiMood.thinking.resourceName == "08_thinking_256x256")
-        #expect(NexiMood.reading.resourceName == "13_reader_256x256")
-        #expect(NexiMood.working.resourceName == "15_laptop_256x256")
-        #expect(NexiMood.searching.resourceName == "17_detective_256x256")
-        #expect(NexiMood.camera.resourceName == "18_photographer_256x256")
-        #expect(NexiMood.sleeping.resourceName == "23_sleep_256x256")
-        #expect(NexiMood.celebrating.resourceName == "28_party_256x256")
-        #expect(NexiMood.surprised.resourceName == "03_surprised_256x256")
-        #expect(NexiMood.privacy.resourceName == "38_shh_256x256")
-        #expect(NexiMood.sending.resourceName == "40_paper_plane_256x256")
-        #expect(NexiMood.exploring.resourceName == "47_telescope_256x256")
+    @Test("Rig ships every registered animation key pose")
+    func rigFramesAreBundled() {
+        #expect(NexiRigArtwork.hasBundledFrames)
+        #expect(NexiRigArtwork.resourceNames.count == 6)
+        #expect(Set(NexiRigArtwork.resourceNames).count == 6)
     }
 
-    @Test("Hero greeting ships every aligned animation frame")
-    func heroFramesAreBundled() {
-        #expect(NexiHeroArtwork.hasBundledFrames)
-        #expect(NexiHeroArtwork.resourceNames.count == 3)
-        #expect(Set(NexiHeroArtwork.resourceNames).count == 3)
-    }
-
-    @Test("Hero frame blends remain normalized during overlapping gestures")
-    func heroBlendIsNormalized() {
-        let samples = [
-            NexiHeroFrameBlend.normalized(wave: 0, blink: 0),
-            NexiHeroFrameBlend.normalized(wave: 1, blink: 0),
-            NexiHeroFrameBlend.normalized(wave: 0.8, blink: 0.5),
-            NexiHeroFrameBlend.normalized(wave: 2, blink: 2),
-            NexiHeroFrameBlend.normalized(wave: -1, blink: -1),
-        ]
-
-        for blend in samples {
-            #expect(blend.base >= 0)
-            #expect(blend.wave >= 0)
-            #expect(blend.blink >= 0)
-            #expect(
-                abs(blend.base + blend.wave + blend.blink - 1)
-                    < 0.000_001
+    @Test("Rig frames stay transparent instead of becoming avatar discs")
+    func rigFramesRemainTransparent() throws {
+        for frame in NexiRigFrame.allCases {
+            let url = try #require(NexiRigArtwork.resourceURL(for: frame))
+            let source = try #require(
+                CGImageSourceCreateWithURL(url as CFURL, nil)
             )
+            let image = try #require(
+                CGImageSourceCreateImageAtIndex(source, 0, nil)
+            )
+
+            #expect(image.width == 512)
+            #expect(image.height == 512)
+
+            var pixels = [UInt8](
+                repeating: 0,
+                count: image.width * image.height * 4
+            )
+            let rendered = pixels.withUnsafeMutableBytes { storage -> Bool in
+                guard
+                    let context = CGContext(
+                        data: storage.baseAddress,
+                        width: image.width,
+                        height: image.height,
+                        bitsPerComponent: 8,
+                        bytesPerRow: image.width * 4,
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo
+                            .premultipliedLast.rawValue
+                    )
+                else {
+                    return false
+                }
+                context.draw(
+                    image,
+                    in: CGRect(
+                        x: 0,
+                        y: 0,
+                        width: image.width,
+                        height: image.height
+                    )
+                )
+                return true
+            }
+            #expect(rendered)
+
+            let alphaValues = stride(
+                from: 3,
+                to: pixels.count,
+                by: 4
+            ).map { pixels[$0] }
+            let transparentPixels = alphaValues.filter { $0 < 8 }.count
+            let opaquePixels = alphaValues.filter { $0 > 247 }.count
+            let pixelCount = Double(alphaValues.count)
+
+            #expect(Double(transparentPixels) / pixelCount > 0.45)
+            #expect(Double(opaquePixels) / pixelCount < 0.50)
+        }
+    }
+
+    @Test("Every semantic mood has its own animated story accent")
+    func everyMoodHasUniqueStoryAccent() {
+        let effects = NexiMood.allCases.map(\.particleEffect)
+        #expect(effects.count == NexiMood.allCases.count)
+        #expect(Set(effects).count == effects.count)
+    }
+
+    @Test("Every 60 fps motion sample has normalized frame opacity")
+    func frameBlendsStayNormalized() {
+        for mood in NexiMood.allCases {
+            for sample in stride(from: 0.0, through: 3.6, by: 1.0 / 60.0) {
+                let blend = mood.motionSample(at: sample).frameBlend
+                #expect(blend.neutral >= 0)
+                #expect(blend.anticipation >= 0)
+                #expect(blend.bounce >= 0)
+                #expect(blend.blink >= 0)
+                #expect(blend.waveMid >= 0)
+                #expect(blend.waveHigh >= 0)
+                #expect(abs(blend.total - 1) < 0.000_001)
+            }
         }
     }
 
@@ -98,17 +140,44 @@ struct NexiMoodTests {
         ))
     }
 
-    @Test("Idle pose stays visually restrained")
+    @Test("Authored motion stays inside the transparent canvas")
     func motionBounds() {
         for mood in NexiMood.allCases {
-            for sample in stride(from: 0.0, through: 10.0, by: 0.25) {
+            for sample in stride(from: 0.0, through: 6.0, by: 1.0 / 30.0) {
                 let pose = mood.motionPose(at: sample)
                 #expect(abs(pose.horizontalOffset) <= 3)
-                #expect(abs(pose.verticalOffset) <= 4)
+                #expect(abs(pose.verticalOffset) <= 10)
                 #expect(abs(pose.rotationDegrees) <= 3)
-                #expect(pose.scale >= 0.98)
-                #expect(pose.scale <= 1.03)
+                #expect(pose.scaleX >= 0.95)
+                #expect(pose.scaleX <= 1.04)
+                #expect(pose.scaleY >= 0.94)
+                #expect(pose.scaleY <= 1.06)
             }
         }
+    }
+
+    @Test("Tap reaction visits anticipation, bounce, wave and rest")
+    func tapReactionHasAuthoredStoryBeats() {
+        let anticipation = NexiMood.greeting.motionSample(
+            at: 0,
+            interactionProgress: 0.15
+        )
+        let bounce = NexiMood.greeting.motionSample(
+            at: 0,
+            interactionProgress: 0.37
+        )
+        let wave = NexiMood.greeting.motionSample(
+            at: 0,
+            interactionProgress: 0.74
+        )
+        let rest = NexiMood.greeting.motionSample(
+            at: 0,
+            interactionProgress: 1
+        )
+
+        #expect(anticipation.frameBlend.anticipation > 0.8)
+        #expect(bounce.frameBlend.bounce > 0.8)
+        #expect(wave.frameBlend.waveHigh > 0.8)
+        #expect(rest.frameBlend.neutral == 1)
     }
 }

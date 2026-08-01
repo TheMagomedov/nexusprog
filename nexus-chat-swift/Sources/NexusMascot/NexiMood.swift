@@ -1,18 +1,27 @@
 import Foundation
 
-enum NexiHeroArtwork {
-    static let baseResourceName = "NexiHero"
-    static let blinkResourceName = "NexiHeroBlink"
-    static let waveResourceName = "NexiHeroWaveMid"
-    static let resourceNames = [
-        baseResourceName,
-        blinkResourceName,
-        waveResourceName,
-    ]
+enum NexiRigFrame: String, CaseIterable, Sendable {
+    case neutral = "NexiRigNeutral"
+    case anticipation = "NexiRigAnticipation"
+    case bounce = "NexiRigBounce"
+    case blink = "NexiRigBlink"
+    case waveMid = "NexiRigWaveMid"
+    case waveHigh = "NexiRigWaveHigh"
+}
+
+enum NexiRigArtwork {
+    static let resourceNames = NexiRigFrame.allCases.map(\.rawValue)
+
+    static func resourceURL(for frame: NexiRigFrame) -> URL? {
+        Bundle.module.url(
+            forResource: frame.rawValue,
+            withExtension: "png"
+        )
+    }
 
     static var hasBundledFrames: Bool {
-        resourceNames.allSatisfy {
-            Bundle.module.url(forResource: $0, withExtension: "png") != nil
+        NexiRigFrame.allCases.allSatisfy {
+            resourceURL(for: $0) != nil
         }
     }
 }
@@ -37,40 +46,6 @@ public enum NexiMood: String, CaseIterable, Hashable, Sendable {
     case privacy
     case sending
     case exploring
-
-    /// The resource identifier used by the current bundled artwork.
-    public var resourceName: String {
-        switch self {
-        case .greeting:
-            "01_wave_256x256"
-        case .success:
-            "05_thumbs_up_256x256"
-        case .phone:
-            "07_with_phone_256x256"
-        case .thinking:
-            "08_thinking_256x256"
-        case .reading:
-            "13_reader_256x256"
-        case .working:
-            "15_laptop_256x256"
-        case .searching:
-            "17_detective_256x256"
-        case .camera:
-            "18_photographer_256x256"
-        case .sleeping:
-            "23_sleep_256x256"
-        case .celebrating:
-            "28_party_256x256"
-        case .surprised:
-            "03_surprised_256x256"
-        case .privacy:
-            "38_shh_256x256"
-        case .sending:
-            "40_paper_plane_256x256"
-        case .exploring:
-            "47_telescope_256x256"
-        }
-    }
 
     /// A concise VoiceOver description. Screens may override this when the
     /// surrounding copy gives Nexi a more specific role.
@@ -107,13 +82,11 @@ public enum NexiMood: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Returns whether the artwork for this mood is present in the package.
-    /// This is useful for diagnostics and guards future asset migrations.
+    /// Every semantic state now shares one registered, transparent character
+    /// rig. Personality comes from authored motion programs and contextual
+    /// accents rather than circular avatar artwork.
     public var hasBundledArtwork: Bool {
-        Bundle.module.url(
-            forResource: resourceName,
-            withExtension: "png"
-        ) != nil
+        NexiRigArtwork.hasBundledFrames
     }
 }
 
@@ -138,7 +111,7 @@ public enum NexiPlaybackPolicy {
             && !thermalConstrained
     }
 
-    /// Nexi is deliberately capped below ProMotion refresh rate. Its idle
-    /// motion stays fluid while leaving 120 Hz rendering budget to scrolling.
-    public static let minimumFrameInterval: TimeInterval = 1.0 / 30.0
+    /// Telegram-style mascot clips are authored on a 60 fps timeline. The
+    /// renderer still stops entirely when any playback safety gate closes.
+    public static let minimumFrameInterval: TimeInterval = 1.0 / 60.0
 }

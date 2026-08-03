@@ -1,6 +1,29 @@
 import Testing
 @testable import NexusAppFeature
 
+@Suite("Startup presentation policy")
+struct NexusStartupPresentationPolicyTests {
+    @Test("One splash stays visible through preparation and auth restoration")
+    func splashCoversEveryStartupPhase() {
+        #expect(NexusStartupPresentationPolicy.showsSplash(
+            isPrepared: false,
+            authRoute: .bootstrapping
+        ))
+        #expect(NexusStartupPresentationPolicy.showsSplash(
+            isPrepared: true,
+            authRoute: .bootstrapping
+        ))
+    }
+
+    @Test("Interactive authentication replaces the startup splash")
+    func authFlowAppearsAfterRestoration() {
+        #expect(!NexusStartupPresentationPolicy.showsSplash(
+            isPrepared: true,
+            authRoute: .email(.signIn)
+        ))
+    }
+}
+
 @Suite("App lock gate policy")
 struct AppLockGatePolicyTests {
     @Test("Authoritative app-lock state always wins")

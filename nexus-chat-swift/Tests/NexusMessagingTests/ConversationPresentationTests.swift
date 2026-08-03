@@ -5,37 +5,37 @@ import Testing
 
 @Suite("Conversation presentation")
 struct ConversationPresentationTests {
-    @Test("Saved Messages and regular chats use distinct Nexi moods")
+    @Test("Saved Messages and regular chats use distinct Nexi scenes")
     func emptyConversationMascotMatchesChatKind() {
         #expect(
-            ConversationMascotPresentation.mood(for: .saved).rawValue
-                == "reading"
+            ConversationMascotPresentation.scene(for: .saved).rawValue
+                == "emptySavedMessages"
         )
         #expect(
-            ConversationMascotPresentation.mood(for: .personal).rawValue
-                == "sending"
+            ConversationMascotPresentation.scene(for: .personal).rawValue
+                == "emptyConversation"
         )
         #expect(
-            ConversationMascotPresentation.mood(for: .unknown).rawValue
-                == "sending"
+            ConversationMascotPresentation.scene(for: .unknown).rawValue
+                == "emptyConversation"
         )
         #expect(
-            ConversationMascotPresentation.mood(
+            ConversationMascotPresentation.scene(
                 for: .personal,
                 title: "Saved Messages"
-            ).rawValue == "reading"
+            ).rawValue == "emptySavedMessages"
         )
         #expect(
-            ConversationMascotPresentation.mood(
+            ConversationMascotPresentation.scene(
                 for: .unknown,
                 title: "  СОХРАНЁННЫЕ СООБЩЕНИЯ  "
-            ).rawValue == "reading"
+            ).rawValue == "emptySavedMessages"
         )
         #expect(
-            ConversationMascotPresentation.mood(
+            ConversationMascotPresentation.scene(
                 for: .personal,
                 title: "Saved summer plans"
-            ).rawValue == "sending"
+            ).rawValue == "emptyConversation"
         )
     }
 

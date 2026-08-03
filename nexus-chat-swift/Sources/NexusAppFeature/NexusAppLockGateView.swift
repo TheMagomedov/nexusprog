@@ -114,7 +114,6 @@ struct NexusAppLockGateView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: ProfileStore
     let userID: String
-    let isChecking: Bool
     let canRetryServerCheck: Bool
     let unlock: () -> Void
     let retry: @MainActor () async -> Void
@@ -136,61 +135,19 @@ struct NexusAppLockGateView: View {
                         .foregroundStyle(NexusColor.cyan)
                         .accessibilityHidden(true)
 
-                    Text(isChecking ? "Проверяем защиту" : "Nexus заблокирован")
+                    Text("Nexus заблокирован")
                         .font(.title2.bold())
                         .multilineTextAlignment(.center)
-                        .contentTransition(.opacity)
-                        .animation(
-                            NexusMotion.resolved(
-                                .quick,
-                                reduceMotion: reduceMotion
-                            ),
-                            value: isChecking
-                        )
 
-                    Text(isChecking
-                        ? "Получаем актуальные настройки безопасности…"
-                        : "Подтвердите, что это вы, чтобы открыть чаты и профиль.")
+                    Text(
+                        "Подтвердите, что это вы, чтобы открыть чаты и профиль."
+                    )
                     .font(.subheadline)
                     .foregroundStyle(NexusColor.textSecondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                    .contentTransition(.opacity)
-                    .animation(
-                        NexusMotion.resolved(
-                            .quick,
-                            reduceMotion: reduceMotion
-                        ),
-                        value: isChecking
-                    )
 
-                    Group {
-                        if isChecking {
-                            ProgressView()
-                                .controlSize(.large)
-                                .tint(NexusColor.electricBlue)
-                                .padding(.top, NexusSpacing.md)
-                                .transition(
-                                    NexusMotion.presentationTransition(
-                                        reduceMotion: reduceMotion
-                                    )
-                                )
-                        } else {
-                            unlockControls
-                                .transition(
-                                    NexusMotion.presentationTransition(
-                                        reduceMotion: reduceMotion
-                                    )
-                                )
-                        }
-                    }
-                    .animation(
-                        NexusMotion.resolved(
-                            .standard,
-                            reduceMotion: reduceMotion
-                        ),
-                        value: isChecking
-                    )
+                    unlockControls
 
                     Spacer(minLength: 44)
                 }

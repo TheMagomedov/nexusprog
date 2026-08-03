@@ -2869,7 +2869,7 @@ public struct NexusConversationView: View {
         return GeometryReader { geometry in
             ScrollView {
                 NexiStateView(
-                    mood: ConversationMascotPresentation.mood(
+                    scene: ConversationMascotPresentation.scene(
                         for: chatKind,
                         title: title
                     ),
@@ -4305,9 +4305,12 @@ public struct NexusConversationView: View {
 }
 
 enum ConversationMascotPresentation {
-    static func mood(for chatKind: ChatKind, title: String = "") -> NexiMood {
+    static func scene(
+        for chatKind: ChatKind,
+        title: String = ""
+    ) -> NexiSceneID {
         isSavedMessages(chatKind: chatKind, title: title)
-            ? .reading : .sending
+            ? .emptySavedMessages : .emptyConversation
     }
 
     static func isSavedMessages(

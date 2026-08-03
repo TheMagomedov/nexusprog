@@ -1094,7 +1094,7 @@ public struct ChatListView: View {
 
             if recentSearchChats.isEmpty {
                 mascotStatus(
-                    mood: ChatListMascotPresentation.mood(
+                    scene: ChatListMascotPresentation.scene(
                         for: .recentSearch
                     ),
                     title: "История поиска пуста",
@@ -1322,7 +1322,7 @@ public struct ChatListView: View {
             errorState(store.lastErrorMessage ?? "Не удалось загрузить чаты")
         } else if unsuppressedChats.isEmpty, !shouldShowArchiveEntry {
             mascotStatus(
-                mood: ChatListMascotPresentation.mood(
+                scene: ChatListMascotPresentation.scene(
                     for: store.scope == .archive ? .archive : .inbox
                 ),
                 title: store.scope == .archive ? "Архив пуст" : "Пока нет чатов",
@@ -1336,7 +1336,7 @@ public struct ChatListView: View {
             )
         } else if displayedChats.isEmpty, !shouldShowArchiveEntry {
             mascotStatus(
-                mood: ChatListMascotPresentation.mood(for: .filteredSearch),
+                scene: ChatListMascotPresentation.scene(for: .filteredSearch),
                 title: "Ничего не найдено",
                 detail: "Измените запрос или фильтр",
                 actionTitle: "Показать все",
@@ -1539,7 +1539,7 @@ public struct ChatListView: View {
                   store.globalSearchErrorMessage == nil
         {
             mascotStatus(
-                mood: ChatListMascotPresentation.mood(for: .globalSearch),
+                scene: ChatListMascotPresentation.scene(for: .globalSearch),
                 title: "Ничего не найдено",
                 detail: "Проверьте запрос или попробуйте другое имя",
                 actionTitle: "Очистить поиск",
@@ -2196,7 +2196,7 @@ public struct ChatListView: View {
     }
 
     private func mascotStatus(
-        mood: NexiMood,
+        scene: NexiSceneID,
         title: String,
         detail: String,
         actionTitle: String? = nil,
@@ -2204,7 +2204,7 @@ public struct ChatListView: View {
         action: (() -> Void)? = nil
     ) -> some View {
         NexiStateView(
-            mood: mood,
+            scene: scene,
             title: title,
             message: detail,
             actionTitle: actionTitle,
@@ -2253,16 +2253,16 @@ enum ChatListMascotContext: Sendable {
 }
 
 enum ChatListMascotPresentation {
-    static func mood(for context: ChatListMascotContext) -> NexiMood {
+    static func scene(for context: ChatListMascotContext) -> NexiSceneID {
         switch context {
         case .inbox:
-            .greeting
+            .emptyInbox
         case .archive:
-            .sleeping
+            .emptyArchive
         case .filteredSearch, .globalSearch:
-            .searching
+            .emptySearch
         case .recentSearch:
-            .exploring
+            .emptyRecentSearch
         }
     }
 }

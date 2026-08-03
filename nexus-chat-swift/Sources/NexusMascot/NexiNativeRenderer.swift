@@ -1,0 +1,1191 @@
+#if canImport(UIKit)
+import ImageIO
+import QuartzCore
+import UIKit
+
+private enum NexiAnimationChannel {
+    case ambient
+    case action
+}
+
+@MainActor
+private final class NexiAtlasStore {
+    static let shared = NexiAtlasStore()
+
+    private let images: [NexiAtlasID: CGImage]
+
+    private init() {
+        var loaded: [NexiAtlasID: CGImage] = [:]
+        if let image = Self.load(named: "NexiCharacterAtlas") {
+            loaded[.character] = image
+        }
+        if let image = Self.load(named: "NexiFaceAtlas") {
+            loaded[.face] = image
+        }
+        if let image = Self.load(named: "NexiHeadBase") {
+            loaded[.headBase] = image
+        }
+        images = loaded
+    }
+
+    func image(for atlas: NexiAtlasID) -> CGImage? {
+        images[atlas]
+    }
+
+    private static func load(named name: String) -> CGImage? {
+        guard let url = Bundle.module.url(
+            forResource: name,
+            withExtension: "png"
+        ) else {
+            return nil
+        }
+        let options = [
+            kCGImageSourceShouldCache: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(
+            url as CFURL,
+            options
+        ) else {
+            return nil
+        }
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
+    }
+}
+
+@MainActor
+private final class NexiLayerChannel {
+    let bind = CALayer()
+    let ambient = CALayer()
+    let action = CALayer()
+    let attention = CALayer()
+    let content = CALayer()
+    let baseOpacity: Float
+
+    init(
+        definition: NexiRigNodeDefinition,
+        atlasStore: NexiAtlasStore
+    ) {
+        baseOpacity = definition.baseOpacity
+        configure(
+            bind,
+            bounds: CGRect(origin: .zero, size: definition.frame.size),
+            pivot: definition.pivot,
+            position: CGPoint(
+                x: definition.frame.minX
+                    + definition.frame.width * definition.pivot.x,
+                y: definition.frame.minY
+                    + definition.frame.height * definition.pivot.y
+            )
+        )
+        for layer in [ambient, action, attention, content] {
+            configure(
+                layer,
+                bounds: bind.bounds,
+                pivot: definition.pivot,
+                position: CGPoint(
+                    x: bind.bounds.width * definition.pivot.x,
+                    y: bind.bounds.height * definition.pivot.y
+                )
+            )
+        }
+
+        bind.addSublayer(ambient)
+        ambient.addSublayer(action)
+        action.addSublayer(attention)
+        attention.addSublayer(content)
+        content.opacity = baseOpacity
+        bind.zPosition = CGFloat(definition.zIndex)
+
+        if let atlas = definition.atlas,
+           let rect = definition.contentsRect,
+           let image = atlasStore.image(for: atlas)
+        {
+            let artwork = CALayer()
+            artwork.frame = content.bounds
+            artwork.contents = image
+            artwork.contentsRect = rect.cgRect
+            artwork.contentsGravity = .resizeAspect
+            artwork.contentsScale = UIScreen.main.scale
+            artwork.minificationFilter = .trilinear
+            artwork.magnificationFilter = .linear
+            artwork.allowsEdgeAntialiasing = true
+            content.addSublayer(artwork)
+        }
+    }
+
+    func layer(for channel: NexiAnimationChannel) -> CALayer {
+        switch channel {
+        case .ambient:
+            ambient
+        case .action:
+            action
+        }
+    }
+
+    private func configure(
+        _ layer: CALayer,
+        bounds: CGRect,
+        pivot: CGPoint,
+        position: CGPoint
+    ) {
+        layer.bounds = bounds
+        layer.anchorPoint = pivot
+        layer.position = position
+        layer.actions = [
+            "position": NSNull(),
+            "bounds": NSNull(),
+            "transform": NSNull(),
+            "opacity": NSNull(),
+        ]
+    }
+}
+
+@MainActor
+private final class NexiRig {
+    let host = CALayer()
+    private let shadow = CAGradientLayer()
+    private let shadowMask = CAShapeLayer()
+    private let sparkleEmitter = CAEmitterLayer()
+    private var channels: [NexiNodeID: NexiLayerChannel] = [:]
+    private var propArtwork: CALayer?
+    private var emitterStopTask: Task<Void, Never>?
+    private(set) var isPaused = false
+
+    init(definition: NexiRigDefinition) {
+        host.bounds = CGRect(origin: .zero, size: NexiRigDefinition.canvasSize)
+        host.actions = [
+            "position": NSNull(),
+            "bounds": NSNull(),
+            "transform": NSNull(),
+        ]
+        buildShadow()
+        buildNodes(definition.nodes)
+        buildEmitter()
+    }
+
+    deinit {
+        emitterStopTask?.cancel()
+    }
+
+    func layout(in bounds: CGRect) {
+        let canvas = NexiRigDefinition.canvasSize
+        let scale = min(
+            bounds.width / canvas.width,
+            bounds.height / canvas.height
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        host.bounds = CGRect(origin: .zero, size: canvas)
+        host.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        host.transform = CATransform3DMakeScale(scale, scale, 1)
+        CATransaction.commit()
+    }
+
+    func configure(
+        expression: NexiExpression,
+        prop: NexiPropKind
+    ) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        setBaseOpacity(.eyes, expression == .sleepy ? 0 : 1)
+        setBaseOpacity(.closedEyes, expression == .sleepy ? 1 : 0)
+        setBaseOpacity(
+            .happyMouth,
+            expression == .sleepy || expression == .surprised ? 0 : 1
+        )
+        setBaseOpacity(
+            .surpriseMouth,
+            expression == .surprised ? 1 : 0
+        )
+        setBaseOpacity(
+            .neutralBrows,
+            expression == .sleepy || expression == .curious ? 0 : 1
+        )
+        setBaseOpacity(
+            .curiousBrows,
+            expression == .curious ? 1 : 0
+        )
+        setBaseOpacity(.rightArm, 1)
+        setBaseOpacity(.waveArm, 0)
+        setBaseOpacity(.prop, 0)
+        CATransaction.commit()
+        installProp(prop)
+    }
+
+    func channel(
+        _ id: NexiNodeID,
+        animationChannel: NexiAnimationChannel
+    ) -> CALayer? {
+        channels[id]?.layer(for: animationChannel)
+    }
+
+    func visibilityLayer(_ id: NexiNodeID) -> CALayer? {
+        channels[id]?.content
+    }
+
+    func clearAnimations(on channel: NexiAnimationChannel) {
+        let opacityPrefix: String
+        switch channel {
+        case .ambient:
+            opacityPrefix = "nexi.ambient."
+        case .action:
+            opacityPrefix = "nexi.action."
+        }
+        for value in channels.values {
+            value.layer(for: channel).removeAllAnimations()
+            value.layer(for: channel).transform = CATransform3DIdentity
+            for key in value.content.animationKeys() ?? []
+            where key.hasPrefix(opacityPrefix) {
+                value.content.removeAnimation(forKey: key)
+            }
+        }
+    }
+
+    func settleGaze() {
+        for id in [NexiNodeID.head, .eyes, .leftEar, .rightEar] {
+            guard let layer = channels[id]?.attention else { continue }
+            let from = layer.presentation()?.transform ?? layer.transform
+            layer.transform = CATransform3DIdentity
+            let animation = CABasicAnimation(keyPath: "transform")
+            animation.fromValue = NSValue(caTransform3D: from)
+            animation.toValue = NSValue(
+                caTransform3D: CATransform3DIdentity
+            )
+            animation.duration = 0.24
+            animation.timingFunction = CAMediaTimingFunction(
+                controlPoints: 0.18,
+                0.88,
+                0.32,
+                1
+            )
+            layer.add(animation, forKey: "nexi.attention.settle")
+        }
+    }
+
+    func gaze(x: CGFloat, y: CGFloat) {
+        let x = max(-1, min(1, x))
+        let y = max(-1, min(1, y))
+        animateAttention(
+            .head,
+            transform: Self.transform(
+                .offset(
+                    x: Double(x * 1.2),
+                    y: Double(y * 0.7),
+                    rotation: Double(x * 2.2)
+                )
+            )
+        )
+        animateAttention(
+            .eyes,
+            transform: Self.transform(
+                .offset(x: Double(x * 2.4), y: Double(y * 1.1))
+            )
+        )
+        animateAttention(
+            .leftEar,
+            transform: Self.transform(
+                .offset(rotation: Double(-x * 2.5))
+            )
+        )
+        animateAttention(
+            .rightEar,
+            transform: Self.transform(
+                .offset(rotation: Double(-x * 2.1))
+            )
+        )
+    }
+
+    func blink(double: Bool) {
+        guard let opacity = channels[.eyes]?.content.opacity,
+              opacity > 0.5
+        else { return }
+        let duration = double ? 0.34 : 0.17
+        let openValues: [Float] = double
+            ? [1, 0, 1, 0, 1]
+            : [1, 0, 0, 1]
+        let closedValues: [Float] = double
+            ? [0, 1, 0, 1, 0]
+            : [0, 1, 1, 0]
+        let times: [NSNumber] = double
+            ? [0, 0.18, 0.48, 0.68, 1]
+            : [0, 0.28, 0.62, 1]
+        addOpacityAnimation(
+            to: channels[.eyes]?.content,
+            values: openValues,
+            times: times,
+            duration: duration,
+            key: "nexi.blink.open"
+        )
+        addOpacityAnimation(
+            to: channels[.closedEyes]?.content,
+            values: closedValues,
+            times: times,
+            duration: duration,
+            key: "nexi.blink.closed"
+        )
+    }
+
+    func fireSparkles(
+        intensity: Float,
+        suppressFlashing: Bool
+    ) {
+        guard !isPaused else { return }
+        emitterStopTask?.cancel()
+        sparkleEmitter.birthRate = suppressFlashing
+            ? min(0.32, intensity * 0.24)
+            : intensity
+        emitterStopTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(140))
+            guard !Task.isCancelled else { return }
+            self?.sparkleEmitter.birthRate = 0
+        }
+    }
+
+    func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        if paused {
+            let localTime = host.convertTime(CACurrentMediaTime(), from: nil)
+            host.speed = 0
+            host.timeOffset = localTime
+            sparkleEmitter.birthRate = 0
+            emitterStopTask?.cancel()
+        } else {
+            let pausedTime = host.timeOffset
+            host.speed = 1
+            host.timeOffset = 0
+            host.beginTime = 0
+            let current = host.convertTime(CACurrentMediaTime(), from: nil)
+            host.beginTime = current - pausedTime
+        }
+    }
+
+    private func buildNodes(_ definitions: [NexiRigNodeDefinition]) {
+        let atlasStore = NexiAtlasStore.shared
+        for definition in definitions {
+            let channel = NexiLayerChannel(
+                definition: definition,
+                atlasStore: atlasStore
+            )
+            channels[definition.id] = channel
+            if let parent = definition.parent,
+               let parentChannel = channels[parent]
+            {
+                parentChannel.content.addSublayer(channel.bind)
+            } else {
+                host.addSublayer(channel.bind)
+            }
+        }
+    }
+
+    private func buildShadow() {
+        shadow.frame = CGRect(x: 77, y: 222, width: 102, height: 13)
+        shadow.colors = [
+            UIColor.systemTeal.withAlphaComponent(0.28).cgColor,
+            UIColor.systemBlue.withAlphaComponent(0.08).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        shadow.startPoint = CGPoint(x: 0, y: 0.5)
+        shadow.endPoint = CGPoint(x: 1, y: 0.5)
+        shadowMask.frame = shadow.bounds
+        shadowMask.path = UIBezierPath(ovalIn: shadow.bounds).cgPath
+        shadow.mask = shadowMask
+        shadow.zPosition = -10
+        host.addSublayer(shadow)
+    }
+
+    private func buildEmitter() {
+        sparkleEmitter.frame = host.bounds
+        sparkleEmitter.emitterPosition = CGPoint(x: 128, y: 118)
+        sparkleEmitter.emitterSize = CGSize(width: 174, height: 132)
+        sparkleEmitter.emitterShape = .circle
+        sparkleEmitter.emitterMode = .outline
+        sparkleEmitter.renderMode = .additive
+        sparkleEmitter.birthRate = 0
+
+        let cyan = CAEmitterCell()
+        cyan.contents = Self.sparkImage(
+            color: UIColor(red: 0.08, green: 0.80, blue: 0.90, alpha: 1)
+        )
+        cyan.birthRate = 5
+        cyan.lifetime = 0.68
+        cyan.lifetimeRange = 0.16
+        cyan.velocity = 9
+        cyan.velocityRange = 5
+        cyan.emissionRange = .pi * 2
+        cyan.scale = 0.64
+        cyan.scaleRange = 0.24
+        cyan.alphaSpeed = -1.35
+        cyan.spinRange = 2
+
+        let orange = CAEmitterCell()
+        orange.contents = Self.sparkImage(
+            color: UIColor(
+                red: 1,
+                green: 0.61,
+                blue: 0.08,
+                alpha: 1
+            )
+        )
+        orange.birthRate = 3
+        orange.lifetime = 0.60
+        orange.velocity = 8
+        orange.velocityRange = 4
+        orange.emissionRange = .pi * 2
+        orange.scale = 0.52
+        orange.scaleRange = 0.18
+        orange.alphaSpeed = -1.45
+        sparkleEmitter.emitterCells = [cyan, orange]
+        // Keep accents behind the puppet. They remain visible around the
+        // silhouette without ever covering Nexi's eyes or expression.
+        sparkleEmitter.zPosition = -4
+        host.addSublayer(sparkleEmitter)
+    }
+
+    private func installProp(_ kind: NexiPropKind) {
+        propArtwork?.removeFromSuperlayer()
+        guard kind != .none, let container = channels[.prop]?.content else {
+            propArtwork = nil
+            return
+        }
+        let artwork = Self.makeProp(kind)
+        container.addSublayer(artwork)
+        propArtwork = artwork
+    }
+
+    private static func makeProp(_ kind: NexiPropKind) -> CALayer {
+        let root = CALayer()
+        root.frame = CGRect(origin: .zero, size: NexiRigDefinition.canvasSize)
+        root.actions = ["opacity": NSNull(), "transform": NSNull()]
+
+        switch kind {
+        case .paperPlane:
+            let shape = CAShapeLayer()
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 165, y: 80))
+            path.addLine(to: CGPoint(x: 207, y: 65))
+            path.addLine(to: CGPoint(x: 190, y: 101))
+            path.addLine(to: CGPoint(x: 183, y: 87))
+            path.close()
+            shape.path = path.cgPath
+            shape.fillColor = UIColor.white.withAlphaComponent(0.96).cgColor
+            shape.strokeColor = UIColor.systemTeal.cgColor
+            shape.lineWidth = 2.2
+            shape.lineJoin = .round
+
+            let fold = CAShapeLayer()
+            let foldPath = UIBezierPath()
+            foldPath.move(to: CGPoint(x: 183, y: 87))
+            foldPath.addLine(to: CGPoint(x: 207, y: 65))
+            fold.path = foldPath.cgPath
+            fold.strokeColor = UIColor.systemBlue.withAlphaComponent(0.8).cgColor
+            fold.lineWidth = 1.6
+            fold.lineCap = .round
+            root.addSublayer(shape)
+            root.addSublayer(fold)
+
+        case .phone:
+            let phone = CAGradientLayer()
+            phone.frame = CGRect(x: 181, y: 114, width: 27, height: 44)
+            phone.cornerRadius = 6.5
+            phone.colors = [
+                UIColor.systemTeal.cgColor,
+                UIColor.systemBlue.cgColor,
+            ]
+            phone.startPoint = CGPoint(x: 0, y: 0)
+            phone.endPoint = CGPoint(x: 1, y: 1)
+            phone.borderColor = UIColor.white.withAlphaComponent(0.85).cgColor
+            phone.borderWidth = 1.8
+            let screen = CALayer()
+            screen.frame = CGRect(x: 4, y: 6, width: 19, height: 28)
+            screen.cornerRadius = 4
+            screen.backgroundColor = UIColor(
+                red: 0.035,
+                green: 0.12,
+                blue: 0.22,
+                alpha: 0.92
+            ).cgColor
+            let indicator = CALayer()
+            indicator.frame = CGRect(x: 10, y: 38, width: 7, height: 2)
+            indicator.cornerRadius = 1
+            indicator.backgroundColor = UIColor.white.withAlphaComponent(0.8)
+                .cgColor
+            phone.addSublayer(screen)
+            phone.addSublayer(indicator)
+            root.addSublayer(phone)
+
+        case .magnifier:
+            let glass = CAShapeLayer()
+            let path = UIBezierPath(
+                ovalIn: CGRect(x: 164, y: 65, width: 34, height: 34)
+            )
+            glass.path = path.cgPath
+            glass.fillColor = UIColor.systemTeal.withAlphaComponent(0.12).cgColor
+            glass.strokeColor = UIColor.systemTeal.cgColor
+            glass.lineWidth = 4
+            glass.shadowColor = UIColor.systemBlue.cgColor
+            glass.shadowOpacity = 0.22
+            glass.shadowRadius = 5
+            let handle = CAShapeLayer()
+            let handlePath = UIBezierPath()
+            handlePath.move(to: CGPoint(x: 190, y: 94))
+            handlePath.addLine(to: CGPoint(x: 207, y: 112))
+            handle.path = handlePath.cgPath
+            handle.strokeColor = UIColor.systemBlue.cgColor
+            handle.lineWidth = 6
+            handle.lineCap = .round
+            root.addSublayer(glass)
+            root.addSublayer(handle)
+
+        case .sleep:
+            let text = CATextLayer()
+            text.frame = CGRect(x: 171, y: 57, width: 50, height: 52)
+            text.string = "Z  z"
+            text.font = UIFont.systemFont(
+                ofSize: 27,
+                weight: .bold
+            )
+            text.fontSize = 27
+            text.foregroundColor = UIColor.systemTeal.cgColor
+            text.contentsScale = UIScreen.main.scale
+            root.addSublayer(text)
+
+        case .note:
+            let card = CALayer()
+            card.frame = CGRect(x: 166, y: 91, width: 42, height: 52)
+            card.cornerRadius = 9
+            card.backgroundColor = UIColor.white.withAlphaComponent(0.96)
+                .cgColor
+            card.borderColor = UIColor.systemTeal.cgColor
+            card.borderWidth = 2
+            card.shadowColor = UIColor.systemBlue.cgColor
+            card.shadowOpacity = 0.15
+            card.shadowRadius = 5
+            for index in 0..<3 {
+                let line = CALayer()
+                line.frame = CGRect(
+                    x: 9,
+                    y: 14 + CGFloat(index) * 10,
+                    width: index == 2 ? 18 : 25,
+                    height: 3
+                )
+                line.cornerRadius = 1.5
+                line.backgroundColor = UIColor.systemTeal
+                    .withAlphaComponent(0.72).cgColor
+                card.addSublayer(line)
+            }
+            root.addSublayer(card)
+
+        case .chatBubbles:
+            let left = bubbleLayer(
+                frame: CGRect(x: 156, y: 79, width: 37, height: 30),
+                color: UIColor.systemTeal
+            )
+            let right = bubbleLayer(
+                frame: CGRect(x: 184, y: 93, width: 34, height: 28),
+                color: UIColor.systemBlue
+            )
+            root.addSublayer(left)
+            root.addSublayer(right)
+
+        case .none:
+            break
+        }
+        return root
+    }
+
+    private static func bubbleLayer(
+        frame: CGRect,
+        color: UIColor
+    ) -> CALayer {
+        let bubble = CALayer()
+        bubble.frame = frame
+        bubble.cornerRadius = min(frame.width, frame.height) * 0.34
+        bubble.backgroundColor = color.withAlphaComponent(0.92).cgColor
+        bubble.borderColor = UIColor.white.withAlphaComponent(0.82).cgColor
+        bubble.borderWidth = 1.5
+        let dotWidth: CGFloat = 3.2
+        for index in 0..<3 {
+            let dot = CALayer()
+            dot.frame = CGRect(
+                x: 9 + CGFloat(index) * 7,
+                y: frame.height * 0.46,
+                width: dotWidth,
+                height: dotWidth
+            )
+            dot.cornerRadius = dotWidth / 2
+            dot.backgroundColor = UIColor.white.withAlphaComponent(0.9)
+                .cgColor
+            bubble.addSublayer(dot)
+        }
+        return bubble
+    }
+
+    private static func sparkImage(color: UIColor) -> CGImage? {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 12))
+        return renderer.image { context in
+            context.cgContext.setFillColor(color.cgColor)
+            let sparkle = UIBezierPath()
+            sparkle.move(to: CGPoint(x: 6, y: 0))
+            sparkle.addCurve(
+                to: CGPoint(x: 12, y: 6),
+                controlPoint1: CGPoint(x: 6.8, y: 4.7),
+                controlPoint2: CGPoint(x: 7.3, y: 5.2)
+            )
+            sparkle.addCurve(
+                to: CGPoint(x: 6, y: 12),
+                controlPoint1: CGPoint(x: 7.3, y: 6.8),
+                controlPoint2: CGPoint(x: 6.8, y: 7.3)
+            )
+            sparkle.addCurve(
+                to: CGPoint(x: 0, y: 6),
+                controlPoint1: CGPoint(x: 5.2, y: 7.3),
+                controlPoint2: CGPoint(x: 4.7, y: 6.8)
+            )
+            sparkle.addCurve(
+                to: CGPoint(x: 6, y: 0),
+                controlPoint1: CGPoint(x: 4.7, y: 5.2),
+                controlPoint2: CGPoint(x: 5.2, y: 4.7)
+            )
+            sparkle.close()
+            sparkle.fill()
+        }.cgImage
+    }
+
+    private func setBaseOpacity(_ id: NexiNodeID, _ opacity: Float) {
+        channels[id]?.content.opacity = opacity
+    }
+
+    private func animateAttention(
+        _ id: NexiNodeID,
+        transform: CATransform3D
+    ) {
+        guard let layer = channels[id]?.attention else { return }
+        let from = layer.presentation()?.transform ?? layer.transform
+        layer.transform = transform
+        let animation = CABasicAnimation(keyPath: "transform")
+        animation.fromValue = NSValue(caTransform3D: from)
+        animation.toValue = NSValue(caTransform3D: transform)
+        animation.duration = 0.14
+        animation.timingFunction = CAMediaTimingFunction(
+            controlPoints: 0.2,
+            0.75,
+            0.3,
+            1
+        )
+        layer.add(animation, forKey: "nexi.attention.follow")
+    }
+
+    private func addOpacityAnimation(
+        to layer: CALayer?,
+        values: [Float],
+        times: [NSNumber],
+        duration: TimeInterval,
+        key: String
+    ) {
+        guard let layer else { return }
+        let animation = CAKeyframeAnimation(keyPath: "opacity")
+        animation.values = values
+        animation.keyTimes = times
+        animation.duration = duration
+        animation.calculationMode = .linear
+        layer.add(animation, forKey: key)
+    }
+
+    fileprivate static func transform(
+        _ value: NexiTransformValue
+    ) -> CATransform3D {
+        var result = CATransform3DIdentity
+        result = CATransform3DTranslate(
+            result,
+            value.x,
+            value.y,
+            0
+        )
+        result = CATransform3DRotate(
+            result,
+            value.rotationDegrees * .pi / 180,
+            0,
+            0,
+            1
+        )
+        return CATransform3DScale(
+            result,
+            value.scaleX,
+            value.scaleY,
+            1
+        )
+    }
+}
+
+@MainActor
+private enum NexiAnimationCompiler {
+    static func apply(
+        _ clip: NexiClipDefinition,
+        to rig: NexiRig,
+        channel: NexiAnimationChannel,
+        blendFromPresentation: Bool
+    ) {
+        let presentedTransforms: [NexiNodeID: CATransform3D] = Dictionary(
+            uniqueKeysWithValues: clip.transformTracks.compactMap { track in
+                guard blendFromPresentation,
+                      let layer = rig.channel(
+                          track.node,
+                          animationChannel: channel
+                      ),
+                      let presentation = layer.presentation()
+                else { return nil }
+                return (track.node, presentation.transform)
+            }
+        )
+        let presentedOpacities: [NexiNodeID: Float] = Dictionary(
+            uniqueKeysWithValues: clip.opacityTracks.compactMap { track in
+                guard blendFromPresentation,
+                      let presentation = rig.visibilityLayer(track.node)?
+                          .presentation()
+                else { return nil }
+                return (track.node, presentation.opacity)
+            }
+        )
+        rig.clearAnimations(on: channel)
+        for track in clip.transformTracks {
+            guard let layer = rig.channel(
+                track.node,
+                animationChannel: channel
+            ) else { continue }
+            let authored = track.keyframes.map {
+                NSValue(caTransform3D: NexiRig.transform($0.value))
+            }
+            let animation = CAKeyframeAnimation(keyPath: "transform")
+            if let presented = presentedTransforms[track.node] {
+                let blend = min(0.18, 0.12 / clip.duration)
+                animation.values = [
+                    NSValue(caTransform3D: presented),
+                ] + authored
+                animation.keyTimes = [0] + track.keyframes.map {
+                    NSNumber(value: blend + (1 - blend) * $0.time)
+                }
+                animation.timingFunctions = [
+                    timingFunction(.easeOut),
+                ] + track.keyframes.dropLast().map {
+                    timingFunction($0.timing)
+                }
+            } else {
+                animation.values = authored
+                animation.keyTimes = track.keyframes.map {
+                    NSNumber(value: $0.time)
+                }
+                animation.timingFunctions = track.keyframes.dropLast().map {
+                    timingFunction($0.timing)
+                }
+            }
+            configure(animation, clip: clip)
+            layer.transform = CATransform3DIdentity
+            layer.add(animation, forKey: "nexi.\(clip.id).transform")
+        }
+
+        for track in clip.opacityTracks {
+            guard let layer = rig.visibilityLayer(track.node) else { continue }
+            let animation = CAKeyframeAnimation(keyPath: "opacity")
+            let authored = track.keyframes.map(\.value)
+            if let presented = presentedOpacities[track.node] {
+                let blend = min(0.18, 0.12 / clip.duration)
+                animation.values = [presented] + authored
+                animation.keyTimes = [0] + track.keyframes.map {
+                    NSNumber(value: blend + (1 - blend) * $0.time)
+                }
+                animation.timingFunctions = [timingFunction(.easeOut)]
+                    + track.keyframes.dropLast().map {
+                        timingFunction($0.timing)
+                    }
+            } else {
+                animation.values = authored
+                animation.keyTimes = track.keyframes.map {
+                    NSNumber(value: $0.time)
+                }
+                animation.timingFunctions = track.keyframes.dropLast().map {
+                    timingFunction($0.timing)
+                }
+            }
+            configure(animation, clip: clip)
+            let channelName = channel == .ambient ? "ambient" : "action"
+            layer.add(
+                animation,
+                forKey: "nexi.\(channelName).\(clip.id).opacity"
+            )
+        }
+    }
+
+    private static func configure(
+        _ animation: CAKeyframeAnimation,
+        clip: NexiClipDefinition
+    ) {
+        animation.duration = clip.duration
+        animation.calculationMode = .linear
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        if clip.loop == .forever {
+            animation.repeatCount = .greatestFiniteMagnitude
+        }
+    }
+
+    private static func timingFunction(
+        _ timing: NexiTiming
+    ) -> CAMediaTimingFunction {
+        switch timing {
+        case .linear:
+            CAMediaTimingFunction(name: .linear)
+        case .easeInOut:
+            CAMediaTimingFunction(controlPoints: 0.42, 0, 0.28, 1)
+        case .easeOut:
+            CAMediaTimingFunction(controlPoints: 0.16, 0.78, 0.24, 1)
+        case .spring:
+            CAMediaTimingFunction(controlPoints: 0.18, 0.92, 0.24, 1)
+        }
+    }
+}
+
+@MainActor
+final class NexiCharacterControl: UIView {
+    struct Configuration: Equatable {
+        let scene: NexiSceneID
+        let shouldAnimate: Bool
+        let suppressFlashing: Bool
+    }
+
+    private let rig = NexiRig(definition: NexiSceneLibrary.rig)
+    private var configuration: Configuration?
+    private var scene = NexiSceneLibrary.definition(for: .emptyInbox)
+    private var director = NexiSceneDirector(seed: 0x4E45_5849)
+    private var idleTask: Task<Void, Never>?
+    private var blinkTask: Task<Void, Never>?
+    private var gazeTask: Task<Void, Never>?
+    private var actionCleanupTask: Task<Void, Never>?
+    private var sceneTransitionTask: Task<Void, Never>?
+    private var sceneTransitionOverlay: CALayer?
+    private var actionEndUptime: TimeInterval?
+    private var remainingActionDuration: TimeInterval?
+    private var hasPlayedIntro = false
+    private var isPlaybackRunning = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        layer.addSublayer(rig.host)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = [.image]
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    deinit {
+        idleTask?.cancel()
+        blinkTask?.cancel()
+        gazeTask?.cancel()
+        actionCleanupTask?.cancel()
+        sceneTransitionTask?.cancel()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        rig.layout(in: bounds)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        sceneTransitionOverlay?.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshPlayback()
+    }
+
+    func apply(_ configuration: Configuration) {
+        let sceneChanged = self.configuration?.scene != configuration.scene
+        let shouldCrossfade = sceneChanged
+            && self.configuration != nil
+            && isPlaybackRunning
+            && configuration.shouldAnimate
+            && window != nil
+            && !bounds.isEmpty
+        if shouldCrossfade {
+            captureSceneTransitionOverlay()
+        }
+        self.configuration = configuration
+
+        if sceneChanged {
+            stopScheduledWork(clearAction: true)
+            isPlaybackRunning = false
+            rig.setPaused(true)
+            scene = NexiSceneLibrary.definition(for: configuration.scene)
+            director = NexiSceneDirector(
+                seed: Self.seed(for: configuration.scene)
+                    ^ UInt64.random(in: UInt64.min...UInt64.max)
+            )
+            rig.configure(expression: scene.expression, prop: scene.prop)
+            hasPlayedIntro = false
+        }
+        refreshPlayback()
+        if shouldCrossfade {
+            fadeSceneTransitionOverlay()
+        } else if sceneChanged {
+            removeSceneTransitionOverlay()
+        }
+    }
+
+    private func captureSceneTransitionOverlay() {
+        layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        format.scale = window?.screen.scale ?? UIScreen.main.scale
+        let image = UIGraphicsImageRenderer(
+            bounds: bounds,
+            format: format
+        ).image { context in
+            (layer.presentation() ?? layer).render(in: context.cgContext)
+        }
+
+        sceneTransitionTask?.cancel()
+        sceneTransitionOverlay?.removeFromSuperlayer()
+
+        let overlay = CALayer()
+        overlay.frame = bounds
+        overlay.contents = image.cgImage
+        overlay.contentsScale = format.scale
+        overlay.contentsGravity = .resize
+        overlay.opacity = 1
+        overlay.zPosition = 1_000
+        overlay.actions = [
+            "bounds": NSNull(),
+            "contents": NSNull(),
+            "opacity": NSNull(),
+            "position": NSNull(),
+        ]
+        layer.addSublayer(overlay)
+        sceneTransitionOverlay = overlay
+    }
+
+    private func fadeSceneTransitionOverlay() {
+        guard let overlay = sceneTransitionOverlay else { return }
+        sceneTransitionTask?.cancel()
+
+        overlay.opacity = 0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.18
+        fade.timingFunction = CAMediaTimingFunction(
+            controlPoints: 0.20,
+            0.75,
+            0.30,
+            1
+        )
+        overlay.add(fade, forKey: "nexi.scene.crossfade")
+
+        sceneTransitionTask = Task { @MainActor [weak self, weak overlay] in
+            try? await Task.sleep(for: .milliseconds(210))
+            guard !Task.isCancelled,
+                  let self,
+                  self.sceneTransitionOverlay === overlay
+            else { return }
+            overlay?.removeFromSuperlayer()
+            self.sceneTransitionOverlay = nil
+            self.sceneTransitionTask = nil
+        }
+    }
+
+    private func removeSceneTransitionOverlay() {
+        sceneTransitionTask?.cancel()
+        sceneTransitionTask = nil
+        sceneTransitionOverlay?.removeFromSuperlayer()
+        sceneTransitionOverlay = nil
+    }
+
+    private func refreshPlayback() {
+        let shouldRun = configuration?.shouldAnimate == true && window != nil
+        guard shouldRun != isPlaybackRunning else { return }
+        isPlaybackRunning = shouldRun
+        if shouldRun {
+            rig.setPaused(false)
+            startAmbientIfNeeded()
+            if hasPlayedIntro {
+                resumeActionCleanupIfNeeded()
+                scheduleMoment(after: director.nextIdleDelay())
+            } else {
+                hasPlayedIntro = true
+                playAction(scene.intro, sparkleIntensity: 0.5)
+                scheduleMoment(
+                    after: scene.intro.duration + director.nextIdleDelay()
+                )
+            }
+            scheduleBlink()
+            scheduleGaze()
+        } else {
+            pauseActionCleanup()
+            idleTask?.cancel()
+            blinkTask?.cancel()
+            gazeTask?.cancel()
+            rig.setPaused(true)
+        }
+    }
+
+    private func startAmbientIfNeeded() {
+        guard rig.channel(.body, animationChannel: .ambient)?
+            .animationKeys()?.isEmpty != false
+        else { return }
+        NexiAnimationCompiler.apply(
+            scene.ambient,
+            to: rig,
+            channel: .ambient,
+            blendFromPresentation: false
+        )
+    }
+
+    private func scheduleMoment(after delay: TimeInterval) {
+        idleTask?.cancel()
+        guard isPlaybackRunning else { return }
+        idleTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard let self, self.isPlaybackRunning else { return }
+            let clip = self.director.nextMoment(from: self.scene)
+            self.playAction(clip, sparkleIntensity: 0.48)
+            self.scheduleMoment(
+                after: clip.duration + self.director.nextIdleDelay()
+            )
+        }
+    }
+
+    private func scheduleBlink() {
+        blinkTask?.cancel()
+        guard isPlaybackRunning, scene.expression != .sleepy else { return }
+        let delay = director.nextBlinkDelay()
+        blinkTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard let self, self.isPlaybackRunning else { return }
+            self.rig.blink(double: self.director.shouldDoubleBlink())
+            self.scheduleBlink()
+        }
+    }
+
+    private func scheduleGaze() {
+        gazeTask?.cancel()
+        guard isPlaybackRunning, scene.expression != .sleepy else { return }
+        let delay = director.nextGazeDelay()
+        gazeTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard let self, self.isPlaybackRunning else { return }
+            let vector = self.director.nextGazeVector()
+            self.rig.gaze(x: vector.x, y: vector.y)
+            do {
+                try await Task.sleep(
+                    for: .seconds(self.director.nextGazeHold())
+                )
+            } catch {
+                return
+            }
+            guard self.isPlaybackRunning else { return }
+            self.rig.settleGaze()
+            self.scheduleGaze()
+        }
+    }
+
+    private func playAction(
+        _ clip: NexiClipDefinition,
+        sparkleIntensity: Float
+    ) {
+        actionCleanupTask?.cancel()
+        NexiAnimationCompiler.apply(
+            clip,
+            to: rig,
+            channel: .action,
+            blendFromPresentation: true
+        )
+        actionEndUptime = ProcessInfo.processInfo.systemUptime + clip.duration
+        remainingActionDuration = nil
+        scheduleActionCleanup(after: clip.duration)
+        rig.fireSparkles(
+            intensity: sparkleIntensity,
+            suppressFlashing: configuration?.suppressFlashing == true
+        )
+    }
+
+    private func scheduleActionCleanup(after duration: TimeInterval) {
+        actionCleanupTask?.cancel()
+        guard duration > 0 else {
+            rig.clearAnimations(on: .action)
+            actionEndUptime = nil
+            remainingActionDuration = nil
+            return
+        }
+        actionCleanupTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(duration + 0.02))
+            } catch {
+                return
+            }
+            guard let self else { return }
+            self.rig.clearAnimations(on: .action)
+            self.actionEndUptime = nil
+            self.remainingActionDuration = nil
+        }
+    }
+
+    private func pauseActionCleanup() {
+        actionCleanupTask?.cancel()
+        actionCleanupTask = nil
+        if let end = actionEndUptime {
+            remainingActionDuration = max(
+                0,
+                end - ProcessInfo.processInfo.systemUptime
+            )
+        }
+    }
+
+    private func resumeActionCleanupIfNeeded() {
+        guard let remaining = remainingActionDuration else { return }
+        actionEndUptime = ProcessInfo.processInfo.systemUptime + remaining
+        scheduleActionCleanup(after: remaining)
+    }
+
+    private func stopScheduledWork(clearAction: Bool) {
+        idleTask?.cancel()
+        blinkTask?.cancel()
+        gazeTask?.cancel()
+        actionCleanupTask?.cancel()
+        idleTask = nil
+        blinkTask = nil
+        gazeTask = nil
+        actionCleanupTask = nil
+        actionEndUptime = nil
+        remainingActionDuration = nil
+        if clearAction {
+            rig.clearAnimations(on: .action)
+            rig.clearAnimations(on: .ambient)
+            rig.settleGaze()
+        }
+    }
+
+    private static func seed(for scene: NexiSceneID) -> UInt64 {
+        scene.rawValue.utf8.reduce(UInt64(0x4E45_5849)) {
+            ($0 &* 1_099_511_628_211) ^ UInt64($1)
+        }
+    }
+}
+#endif

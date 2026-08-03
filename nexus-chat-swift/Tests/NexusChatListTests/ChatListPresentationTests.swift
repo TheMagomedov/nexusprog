@@ -3,26 +3,26 @@ import XCTest
 @testable import NexusChatList
 
 final class ChatListPresentationTests: XCTestCase {
-    func testEmptySurfacesUseDistinctSemanticNexiMoods() {
+    func testEmptySurfacesUseDistinctNexiScenes() {
         XCTAssertEqual(
-            ChatListMascotPresentation.mood(for: .inbox).rawValue,
-            "greeting"
+            ChatListMascotPresentation.scene(for: .inbox).rawValue,
+            "emptyInbox"
         )
         XCTAssertEqual(
-            ChatListMascotPresentation.mood(for: .archive).rawValue,
-            "sleeping"
+            ChatListMascotPresentation.scene(for: .archive).rawValue,
+            "emptyArchive"
         )
         XCTAssertEqual(
-            ChatListMascotPresentation.mood(for: .filteredSearch).rawValue,
-            "searching"
+            ChatListMascotPresentation.scene(for: .filteredSearch).rawValue,
+            "emptySearch"
         )
         XCTAssertEqual(
-            ChatListMascotPresentation.mood(for: .globalSearch).rawValue,
-            "searching"
+            ChatListMascotPresentation.scene(for: .globalSearch).rawValue,
+            "emptySearch"
         )
         XCTAssertEqual(
-            ChatListMascotPresentation.mood(for: .recentSearch).rawValue,
-            "exploring"
+            ChatListMascotPresentation.scene(for: .recentSearch).rawValue,
+            "emptyRecentSearch"
         )
     }
 

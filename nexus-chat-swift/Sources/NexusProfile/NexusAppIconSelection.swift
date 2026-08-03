@@ -37,12 +37,6 @@ enum NexusAppIconCatalog {
             title: "Циан"
         ),
         NexusAppIconChoice(
-            id: "nexus-nexi",
-            alternateIconName: "NexusNexi",
-            previewAssetName: "IconPreview_NexusNexi",
-            title: "Nexi"
-        ),
-        NexusAppIconChoice(
             id: "nexus-teal",
             alternateIconName: "NexusTeal",
             previewAssetName: "IconPreview_NexusTeal",

@@ -266,7 +266,6 @@
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
 					NexusBlue,
 					NexusCyan,
-					NexusNexi,
 					NexusTeal,
 					NexusViolet,
 					NexusAurora,
@@ -309,7 +308,6 @@
 				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = (
 					NexusBlue,
 					NexusCyan,
-					NexusNexi,
 					NexusTeal,
 					NexusViolet,
 					NexusAurora,

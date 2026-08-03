@@ -290,7 +290,7 @@ public struct NexusCommunitiesView: View {
   private var contactsContent: some View {
     if store.visibleContacts.isEmpty {
       CommunitiesMascotStatusView(
-        mood: store.searchQuery.isEmpty ? .greeting : .searching,
+        scene: store.searchQuery.isEmpty ? .emptyContacts : .emptySearch,
         title: store.searchQuery.isEmpty
           ? "Контактов пока нет" : "Контакты не найдены",
         detail: store.searchQuery.isEmpty
@@ -339,7 +339,7 @@ public struct NexusCommunitiesView: View {
       .listRowSeparator(.hidden)
     } else if hasQuery, store.discoveryResults.isEmpty {
       CommunitiesMascotStatusView(
-        mood: .searching,
+        scene: .emptySearch,
         title: "Ничего не найдено",
         detail: "Измените запрос или вступите по приглашению"
       )
@@ -360,7 +360,7 @@ public struct NexusCommunitiesView: View {
       let values = store.joinedCommunities(kind: kind)
       if values.isEmpty {
         CommunitiesMascotStatusView(
-          mood: .exploring,
+          scene: .emptyCommunities,
           title: "Нет \(kind.pluralTitle.lowercased())",
           detail: "Создайте \(kind.title.lowercased()) или найдите открытую через поиск"
         )
@@ -5769,14 +5769,14 @@ private struct CommunitiesStatusView: View {
 }
 
 private struct CommunitiesMascotStatusView: View {
-  let mood: NexiMood
+  let scene: NexiSceneID
   let title: String
   let detail: String
 
   var body: some View {
     CommunitiesPanel {
       NexiStateView(
-        mood: mood,
+        scene: scene,
         title: title,
         message: detail,
         mascotSize: 138

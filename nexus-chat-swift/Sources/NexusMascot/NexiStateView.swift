@@ -1,9 +1,9 @@
 import NexusDesignSystem
 import SwiftUI
 
-/// A consistent empty, informational or recoverable state led by Nexi.
+/// A consistent empty or no-results state led by Nexi.
 public struct NexiStateView: View {
-    private let mood: NexiMood
+    private let scene: NexiSceneID
     private let title: String
     private let message: String?
     private let actionTitle: String?
@@ -11,6 +11,25 @@ public struct NexiStateView: View {
     private let mascotSize: CGFloat
     private let mascotAccessibilityLabel: String?
 
+    public init(
+        scene: NexiSceneID,
+        title: String,
+        message: String? = nil,
+        actionTitle: String? = nil,
+        mascotSize: CGFloat = 184,
+        mascotAccessibilityLabel: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.scene = scene
+        self.title = title
+        self.message = message
+        self.actionTitle = actionTitle
+        self.mascotSize = mascotSize
+        self.mascotAccessibilityLabel = mascotAccessibilityLabel
+        self.action = action
+    }
+
+    @available(*, deprecated, message: "Use init(scene:title:)")
     public init(
         mood: NexiMood,
         title: String,
@@ -20,21 +39,22 @@ public struct NexiStateView: View {
         mascotAccessibilityLabel: String? = nil,
         action: (() -> Void)? = nil
     ) {
-        self.mood = mood
-        self.title = title
-        self.message = message
-        self.actionTitle = actionTitle
-        self.mascotSize = mascotSize
-        self.mascotAccessibilityLabel = mascotAccessibilityLabel
-        self.action = action
+        self.init(
+            scene: mood.scene,
+            title: title,
+            message: message,
+            actionTitle: actionTitle,
+            mascotSize: mascotSize,
+            mascotAccessibilityLabel: mascotAccessibilityLabel,
+            action: action
+        )
     }
 
     public var body: some View {
         VStack(spacing: NexusSpacing.md) {
             NexiView(
-                mood: mood,
+                scene: scene,
                 size: mascotSize,
-                isInteractive: true,
                 accessibilityLabel: mascotAccessibilityLabel
             )
             .accessibilitySortPriority(1)

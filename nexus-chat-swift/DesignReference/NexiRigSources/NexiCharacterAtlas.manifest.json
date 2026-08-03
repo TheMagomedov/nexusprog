@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "atlas": {
+    "image": "NexiCharacterAtlas.png",
+    "chromaSource": "NexiCharacterAtlasChroma.png",
+    "pixelSize": {
+      "width": 1254,
+      "height": 1254
+    },
+    "pixelFormat": "RGBA8",
+    "coordinateOrigin": "top-left",
+    "rectOrder": [
+      "x",
+      "y",
+      "width",
+      "height"
+    ],
+    "normalizationDivisor": [
+      1254,
+      1254
+    ],
+    "sha256": "d21ebb91099bbfcefd3fb8cc621296c1f0647e629dc6f8ff296439d652d5441b",
+    "chromaSourceSha256": "6f881d34b851db1647a046606613f6372f3e2718b54ebdaf1194b793faa0f948"
+  },
+  "processing": {
+    "tool": "imagegen/scripts/remove_chroma_key.py",
+    "keyColor": "#FF00FF",
+    "softMatte": true,
+    "transparentThreshold": 12,
+    "opaqueThreshold": 220,
+    "despill": true,
+    "edgeContractPixels": 1,
+    "alphaStats": {
+      "totalPixels": 1572516,
+      "transparentPixels": 1235510,
+      "partiallyTransparentPixels": 14685,
+      "opaquePixels": 322321
+    }
+  },
+  "rectDerivation": {
+    "trimAlphaGreaterThan": 8,
+    "componentConnectivity": 8,
+    "componentCount": 20,
+    "cellPaddingPixels": 16,
+    "note": "Trim rectangles are alpha-tight atlas-space bounds. Cell rectangles are trims expanded by 16 transparent pixels on every side. sheet_left and sheet_right describe positions in this atlas, not anatomical sides."
+  },
+  "sprites": [
+    {
+      "id": "head",
+      "cellAtlasPixels": [49, 65, 383, 335],
+      "trimAtlasPixels": [65, 81, 351, 303],
+      "cellNormalized": [0.039075, 0.051834, 0.305423, 0.267145],
+      "trimNormalized": [0.051834, 0.064593, 0.279904, 0.241627]
+    },
+    {
+      "id": "torso",
+      "cellAtlasPixels": [478, 64, 266, 355],
+      "trimAtlasPixels": [494, 80, 234, 323],
+      "cellNormalized": [0.381180, 0.051037, 0.212121, 0.283094],
+      "trimNormalized": [0.393939, 0.063796, 0.186603, 0.257576]
+    },
+    {
+      "id": "ear_sheet_left",
+      "cellAtlasPixels": [797, 86, 202, 270],
+      "trimAtlasPixels": [813, 102, 170, 238],
+      "cellNormalized": [0.635566, 0.068581, 0.161085, 0.215311],
+      "trimNormalized": [0.648325, 0.081340, 0.135566, 0.189793]
+    },
+    {
+      "id": "ear_sheet_right",
+      "cellAtlasPixels": [1016, 86, 203, 269],
+      "trimAtlasPixels": [1032, 102, 171, 237],
+      "cellNormalized": [0.810207, 0.068581, 0.161882, 0.214514],
+      "trimNormalized": [0.822967, 0.081340, 0.136364, 0.188995]
+    },
+    {
+      "id": "tail",
+      "cellAtlasPixels": [96, 438, 266, 311],
+      "trimAtlasPixels": [112, 454, 234, 279],
+      "cellNormalized": [0.076555, 0.349282, 0.212121, 0.248006],
+      "trimNormalized": [0.089314, 0.362041, 0.186603, 0.222488]
+    },
+    {
+      "id": "arm_relaxed_sheet_left",
+      "cellAtlasPixels": [445, 469, 135, 270],
+      "trimAtlasPixels": [461, 485, 103, 238],
+      "cellNormalized": [0.354864, 0.374003, 0.107656, 0.215311],
+      "trimNormalized": [0.367624, 0.386762, 0.082137, 0.189793]
+    },
+    {
+      "id": "arm_relaxed_sheet_right",
+      "cellAtlasPixels": [708, 469, 135, 270],
+      "trimAtlasPixels": [724, 485, 103, 238],
+      "cellNormalized": [0.564593, 0.374003, 0.107656, 0.215311],
+      "trimNormalized": [0.577352, 0.386762, 0.082137, 0.189793]
+    },
+    {
+      "id": "arm_wave",
+      "cellAtlasPixels": [952, 483, 229, 196],
+      "trimAtlasPixels": [968, 499, 197, 164],
+      "cellNormalized": [0.759171, 0.385167, 0.182616, 0.156300],
+      "trimNormalized": [0.771930, 0.397927, 0.157097, 0.130781]
+    },
+    {
+      "id": "eye_sheet_left",
+      "cellAtlasPixels": [73, 818, 109, 115],
+      "trimAtlasPixels": [89, 834, 77, 83],
+      "cellNormalized": [0.058214, 0.652313, 0.086922, 0.091707],
+      "trimNormalized": [0.070973, 0.665072, 0.061404, 0.066188]
+    },
+    {
+      "id": "eye_sheet_right",
+      "cellAtlasPixels": [212, 819, 109, 114],
+      "trimAtlasPixels": [228, 835, 77, 82],
+      "cellNormalized": [0.169059, 0.653110, 0.086922, 0.090909],
+      "trimNormalized": [0.181818, 0.665869, 0.061404, 0.065391]
+    },
+    {
+      "id": "brow_neutral_sheet_left",
+      "cellAtlasPixels": [368, 849, 99, 56],
+      "trimAtlasPixels": [384, 865, 67, 24],
+      "cellNormalized": [0.293461, 0.677033, 0.078947, 0.044657],
+      "trimNormalized": [0.306220, 0.689793, 0.053429, 0.019139]
+    },
+    {
+      "id": "brow_neutral_sheet_right",
+      "cellAtlasPixels": [503, 849, 99, 56],
+      "trimAtlasPixels": [519, 865, 67, 24],
+      "cellNormalized": [0.401116, 0.677033, 0.078947, 0.044657],
+      "trimNormalized": [0.413876, 0.689793, 0.053429, 0.019139]
+    },
+    {
+      "id": "mouth_smile",
+      "cellAtlasPixels": [655, 824, 242, 135],
+      "trimAtlasPixels": [671, 840, 210, 103],
+      "cellNormalized": [0.522329, 0.657097, 0.192982, 0.107656],
+      "trimNormalized": [0.535088, 0.669856, 0.167464, 0.082137]
+    },
+    {
+      "id": "mouth_surprised",
+      "cellAtlasPixels": [956, 823, 227, 134],
+      "trimAtlasPixels": [972, 839, 195, 102],
+      "cellNormalized": [0.762360, 0.656300, 0.181021, 0.106858],
+      "trimNormalized": [0.775120, 0.669059, 0.155502, 0.081340]
+    },
+    {
+      "id": "forepaw_relaxed",
+      "cellAtlasPixels": [77, 1004, 159, 189],
+      "trimAtlasPixels": [93, 1020, 127, 157],
+      "cellNormalized": [0.061404, 0.800638, 0.126794, 0.150718],
+      "trimNormalized": [0.074163, 0.813397, 0.101276, 0.125199]
+    },
+    {
+      "id": "forepaw_fist",
+      "cellAtlasPixels": [385, 1003, 173, 185],
+      "trimAtlasPixels": [401, 1019, 141, 153],
+      "cellNormalized": [0.307018, 0.799841, 0.137959, 0.147528],
+      "trimNormalized": [0.319777, 0.812600, 0.112440, 0.122010]
+    },
+    {
+      "id": "brow_variant_a_sheet_left",
+      "cellAtlasPixels": [642, 1073, 99, 62],
+      "trimAtlasPixels": [658, 1089, 67, 30],
+      "cellNormalized": [0.511962, 0.855662, 0.078947, 0.049442],
+      "trimNormalized": [0.524721, 0.868421, 0.053429, 0.023923]
+    },
+    {
+      "id": "brow_variant_a_sheet_right",
+      "cellAtlasPixels": [789, 1073, 99, 62],
+      "trimAtlasPixels": [805, 1089, 67, 30],
+      "cellNormalized": [0.629187, 0.855662, 0.078947, 0.049442],
+      "trimNormalized": [0.641946, 0.868421, 0.053429, 0.023923]
+    },
+    {
+      "id": "brow_variant_b_sheet_left",
+      "cellAtlasPixels": [955, 1072, 91, 64],
+      "trimAtlasPixels": [971, 1088, 59, 32],
+      "cellNormalized": [0.761563, 0.854864, 0.072568, 0.051037],
+      "trimNormalized": [0.774322, 0.867624, 0.047049, 0.025518]
+    },
+    {
+      "id": "brow_variant_b_sheet_right",
+      "cellAtlasPixels": [1106, 1072, 90, 64],
+      "trimAtlasPixels": [1122, 1088, 58, 32],
+      "cellNormalized": [0.881978, 0.854864, 0.071770, 0.051037],
+      "trimNormalized": [0.894737, 0.867624, 0.046252, 0.025518]
+    }
+  ]
+}

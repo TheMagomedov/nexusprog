@@ -9,7 +9,6 @@ struct NexusAppIconSelectionTests {
         let expectedAlternateNames = [
             "NexusBlue",
             "NexusCyan",
-            "NexusNexi",
             "NexusTeal",
             "NexusViolet",
             "NexusAurora",
@@ -22,7 +21,7 @@ struct NexusAppIconSelectionTests {
             "NexusMono",
         ]
 
-        #expect(choices.count == 14)
+        #expect(choices.count == 13)
         #expect(choices.first == .primary)
         #expect(NexusAppIconCatalog.alternateIconNames == expectedAlternateNames)
         #expect(Set(choices.map(\.id)).count == choices.count)

@@ -222,10 +222,9 @@ public struct NexusNewMessageView: View {
             NexusLiquidPanel(cornerRadius: 24) {
                 VStack(spacing: 8) {
                     NexiView(
-                        mood: store.searchQuery.isEmpty
-                            ? .greeting : .searching,
-                        size: 118,
-                        isInteractive: false
+                        scene: store.searchQuery.isEmpty
+                            ? .emptyContacts : .emptySearch,
+                        size: 118
                     )
                     .accessibilityHidden(true)
                     Text(store.searchQuery.isEmpty

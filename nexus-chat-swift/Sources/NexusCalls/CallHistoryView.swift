@@ -146,24 +146,25 @@ public struct CallHistoryView: View {
           NexusMotion.presentationTransition(reduceMotion: reduceMotion)
         )
     } else if let error = store.errorMessage, store.records.isEmpty {
-      NexiStateView(
-        mood: .surprised,
-        title: "История недоступна",
-        message: error,
-        actionTitle: "Повторить",
-        mascotSize: 142,
-        action: store.refresh
-      )
+      ContentUnavailableView {
+        Label("История недоступна", systemImage: "phone.down.fill")
+      } description: {
+        Text(error)
+      } actions: {
+        Button("Повторить", action: store.refresh)
+          .buttonStyle(.borderedProminent)
+          .buttonBorderShape(.capsule)
+      }
       .callHistoryStateRow()
       .id("error")
-      .accessibilityIdentifier("call-history-error-nexi")
+      .accessibilityIdentifier("call-history-error")
       .nexusEntrance(offset: 12)
       .transition(
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)
       )
     } else if store.visibleRecords.isEmpty {
       NexiStateView(
-        mood: store.filter == .missed ? .sleeping : .phone,
+        scene: store.filter == .missed ? .noMissedCalls : .emptyCalls,
         title: store.filter == .missed
           ? "Нет пропущенных" : "История пуста",
         message: store.filter == .missed

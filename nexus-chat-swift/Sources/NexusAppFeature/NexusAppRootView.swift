@@ -14,6 +14,51 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// One stable branded surface shared by composition, protected local
+/// preparation, session restoration and the app-lock lookup. Keeping the
+/// pixels identical across those asynchronous boundaries avoids presenting a
+/// stack of apparent launch screens while every security check still runs.
+public struct NexusStartupSplash: View {
+    public init() {}
+
+    public var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    NexusColor.ink,
+                    Color(red: 0.03, green: 0.08, blue: 0.18),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+            VStack(spacing: NexusSpacing.lg) {
+                NexusBrandMark(size: 92)
+                Text("Nexus")
+                    .font(.title.bold())
+                ProgressView()
+                    .controlSize(.large)
+                    .tint(NexusColor.electricBlue)
+            }
+            .padding(NexusSpacing.xl)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Запуск Nexus")
+        .preferredColorScheme(.dark)
+    }
+}
+
+enum NexusStartupPresentationPolicy {
+    static func showsSplash(
+        isPrepared: Bool,
+        authRoute: AuthRoute
+    ) -> Bool {
+        guard isPrepared else { return true }
+        if case .bootstrapping = authRoute { return true }
+        return false
+    }
+}
+
 public struct NexusAppRootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -32,7 +77,9 @@ public struct NexusAppRootView: View {
                 NexusMandatoryUpdateRequiredView(requirement: requirement)
             } else if coordinator.isTerminatingSession {
                 NexusSessionTerminationView()
-            } else if coordinator.isPrepared {
+            } else if showsStartupSplash {
+                startupView
+            } else {
                 switch coordinator.authStore.route {
                 case let .authenticated(profile):
                     NexusAuthenticatedShell(
@@ -124,8 +171,6 @@ public struct NexusAppRootView: View {
                 default:
                     NexusAuthView(store: coordinator.authStore)
                 }
-            } else {
-                startupView
             }
         }
         .id(rootPresentationKey)
@@ -303,7 +348,7 @@ public struct NexusAppRootView: View {
         if coordinator.isTerminatingSession {
             return .terminatingSession
         }
-        if coordinator.isPrepared {
+        if !showsStartupSplash {
             if case let .authenticated(profile) = coordinator.authStore.route {
                 return .authenticated(profile.userID.rawValue)
             }
@@ -311,6 +356,13 @@ public struct NexusAppRootView: View {
         }
         return coordinator.isPrivacyCleanupBlocked
             ? .privacyCleanupBlocked : .startup
+    }
+
+    private var showsStartupSplash: Bool {
+        NexusStartupPresentationPolicy.showsSplash(
+            isPrepared: coordinator.isPrepared,
+            authRoute: coordinator.authStore.route
+        )
     }
 
     private var warningPresentationID: String? {
@@ -347,49 +399,47 @@ public struct NexusAppRootView: View {
     }
 
     private var startupView: some View {
-        ZStack {
-            NexusAmbientBackground()
-            VStack(spacing: NexusSpacing.lg) {
-                NexusBrandMark()
-                if coordinator.isPrivacyCleanupBlocked {
-                    Image(systemName: "lock.shield.fill")
-                        .font(.system(size: 38, weight: .semibold))
-                        .foregroundStyle(NexusColor.warning)
-                    Text(
-                        coordinator.requiresProcessRestartAfterEmergencyPurge
-                            ? "Требуется перезапуск приложения"
-                            : "Требуется завершить защищённую очистку"
-                    )
+        Group {
+            if coordinator.isPrivacyCleanupBlocked {
+                ZStack {
+                    NexusAmbientBackground()
+                    VStack(spacing: NexusSpacing.lg) {
+                        NexusBrandMark()
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 38, weight: .semibold))
+                            .foregroundStyle(NexusColor.warning)
+                        Text(
+                            coordinator
+                                .requiresProcessRestartAfterEmergencyPurge
+                                ? "Требуется перезапуск приложения"
+                                : "Требуется завершить защищённую очистку"
+                        )
                         .font(.title3.bold())
                         .multilineTextAlignment(.center)
-                    Text(
-                        coordinator.startupWarning
-                            ?? "Вход временно заблокирован для защиты локальных данных."
-                    )
-                    .font(.subheadline)
-                    .foregroundStyle(NexusColor.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    if !coordinator
-                        .requiresProcessRestartAfterEmergencyPurge
-                    {
-                        Button("Повторить очистку") {
-                            coordinator.retryPrivacyCleanup()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(NexusColor.electricBlue)
-                    }
-                } else {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(NexusColor.electricBlue)
-                    Text("Подготавливаем защищённое хранилище…")
-                        .font(.subheadline.weight(.medium))
+                        Text(
+                            coordinator.startupWarning
+                                ?? "Вход временно заблокирован для защиты локальных данных."
+                        )
+                        .font(.subheadline)
                         .foregroundStyle(NexusColor.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        if !coordinator
+                            .requiresProcessRestartAfterEmergencyPurge
+                        {
+                            Button("Повторить очистку") {
+                                coordinator.retryPrivacyCleanup()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(NexusColor.electricBlue)
+                        }
+                    }
+                    .padding(NexusSpacing.xl)
+                    .nexusEntrance(offset: 12)
                 }
+            } else {
+                NexusStartupSplash()
             }
-            .padding(NexusSpacing.xl)
-            .nexusEntrance(offset: 12)
         }
     }
 }
@@ -624,7 +674,13 @@ private struct NexusAuthenticatedShell: View {
     @Namespace private var chatNavigationNamespace
 
     var body: some View {
-        newMessagePresentation(rootSurface)
+        Group {
+            if appLockGate.phase == .checking {
+                NexusStartupSplash()
+            } else {
+                newMessagePresentation(rootSurface)
+            }
+        }
         .tint(NexusColor.electricBlue)
         .environment(
             \.nexusConversationHostIsVisible,
@@ -705,14 +761,13 @@ private struct NexusAuthenticatedShell: View {
         #if os(iOS)
         .fullScreenCover(
             isPresented: Binding(
-                get: { appLockGate.phase != .unlocked },
+                get: { appLockGate.phase == .locked },
                 set: { _ in }
             )
         ) {
             NexusAppLockGateView(
                 store: profileStore,
                 userID: profile.userID.rawValue,
-                isChecking: appLockGate.phase == .checking,
                 canRetryServerCheck: appLockGate.canRetryServerCheck,
                 unlock: { appLockGate.userDidUnlock() },
                 retry: { await refreshAppLockGate() }
@@ -722,14 +777,13 @@ private struct NexusAuthenticatedShell: View {
         #else
         .sheet(
             isPresented: Binding(
-                get: { appLockGate.phase != .unlocked },
+                get: { appLockGate.phase == .locked },
                 set: { _ in }
             )
         ) {
             NexusAppLockGateView(
                 store: profileStore,
                 userID: profile.userID.rawValue,
-                isChecking: appLockGate.phase == .checking,
                 canRetryServerCheck: appLockGate.canRetryServerCheck,
                 unlock: { appLockGate.userDidUnlock() },
                 retry: { await refreshAppLockGate() }

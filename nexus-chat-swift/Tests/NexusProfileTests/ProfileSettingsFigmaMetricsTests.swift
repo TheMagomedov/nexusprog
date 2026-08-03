@@ -146,55 +146,17 @@ struct ProfileSettingsFigmaMetricsTests {
     #expect(ProfileEditorMetrics.avatarSize == 116)
     #expect(ProfileEditorMetrics.groupRadius == 26)
     #expect(ProfileEditorMetrics.rowMinHeight >= 44)
-    #expect(ProfileAvatarPickerMetrics.regularAvatarSize >= 44)
-    #expect(
-      ProfileAvatarPickerMetrics.accessibilityAvatarSize
-        >= ProfileAvatarPickerMetrics.regularAvatarSize
-    )
-    #expect(
-      ProfileAvatarPickerMetrics.regularMinimumCellWidth
-        > ProfileAvatarPickerMetrics.regularAvatarSize
-    )
-    #expect(
-      ProfileAvatarPickerMetrics.previewAvatarSize
-        > ProfileAvatarPickerMetrics.accessibilityAvatarSize
-    )
+    #expect(ProfileAvatarPickerMetrics.cardRadius >= 20)
+    #expect(ProfileAvatarPickerMetrics.previewAvatarSize >= 120)
     #expect(
       ProfileAvatarPickerMetrics.previewHeight
         > ProfileAvatarPickerMetrics.previewAvatarSize
     )
   }
 
-  @Test("Nexi avatar collection has a stable inclusive preview label")
-  func nexiAvatarPickerCopy() {
-    #expect(ProfileAvatarPickerCopy.collectionTitle == "Nexi и друзья")
-    #expect(
-      ProfileAvatarPickerCopy.previewTitle(for: nil)
-        == ProfileAvatarPickerCopy.previewPrompt
-    )
-    #expect(
-      ProfileAvatarPickerCopy.previewTitle(
-        for: ProfileSuggestedAvatar.all[1]
-      ) == "Волшебник"
-    )
-  }
-
-  @Test("Every suggested Nexi avatar is unique and packaged as a valid upload")
-  func suggestedAvatarResources() throws {
-    let avatars = ProfileSuggestedAvatar.all
-
-    #expect(avatars.count == 55)
-    #expect(Set(avatars.map(\.id)).count == avatars.count)
-    #expect(Set(avatars.map(\.resourceName)).count == avatars.count)
-    #expect(avatars.allSatisfy { !$0.title.isEmpty })
-
-    for avatar in avatars {
-      #expect(avatar.resourceURL() != nil, "Missing \(avatar.resourceName)")
-      let upload = try avatar.makeUpload()
-      #expect(!upload.data.isEmpty)
-      #expect(upload.data.count <= AvatarUpload.maximumByteCount)
-      #expect(upload.fileName == "nexi_\(avatar.id).png")
-      #expect(upload.mediaType == .png)
-    }
+  @Test("Photo-only avatar picker keeps clear neutral copy")
+  func avatarPickerCopy() {
+    #expect(ProfileAvatarPickerCopy.previewTitle == "Ваше фото")
+    #expect(ProfileAvatarPickerCopy.previewSubtitle.contains("медиатеки"))
   }
 }

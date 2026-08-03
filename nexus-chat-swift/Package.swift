@@ -63,7 +63,7 @@ let package = Package(
             name: "NexusAuth",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusSecurity", "NexusDesignSystem", "NexusMascot",
+                "NexusSecurity", "NexusDesignSystem",
             ]
         ),
         .target(
@@ -127,16 +127,13 @@ let package = Package(
             name: "NexusProfile",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusDesignSystem", "NexusMascot", "NexusSettings",
-            ],
-            resources: [
-                .process("Resources"),
+                "NexusDesignSystem", "NexusSettings",
             ]
         ),
         .target(
             name: "NexusStories",
             dependencies: [
-                "NexusNetworking", "NexusDesignSystem", "NexusMascot",
+                "NexusNetworking", "NexusDesignSystem",
             ]
         ),
         .target(

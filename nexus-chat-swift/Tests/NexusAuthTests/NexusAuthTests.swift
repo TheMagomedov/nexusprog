@@ -8,26 +8,6 @@ import NexusSecurity
 
 @Suite("Authentication vertical slice")
 struct NexusAuthTests {
-    @Test("Auth steps use semantic Nexi moods without premature success")
-    func mascotMoodsFollowAuthenticationProgress() {
-        #expect(
-            AuthMascotPresentation.mood(for: .bootstrapping).rawValue
-                == "thinking"
-        )
-        #expect(
-            AuthMascotPresentation.mood(for: .email).rawValue
-                == "greeting"
-        )
-        #expect(
-            AuthMascotPresentation.mood(for: .code).rawValue
-                == "sending"
-        )
-        #expect(
-            AuthMascotPresentation.mood(for: .profile).rawValue
-                == "working"
-        )
-    }
-
     #if DEBUG
     @Test("Session invalidation signs out only the matching authenticated UI")
     @MainActor

@@ -1,5 +1,4 @@
 import NexusDesignSystem
-import NexusMascot
 import Observation
 import SwiftUI
 
@@ -1095,7 +1094,7 @@ private struct NexusStoryComposer: View {
                         photoLibrary: .shared()
                     ) {
                         VStack(spacing: NexusSpacing.md) {
-                            StoryComposerNexiEmptyArtwork()
+                            StoryComposerEmptyArtwork()
 
                             Text("Выбрать фото или видео")
                                 .font(.headline)
@@ -1109,7 +1108,7 @@ private struct NexusStoryComposer: View {
                     .buttonStyle(NexusLiquidPressStyle())
                     .accessibilityLabel("Выбрать фото или видео")
                     .accessibilityHint("Открывает медиатеку для новой истории")
-                    .accessibilityIdentifier("story-composer-nexi-empty")
+                    .accessibilityIdentifier("story-composer-empty")
                     .onChange(of: pickerItem) { _, item in
                         guard let item else { return }
                         prepare(item)
@@ -1318,16 +1317,51 @@ private struct NexusStoryComposer: View {
     #endif
 }
 
-private struct StoryComposerNexiEmptyArtwork: View {
+private struct StoryComposerEmptyArtwork: View {
     nonisolated init() {}
 
     var body: some View {
-        NexiView(
-            mood: .camera,
-            size: 156,
-            isInteractive: false
+        ZStack(alignment: .bottomTrailing) {
+            Circle()
+                .fill(Color.white.opacity(0.075))
+                .overlay {
+                    Circle()
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    NexusColor.electricBlue.opacity(0.88),
+                                    NexusColor.cyan.opacity(0.52),
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.5
+                        )
+                }
+
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 54, weight: .medium))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, NexusColor.electricBlue)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Image(systemName: "plus")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(NexusColor.electricBlue, in: Circle())
+                .overlay {
+                    Circle().stroke(Color.white.opacity(0.30), lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+                .offset(x: -3, y: -3)
+        }
+        .frame(width: 144, height: 144)
+        .shadow(
+            color: NexusColor.electricBlue.opacity(0.16),
+            radius: 24,
+            y: 10
         )
-        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }

@@ -393,71 +393,8 @@ extension NexusApplicationDelegate: @MainActor MessagingDelegate {
 #endif
 
 private struct BootstrapProgressView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isPresented = false
-
     var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color.black, Color(red: 0.03, green: 0.08, blue: 0.18)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            VStack(spacing: 18) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 46, weight: .semibold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color.blue)
-                    .frame(width: 92, height: 92)
-                    .background(
-                        LinearGradient(
-                            colors: [
-                                Color.cyan,
-                                Color.blue,
-                                Color.indigo,
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        in: RoundedRectangle(
-                            cornerRadius: 26,
-                            style: .continuous
-                        )
-                    )
-                    .shadow(
-                        color: Color.blue.opacity(0.42),
-                        radius: 20,
-                        y: 10
-                    )
-
-                Text("Nexus")
-                    .font(.title.bold())
-                    .foregroundStyle(.white)
-
-                ProgressView()
-                    .tint(.white)
-                    .controlSize(.large)
-            }
-            .scaleEffect(reduceMotion || isPresented ? 1 : 0.9)
-            .offset(y: reduceMotion || isPresented ? 0 : 10)
-            .opacity(reduceMotion || isPresented ? 1 : 0)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Запуск Nexus")
-        }
-        .preferredColorScheme(.dark)
-        .onAppear {
-            guard !isPresented else { return }
-            if reduceMotion {
-                isPresented = true
-            } else {
-                withAnimation(
-                    .spring(response: 0.48, dampingFraction: 0.82)
-                ) {
-                    isPresented = true
-                }
-            }
-        }
+        NexusStartupSplash()
     }
 }
 

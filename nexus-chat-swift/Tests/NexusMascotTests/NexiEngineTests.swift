@@ -161,4 +161,104 @@ struct NexiEngineTests {
             thermalConstrained: true
         ))
     }
+
+    @Test("Playback policy separates accessibility reset from suspension")
+    func playbackModes() {
+        #expect(NexiPlaybackPolicy.mode(
+            isVisible: true,
+            sceneIsActive: true,
+            reduceMotion: false,
+            playAnimatedImages: true,
+            lowPowerMode: false
+        ) == .playing)
+        #expect(NexiPlaybackPolicy.mode(
+            isVisible: true,
+            sceneIsActive: false,
+            reduceMotion: false,
+            playAnimatedImages: true,
+            lowPowerMode: false
+        ) == .suspended)
+        #expect(NexiPlaybackPolicy.mode(
+            isVisible: false,
+            sceneIsActive: false,
+            reduceMotion: true,
+            playAnimatedImages: true,
+            lowPowerMode: false
+        ) == .staticPose)
+        #expect(NexiPlaybackPolicy.mode(
+            isVisible: true,
+            sceneIsActive: true,
+            reduceMotion: false,
+            playAnimatedImages: false,
+            lowPowerMode: false
+        ) == .staticPose)
+        #expect(NexiPlaybackPolicy.mode(
+            isVisible: true,
+            sceneIsActive: true,
+            reduceMotion: false,
+            playAnimatedImages: true,
+            lowPowerMode: true
+        ) == .staticPose)
+        #expect(NexiPlaybackPolicy.mode(
+            isVisible: true,
+            sceneIsActive: true,
+            reduceMotion: false,
+            playAnimatedImages: true,
+            lowPowerMode: false,
+            thermalConstrained: true
+        ) == .staticPose)
+    }
+
+    @Test("Resume delay protects the remainder of the current action")
+    func resumeActionScheduling() {
+        #expect(NexiActionSchedule.remainingDuration(
+            pausedDuration: 2.4,
+            deadline: nil,
+            now: 100
+        ) == 2.4)
+        #expect(NexiActionSchedule.remainingDuration(
+            pausedDuration: nil,
+            deadline: 104.5,
+            now: 100
+        ) == 4.5)
+        #expect(abs(NexiActionSchedule.delayBeforeNextMoment(
+            idleDelay: 3.2,
+            pausedDuration: 2.4,
+            deadline: 102.4,
+            now: 100
+        ) - 5.6) < 0.000_001)
+        #expect(NexiActionSchedule.delayBeforeNextMoment(
+            idleDelay: -1,
+            pausedDuration: -.infinity,
+            deadline: .infinity,
+            now: 100
+        ) == 0)
+    }
+
+    @Test("V4 runtime atlas set excludes legacy and neutral fallback art")
+    func v4RuntimeAtlasSet() {
+        #expect(NexiAtlasResourceCatalog.runtimeV4AtlasIDs == [
+            .v4Body,
+            .v4Head,
+            .v4ExpressionPaw,
+            .v4PropFX,
+        ])
+        #expect(!NexiAtlasResourceCatalog.runtimeV4AtlasIDs.contains(.character))
+        #expect(!NexiAtlasResourceCatalog.runtimeV4AtlasIDs.contains(.face))
+        #expect(!NexiAtlasResourceCatalog.runtimeV4AtlasIDs.contains(.headBase))
+        #expect(!NexiAtlasResourceCatalog.runtimeV4AtlasIDs.contains(.v4Neutral))
+        let rigAtlases = Set(
+            NexiRigV4RuntimeBridge.runtimeRig.nodes.compactMap(\.atlas)
+        )
+        #expect(
+            rigAtlases.isSubset(
+                of: NexiAtlasResourceCatalog.runtimeV4AtlasIDs
+            )
+        )
+        #expect(
+            Set(NexiAtlasID.allCases.map(
+                NexiAtlasResourceCatalog.resourceName
+            )) == Set(NexiAssetCatalog.atlasNames)
+        )
+    }
 }

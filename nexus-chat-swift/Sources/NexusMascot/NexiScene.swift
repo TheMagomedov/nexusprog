@@ -84,10 +84,41 @@ public enum NexiMood: String, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// The native renderer distinguishes a lifecycle suspension from an explicit
+/// accessibility preference. Backgrounding preserves the current playhead;
+/// disabling motion immediately returns Nexi to the authored bind pose.
+public enum NexiPlaybackMode: Equatable, Sendable {
+    case playing
+    case suspended
+    case staticPose
+}
+
 /// Pure playback policy shared by the SwiftUI wrapper, native renderer and
-/// tests. Closing any gate pauses the Core Animation tree at its current
-/// playhead instead of restarting a loop later.
+/// tests.
 public enum NexiPlaybackPolicy {
+    public static func mode(
+        isVisible: Bool,
+        sceneIsActive: Bool,
+        reduceMotion: Bool,
+        playAnimatedImages: Bool,
+        lowPowerMode: Bool,
+        thermalConstrained: Bool = false
+    ) -> NexiPlaybackMode {
+        if reduceMotion
+            || !playAnimatedImages
+            || lowPowerMode
+            || thermalConstrained
+        {
+            return .staticPose
+        }
+        if isVisible,
+           sceneIsActive
+        {
+            return .playing
+        }
+        return .suspended
+    }
+
     public static func shouldAnimate(
         isVisible: Bool,
         sceneIsActive: Bool,
@@ -96,21 +127,81 @@ public enum NexiPlaybackPolicy {
         lowPowerMode: Bool,
         thermalConstrained: Bool = false
     ) -> Bool {
-        isVisible
-            && sceneIsActive
-            && !reduceMotion
-            && playAnimatedImages
-            && !lowPowerMode
-            && !thermalConstrained
+        mode(
+            isVisible: isVisible,
+            sceneIsActive: sceneIsActive,
+            reduceMotion: reduceMotion,
+            playAnimatedImages: playAnimatedImages,
+            lowPowerMode: lowPowerMode,
+            thermalConstrained: thermalConstrained
+        ) == .playing
+    }
+}
+
+/// Pure timing arithmetic used when a suspended action resumes. Keeping the
+/// action's remainder ahead of the next idle delay prevents a newly selected
+/// performance from replacing the still-visible one.
+enum NexiActionSchedule {
+    static func remainingDuration(
+        pausedDuration: TimeInterval?,
+        deadline: TimeInterval?,
+        now: TimeInterval
+    ) -> TimeInterval {
+        let paused = positive(pausedDuration)
+        let untilDeadline = deadline.flatMap { value -> TimeInterval? in
+            guard value.isFinite, now.isFinite else { return nil }
+            return max(0, value - now)
+        } ?? 0
+        return max(paused, untilDeadline)
+    }
+
+    static func delayBeforeNextMoment(
+        idleDelay: TimeInterval,
+        pausedDuration: TimeInterval?,
+        deadline: TimeInterval?,
+        now: TimeInterval
+    ) -> TimeInterval {
+        positive(idleDelay) + remainingDuration(
+            pausedDuration: pausedDuration,
+            deadline: deadline,
+            now: now
+        )
+    }
+
+    private static func positive(_ value: TimeInterval?) -> TimeInterval {
+        guard let value, value.isFinite else { return 0 }
+        return max(0, value)
+    }
+}
+
+enum NexiAtlasResourceCatalog {
+    /// Atlases reachable by the layered V4 runtime. The neutral render is a
+    /// non-UIKit fallback and legacy atlases remain migration assets only.
+    static let runtimeV4AtlasIDs: Set<NexiAtlasID> = [
+        .v4Body,
+        .v4Head,
+        .v4ExpressionPaw,
+        .v4PropFX,
+    ]
+
+    static func resourceName(for atlas: NexiAtlasID) -> String {
+        switch atlas {
+        case .character: "NexiCharacterAtlas"
+        case .face: "NexiFaceAtlas"
+        case .headBase: "NexiHeadBase"
+        case .v4Body: "NexiV4BodyAtlas"
+        case .v4Head: "NexiV4HeadAtlas"
+        case .v4ExpressionPaw: "NexiV4ExpressionPawAtlas"
+        case .v4PropFX: "NexiV4PropFXAtlas"
+        case .v4Neutral: "NexiV4Neutral"
+        }
     }
 }
 
 enum NexiAssetCatalog {
-    static let atlasNames = [
-        "NexiCharacterAtlas",
-        "NexiFaceAtlas",
-        "NexiHeadBase",
-    ]
+    static let atlasNames = NexiAtlasID.allCases.map(
+        NexiAtlasResourceCatalog.resourceName
+    )
 
     static func resourceURL(named name: String) -> URL? {
         Bundle.module.url(forResource: name, withExtension: "png")

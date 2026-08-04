@@ -4,30 +4,54 @@ import Foundation
 enum NexiNodeID: String, CaseIterable, Codable, Hashable, Sendable {
     case root
     case body
+    case pelvis
     case tail
+    case tailTip
     case torso
+    case leftLeg
+    case rightLeg
+    case leftFoot
+    case rightFoot
     case leftArm
     case rightArm
     case waveArm
+    case waveForearm
+    case wavePaw
     case head
     case leftEar
     case rightEar
+    case leftEarInner
+    case rightEarInner
+    case hairTuft
     case headBase
     case eyes
+    case leftEye
+    case rightEye
+    case leftLid
+    case rightLid
     case closedEyes
     case happyMouth
     case surpriseMouth
     case neutralBrows
+    case leftBrow
+    case rightBrow
     case curiousBrows
+    case curiousLeftBrow
+    case curiousRightBrow
     case prop
     case accentA
     case accentB
 }
 
-enum NexiAtlasID: String, Codable, Hashable, Sendable {
+enum NexiAtlasID: String, CaseIterable, Codable, Hashable, Sendable {
     case character
     case face
     case headBase
+    case v4Body
+    case v4Head
+    case v4ExpressionPaw
+    case v4PropFX
+    case v4Neutral
 }
 
 struct NexiNormalizedRect: Codable, Equatable, Sendable {
@@ -265,6 +289,16 @@ enum NexiPropKind: Equatable, Sendable {
     case sleep
     case note
     case chatBubbles
+    case archiveBox
+    case map
+    case telescope
+    case photoFrame
+    case wateringCan
+    case chatPlant
+    case star
+    case constellation
+    case footprints
+    case idea
 }
 
 struct NexiSceneDefinition: Equatable, Sendable {

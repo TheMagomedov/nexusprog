@@ -17,139 +17,281 @@ enum NexiSceneLibrary {
         scenes[id]!
     }
 
+    /// V4 runtime puppet assembled from the animation-ready atlas set. The
+    /// bind pose deliberately uses a relaxed, asymmetric silhouette; action
+    /// clips then move independent face, ear, limb, foot and tail controls.
     private static let rigNodes: [NexiRigNodeDefinition] = [
-        group(.root, parent: nil, pivot: CGPoint(x: 0.5, y: 0.80), z: 0),
+        group(.root, parent: nil, pivot: CGPoint(x: 0.5, y: 0.84), z: 0),
         art(
             .tail,
             parent: .root,
-            atlas: .character,
-            pixels: (96, 438, 266, 311, 1_254, 1_254),
-            frame: CGRect(x: 20, y: 105, width: 94, height: 110),
-            pivot: CGPoint(x: 0.83, y: 0.83),
+            atlas: .v4Body,
+            pixels: (577, 968, 322, 228, 1_254, 1_254),
+            frame: CGRect(x: 18, y: 122, width: 113, height: 80),
+            pivot: CGPoint(x: 0.88, y: 0.56),
             z: 1
         ),
-        group(.body, parent: .root, pivot: CGPoint(x: 0.5, y: 0.78), z: 2),
+        group(
+            .tailTip,
+            parent: .tail,
+            pivot: CGPoint(x: 0.18, y: 0.52),
+            z: 2
+        ),
+        group(.body, parent: .root, pivot: CGPoint(x: 0.5, y: 0.82), z: 3),
+        group(
+            .pelvis,
+            parent: .body,
+            pivot: CGPoint(x: 0.5, y: 0.76),
+            z: 1
+        ),
         art(
             .torso,
             parent: .body,
-            atlas: .character,
-            pixels: (478, 64, 266, 355, 1_254, 1_254),
-            frame: CGRect(x: 86.5, y: 108, width: 83, height: 111),
-            pivot: CGPoint(x: 0.5, y: 0.16),
+            atlas: .v4Body,
+            pixels: (408, 43, 162, 267, 1_254, 1_254),
+            frame: CGRect(x: 92, y: 105, width: 72, height: 119),
+            pivot: CGPoint(x: 0.5, y: 0.18),
+            z: 3
+        ),
+        art(
+            .leftLeg,
+            parent: .pelvis,
+            atlas: .v4Body,
+            pixels: (116, 675, 109, 194, 1_254, 1_254),
+            frame: CGRect(x: 98, y: 158, width: 36, height: 64),
+            pivot: CGPoint(x: 0.52, y: 0.12),
             z: 2
+        ),
+        art(
+            .rightLeg,
+            parent: .pelvis,
+            atlas: .v4Body,
+            pixels: (405, 675, 106, 194, 1_254, 1_254),
+            frame: CGRect(x: 129, y: 158, width: 35, height: 64),
+            pivot: CGPoint(x: 0.48, y: 0.12),
+            z: 3
+        ),
+        art(
+            .leftFoot,
+            parent: .pelvis,
+            atlas: .v4Body,
+            pixels: (73, 1_024, 115, 106, 1_254, 1_254),
+            frame: CGRect(x: 96, y: 207, width: 38, height: 25),
+            pivot: CGPoint(x: 0.55, y: 0.18),
+            z: 4
+        ),
+        art(
+            .rightFoot,
+            parent: .pelvis,
+            atlas: .v4Body,
+            pixels: (354, 1_024, 116, 106, 1_254, 1_254),
+            frame: CGRect(x: 130, y: 207, width: 39, height: 25),
+            pivot: CGPoint(x: 0.45, y: 0.18),
+            z: 5
         ),
         art(
             .leftArm,
             parent: .body,
-            atlas: .character,
-            pixels: (445, 469, 135, 270, 1_254, 1_254),
-            frame: CGRect(x: 75, y: 111, width: 42, height: 84),
+            atlas: .v4Body,
+            pixels: (705, 69, 129, 245, 1_254, 1_254),
+            frame: CGRect(x: 76, y: 109, width: 39, height: 74),
             pivot: CGPoint(x: 0.58, y: 0.08),
-            z: 3
+            z: 5
         ),
         art(
             .rightArm,
             parent: .body,
-            atlas: .character,
-            pixels: (708, 469, 135, 270, 1_254, 1_254),
-            frame: CGRect(x: 139, y: 111, width: 42, height: 84),
+            atlas: .v4Body,
+            pixels: (1_002, 69, 128, 245, 1_254, 1_254),
+            frame: CGRect(x: 147, y: 109, width: 39, height: 74),
             pivot: CGPoint(x: 0.42, y: 0.08),
-            z: 3
+            z: 6
         ),
-        art(
+        group(
             .waveArm,
             parent: .body,
-            atlas: .character,
-            pixels: (952, 483, 229, 196, 1_254, 1_254),
-            frame: CGRect(x: 143, y: 79, width: 77, height: 66),
-            pivot: CGPoint(x: 0.13, y: 0.76),
-            z: 4,
+            pivot: CGPoint(x: 0.30, y: 0.82),
+            z: 7,
             opacity: 0
         ),
-        group(.head, parent: .root, pivot: CGPoint(x: 0.5, y: 0.57), z: 10),
+        art(
+            .wavePaw,
+            parent: .waveArm,
+            atlas: .v4ExpressionPaw,
+            pixels: (77, 669, 150, 194, 1_254, 1_254),
+            frame: CGRect(x: 143, y: 53, width: 50, height: 65),
+            pivot: CGPoint(x: 0.5, y: 0.90),
+            z: 2
+        ),
+        group(.head, parent: .root, pivot: CGPoint(x: 0.5, y: 0.62), z: 10),
         art(
             .leftEar,
             parent: .head,
-            atlas: .character,
-            pixels: (797, 86, 202, 270, 1_254, 1_254),
-            frame: CGRect(x: 66, y: 18, width: 48, height: 64),
+            atlas: .v4Head,
+            pixels: (405, 70, 188, 265, 1_254, 1_254),
+            frame: CGRect(x: 62, y: 16, width: 57, height: 84),
             pivot: CGPoint(x: 0.62, y: 0.90),
+            z: 1
+        ),
+        art(
+            .leftEarInner,
+            parent: .leftEar,
+            atlas: .v4Head,
+            pixels: (116, 407, 124, 216, 1_254, 1_254),
+            frame: CGRect(x: 13, y: 16, width: 30, height: 55),
+            pivot: CGPoint(x: 0.5, y: 0.88),
             z: 1
         ),
         art(
             .rightEar,
             parent: .head,
-            atlas: .character,
-            pixels: (1_016, 86, 203, 269, 1_254, 1_254),
-            frame: CGRect(x: 141, y: 18, width: 48, height: 64),
+            atlas: .v4Head,
+            pixels: (704, 70, 174, 265, 1_254, 1_254),
+            frame: CGRect(x: 137, y: 14, width: 55, height: 86),
             pivot: CGPoint(x: 0.38, y: 0.90),
+            z: 2
+        ),
+        art(
+            .rightEarInner,
+            parent: .rightEar,
+            atlas: .v4Head,
+            pixels: (388, 407, 124, 216, 1_254, 1_254),
+            frame: CGRect(x: 12, y: 16, width: 30, height: 55),
+            pivot: CGPoint(x: 0.5, y: 0.88),
             z: 1
         ),
         art(
             .headBase,
             parent: .head,
-            atlas: .headBase,
-            pixels: (159, 150, 961, 857, 1_254, 1_254),
-            frame: CGRect(x: 52, y: 40, width: 152, height: 135.5),
-            pivot: CGPoint(x: 0.5, y: 0.84),
+            atlas: .v4Head,
+            pixels: (53, 102, 286, 236, 1_254, 1_254),
+            frame: CGRect(x: 52, y: 48, width: 151, height: 124),
+            pivot: CGPoint(x: 0.5, y: 0.82),
+            z: 3
+        ),
+        art(
+            .hairTuft,
+            parent: .head,
+            atlas: .v4Head,
+            pixels: (1_025, 128, 155, 145, 1_254, 1_254),
+            frame: CGRect(x: 108, y: 31, width: 45, height: 42),
+            pivot: CGPoint(x: 0.5, y: 0.82),
+            z: 4
+        ),
+        group(.eyes, parent: .head, pivot: CGPoint(x: 0.5, y: 0.5), z: 5),
+        art(
+            .leftEye,
+            parent: .eyes,
+            atlas: .v4Head,
+            pixels: (708, 464, 139, 125, 1_254, 1_254),
+            frame: CGRect(x: 92, y: 99, width: 36, height: 32),
+            pivot: CGPoint(x: 0.5, y: 0.5),
+            z: 1
+        ),
+        art(
+            .rightEye,
+            parent: .eyes,
+            atlas: .v4Head,
+            pixels: (1_008, 464, 137, 125, 1_254, 1_254),
+            frame: CGRect(x: 130, y: 99, width: 35, height: 32),
+            pivot: CGPoint(x: 0.5, y: 0.5),
             z: 2
         ),
         art(
-            .eyes,
-            parent: .head,
-            atlas: .face,
-            pixels: (971, 288, 268, 112, 1_774, 887),
-            frame: CGRect(x: 88, y: 104, width: 80, height: 34),
-            pivot: CGPoint(x: 0.5, y: 0.5),
+            .leftLid,
+            parent: .eyes,
+            atlas: .v4Head,
+            pixels: (111, 733, 130, 122, 1_254, 1_254),
+            frame: CGRect(x: 93, y: 86, width: 34, height: 18),
+            pivot: CGPoint(x: 0.5, y: 0.88),
+            z: 3
+        ),
+        art(
+            .rightLid,
+            parent: .eyes,
+            atlas: .v4Head,
+            pixels: (382, 733, 132, 122, 1_254, 1_254),
+            frame: CGRect(x: 131, y: 86, width: 34, height: 18),
+            pivot: CGPoint(x: 0.5, y: 0.88),
             z: 4
         ),
         art(
             .closedEyes,
             parent: .head,
-            atlas: .face,
-            pixels: (1_379, 332, 296, 47, 1_774, 887),
-            frame: CGRect(x: 91, y: 113, width: 74, height: 12),
+            atlas: .v4Head,
+            pixels: (660, 1_040, 223, 36, 1_254, 1_254),
+            frame: CGRect(x: 93, y: 112, width: 70, height: 11),
             pivot: CGPoint(x: 0.5, y: 0.5),
-            z: 5,
+            z: 8,
             opacity: 0
         ),
         art(
             .happyMouth,
             parent: .head,
-            atlas: .face,
-            pixels: (182, 644, 159, 99, 1_774, 887),
-            frame: CGRect(x: 110, y: 139, width: 36, height: 22),
+            atlas: .v4ExpressionPaw,
+            pixels: (58, 140, 197, 95, 1_254, 1_254),
+            frame: CGRect(x: 94, y: 126, width: 68, height: 33),
             pivot: CGPoint(x: 0.5, y: 0.5),
-            z: 5
+            z: 7
         ),
         art(
             .surpriseMouth,
             parent: .head,
-            atlas: .face,
-            pixels: (662, 649, 69, 93, 1_774, 887),
-            frame: CGRect(x: 121, y: 139, width: 14, height: 20),
+            atlas: .v4ExpressionPaw,
+            pixels: (1_007, 124, 188, 119, 1_254, 1_254),
+            frame: CGRect(x: 98, y: 123, width: 63, height: 40),
             pivot: CGPoint(x: 0.5, y: 0.5),
-            z: 6,
+            z: 8,
             opacity: 0
         ),
-        art(
+        group(
             .neutralBrows,
             parent: .head,
-            atlas: .face,
-            pixels: (983, 662, 247, 49, 1_774, 887),
-            frame: CGRect(x: 94, y: 96, width: 68, height: 13),
             pivot: CGPoint(x: 0.5, y: 0.5),
-            z: 6
+            z: 9
         ),
         art(
+            .leftBrow,
+            parent: .neutralBrows,
+            atlas: .v4Head,
+            pixels: (696, 756, 165, 58, 1_254, 1_254),
+            frame: CGRect(x: 95, y: 83, width: 31, height: 9),
+            pivot: CGPoint(x: 0.5, y: 0.5),
+            z: 1
+        ),
+        art(
+            .rightBrow,
+            parent: .neutralBrows,
+            atlas: .v4Head,
+            pixels: (987, 754, 162, 59, 1_254, 1_254),
+            frame: CGRect(x: 133, y: 83, width: 31, height: 9),
+            pivot: CGPoint(x: 0.5, y: 0.5),
+            z: 2
+        ),
+        group(
             .curiousBrows,
             parent: .head,
-            atlas: .face,
-            pixels: (1_409, 625, 243, 59, 1_774, 887),
-            frame: CGRect(x: 94, y: 94, width: 68, height: 16),
             pivot: CGPoint(x: 0.5, y: 0.5),
-            z: 7,
+            z: 10,
             opacity: 0
+        ),
+        art(
+            .curiousLeftBrow,
+            parent: .curiousBrows,
+            atlas: .v4Head,
+            pixels: (696, 756, 165, 58, 1_254, 1_254),
+            frame: CGRect(x: 95, y: 81, width: 31, height: 9),
+            pivot: CGPoint(x: 0.5, y: 0.5),
+            z: 1
+        ),
+        art(
+            .curiousRightBrow,
+            parent: .curiousBrows,
+            atlas: .v4Head,
+            pixels: (987, 754, 162, 59, 1_254, 1_254),
+            frame: CGRect(x: 133, y: 87, width: 31, height: 9),
+            pivot: CGPoint(x: 0.5, y: 0.5),
+            z: 2
         ),
         group(.prop, parent: .root, pivot: CGPoint(x: 0.5, y: 0.5), z: 20),
         group(.accentA, parent: .root, pivot: CGPoint(x: 0.5, y: 0.5), z: 21),
@@ -339,6 +481,13 @@ enum NexiSceneLibrary {
         case .note:
             return noteRead(id)
         case .chatBubbles:
+            return connectBubbles(id)
+        case .archiveBox:
+            return sleepyDream(id)
+        case .map, .telescope, .footprints, .idea:
+            return magnifierScan(id)
+        case .photoFrame, .wateringCan, .chatPlant,
+             .star, .constellation:
             return connectBubbles(id)
         case .none:
             return secondaryIdle(id)
@@ -800,7 +949,8 @@ enum NexiSceneLibrary {
         _ id: NexiNodeID,
         parent: NexiNodeID?,
         pivot: CGPoint,
-        z: Int
+        z: Int,
+        opacity: Float = 1
     ) -> NexiRigNodeDefinition {
         NexiRigNodeDefinition(
             id: id,
@@ -810,7 +960,7 @@ enum NexiSceneLibrary {
             frame: CGRect(origin: .zero, size: NexiRigDefinition.canvasSize),
             pivot: pivot,
             zIndex: z,
-            baseOpacity: 1
+            baseOpacity: opacity
         )
     }
 

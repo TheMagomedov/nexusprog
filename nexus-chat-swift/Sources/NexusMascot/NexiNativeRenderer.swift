@@ -12,24 +12,23 @@ private enum NexiAnimationChannel {
 private final class NexiAtlasStore {
     static let shared = NexiAtlasStore()
 
-    private let images: [NexiAtlasID: CGImage]
+    private var images: [NexiAtlasID: CGImage] = [:]
+    private var unavailableAtlases: Set<NexiAtlasID> = []
 
-    private init() {
-        var loaded: [NexiAtlasID: CGImage] = [:]
-        if let image = Self.load(named: "NexiCharacterAtlas") {
-            loaded[.character] = image
-        }
-        if let image = Self.load(named: "NexiFaceAtlas") {
-            loaded[.face] = image
-        }
-        if let image = Self.load(named: "NexiHeadBase") {
-            loaded[.headBase] = image
-        }
-        images = loaded
-    }
+    private init() {}
 
     func image(for atlas: NexiAtlasID) -> CGImage? {
-        images[atlas]
+        if let image = images[atlas] {
+            return image
+        }
+        guard !unavailableAtlases.contains(atlas) else { return nil }
+        let name = NexiAtlasResourceCatalog.resourceName(for: atlas)
+        guard let image = Self.load(named: name) else {
+            unavailableAtlases.insert(atlas)
+            return nil
+        }
+        images[atlas] = image
+        return image
     }
 
     private static func load(named name: String) -> CGImage? {
@@ -213,6 +212,30 @@ private final class NexiRig {
         installProp(prop)
     }
 
+    /// Rebinds the story prop before an autonomous V4 performance. The
+    /// container remains hidden until its authored opacity track begins.
+    func prepareProp(_ prop: NexiPropKind) {
+        installProp(prop)
+    }
+
+    /// Removes every render-server animation and restores the authored model
+    /// values. This is intentionally different from lifecycle pausing: it is
+    /// used only when the user asks for a static mascot.
+    func resetToBindPose(expression: NexiExpression) {
+        setPaused(false)
+        emitterStopTask?.cancel()
+        sparkleEmitter.birthRate = 0
+        clearAnimations(on: .action)
+        clearAnimations(on: .ambient)
+        for value in channels.values {
+            value.attention.removeAllAnimations()
+            value.attention.transform = CATransform3DIdentity
+            value.content.removeAllAnimations()
+        }
+        shadow.removeAllAnimations()
+        configure(expression: expression, prop: .none)
+    }
+
     func channel(
         _ id: NexiNodeID,
         animationChannel: NexiAnimationChannel
@@ -240,6 +263,57 @@ private final class NexiRig {
                 value.content.removeAnimation(forKey: key)
             }
         }
+        if case .action = channel {
+            for key in shadow.animationKeys() ?? []
+            where key.hasPrefix("nexi.shadow.action") {
+                shadow.removeAnimation(forKey: key)
+            }
+        }
+    }
+
+    func animateContactShadow(for clip: NexiClipDefinition) {
+        guard let rootTrack = clip.transformTracks.first(where: {
+            $0.node == .root
+        }) else { return }
+
+        let transform = CAKeyframeAnimation(keyPath: "transform")
+        transform.keyTimes = rootTrack.keyframes.map {
+            NSNumber(value: $0.time)
+        }
+        transform.values = rootTrack.keyframes.map { frame in
+            let lift = max(0, -frame.value.y)
+            let compression = max(0, frame.value.y)
+            let scaleX = max(
+                0.70,
+                1 - lift / 42 + compression / 90
+            )
+            let scaleY = max(
+                0.56,
+                1 - lift / 30 + compression / 120
+            )
+            return NSValue(
+                caTransform3D: CATransform3DMakeScale(
+                    scaleX,
+                    scaleY,
+                    1
+                )
+            )
+        }
+        transform.timingFunctions = rootTrack.keyframes.dropFirst().map {
+            NexiAnimationCompiler.timingFunction($0.timing)
+        }
+        NexiAnimationCompiler.configure(transform, clip: clip)
+        shadow.add(transform, forKey: "nexi.shadow.action.transform")
+
+        let opacity = CAKeyframeAnimation(keyPath: "opacity")
+        opacity.keyTimes = transform.keyTimes
+        opacity.values = rootTrack.keyframes.map { frame in
+            let lift = max(0, -frame.value.y)
+            return Float(max(0.56, 1 - lift / 32))
+        }
+        opacity.timingFunctions = transform.timingFunctions
+        NexiAnimationCompiler.configure(opacity, clip: clip)
+        shadow.add(opacity, forKey: "nexi.shadow.action.opacity")
     }
 
     func settleGaze() {
@@ -459,6 +533,22 @@ private final class NexiRig {
         root.frame = CGRect(origin: .zero, size: NexiRigDefinition.canvasSize)
         root.actions = ["opacity": NSNull(), "transform": NSNull()]
 
+        if let sprite = v4PropSprite(for: kind),
+           let atlas = NexiAtlasStore.shared.image(for: .v4PropFX)
+        {
+            let artwork = CALayer()
+            artwork.frame = sprite.frame
+            artwork.contents = atlas
+            artwork.contentsRect = sprite.contentsRect.cgRect
+            artwork.contentsGravity = .resizeAspect
+            artwork.contentsScale = UIScreen.main.scale
+            artwork.minificationFilter = .trilinear
+            artwork.magnificationFilter = .linear
+            artwork.allowsEdgeAntialiasing = true
+            root.addSublayer(artwork)
+            return root
+        }
+
         switch kind {
         case .paperPlane:
             let shape = CAShapeLayer()
@@ -589,10 +679,79 @@ private final class NexiRig {
             root.addSublayer(left)
             root.addSublayer(right)
 
-        case .none:
+        case .archiveBox, .map, .telescope, .photoFrame,
+             .wateringCan, .chatPlant, .star, .constellation,
+             .footprints, .idea, .none:
             break
         }
         return root
+    }
+
+    private static func v4PropSprite(
+        for kind: NexiPropKind
+    ) -> (contentsRect: NexiNormalizedRect, frame: CGRect)? {
+        let pixels: (Double, Double, Double, Double)
+        let frame: CGRect
+        switch kind {
+        case .paperPlane:
+            pixels = (68, 97, 212, 180)
+            frame = CGRect(x: 160, y: 65, width: 50, height: 43)
+        case .phone:
+            pixels = (413, 76, 132, 223)
+            frame = CGRect(x: 178, y: 105, width: 32, height: 54)
+        case .magnifier:
+            pixels = (681, 82, 175, 217)
+            frame = CGRect(x: 164, y: 62, width: 50, height: 62)
+        case .note:
+            pixels = (985, 105, 183, 173)
+            frame = CGRect(x: 164, y: 88, width: 52, height: 49)
+        case .archiveBox:
+            pixels = (71, 397, 196, 178)
+            frame = CGRect(x: 159, y: 92, width: 59, height: 54)
+        case .map:
+            pixels = (375, 397, 213, 163)
+            frame = CGRect(x: 156, y: 79, width: 64, height: 49)
+        case .telescope:
+            pixels = (679, 370, 172, 213)
+            frame = CGRect(x: 160, y: 70, width: 56, height: 69)
+        case .photoFrame:
+            pixels = (980, 384, 189, 203)
+            frame = CGRect(x: 164, y: 77, width: 52, height: 56)
+        case .wateringCan:
+            pixels = (62, 667, 241, 188)
+            frame = CGRect(x: 153, y: 79, width: 68, height: 53)
+        case .chatPlant:
+            pixels = (400, 675, 164, 168)
+            frame = CGRect(x: 163, y: 76, width: 54, height: 55)
+        case .chatBubbles:
+            pixels = (657, 674, 220, 183)
+            frame = CGRect(x: 155, y: 74, width: 64, height: 53)
+        case .star:
+            pixels = (992, 670, 175, 192)
+            frame = CGRect(x: 171, y: 65, width: 43, height: 47)
+        case .footprints:
+            pixels = (393, 945, 138, 202)
+            frame = CGRect(x: 168, y: 66, width: 39, height: 57)
+        case .idea:
+            pixels = (656, 962, 223, 174)
+            frame = CGRect(x: 158, y: 67, width: 63, height: 49)
+        case .constellation:
+            pixels = (965, 957, 214, 192)
+            frame = CGRect(x: 158, y: 64, width: 61, height: 55)
+        case .sleep, .none:
+            return nil
+        }
+        return (
+            NexiNormalizedRect.pixels(
+                x: pixels.0,
+                y: pixels.1,
+                width: pixels.2,
+                height: pixels.3,
+                atlasWidth: 1_254,
+                atlasHeight: 1_254
+            ),
+            frame
+        )
     }
 
     private static func bubbleLayer(
@@ -749,6 +908,9 @@ private enum NexiAnimationCompiler {
             }
         )
         rig.clearAnimations(on: channel)
+        if case .action = channel {
+            rig.animateContactShadow(for: clip)
+        }
         for track in clip.transformTracks {
             guard let layer = rig.channel(
                 track.node,
@@ -817,7 +979,7 @@ private enum NexiAnimationCompiler {
         }
     }
 
-    private static func configure(
+    fileprivate static func configure(
         _ animation: CAKeyframeAnimation,
         clip: NexiClipDefinition
     ) {
@@ -830,7 +992,7 @@ private enum NexiAnimationCompiler {
         }
     }
 
-    private static func timingFunction(
+    fileprivate static func timingFunction(
         _ timing: NexiTiming
     ) -> CAMediaTimingFunction {
         switch timing {
@@ -850,14 +1012,15 @@ private enum NexiAnimationCompiler {
 final class NexiCharacterControl: UIView {
     struct Configuration: Equatable {
         let scene: NexiSceneID
-        let shouldAnimate: Bool
+        let playbackMode: NexiPlaybackMode
         let suppressFlashing: Bool
     }
 
-    private let rig = NexiRig(definition: NexiSceneLibrary.rig)
+    private let rig = NexiRig(definition: NexiRigV4RuntimeBridge.runtimeRig)
     private var configuration: Configuration?
     private var scene = NexiSceneLibrary.definition(for: .emptyInbox)
     private var director = NexiSceneDirector(seed: 0x4E45_5849)
+    private var behaviorDirector = NexiBehaviorDirector(seed: 0x4E45_5849_5633)
     private var idleTask: Task<Void, Never>?
     private var blinkTask: Task<Void, Never>?
     private var gazeTask: Task<Void, Never>?
@@ -866,8 +1029,10 @@ final class NexiCharacterControl: UIView {
     private var sceneTransitionOverlay: CALayer?
     private var actionEndUptime: TimeInterval?
     private var remainingActionDuration: TimeInterval?
+    private var actionOwnsAttention = false
     private var hasPlayedIntro = false
     private var isPlaybackRunning = false
+    private var appliedPlaybackMode: NexiPlaybackMode?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -909,7 +1074,7 @@ final class NexiCharacterControl: UIView {
         let shouldCrossfade = sceneChanged
             && self.configuration != nil
             && isPlaybackRunning
-            && configuration.shouldAnimate
+            && configuration.playbackMode == .playing
             && window != nil
             && !bounds.isEmpty
         if shouldCrossfade {
@@ -920,14 +1085,18 @@ final class NexiCharacterControl: UIView {
         if sceneChanged {
             stopScheduledWork(clearAction: true)
             isPlaybackRunning = false
+            appliedPlaybackMode = nil
             rig.setPaused(true)
             scene = NexiSceneLibrary.definition(for: configuration.scene)
-            director = NexiSceneDirector(
-                seed: Self.seed(for: configuration.scene)
-                    ^ UInt64.random(in: UInt64.min...UInt64.max)
+            let sessionSeed = Self.seed(for: configuration.scene)
+                ^ UInt64.random(in: UInt64.min...UInt64.max)
+            director = NexiSceneDirector(seed: sessionSeed)
+            behaviorDirector = NexiBehaviorDirector(
+                seed: sessionSeed ^ 0x5633_A11C_E5E1_2026
             )
             rig.configure(expression: scene.expression, prop: scene.prop)
             hasPlayedIntro = false
+            actionOwnsAttention = false
         }
         refreshPlayback()
         if shouldCrossfade {
@@ -1007,30 +1176,57 @@ final class NexiCharacterControl: UIView {
     }
 
     private func refreshPlayback() {
-        let shouldRun = configuration?.shouldAnimate == true && window != nil
-        guard shouldRun != isPlaybackRunning else { return }
-        isPlaybackRunning = shouldRun
-        if shouldRun {
+        guard let configuredMode = configuration?.playbackMode else { return }
+        let mode: NexiPlaybackMode = configuredMode == .playing && window == nil
+            ? .suspended
+            : configuredMode
+        guard mode != appliedPlaybackMode else { return }
+        appliedPlaybackMode = mode
+
+        switch mode {
+        case .playing:
+            isPlaybackRunning = true
             rig.setPaused(false)
             startAmbientIfNeeded()
             if hasPlayedIntro {
-                resumeActionCleanupIfNeeded()
-                scheduleMoment(after: director.nextIdleDelay())
+                let now = ProcessInfo.processInfo.systemUptime
+                let resumedDuration = resumeActionCleanupIfNeeded(now: now)
+                scheduleMoment(
+                    after: NexiActionSchedule.delayBeforeNextMoment(
+                        idleDelay: director.nextIdleDelay(),
+                        pausedDuration: resumedDuration,
+                        deadline: actionEndUptime,
+                        now: now
+                    )
+                )
             } else {
                 hasPlayedIntro = true
-                playAction(scene.intro, sparkleIntensity: 0.5)
+                playAction(
+                    scene.intro,
+                    sparkleIntensity: 0.5,
+                    ownsAttention: true
+                )
                 scheduleMoment(
                     after: scene.intro.duration + director.nextIdleDelay()
                 )
             }
-            scheduleBlink()
-            scheduleGaze()
-        } else {
+            if !actionOwnsAttention {
+                scheduleBlink()
+                scheduleGaze()
+            }
+        case .suspended:
+            isPlaybackRunning = false
             pauseActionCleanup()
             idleTask?.cancel()
             blinkTask?.cancel()
             gazeTask?.cancel()
             rig.setPaused(true)
+        case .staticPose:
+            isPlaybackRunning = false
+            stopScheduledWork(clearAction: false)
+            removeSceneTransitionOverlay()
+            rig.resetToBindPose(expression: scene.expression)
+            hasPlayedIntro = false
         }
     }
 
@@ -1056,11 +1252,64 @@ final class NexiCharacterControl: UIView {
                 return
             }
             guard let self, self.isPlaybackRunning else { return }
-            let clip = self.director.nextMoment(from: self.scene)
-            self.playAction(clip, sparkleIntensity: 0.48)
-            self.scheduleMoment(
-                after: clip.duration + self.director.nextIdleDelay()
+            let now = ProcessInfo.processInfo.systemUptime
+            let remaining = NexiActionSchedule.remainingDuration(
+                pausedDuration: self.remainingActionDuration,
+                deadline: self.actionEndUptime,
+                now: now
             )
+            if remaining > 0.02 {
+                self.scheduleMoment(after: remaining + 0.03)
+                return
+            }
+            let context = NexiBehaviorRuntimeProfile.context(
+                for: self.scene.id
+            )
+            if let event = self.behaviorDirector.nextEvent(
+                in: context,
+                at: ProcessInfo.processInfo.systemUptime
+            ) {
+                if let story = NexiSceneCatalogV4.definition(
+                    for: event.behaviorID
+                ) {
+                    self.rig.prepareProp(
+                        NexiV4RuntimePropResolver.resolve(
+                            story,
+                            fallback: self.scene.prop
+                        )
+                    )
+                } else {
+                    self.rig.prepareProp(self.scene.prop)
+                }
+                let authoredClip = NexiBehaviorClipResolver.resolve(
+                    event,
+                    in: self.scene
+                )
+                let clip = NexiBehaviorMotionAdapter.adapt(
+                    authoredClip,
+                    variation: event.variation
+                )
+                self.playAction(
+                    clip,
+                    sparkleIntensity: Self.sparkleIntensity(for: event),
+                    ownsAttention: event.eventClass != .micro
+                )
+                self.scheduleMoment(
+                    after: clip.duration + event.suggestedRest
+                )
+            } else {
+                // The production catalog always resolves. This fallback keeps
+                // previews safe if a future catalog is temporarily incomplete.
+                let clip = self.director.nextMoment(from: self.scene)
+                self.playAction(
+                    clip,
+                    sparkleIntensity: 0.32,
+                    ownsAttention: true
+                )
+                self.scheduleMoment(
+                    after: clip.duration + self.director.nextIdleDelay()
+                )
+            }
         }
     }
 
@@ -1108,9 +1357,18 @@ final class NexiCharacterControl: UIView {
 
     private func playAction(
         _ clip: NexiClipDefinition,
-        sparkleIntensity: Float
+        sparkleIntensity: Float,
+        ownsAttention: Bool = false
     ) {
         actionCleanupTask?.cancel()
+        actionOwnsAttention = ownsAttention
+        if ownsAttention {
+            blinkTask?.cancel()
+            gazeTask?.cancel()
+            blinkTask = nil
+            gazeTask = nil
+            rig.settleGaze()
+        }
         NexiAnimationCompiler.apply(
             clip,
             to: rig,
@@ -1132,6 +1390,7 @@ final class NexiCharacterControl: UIView {
             rig.clearAnimations(on: .action)
             actionEndUptime = nil
             remainingActionDuration = nil
+            actionOwnsAttention = false
             return
         }
         actionCleanupTask = Task { @MainActor [weak self] in
@@ -1144,24 +1403,35 @@ final class NexiCharacterControl: UIView {
             self.rig.clearAnimations(on: .action)
             self.actionEndUptime = nil
             self.remainingActionDuration = nil
+            let shouldResumeAttention = self.actionOwnsAttention
+            self.actionOwnsAttention = false
+            if shouldResumeAttention, self.isPlaybackRunning {
+                self.scheduleBlink()
+                self.scheduleGaze()
+            }
         }
     }
 
     private func pauseActionCleanup() {
         actionCleanupTask?.cancel()
         actionCleanupTask = nil
-        if let end = actionEndUptime {
-            remainingActionDuration = max(
-                0,
-                end - ProcessInfo.processInfo.systemUptime
-            )
-        }
+        remainingActionDuration = NexiActionSchedule.remainingDuration(
+            pausedDuration: remainingActionDuration,
+            deadline: actionEndUptime,
+            now: ProcessInfo.processInfo.systemUptime
+        )
+        actionEndUptime = nil
     }
 
-    private func resumeActionCleanupIfNeeded() {
-        guard let remaining = remainingActionDuration else { return }
-        actionEndUptime = ProcessInfo.processInfo.systemUptime + remaining
+    @discardableResult
+    private func resumeActionCleanupIfNeeded(
+        now: TimeInterval
+    ) -> TimeInterval? {
+        guard let remaining = remainingActionDuration else { return nil }
+        remainingActionDuration = nil
+        actionEndUptime = now + remaining
         scheduleActionCleanup(after: remaining)
+        return remaining
     }
 
     private func stopScheduledWork(clearAction: Bool) {
@@ -1175,6 +1445,7 @@ final class NexiCharacterControl: UIView {
         actionCleanupTask = nil
         actionEndUptime = nil
         remainingActionDuration = nil
+        actionOwnsAttention = false
         if clearAction {
             rig.clearAnimations(on: .action)
             rig.clearAnimations(on: .ambient)
@@ -1186,6 +1457,26 @@ final class NexiCharacterControl: UIView {
         scene.rawValue.utf8.reduce(UInt64(0x4E45_5849)) {
             ($0 &* 1_099_511_628_211) ^ UInt64($1)
         }
+    }
+
+    private static func sparkleIntensity(
+        for event: NexiBehaviorEvent
+    ) -> Float {
+        let base: Float
+        switch event.eventClass {
+        case .micro:
+            base = 0.10
+        case .behavior:
+            base = 0.30
+        case .hero:
+            base = 0.56
+        case .rare:
+            base = 0.78
+        }
+        let amplitude = Float(
+            min(max(event.variation.amplitude, 0.7), 1.25)
+        )
+        return min(0.9, base * amplitude)
     }
 }
 #endif

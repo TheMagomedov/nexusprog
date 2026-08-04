@@ -289,20 +289,21 @@ enum NexiStoryMotionV4 {
       NexiStoryNodeResponseV4(0.92, 2.6, 2.8, 1.34, 0.016)
     case .tail, .tailTip:
       NexiStoryNodeResponseV4(1.08, 5.2, 4.2, 1.28, 0.020)
-    case .leftArm, .rightArm, .waveArm:
+    case .leftArm, .rightArm, .leftForearm, .rightForearm, .waveArm:
       NexiStoryNodeResponseV4(1.0, 6.0, 5.4, 1.18, 0.022)
-    case .waveForearm, .wavePaw:
+    case .leftPaw, .rightPaw, .waveForearm, .wavePaw:
       NexiStoryNodeResponseV4(1.04, 5.6, 5.2, 1.34, 0.020)
     case .leftLeg, .rightLeg:
       NexiStoryNodeResponseV4(0.78, 3.4, 4.0, 0.74, 0.018)
     case .leftFoot, .rightFoot:
       NexiStoryNodeResponseV4(0.84, 3.8, 3.0, 1.08, 0.014)
-    case .eyes, .leftEye, .rightEye:
+    case .eyes, .leftEye, .rightEye, .leftPupil, .rightPupil:
       NexiStoryNodeResponseV4(0.96, 4.2, 2.0, 0.28, 0.010)
     case .neutralBrows, .leftBrow, .rightBrow, .curiousBrows,
       .curiousLeftBrow, .curiousRightBrow:
       NexiStoryNodeResponseV4(0.88, 2.5, 2.0, 0.72, 0.008)
-    case .happyMouth, .surpriseMouth:
+    case .neutralMouth, .happyMouth, .openMouth, .laughMouth,
+      .grinMouth, .surpriseMouth, .poutMouth, .yawnMouth:
       NexiStoryNodeResponseV4(0.64, 1.6, 1.8, 0.24, 0.012)
     case .prop:
       NexiStoryNodeResponseV4(1.0, 9.0, 8.0, 1.0, 0.030)
@@ -310,7 +311,12 @@ enum NexiStoryMotionV4 {
       NexiStoryNodeResponseV4(0.72, 4.0, 5.0, 0.8, 0.028)
     case .closedEyes:
       NexiStoryNodeResponseV4(0.90, 3.8, 1.8, 0.26, 0.010)
-    case .leftEarInner, .rightEarInner, .headBase, .leftLid, .rightLid:
+    case .pelvisArt, .tailBaseArt, .tailTipArt, .leftLegArt, .rightLegArt,
+      .leftUpperArmArt, .rightUpperArmArt, .leftForearmArt,
+      .rightForearmArt, .leftPawArt, .rightPawArt, .leftEarArt,
+      .rightEarArt, .leftEarInner, .rightEarInner, .headBase, .muzzle,
+      .nose, .leftLid, .rightLid, .leftLowerLid, .rightLowerLid,
+      .leftClosedEye, .rightClosedEye:
       .silent
     }
   }

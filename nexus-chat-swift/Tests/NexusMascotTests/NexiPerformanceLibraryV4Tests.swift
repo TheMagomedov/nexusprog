@@ -25,10 +25,10 @@ struct NexiPerformanceLibraryV4Tests {
   func fiveBeatTimeline() {
     let requiredNodes: Set<NexiNodeID> = [
       .root, .body, .pelvis, .torso, .head, .hairTuft, .eyes,
-      .leftEye, .rightEye, .leftEar, .rightEar, .tail,
+      .leftPupil, .rightPupil, .leftEar, .rightEar, .tail, .tailTip,
       .leftLeg, .rightLeg, .leftFoot, .rightFoot,
-      .leftArm, .rightArm, .neutralBrows, .curiousBrows,
-      .happyMouth, .surpriseMouth,
+      .leftArm, .rightArm, .leftForearm, .rightForearm,
+      .leftPaw, .rightPaw, .neutralBrows, .curiousBrows,
     ]
 
     for definition in NexiSceneCatalogV4.standard {
@@ -112,11 +112,17 @@ struct NexiPerformanceLibraryV4Tests {
     }
   }
 
-  @Test("Every clip authors happy, surprise and curious facial swaps")
+  @Test("Every clip authors one crisp V5 mouth plus eye and brow swaps")
   func facialSwaps() {
     let requiredFaceNodes: Set<NexiNodeID> = [
-      .happyMouth, .surpriseMouth, .neutralBrows, .curiousBrows,
+      .neutralMouth, .happyMouth, .openMouth, .laughMouth,
+      .grinMouth, .surpriseMouth, .poutMouth, .yawnMouth,
+      .neutralBrows, .curiousBrows,
       .eyes, .closedEyes,
+    ]
+    let mouthNodes: [NexiNodeID] = [
+      .neutralMouth, .happyMouth, .openMouth, .laughMouth,
+      .grinMouth, .surpriseMouth, .poutMouth, .yawnMouth,
     ]
 
     for definition in NexiSceneCatalogV4.standard {
@@ -125,7 +131,12 @@ struct NexiPerformanceLibraryV4Tests {
         uniqueKeysWithValues: clip.opacityTracks.map { ($0.node, $0) }
       )
       #expect(requiredFaceNodes.isSubset(of: Set(faceTracks.keys)))
-      #expect(Self.hasVariation(faceTracks[.happyMouth]))
+      for index in NexiPerformanceLibraryV4.normalizedKeyframeTimes.indices {
+        let visibleMouths = mouthNodes.reduce(Float.zero) { sum, node in
+          sum + (faceTracks[node]?.keyframes[index].value ?? 0)
+        }
+        #expect(abs(visibleMouths - 1) < 0.000_001)
+      }
       #expect(Self.hasVariation(faceTracks[.curiousBrows]))
     }
   }

@@ -39,24 +39,27 @@ enum NexiPerformanceLibraryV4 {
       .head,
       .hairTuft,
       .eyes,
-      .leftEye,
-      .rightEye,
+      .leftPupil,
+      .rightPupil,
       .leftEar,
       .rightEar,
       .tail,
+      .tailTip,
       .leftLeg,
       .rightLeg,
       .leftFoot,
       .rightFoot,
       .leftArm,
       .rightArm,
+      .leftForearm,
+      .rightForearm,
+      .leftPaw,
+      .rightPaw,
       .neutralBrows,
       .curiousBrows,
-      .happyMouth,
-      .surpriseMouth,
     ]
     if usesWaveReplacement(storyMotion) {
-      animatedNodes += [.waveArm, .wavePaw]
+      animatedNodes += [.waveArm, .waveForearm, .wavePaw]
     }
     var transforms = animatedNodes.map { node in
       motionTrack(
@@ -179,13 +182,14 @@ enum NexiPerformanceLibraryV4 {
     )
     let values: [NexiTransformValue]
     if let impulses = storyMotion?.impulses(for: node), impulses.count == 5 {
-      values = impulses.map {
-        storyValue(
-          base: adjustedAction,
-          impulse: $0,
-          parameters: parameters
-        )
-      } + [.identity]
+      values =
+        impulses.map {
+          storyValue(
+            base: adjustedAction,
+            impulse: $0,
+            parameters: parameters
+          )
+        } + [.identity]
     } else {
       values = [
         .identity,
@@ -215,17 +219,18 @@ enum NexiPerformanceLibraryV4 {
     storyMotion: NexiStoryMotionDescriptorV4?
   ) -> NexiTransformTrack {
     if let authored = storyMotion?.propKeyframes,
-       authored.count == NexiStoryMotionV4.normalizedBeatTimes.count
+      authored.count == NexiStoryMotionV4.normalizedBeatTimes.count
     {
-      let values = authored.map { frame in
-        NexiTransformValue.offset(
-          x: frame.x * parameters.amplitude + parameters.quirk * 0.18,
-          y: frame.y * parameters.amplitude,
-          rotation: frame.rotationDegrees * parameters.amplitude,
-          scaleX: 1 + (frame.scale - 1) * parameters.amplitude,
-          scaleY: 1 + (frame.scale - 1) * parameters.amplitude
-        )
-      } + [.identity]
+      let values =
+        authored.map { frame in
+          NexiTransformValue.offset(
+            x: frame.x * parameters.amplitude + parameters.quirk * 0.18,
+            y: frame.y * parameters.amplitude,
+            rotation: frame.rotationDegrees * parameters.amplitude,
+            scaleX: 1 + (frame.scale - 1) * parameters.amplitude,
+            scaleY: 1 + (frame.scale - 1) * parameters.amplitude
+          )
+        } + [.identity]
       return NexiTransformTrack(
         node: .prop,
         keyframes: zip(normalizedKeyframeTimes, values).enumerated().map {
@@ -294,7 +299,7 @@ enum NexiPerformanceLibraryV4 {
     let peak: Float = tier == .micro ? 0.82 : 1
     let values: [Float]
     if let authored = storyMotion?.propKeyframes,
-       authored.count == NexiStoryMotionV4.normalizedBeatTimes.count
+      authored.count == NexiStoryMotionV4.normalizedBeatTimes.count
     {
       values = authored.map { Float($0.opacity) * peak } + [0]
     } else {
@@ -344,14 +349,46 @@ enum NexiPerformanceLibraryV4 {
       returningTo: base
     )
     let profiles = faces.map(faceOpacity)
-    return [
-      faceTrack(.happyMouth, values: profiles.map(\.happyMouth)),
-      faceTrack(.surpriseMouth, values: profiles.map(\.surpriseMouth)),
+    let mouthNodes: [NexiNodeID] = [
+      .neutralMouth, .happyMouth, .openMouth, .laughMouth,
+      .grinMouth, .surpriseMouth, .poutMouth, .yawnMouth,
+    ]
+    let mouthTracks = mouthNodes.map { node in
+      faceTrack(
+        node,
+        values: faces.map { mouthNode(for: $0) == node ? 1 : 0 }
+      )
+    }
+    return mouthTracks + [
       faceTrack(.neutralBrows, values: profiles.map(\.neutralBrows)),
       faceTrack(.curiousBrows, values: profiles.map(\.curiousBrows)),
       faceTrack(.eyes, values: profiles.map(\.openEyes)),
       faceTrack(.closedEyes, values: profiles.map(\.closedEyes)),
     ]
+  }
+
+  /// Exactly one mouth silhouette is visible at every narrative beat. This
+  /// avoids the milky cross-fade produced by stacking semi-transparent mouths
+  /// and makes speech-like micro expressions read at small empty-state sizes.
+  private static func mouthNode(for face: NexiV4Face) -> NexiNodeID {
+    switch face {
+    case .neutral, .focused:
+      .neutralMouth
+    case .curious, .pleased, .hopeful, .warm, .relieved:
+      .happyMouth
+    case .bashful, .amused:
+      .openMouth
+    case .joyful:
+      .laughMouth
+    case .mischievous, .proud, .heroic:
+      .grinMouth
+    case .surprised, .puzzled, .starry:
+      .surpriseMouth
+    case .cautious:
+      .poutMouth
+    case .sleepy:
+      .yawnMouth
+    }
   }
 
   private static func beatFaces(
@@ -505,9 +542,11 @@ enum NexiPerformanceLibraryV4 {
     let amplitude = parameters.amplitude
     let scaleDelta = impulse.scaleDelta * amplitude
     let isLift = impulse.y < 0
-    let scaleX = foundation.scaleX
+    let scaleX =
+      foundation.scaleX
       + scaleDelta * (isLift ? -0.45 : 0.65)
-    let scaleY = foundation.scaleY
+    let scaleY =
+      foundation.scaleY
       + scaleDelta * (isLift ? 1 : -0.50)
 
     return NexiTransformValue.offset(

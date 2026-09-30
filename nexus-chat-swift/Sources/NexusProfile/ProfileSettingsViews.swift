@@ -23,9 +23,11 @@ public struct ProfileEditorView: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   private let dismiss: () -> Void
+  @State private var saveRequestID: UUID?
 
   #if canImport(PhotosUI)
     @State private var avatarSelection: PhotosPickerItem?
+    @State private var avatarImport = ProfileAvatarImportController()
   #endif
 
   public init(store: ProfileStore, dismiss: @escaping () -> Void = {}) {
@@ -57,34 +59,85 @@ public struct ProfileEditorView: View {
     }
     .modifier(ProfileEditorNavigationBarVisibility())
     .interactiveDismissDisabled(
-      hasDraftChanges || store.isProfileMutationRunning
+      hasDraftChanges || store.isProfileMutationRunning || isAvatarImportRunning
     )
+    .task(id: saveRequestID) {
+      guard let requestID = saveRequestID else { return }
+      await store.waitForMutation()
+      guard !Task.isCancelled, saveRequestID == requestID else { return }
+      saveRequestID = nil
+      if store.errorMessage == nil { dismiss() }
+    }
+    .onDisappear {
+      saveRequestID = nil
+      #if canImport(PhotosUI)
+        cancelAvatarImport()
+      #endif
+    }
   }
 
   private var editorNavigationBar: some View {
-    ZStack {
-      HStack(spacing: 12) {
-        editorNavigationButton("Отмена", action: cancel)
-        Spacer(minLength: 84)
-        editorNavigationButton("Готово", action: saveAndDismiss)
-          .disabled(!draftsAreValid || store.isProfileMutationRunning)
-          .opacity(
-            !draftsAreValid || store.isProfileMutationRunning ? 0.48 : 1
-          )
+    Group {
+      if dynamicTypeSize.isAccessibilitySize {
+        VStack(spacing: 10) {
+          editorTitle
+            .fixedSize(horizontal: false, vertical: true)
+          ViewThatFits(in: .horizontal) {
+            editorNavigationActions(minimumSpacing: 12)
+            VStack(spacing: 8) {
+              editorNavigationButton("Отмена", action: cancel)
+              editorDoneButton
+            }
+            .frame(maxWidth: .infinity)
+          }
+        }
+      } else {
+        ZStack {
+          editorNavigationActions(minimumSpacing: 84)
+          editorTitle
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .padding(.horizontal, 106)
+        }
       }
-
-      Text("Изменить профиль")
-        .font(.headline)
-        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-        .minimumScaleFactor(0.72)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 106)
-        .allowsHitTesting(false)
-        .accessibilityAddTraits(.isHeader)
     }
     .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 68 : 56)
     .padding(.horizontal, ProfileEditorMetrics.horizontalInset)
     .padding(.vertical, 6)
+  }
+
+  private var editorTitle: some View {
+    Text("Изменить профиль")
+      .font(.headline)
+      .multilineTextAlignment(.center)
+      .allowsHitTesting(false)
+      .accessibilityAddTraits(.isHeader)
+  }
+
+  private func editorNavigationActions(minimumSpacing: CGFloat) -> some View {
+    HStack(spacing: 12) {
+      editorNavigationButton("Отмена", action: cancel)
+      Spacer(minLength: minimumSpacing)
+      editorDoneButton
+    }
+  }
+
+  private var editorDoneButton: some View {
+    editorNavigationButton("Готово", action: saveAndDismiss)
+      .disabled(!canSaveProfile)
+      .opacity(canSaveProfile ? 1 : 0.48)
+  }
+
+  private var canSaveProfile: Bool {
+    draftsAreValid && !store.isProfileMutationRunning && !isAvatarImportRunning
+  }
+
+  private var isAvatarImportRunning: Bool {
+    #if canImport(PhotosUI)
+      avatarImport.isImporting
+    #else
+      false
+    #endif
   }
 
   private func editorNavigationButton(
@@ -111,6 +164,7 @@ public struct ProfileEditorView: View {
   private var avatarEditor: some View {
     if let profile = store.profile {
       #if canImport(PhotosUI)
+        let isImporting = isAvatarImportRunning
         PhotosPicker(selection: $avatarSelection, matching: .images) {
           VStack(spacing: 10) {
             ProfileAvatar(
@@ -129,19 +183,25 @@ public struct ProfileEditorView: View {
                   Circle().stroke(Color.primary.opacity(0.18), lineWidth: 3)
                 )
             }
-            Text("Изменить фотографию")
-              .font(.body.weight(.medium))
-              .foregroundStyle(NexusColor.electricBlue)
+            HStack(spacing: 8) {
+              if isImporting {
+                ProgressView().tint(NexusColor.loadingIndicator)
+              }
+              Text(isImporting ? "Готовим фотографию…" : "Изменить фотографию")
+            }
+            .font(.body.weight(.medium))
+            .foregroundStyle(NexusColor.electricBlue)
           }
         }
         .buttonStyle(NexusLiquidPressStyle())
         .disabled(store.isProfileMutationRunning)
         .onChange(of: avatarSelection) { _, item in
           guard let item else { return }
-          Task { await importAvatar(item) }
+          importAvatar(item)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Изменить фотографию профиля")
+        .accessibilityValue(isImporting ? "Подготовка фотографии" : "")
       #else
         ProfileAvatar(
           url: profile.avatarURL,
@@ -237,20 +297,22 @@ public struct ProfileEditorView: View {
   }
 
   private func cancel() {
+    saveRequestID = nil
+    #if canImport(PhotosUI)
+      cancelAvatarImport()
+    #endif
     store.discardProfileDraftChanges()
     dismiss()
   }
 
   private func saveAndDismiss() {
+    guard canSaveProfile else { return }
     guard hasDraftChanges else {
       dismiss()
       return
     }
     store.saveProfileDrafts()
-    Task { @MainActor in
-      await store.waitForMutation()
-      if store.errorMessage == nil { dismiss() }
-    }
+    saveRequestID = UUID()
   }
 
   @ViewBuilder
@@ -306,23 +368,29 @@ public struct ProfileEditorView: View {
 
   #if canImport(PhotosUI)
     @MainActor
-    private func importAvatar(_ item: PhotosPickerItem) async {
-      defer { avatarSelection = nil }
-      do {
+    private func importAvatar(_ item: PhotosPickerItem) {
+      avatarImport.start {
         guard let data = try await item.loadTransferable(type: Data.self) else {
           throw ProfileRemoteError.malformedResponse
         }
         let mediaType = avatarMediaType(item.supportedContentTypes)
-        store.uploadAvatar(
-          try AvatarUpload(
-            data: data,
-            fileName: "avatar.\(mediaType.preferredFileExtension)",
-            mediaType: mediaType
-          )
+        return try AvatarUpload(
+          data: data,
+          fileName: "avatar.\(mediaType.preferredFileExtension)",
+          mediaType: mediaType
         )
-      } catch {
+      } commit: { upload in
+        store.uploadAvatar(upload)
+      } onFailure: { error in
         store.presentLocalError(ProfileStore.userFacingMessage(for: error))
+      } onFinish: {
+        avatarSelection = nil
       }
+    }
+
+    private func cancelAvatarImport() {
+      avatarImport.cancel()
+      avatarSelection = nil
     }
 
     private func avatarMediaType(_ contentTypes: [UTType]) -> AvatarMediaType {
@@ -1391,7 +1459,7 @@ public struct ProfileLanguageView: View {
       Section {
         ProfileInlineNotice(
           message:
-            "Язык сохраняется для текущего аккаунта. Хост приложения применяет локаль через callback магазина.",
+            "Выбранный язык сохраняется для этого аккаунта.",
           tint: NexusColor.success,
           systemImage: "globe.badge.chevron.backward"
         )

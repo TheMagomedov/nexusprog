@@ -5,6 +5,49 @@ import Testing
 
 @Suite("Chat background selection and storage")
 struct NexusChatBackgroundTests {
+    @Test("Custom artwork resolves unchanged bytes once and hides stale images")
+    func customArtworkResolutionRejectsStaleInput() {
+        var resolution = NexusChatBackgroundImageResolution()
+        let first = Data([1, 2, 3])
+        let replacement = Data([4, 5, 6])
+        var decodeCount = 0
+        let decode: (Data) -> Image? = { _ in
+            decodeCount += 1
+            return Image(systemName: "photo")
+        }
+
+        #expect(resolution.image(matching: first) == nil)
+        resolution.resolve(first, using: decode)
+        resolution.resolve(first, using: decode)
+        #expect(decodeCount == 1)
+        #expect(resolution.image(matching: first) != nil)
+
+        // A new account/photo can reach body before onChange resolves it.
+        #expect(resolution.image(matching: replacement) == nil)
+        resolution.resolve(replacement, using: decode)
+        #expect(decodeCount == 2)
+        #expect(resolution.image(matching: first) == nil)
+        #expect(resolution.image(matching: replacement) != nil)
+    }
+
+    @Test("Failed custom artwork resolution clears the image and is cached")
+    func failedCustomArtworkResolutionIsCached() {
+        var resolution = NexusChatBackgroundImageResolution()
+        resolution.resolve(Data([1])) { _ in Image(systemName: "photo") }
+        let invalid = Data([0])
+        var decodeCount = 0
+        let reject: (Data) -> Image? = { _ in
+            decodeCount += 1
+            return nil
+        }
+
+        resolution.resolve(invalid, using: reject)
+        resolution.resolve(invalid, using: reject)
+        #expect(decodeCount == 1)
+        #expect(resolution.image(matching: invalid) == nil)
+        #expect(resolution.image(matching: Data([1])) == nil)
+    }
+
     @Test("Automatic selection resolves to the requested theme defaults")
     func automaticThemeDefaults() {
         #expect(

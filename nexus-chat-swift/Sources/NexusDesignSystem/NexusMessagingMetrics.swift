@@ -35,10 +35,9 @@ public enum NexusConversationMetric {
     /// Full Figma height includes its 28 pt home-indicator region.
     public static let writeBarHeight: CGFloat = 74
     public static let writeBarContentHeight: CGFloat = 42
-    /// The external controls sit close to the safe screen edge while their
-    /// Liquid Glass bloom remains contained. This leaves the central field
-    /// wide enough for an inline reply preview on a 402 pt phone.
-    public static let writeBarHorizontalInset: CGFloat = 10
+    /// Reserve space outside the controls' touch frames for native glass and
+    /// the recording halo without narrowing the central field unnecessarily.
+    public static let writeBarHorizontalInset: CGFloat = 16
     public static let writeBarTopInset: CGFloat = 4
     public static let writeBarBottomInset: CGFloat = 28
     public static let writeBarSpacing: CGFloat = 6
@@ -50,7 +49,6 @@ public enum NexusConversationMetric {
     /// bottom-aligned composer used for multiline messages.
     public static let writeBarTextTopInset: CGFloat = 5
     public static let writeBarTextBottomInset: CGFloat = 9
-    public static let writeBarSendVerticalOffset: CGFloat = -4
     public static let writeBarLineStep: CGFloat = 19
     public static let writeBarMaximumVisibleLines = 4
     public static let writeBarMultilineHeight: CGFloat = 98

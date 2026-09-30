@@ -842,7 +842,7 @@ public struct NexusStoryViewer: View {
                             ? "speaker.slash.fill" : "speaker.wave.2.fill"
                     )
                     .font(.system(size: 19, weight: .semibold))
-                    .frame(width: 42, height: 42)
+                    .frame(width: NexusControlMetric.minimumTouch, height: NexusControlMetric.minimumTouch)
                 }
                 .buttonStyle(NexusLiquidPressStyle())
                 .accessibilityLabel(
@@ -862,7 +862,7 @@ public struct NexusStoryViewer: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 20, weight: .semibold))
-                    .frame(width: 42, height: 42)
+                    .frame(width: NexusControlMetric.minimumTouch, height: NexusControlMetric.minimumTouch)
             }
             .buttonStyle(NexusLiquidPressStyle())
             .accessibilityLabel("Действия с историей")
@@ -873,7 +873,7 @@ public struct NexusStoryViewer: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 21, weight: .medium))
-                    .frame(width: 42, height: 42)
+                    .frame(width: NexusControlMetric.minimumTouch, height: NexusControlMetric.minimumTouch)
             }
             .buttonStyle(NexusLiquidPressStyle())
             .accessibilityLabel("Закрыть")
@@ -1070,7 +1070,31 @@ public struct NexusStoryViewer: View {
 
     private func reactionTray(_ story: StoryItem) -> some View {
         let selectedReaction = displayedReaction(for: story)
-        return HStack(spacing: 4) {
+        return ViewThatFits(in: .horizontal) {
+            reactionTrayButtons(story, selectedReaction: selectedReaction)
+                .fixedSize()
+            ScrollView(.horizontal) {
+                reactionTrayButtons(story, selectedReaction: selectedReaction)
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: NexusControlMetric.minimumTouch + 14)
+        }
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.24), radius: 14, y: 6)
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: selectedReaction
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("story-viewer-reaction-tray")
+    }
+
+    private func reactionTrayButtons(
+        _ story: StoryItem,
+        selectedReaction: String?
+    ) -> some View {
+        HStack(spacing: 4) {
             ForEach(Array(reactions.enumerated()), id: \.element) {
                 reactionIndex, emoji in
                 Button {
@@ -1078,7 +1102,7 @@ public struct NexusStoryViewer: View {
                 } label: {
                     Text(emoji)
                         .font(.system(size: 27))
-                        .frame(width: 42, height: 42)
+                        .frame(width: NexusControlMetric.minimumTouch, height: NexusControlMetric.minimumTouch)
                         .scaleEffect(selectedReaction == emoji ? 1.12 : 1)
                         .background(
                             selectedReaction == emoji
@@ -1100,15 +1124,6 @@ public struct NexusStoryViewer: View {
             }
         }
         .padding(7)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.24), radius: 14, y: 6)
-        .animation(
-            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: selectedReaction
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("story-viewer-reaction-tray")
     }
 
     private func displayedReaction(for story: StoryItem) -> String? {

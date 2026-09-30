@@ -165,6 +165,7 @@ public final class MessagingStore {
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var draftHydrated = false
     @ObservationIgnored private var draftRevision: UInt64 = 0
+    @ObservationIgnored private var composerAttachmentSelectionRevision: UInt64 = 0
     @ObservationIgnored private var bootstrapTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var refreshGeneration = UUID()
@@ -839,12 +840,42 @@ public final class MessagingStore {
     /// of app-staged draft files immediately; every denied, cancelled or
     /// terminally failed path removes that owned copy.
     public func sendAttachment(_ draft: MessagingAttachmentDraft) {
+        prepareAttachment(draft, resolution: nil)
+    }
+
+    /// A reopened conversation shares this store but has fresh view state.
+    /// Installing any attachment invalidates acknowledgements from older views.
+    func composerAttachmentSelectionDidChange() {
+        composerAttachmentSelectionRevision &+= 1
+    }
+
+    /// The composer retains its preview until this acknowledgement. A failed
+    /// preparation can return the file to the same visible selection; ordinary
+    /// callers keep the original consume-and-clean-up behavior above.
+    func sendComposerAttachment(
+        _ draft: MessagingAttachmentDraft,
+        resolution: @escaping @MainActor (AttachmentPreparationOutcome)
+            -> AttachmentPreparationDisposition
+    ) {
+        prepareAttachment(draft, resolution: resolution)
+    }
+
+    private func prepareAttachment(
+        _ draft: MessagingAttachmentDraft,
+        resolution: (@MainActor (AttachmentPreparationOutcome)
+            -> AttachmentPreparationDisposition)?
+    ) {
+        func reject(_ outcome: AttachmentPreparationOutcome) {
+            let disposition = resolution?(outcome) ?? .discardDraft
+            if outcome != .failed || disposition != .retainDraft {
+                Self.removeOwnedTemporaryFile(for: draft)
+            }
+        }
         guard !isRevoked else {
-            Self.removeOwnedTemporaryFile(for: draft)
+            reject(.cancelled)
             return
         }
         guard sendPolicy.allowsPlaintext else {
-            Self.removeOwnedTemporaryFile(for: draft)
             errorMessage = switch sendPolicy {
             case .allowed: nil
             case .secretRequiresE2EE:
@@ -856,28 +887,47 @@ public final class MessagingStore {
             case .groupMembershipRequired:
                 "Роль в группе не подтверждает право отправки"
             }
+            reject(.failed)
             return
         }
         guard enqueueTask == nil, !isPreparingSend else {
-            Self.removeOwnedTemporaryFile(for: draft)
+            reject(.failed)
             return
         }
+        let sendingDraftRevision = draftRevision
+        let sendingSelectionRevision = composerAttachmentSelectionRevision
         isPreparingSend = true
         errorMessage = nil
         let repository = repository
         enqueueTask = Task { [weak self] in
             var transferredToOutbox = false
+            var outcome = AttachmentPreparationOutcome.cancelled
             defer {
-                if !transferredToOutbox {
+                let disposition = resolution?(outcome) ?? .discardDraft
+                if !transferredToOutbox,
+                   outcome != .failed || disposition != .retainDraft
+                {
                     Self.removeOwnedTemporaryFile(for: draft)
                 }
+                if outcome == .enqueued, disposition == .finishComposer,
+                   let self, self.draftRevision == sendingDraftRevision,
+                   self.composerAttachmentSelectionRevision == sendingSelectionRevision
+                {
+                    self.draftSaveTask?.cancel()
+                    self.draft = ""
+                }
+                self?.isPreparingSend = false
+                self?.enqueueTask = nil
             }
             do {
                 let message = try await repository.prepareAttachment(draft)
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, !self.isRevoked else {
+                    return
+                }
                 let retained = (try? await repository.pendingAttachmentDraft(
                     clientMessageID: message.clientMessageID
                 )) ?? draft
+                guard !Task.isCancelled, !self.isRevoked else { return }
                 self.attachmentDrafts[message.clientMessageID] = retained
                 if retained != draft {
                     Self.removeOwnedTemporaryFile(for: draft)
@@ -886,13 +936,14 @@ public final class MessagingStore {
                 self.replace(message)
                 self.queueForSubmission(message.clientMessageID)
                 self.updateContentPhase()
+                outcome = .enqueued
             } catch {
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, !self.isRevoked else {
+                    return
+                }
                 self.errorMessage = Self.copy(for: error)
+                outcome = .failed
             }
-            guard let self else { return }
-            self.isPreparingSend = false
-            self.enqueueTask = nil
         }
     }
 

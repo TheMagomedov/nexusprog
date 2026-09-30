@@ -299,39 +299,43 @@ enum NexusCallMotionPolicy {
 }
 
 private struct CallHistoryRow: View {
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   let record: CallHistoryRecord
   let isInteractive: Bool
 
   var body: some View {
-    HStack(spacing: 11) {
+    HStack(alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center, spacing: 11) {
       avatar
       VStack(alignment: .leading, spacing: 3) {
-        HStack {
-          Text(record.peerName)
-            .font(.body.weight(.semibold))
-            .foregroundStyle(record.isMissed ? NexusColor.danger : .primary)
-            .lineLimit(1)
-          Spacer()
-          if let startedAt = record.startedAt {
-            Text(callDateText(startedAt))
-              .font(.subheadline)
+        if dynamicTypeSize.isAccessibilitySize {
+          peerName
+            .fixedSize(horizontal: false, vertical: true)
+          callDate
+            .fixedSize(horizontal: false, vertical: true)
+          callStatus
+          if let duration = record.durationSeconds, duration > 0 {
+            Text(durationText(duration))
+              .font(.caption.monospacedDigit())
               .foregroundStyle(NexusColor.textSecondary)
           }
-        }
-        HStack(spacing: 6) {
-          Image(
-            systemName: record.direction == .incoming
-              ? "arrow.down.left" : "arrow.up.right")
-          Text(statusText)
-          if let duration = record.durationSeconds, duration > 0 {
-            Text("· \(durationText(duration))")
+        } else {
+          HStack {
+            peerName.lineLimit(1)
+            Spacer()
+            callDate
+              .fixedSize(horizontal: true, vertical: false)
           }
+          HStack(spacing: 6) {
+            callStatus
+            if let duration = record.durationSeconds, duration > 0 {
+              Text("· \(durationText(duration))")
+            }
+          }
+          .font(.caption)
+          .foregroundStyle(record.isMissed ? NexusColor.danger : NexusColor.textSecondary)
         }
-        .font(.caption)
-        .foregroundStyle(
-          record.isMissed
-            ? NexusColor.danger : NexusColor.textSecondary)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: record.media == .video ? "video.fill" : "phone.fill")
         .font(.body.weight(.medium))
         .foregroundStyle(NexusColor.electricBlue)
@@ -347,6 +351,32 @@ private struct CallHistoryRow: View {
     .accessibilityHint(
       isInteractive ? "Открывает выбор повторного звонка" : ""
     )
+  }
+
+  private var peerName: some View {
+    Text(record.peerName)
+      .font(.body.weight(.semibold))
+      .foregroundStyle(record.isMissed ? NexusColor.danger : .primary)
+  }
+
+  @ViewBuilder
+  private var callDate: some View {
+    if let startedAt = record.startedAt {
+      Text(callDateText(startedAt))
+        .font(.subheadline)
+        .foregroundStyle(NexusColor.textSecondary)
+    }
+  }
+
+  private var callStatus: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 6) {
+      Image(systemName: record.direction == .incoming ? "arrow.down.left" : "arrow.up.right")
+        .accessibilityHidden(true)
+      Text(statusText)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .font(.caption)
+    .foregroundStyle(record.isMissed ? NexusColor.danger : NexusColor.textSecondary)
   }
 
   private var avatar: some View {

@@ -366,7 +366,25 @@ struct ConversationInitialGeometryGate: Equatable, Sendable {
     }
 }
 
+private struct ConversationTimelineScrollAnchor: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            content
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                // Opening the keyboard resizes the viewport. Keep the older
+                // content being read in place; explicit bottom pinning still
+                // handles a reader who is already at the newest message.
+                .defaultScrollAnchor(.top, for: .sizeChanges)
+        } else {
+            content.defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
 private enum ConversationChromeMeasurementSample {
+    case bottomChromeHeight(CGFloat)
     case composerHeight(CGFloat)
     case replyHeight(CGFloat?)
     case pinnedHeight(CGFloat?)
@@ -374,6 +392,7 @@ private enum ConversationChromeMeasurementSample {
 }
 
 private struct ConversationChromeMeasurementSnapshot {
+    var bottomChromeHeight: CGFloat?
     var composerHeight: CGFloat?
     var replyHeight: CGFloat?
     var pinnedHeight: CGFloat?
@@ -395,6 +414,9 @@ private final class ConversationChromeMeasurementCoalescer {
         ) -> Void
     ) {
         switch sample {
+        case let .bottomChromeHeight(height):
+            guard height.isFinite, height > 0 else { return }
+            latest.bottomChromeHeight = height
         case let .composerHeight(height):
             guard height.isFinite, height > 0 else { return }
             latest.composerHeight = height
@@ -673,6 +695,7 @@ public struct NexusConversationView: View {
 
     @State private var mediaPlaybackCoordinator = MediaPlaybackCoordinator()
     @State private var pendingAttachment: PendingFileAttachment?
+    @State private var attachmentPreparation = ComposerAttachmentPreparation()
     @State private var showsFileImporter = false
     @State private var showsAttachmentPicker = false
     @State private var showsVoiceRecorder = false
@@ -733,6 +756,7 @@ public struct NexusConversationView: View {
     @State private var measuredReplyPanelHeight =
         NexusConversationMetric.writeBarReplyHeight
     @State private var measuredPinnedBannerHeight: CGFloat = 51
+    @State private var measuredBottomChromeHeight: CGFloat?
     @State private var wideAreaBackTranslation: CGFloat = 0
     @State private var wideAreaBackCrossedThreshold = false
     @State private var pendingInitialMessageID: String?
@@ -743,8 +767,11 @@ public struct NexusConversationView: View {
     @State private var pendingInitialUnreadCount: Int
     @State private var hasCommittedInitialTimelinePosition = false
     @State private var clearsRestorationAnchorAfterInitialGeometry = false
-    @State private var keyboardOcclusion: CGFloat = 0
     @State private var keyboardPinsTimelineToBottom = false
+    @State private var latestTimelineReadingAnchor:
+        ConversationKeyboardReadingAnchor?
+    @State private var keyboardReadingAnchor:
+        ConversationKeyboardReadingAnchor?
     @Namespace private var composerActionNamespace
     @FocusState private var isComposerFocused: Bool
 #if canImport(PhotosUI)
@@ -839,15 +866,26 @@ public struct NexusConversationView: View {
                         conversationTopChrome
                         Spacer(minLength: 0)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(
+                        minWidth: 0,
+                        maxWidth: .infinity,
+                        minHeight: 0,
+                        maxHeight: .infinity,
+                        alignment: .top
+                    )
                     .zIndex(4)
 
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
                         conversationBottomChrome
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .offset(y: -keyboardOcclusion)
+                    .frame(
+                        minWidth: 0,
+                        maxWidth: .infinity,
+                        minHeight: 0,
+                        maxHeight: .infinity,
+                        alignment: .bottom
+                    )
                     .zIndex(4)
                 }
 
@@ -946,7 +984,9 @@ public struct NexusConversationView: View {
         // the visible viewport. The two chrome stacks then stay pinned to the
         // visible top and bottom edges during the native keyboard transition.
         .frame(
+            minWidth: 0,
             maxWidth: .infinity,
+            minHeight: 0,
             maxHeight: .infinity,
             alignment: .topLeading
         )
@@ -960,18 +1000,6 @@ public struct NexusConversationView: View {
             \.nexusMediaPlaybackCoordinator,
             mediaPlaybackCoordinator
         )
-#if os(iOS)
-        .onReceive(NotificationCenter.default.publisher(
-            for: UIResponder.keyboardWillChangeFrameNotification
-        )) { notification in
-            updateKeyboardOcclusion(notification)
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: UIResponder.keyboardWillHideNotification
-        )) { notification in
-            updateKeyboardOcclusion(notification, forceHidden: true)
-        }
-#endif
         .onAppear {
             captureScenePhase = scenePhase
             isConversationPresented = true
@@ -1042,10 +1070,7 @@ public struct NexusConversationView: View {
             accessoryPresentationTask = nil
             composerFocusTask?.cancel()
             composerFocusTask = nil
-            keyboardAnchorTask?.cancel()
-            keyboardAnchorTask = nil
-            keyboardOcclusion = 0
-            keyboardPinsTimelineToBottom = false
+            releaseKeyboardTimelineAnchor()
             initialPositionCommitTask?.cancel()
             initialPositionCommitTask = nil
             mediaPlaybackCoordinator.stopAll()
@@ -1306,6 +1331,16 @@ public struct NexusConversationView: View {
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: messageSelection.isActive
         )
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .allowsHitTesting(false)
+                    .onChange(of: geometry.size.height, initial: true) {
+                        _, height in
+                        submitChromeMeasurement(.bottomChromeHeight(height))
+                    }
+            }
+        }
         .background(Color.clear.allowsHitTesting(false))
     }
 
@@ -1761,6 +1796,7 @@ public struct NexusConversationView: View {
         }
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityLabel(copy("Назад", "Back"))
+        .accessibilityIdentifier("conversation-back-button")
     }
 
     @ViewBuilder
@@ -2180,9 +2216,9 @@ public struct NexusConversationView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        // Chrome is supplied through safe-area insets, so these
-                        // policy clearances remain zero and never duplicate the
-                        // header/composer heights inside the scrolling content.
+                        // Reserve the floating header's measured policy space
+                        // inside the timeline. System and keyboard safe areas
+                        // remain owned by the surrounding native layout.
                         Color.clear
                             .frame(height: timelineTopClearance)
                             .animation(
@@ -2233,183 +2269,187 @@ public struct NexusConversationView: View {
                             let beginsGroup =
                                 groupPresentation.position.beginsGroup
 
-                            if previous == nil || !Calendar.current.isDate(
-                                previous?.createdAt ?? message.createdAt,
-                                inSameDayAs: message.createdAt
-                            ) {
-                                ConversationDateSeparator(
-                                    date: message.createdAt,
-                                    copy: copy
-                                )
-                                .padding(.vertical, 10)
-                            }
-
-                            if unseenMessages.firstMessageID == message.id {
-                                ConversationUnreadSeparator(
-                                    count: unseenMessages.count,
-                                    copy: copy
-                                )
-                                .transition(
-                                    reduceMotion
-                                        ? .opacity
-                                        : .move(edge: .bottom)
-                                            .combined(with: .opacity)
-                                )
-                            }
-
-                            let metadata = store.actionMetadata(for: message)
-                            let replyPresentation = replyPresentation(
-                                for: message
-                            )
-                            HStack(alignment: .bottom, spacing: 2) {
-                                if messageSelection.isActive {
-                                    selectionControl(for: message)
-                                        .transition(.opacity)
+                            // One lazy child per message keeps height estimation
+                            // stable when date/unread separators appear.
+                            VStack(spacing: 0) {
+                                if previous == nil || !Calendar.current.isDate(
+                                    previous?.createdAt ?? message.createdAt,
+                                    inSameDayAs: message.createdAt
+                                ) {
+                                    ConversationDateSeparator(
+                                        date: message.createdAt,
+                                        copy: copy
+                                    )
+                                    .padding(.vertical, 10)
                                 }
-                                SwipeToReplyBubble(
-                                        enabled: !messageSelection.isActive
-                                            && store.canReply(to: message),
-                                        reply: { store.beginReply(to: message) }
-                                    ) {
-                                        MessageBubble(
-                                            store: store,
-                                            message: message,
-                                            conversationTitle: title,
-                                            senderPresentation: store
-                                                .senderPresentation(for: message),
-                                            showsSenderIdentity: store
-                                                .displaysSenderIdentity,
-                                            metadata: metadata,
-                                            beginsGroup: beginsGroup,
-                                            showsSenderNameInGroup:
-                                                groupPresentation.showsSenderName,
-                                            showsAvatarInGroup:
-                                                groupPresentation.showsAvatar,
-                                            showsTail:
-                                                groupPresentation.showsTail,
-                                            replyPreview:
-                                                replyPresentation?.preview,
-                                            replyAuthor:
-                                                replyPresentation?.author,
-                                            replyThumbnailURL:
-                                                replyPresentation?.thumbnailURL,
-                                            replyCanOpen:
-                                                replyPresentation?
-                                                    .targetMessageID != nil,
-                                            isHighlighted:
-                                                highlightedMessageID == message.id,
-                                            isContextPresented:
-                                                contextMessage?.clientMessageID
-                                                    == message.clientMessageID,
-                                            canReply: store.canReply(to: message),
-                                            canEdit: store.canEdit(message),
-                                            canReact: store.canReact(to: message),
-                                            canPin: store.canPin(message),
-                                            canForward: store.canForward(message),
-                                            exportPayload: store.exportPayload(
-                                                for: message
-                                            ),
-                                            isActionPending: message.messageID.map {
-                                                store.pendingActionMessageIDs.contains($0)
-                                            } ?? false,
-                                            copy: copy,
-                                            retry: { retryMessage(message) },
-                                            openReply: {
-                                                guard let targetID =
+
+                                if unseenMessages.firstMessageID == message.id {
+                                    ConversationUnreadSeparator(
+                                        count: unseenMessages.count,
+                                        copy: copy
+                                    )
+                                    .transition(
+                                        reduceMotion
+                                            ? .opacity
+                                            : .move(edge: .bottom)
+                                                .combined(with: .opacity)
+                                    )
+                                }
+
+                                let metadata = store.actionMetadata(for: message)
+                                let replyPresentation = replyPresentation(
+                                    for: message
+                                )
+                                HStack(alignment: .bottom, spacing: 2) {
+                                    if messageSelection.isActive {
+                                        selectionControl(for: message)
+                                            .transition(.opacity)
+                                    }
+                                    SwipeToReplyBubble(
+                                            enabled: !messageSelection.isActive
+                                                && store.canReply(to: message),
+                                            reply: { store.beginReply(to: message) }
+                                        ) {
+                                            MessageBubble(
+                                                store: store,
+                                                message: message,
+                                                conversationTitle: title,
+                                                senderPresentation: store
+                                                    .senderPresentation(for: message),
+                                                showsSenderIdentity: store
+                                                    .displaysSenderIdentity,
+                                                metadata: metadata,
+                                                beginsGroup: beginsGroup,
+                                                showsSenderNameInGroup:
+                                                    groupPresentation.showsSenderName,
+                                                showsAvatarInGroup:
+                                                    groupPresentation.showsAvatar,
+                                                showsTail:
+                                                    groupPresentation.showsTail,
+                                                replyPreview:
+                                                    replyPresentation?.preview,
+                                                replyAuthor:
+                                                    replyPresentation?.author,
+                                                replyThumbnailURL:
+                                                    replyPresentation?.thumbnailURL,
+                                                replyCanOpen:
                                                     replyPresentation?
-                                                        .targetMessageID
-                                                else { return }
-                                                requestMessageFocus(targetID)
-                                            },
-                                            reply: {
-                                                store.beginReply(to: message)
-                                            },
-                                            edit: { editingMessage = message },
-                                            react: {
-                                                toggleReaction($0, on: message)
-                                            },
-                                            togglePin: {
-                                                store.togglePin(message)
-                                            },
-                                            forward: {
-                                                store.beginForward(message)
-                                            },
-                                            delete: { deletingMessage = message },
-                                            presentContext: {
-                                                guard !messageSelection.isActive else {
+                                                        .targetMessageID != nil,
+                                                isHighlighted:
+                                                    highlightedMessageID == message.id,
+                                                isContextPresented:
+                                                    contextMessage?.clientMessageID
+                                                        == message.clientMessageID,
+                                                canReply: store.canReply(to: message),
+                                                canEdit: store.canEdit(message),
+                                                canReact: store.canReact(to: message),
+                                                canPin: store.canPin(message),
+                                                canForward: store.canForward(message),
+                                                exportPayload: store.exportPayload(
+                                                    for: message
+                                                ),
+                                                isActionPending: message.messageID.map {
+                                                    store.pendingActionMessageIDs.contains($0)
+                                                } ?? false,
+                                                copy: copy,
+                                                retry: { retryMessage(message) },
+                                                openReply: {
+                                                    guard let targetID =
+                                                        replyPresentation?
+                                                            .targetMessageID
+                                                    else { return }
+                                                    requestMessageFocus(targetID)
+                                                },
+                                                reply: {
+                                                    store.beginReply(to: message)
+                                                },
+                                                edit: { editingMessage = message },
+                                                react: {
+                                                    toggleReaction($0, on: message)
+                                                },
+                                                togglePin: {
+                                                    store.togglePin(message)
+                                                },
+                                                forward: {
+                                                    store.beginForward(message)
+                                                },
+                                                delete: { deletingMessage = message },
+                                                presentContext: {
+                                                    guard !messageSelection.isActive else {
+                                                        return
+                                                    }
+                                                    presentMessageContext(message)
+                                                },
+                                                reactionBurstEmoji:
+                                                    reactionBurstMessageID == message.id
+                                                        ? reactionBurstEmoji : nil,
+                                                reactionBurstGeneration:
+                                                    reactionBurstGeneration
+                                            )
+                                            .onTapGesture {
+                                                guard messageSelection.isActive else {
                                                     return
                                                 }
-                                                presentMessageContext(message)
-                                            },
-                                            reactionBurstEmoji:
-                                                reactionBurstMessageID == message.id
-                                                    ? reactionBurstEmoji : nil,
-                                            reactionBurstGeneration:
-                                                reactionBurstGeneration
-                                        )
-                                        .onTapGesture {
-                                            guard messageSelection.isActive else {
-                                                return
+                                                messageSelection.toggle(message)
                                             }
-                                            messageSelection.toggle(message)
-                                        }
+                                    }
+                                    .frame(
+                                        maxWidth: .infinity,
+                                        alignment: message.isOutgoing
+                                            ? .trailing : .leading
+                                    )
                                 }
+                                .padding(
+                                    .horizontal,
+                                    NexusConversationMetric.messageHorizontalInset
+                                )
                                 .frame(
                                     maxWidth: .infinity,
                                     alignment: message.isOutgoing
                                         ? .trailing : .leading
                                 )
-                            }
-                            .padding(
-                                .horizontal,
-                                NexusConversationMetric.messageHorizontalInset
-                            )
-                            .frame(
-                                maxWidth: .infinity,
-                                alignment: message.isOutgoing
-                                    ? .trailing : .leading
-                            )
-                            // Telegram keeps consecutive bubbles visually joined:
-                            // one point inside a group, a compact four point break
-                            // before the next sender/day group.
-                            .padding(
-                                .bottom,
-                                groupPresentation.position.endsGroup
-                                    ? NexusConversationMetric.messageSectionSpacing
-                                    : NexusConversationMetric.messageGroupSpacing
-                            )
-                            .background {
-                                ConversationTimelineFrameReporter(
-                                    messageID: message.id,
-                                    generation:
-                                        reportingTimelineGeometryGeneration
-                                ) { messageID, frame, generation in
-                                    timelineFrameCoalescer.submit(
-                                        messageID: messageID,
-                                        frame: frame,
-                                        generation: generation
-                                    ) { generation, snapshot in
-                                        applyTimelineFrameSnapshot(
-                                            snapshot,
+                                // Telegram keeps consecutive bubbles visually joined:
+                                // one point inside a group, a compact four point break
+                                // before the next sender/day group.
+                                .padding(
+                                    .bottom,
+                                    groupPresentation.position.endsGroup
+                                        ? NexusConversationMetric.messageSectionSpacing
+                                        : NexusConversationMetric.messageGroupSpacing
+                                )
+                                .background {
+                                    ConversationTimelineFrameReporter(
+                                        messageID: message.id,
+                                        generation:
+                                            reportingTimelineGeometryGeneration
+                                    ) { messageID, frame, generation in
+                                        timelineFrameCoalescer.submit(
+                                            messageID: messageID,
+                                            frame: frame,
                                             generation: generation
-                                        )
+                                        ) { generation, snapshot in
+                                            applyTimelineFrameSnapshot(
+                                                snapshot,
+                                                generation: generation
+                                            )
+                                        }
                                     }
                                 }
+                                .modifier(
+                                    TimelineMessageInsertionMotion(
+                                        isOutgoing: message.isOutgoing,
+                                        animatesInsertion:
+                                            shouldAnimateTimelineInsertion(message)
+                                    )
+                                )
+                                .transition(.asymmetric(
+                                    insertion: .identity,
+                                    removal: TimelineMessageRemovalEffect.transition(
+                                        reduceMotion: reduceMotion
+                                    )
+                                ))
+                                .id(message.id)
                             }
-                            .modifier(
-                                TimelineMessageInsertionMotion(
-                                    isOutgoing: message.isOutgoing,
-                                    animatesInsertion:
-                                        shouldAnimateTimelineInsertion(message)
-                                )
-                            )
-                            .transition(.asymmetric(
-                                insertion: .identity,
-                                removal: TimelineMessageRemovalEffect.transition(
-                                    reduceMotion: reduceMotion
-                                )
-                            ))
-                            .id(message.id)
                         }
                         Color.clear
                             .frame(height: timelineBottomClearance)
@@ -2420,27 +2460,28 @@ public struct NexusConversationView: View {
                             .allowsHitTesting(false)
                         Color.clear
                             .frame(height: 1)
-                            .background {
-                                GeometryReader { geometry in
-                                    let bottomY = geometry.frame(
-                                        in: .named("conversation-timeline")
-                                    ).minY
-                                    Color.clear
-                                        .onChange(
-                                            of: bottomY,
-                                            initial: true
-                                        ) { _, value in
-                                            submitChromeMeasurement(
-                                                .timelineBottomY(value)
-                                            )
-                                        }
-                                }
-                            }
                             .allowsHitTesting(false)
                             .id("timeline-bottom")
                     }
-                    .scrollTargetLayout()
                     .padding(.vertical, 3)
+                    .background {
+                        // The final lazy row may be unmounted while reading
+                        // older history. Measure the whole stack so the bottom
+                        // distance remains current even when that row is gone.
+                        GeometryReader { geometry in
+                            let bottomY = geometry.frame(
+                                in: .named("conversation-timeline")
+                            ).maxY
+                            Color.clear
+                                .allowsHitTesting(false)
+                                .onChange(of: bottomY, initial: true) {
+                                    _, value in
+                                    submitChromeMeasurement(
+                                        .timelineBottomY(value)
+                                    )
+                                }
+                        }
+                    }
                 }
                 .coordinateSpace(name: "conversation-timeline")
                 .background {
@@ -2464,6 +2505,10 @@ public struct NexusConversationView: View {
                 }
                 .scrollIndicators(.hidden)
                 .nexusSoftScrollEdges([.top, .bottom])
+                // Native scroll-edge rendering can extend into the status
+                // area. Clip only history; wallpaper and floating chrome
+                // remain separate siblings, including the context menu.
+                .clipped()
                 .overlay(alignment: .top) {
                     ConversationTimelineEdgeVeil(
                         edge: .top,
@@ -2478,14 +2523,9 @@ public struct NexusConversationView: View {
                             max(92, timelineChromeBottomClearance + 24)
                         )
                     )
-                    .offset(y: -keyboardOcclusion)
                 }
                 .scrollDismissesKeyboard(.interactively)
-                .scrollPosition(
-                    id: $timelineScrollPositionID,
-                    anchor: .top
-                )
-                .defaultScrollAnchor(.bottom)
+                .modifier(ConversationTimelineScrollAnchor())
                 .onPreferenceChange(
                     ConversationTimelineViewportPreferenceKey.self
                 ) { height in
@@ -2501,6 +2541,8 @@ public struct NexusConversationView: View {
                     if hasCommittedInitialTimelinePosition,
                        isTimelineNearBottom || newest.isOutgoing
                     {
+                        releaseKeyboardTimelineAnchor()
+                        keyboardPinsTimelineToBottom = isComposerFocused
                         withAnimation(reduceMotion ? nil : NexusMotion.quick) {
                             unseenMessages.markCaughtUp()
                             proxy.scrollTo("timeline-bottom", anchor: .bottom)
@@ -2510,6 +2552,7 @@ public struct NexusConversationView: View {
                 }
                 .onChange(of: requestedMessageID) { _, value in
                     guard let value else { return }
+                    releaseKeyboardTimelineAnchor()
                     withAnimation(reduceMotion ? nil : NexusMotion.quick) {
                         proxy.scrollTo(value, anchor: .center)
                     }
@@ -2522,17 +2565,36 @@ public struct NexusConversationView: View {
                     resolveInitialTimelinePosition(proxy)
                 }
                 .onChange(of: isComposerFocused) { _, focused in
-                    guard focused,
-                          isTimelineNearBottom,
-                          hasCommittedInitialTimelinePosition
-                    else { return }
+                    guard focused, hasCommittedInitialTimelinePosition else {
+                        return
+                    }
                     keyboardAnchorTask?.cancel()
+                    keyboardPinsTimelineToBottom = isTimelineNearBottom
+                    if !keyboardPinsTimelineToBottom {
+                        // Use the last settled row snapshot, before native
+                        // keyboard avoidance changes the scroll viewport.
+                        keyboardReadingAnchor =
+                            ConversationKeyboardReadingAnchor.capture(
+                                frames: timelineMessageFrames,
+                                viewportHeight: timelineViewportHeight,
+                                topClearance: timelineTopClearance,
+                                bottomClearance: timelineBottomClearance
+                            ) ?? latestTimelineReadingAnchor
+                        restoreKeyboardReadingAnchor(proxy)
+                        return
+                    }
+                    keyboardReadingAnchor = nil
                     keyboardAnchorTask = Task { @MainActor in
                         // Let the keyboard publish its safe-area transition,
                         // then keep the existing bottom anchor in view. The
                         // timeline stays mounted and its header is unaffected.
                         try? await Task.sleep(for: .milliseconds(90))
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled,
+                              isComposerFocused,
+                              keyboardPinsTimelineToBottom
+                        else {
+                            return
+                        }
                         withAnimation(
                             reduceMotion
                                 ? nil : .easeOut(duration: 0.24)
@@ -2546,14 +2608,24 @@ public struct NexusConversationView: View {
                         keyboardAnchorTask = nil
                     }
                 }
-                .onChange(of: keyboardOcclusion) { _, _ in
-                    guard keyboardPinsTimelineToBottom,
+                .onChange(of: timelineViewportHeight) { _, _ in
+                    if keyboardReadingAnchor != nil {
+                        restoreKeyboardReadingAnchor(proxy)
+                        return
+                    }
+                    guard isComposerFocused,
+                          keyboardPinsTimelineToBottom,
                           hasCommittedInitialTimelinePosition
                     else { return }
                     keyboardAnchorTask?.cancel()
                     keyboardAnchorTask = Task { @MainActor in
                         await Task.yield()
-                        guard !Task.isCancelled else { return }
+                        guard !Task.isCancelled,
+                              isComposerFocused,
+                              keyboardPinsTimelineToBottom
+                        else {
+                            return
+                        }
                         withAnimation(
                             reduceMotion
                                 ? nil : .easeOut(duration: 0.24)
@@ -2575,6 +2647,8 @@ public struct NexusConversationView: View {
                         if !isTimelineNearBottom {
                             Button {
                                 messageHaptics.play(.navigation)
+                                releaseKeyboardTimelineAnchor()
+                                keyboardPinsTimelineToBottom = isComposerFocused
                                 withAnimation(
                                     reduceMotion ? nil : NexusMotion.quick
                                 ) {
@@ -2779,11 +2853,18 @@ public struct NexusConversationView: View {
     }
 
     private var timelineChromeBottomComponents: [CGFloat] {
+        if let measuredBottomChromeHeight {
+            return [measuredBottomChromeHeight]
+        }
+        // Used only until the first geometry report. The system already owns
+        // the home-indicator and keyboard safe areas around this viewport.
+        let compactHeight = NexusControlMetric.minimumTouch
+            + NexusConversationMetric.writeBarTopInset
         if messageSelection.isActive {
-            return [NexusConversationMetric.writeBarHeight]
+            return [compactHeight]
         }
         return [
-            NexusConversationMetric.writeBarHeight,
+            compactHeight,
             composerExpansionClearance,
             replyPanelClearance,
             pendingAttachment == nil ? 0 : 60,
@@ -2804,12 +2885,9 @@ public struct NexusConversationView: View {
                         measuredPinnedBannerHeight
                     ),
             ],
-            // The conversation intentionally ignores only the system keyboard
-            // safe area. Reserve the measured chrome plus the live keyboard
-            // occlusion inside the scroll content so the newest bubble remains
-            // immediately above the composer without compressing the header.
-            bottomComponents:
-                timelineChromeBottomComponents + [keyboardOcclusion]
+            // The native keyboard safe area shrinks the viewport. Only the
+            // overlaid chrome needs additional space in the scroll content.
+            bottomComponents: timelineChromeBottomComponents
         )
     }
 
@@ -3037,6 +3115,12 @@ public struct NexusConversationView: View {
             coordinateSpace: .global
         )
         .onChanged { value in
+            if abs(value.translation.height) > abs(value.translation.width) {
+                // A deliberate history scroll overrides keyboard pinning.
+                // Geometry changes alone must not clear this flag because
+                // the keyboard itself briefly moves the bottom marker.
+                releaseKeyboardTimelineAnchor()
+            }
             let translation =
                 ConversationWideAreaBackGesturePolicy.interactiveOffset(
                     startLocation: value.startLocation,
@@ -3136,6 +3220,22 @@ public struct NexusConversationView: View {
                 clearsRestorationAnchorAfterInitialGeometry = false
                 publishRestorationAnchorIfNeeded()
             }
+        }
+
+        if keyboardReadingAnchor == nil {
+            // Interactive dismissal can keep FocusState true until after the
+            // final drag geometry. Track current rows whenever no keyboard
+            // transition owns the anchor, regardless of field focus.
+            latestTimelineReadingAnchor = ConversationKeyboardReadingAnchor.capture(
+                frames: frames,
+                viewportHeight: timelineViewportHeight,
+                topClearance: timelineTopClearance,
+                bottomClearance: timelineBottomClearance
+            )
+            // Read-only restoration tracking: a scrollPosition binding also
+            // repositions the lazy stack on resize, competing with the
+            // explicit ScrollViewReader command.
+            timelineScrollPositionID = latestTimelineReadingAnchor?.messageID
         }
 
         // Even an epsilon-equivalent snapshot can be the one that crosses the
@@ -3535,12 +3635,13 @@ public struct NexusConversationView: View {
                             )
                             .contentShape(Circle())
                         }
+                        .frame(
+                            width: NexusControlMetric.minimumTouch,
+                            height: NexusControlMetric.minimumTouch
+                        )
+                        .contentShape(Circle())
                     }
                     .buttonStyle(NexusLiquidPressStyle())
-                    .frame(
-                        width: NexusControlMetric.minimumTouch,
-                        height: NexusControlMetric.minimumTouch
-                    )
                     .fixedSize()
                     .foregroundStyle(NexusColor.textPrimary)
                     .disabled(
@@ -3554,6 +3655,7 @@ public struct NexusConversationView: View {
                         "Добавить вложение",
                         "Add attachment"
                     ))
+                    .accessibilityIdentifier("composer-attachment-button")
 
                     if composerVoiceRecorder.isRecording
                         || captureMachine.phase == .recording(.voice)
@@ -3675,13 +3777,10 @@ public struct NexusConversationView: View {
                                         ? "Open keyboard"
                                         : "Open emoji"
                                 ))
+                                .accessibilityIdentifier("composer-accessory-toggle")
 
                                 if showsComposerSendButton {
                                     sendButton
-                                        .offset(
-                                            y: NexusConversationMetric
-                                                .writeBarSendVerticalOffset
-                                        )
                                         .transition(reduceMotion
                                             ? .opacity
                                             : .scale(scale: 0.78)
@@ -3755,6 +3854,8 @@ public struct NexusConversationView: View {
                 NexusConversationMetric.writeBarHorizontalInset
             )
             .padding(.top, NexusConversationMetric.writeBarTopInset)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("message-composer-bar")
             .animation(
                 reduceMotion ? nil : NexusMotion.quick,
                 value: showsComposerSendButton
@@ -3832,8 +3933,14 @@ public struct NexusConversationView: View {
             value: composerVoiceRecorder.isRecording
         )
         .onChange(of: isComposerFocused) { _, focused in
-            if focused {
-                keyboardPinsTimelineToBottom = isTimelineNearBottom
+            if !focused {
+                keyboardPinsTimelineToBottom = false
+                // Preserve an older reading anchor through keyboard dismissal
+                // too. A manual drag already cancels it explicitly.
+                if keyboardReadingAnchor == nil {
+                    keyboardAnchorTask?.cancel()
+                    keyboardAnchorTask = nil
+                }
             }
             guard focused, accessoryMachine.surface.isEmoji else { return }
             withAnimation(accessoryAnimation) {
@@ -3846,70 +3953,45 @@ public struct NexusConversationView: View {
         }
     }
 
-#if os(iOS)
-    @MainActor
-    private func updateKeyboardOcclusion(
-        _ notification: Notification,
-        forceHidden: Bool = false
-    ) {
-        let userInfo = notification.userInfo
-        let animationDuration = min(
-            0.42,
-            max(
-                0.12,
-                (userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey]
-                    as? NSNumber)?.doubleValue ?? 0.25
-            )
-        )
-
-        let scenes = UIApplication.shared.connectedScenes.compactMap {
-            $0 as? UIWindowScene
-        }
-        guard let window = scenes
-            .filter({ $0.activationState == .foregroundActive })
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)
+    private func restoreKeyboardReadingAnchor(_ proxy: ScrollViewProxy) {
+        guard let anchor = keyboardReadingAnchor,
+              hasCommittedInitialTimelinePosition
         else {
-            if forceHidden { keyboardOcclusion = 0 }
             return
         }
-
-        let resolvedOcclusion: CGFloat
-        if forceHidden {
-            resolvedOcclusion = 0
-        } else if let value = userInfo?[
-            UIResponder.keyboardFrameEndUserInfoKey
-        ] as? NSValue {
-            let keyboardFrame = window.convert(
-                value.cgRectValue,
-                from: window.screen.coordinateSpace
-            )
-            let viewBottom = window.bounds.maxY - window.safeAreaInsets.bottom
-            resolvedOcclusion = ConversationKeyboardAvoidancePolicy.occlusion(
-                viewBottom: viewBottom,
-                keyboardFrame: keyboardFrame,
-                windowBounds: window.bounds
-            )
-        } else {
-            resolvedOcclusion = 0
-        }
-
-        let normalized = resolvedOcclusion > 0.5
-            ? (resolvedOcclusion * 2).rounded() / 2 : 0
-        guard abs(normalized - keyboardOcclusion) > 0.5 else { return }
-        if normalized > 0,
-           keyboardOcclusion == 0,
-           isComposerFocused
-        {
-            keyboardPinsTimelineToBottom = isTimelineNearBottom
-        }
-        withAnimation(
-            reduceMotion ? nil : .easeOut(duration: animationDuration)
-        ) {
-            keyboardOcclusion = normalized
+        keyboardAnchorTask?.cancel()
+        keyboardAnchorTask = Task { @MainActor in
+            // Preferences describe the new viewport. Let that layout commit
+            // before requesting an exact row position from ScrollViewReader.
+            await Task.yield()
+            guard !Task.isCancelled, isConversationPresented,
+                  keyboardReadingAnchor == anchor,
+                  store.message(clientMessageIDRawValue: anchor.messageID) != nil
+            else {
+                return
+            }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            transaction.animation = nil
+            withTransaction(transaction) {
+                proxy.scrollTo(
+                    anchor.messageID,
+                    anchor: UnitPoint(
+                        x: 0.5,
+                        y: anchor.normalizedAnchor(in: timelineViewportHeight)
+                    )
+                )
+            }
+            keyboardAnchorTask = nil
         }
     }
-#endif
+
+    private func releaseKeyboardTimelineAnchor() {
+        keyboardPinsTimelineToBottom = false
+        keyboardReadingAnchor = nil
+        keyboardAnchorTask?.cancel()
+        keyboardAnchorTask = nil
+    }
 
     @ViewBuilder
     private var emojiPicker: some View {
@@ -4071,6 +4153,12 @@ public struct NexusConversationView: View {
         _ sample: ConversationChromeMeasurementSample
     ) {
         chromeMeasurementCoalescer.submit(sample) { snapshot in
+            if let height = snapshot.bottomChromeHeight {
+                let normalized = (height * 2).rounded() / 2
+                if abs(normalized - (measuredBottomChromeHeight ?? 0)) > 0.5 {
+                    measuredBottomChromeHeight = normalized
+                }
+            }
             if let height = snapshot.composerHeight {
                 updateMeasuredComposerHeight(height)
             }
@@ -4145,14 +4233,16 @@ public struct NexusConversationView: View {
                 value: store.isPreparingSend
             )
             .frame(width: 44, height: 36)
-            // The visual capsule remains 44×36. Its interactive outline grows
-            // four points vertically in each direction without participating
-            // in composer layout.
-            .contentShape(
-                Capsule(style: .continuous).inset(by: -4)
+            // Share the capture button's layout and touch frame. Centering the
+            // compact capsule keeps its visual position stable during a morph.
+            .frame(
+                width: NexusControlMetric.minimumTouch,
+                height: NexusControlMetric.minimumTouch
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(NexusLiquidPressStyle())
+        .fixedSize()
         .disabled(!canSendComposerContent)
         .opacity(canSendComposerContent ? 1 : 0.42)
         .matchedGeometryEffect(
@@ -4161,6 +4251,7 @@ public struct NexusConversationView: View {
             isSource: showsComposerSendButton
         )
         .accessibilityLabel(copy("Отправить", "Send"))
+        .accessibilityIdentifier("composer-send-button")
     }
 
     private var lockedVoiceFinishButton: some View {
@@ -4181,11 +4272,12 @@ public struct NexusConversationView: View {
                     height: NexusConversationMetric.writeBarControlSize
                 )
             }
+            .frame(
+                width: NexusControlMetric.minimumTouch,
+                height: NexusControlMetric.minimumTouch
+            )
+            .contentShape(Circle())
         }
-        .frame(
-            minWidth: NexusControlMetric.minimumTouch,
-            minHeight: NexusControlMetric.minimumTouch
-        )
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityLabel(copy("Завершить запись", "Finish recording"))
         .accessibilityIdentifier("composer-capture-finish")
@@ -4711,6 +4803,8 @@ public struct NexusConversationView: View {
     private var canSendComposerContent: Bool {
         if pendingAttachment != nil {
             return !store.isPreparingSend
+                && !store.isRevoked
+                && attachmentPreparation.attachmentID == nil
                 && store.sendPolicy.allowsPlaintext
                 && !store.isDraftOverLimit
         }
@@ -4747,19 +4841,42 @@ public struct NexusConversationView: View {
             durationSeconds: pendingAttachment.durationSeconds,
             waveformSamples: pendingAttachment.waveformSamples
         )
-        store.sendAttachment(.file(draft))
-        store.draft = ""
-        self.pendingAttachment = nil
+        let attachmentID = pendingAttachment.id
+        guard attachmentPreparation.begin(attachmentID) else { return }
+        store.sendComposerAttachment(.file(draft)) { outcome in
+            let disposition = attachmentPreparation.resolve(
+                outcome,
+                attachmentID: attachmentID,
+                currentAttachmentID: self.pendingAttachment?.id,
+                isPresented: isConversationPresented
+            )
+            if disposition == .finishComposer
+                || (outcome == .cancelled
+                    && self.pendingAttachment?.id == attachmentID)
+            {
+                self.pendingAttachment = nil
+            }
+            return disposition
+        }
     }
 
     private func discardPendingAttachment() {
         guard let pendingAttachment else { return }
+        attachmentPreparation.selectionRemoved(
+            pendingAttachment.id,
+            conversationClosed: !isConversationPresented
+        )
         self.pendingAttachment = nil
-        AttachmentDraftStager.discard(pendingAttachment)
+        if !attachmentPreparation.owns(pendingAttachment.id) {
+            AttachmentDraftStager.discard(pendingAttachment)
+        }
     }
 
     private func installPendingAttachment(_ attachment: PendingFileAttachment) {
+        store.composerAttachmentSelectionDidChange()
+        attachmentPreparation.selectionReplaced()
         if let current = pendingAttachment,
+           !attachmentPreparation.owns(current.id),
            current.fileURL.standardizedFileURL
             != attachment.fileURL.standardizedFileURL
         {
@@ -4924,7 +5041,16 @@ private struct ConversationWallpaper: View {
     let accountID: String?
 
     var body: some View {
-        NexusLiveChatBackground(accountID: accountID)
+        // Aspect-fill images may report a size wider than their proposal.
+        // Keep the decorative artwork out of the conversation's size choice.
+        GeometryReader { geometry in
+            NexusLiveChatBackground(accountID: accountID)
+                .frame(
+                    width: geometry.size.width,
+                    height: geometry.size.height
+                )
+                .clipped()
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .ignoresSafeArea()
@@ -6838,6 +6964,8 @@ private struct ReplyComposerPanel: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var titleFontSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .subheadline) private var previewFontSize: CGFloat = 15
 
     let author: String
     let preview: String
@@ -6856,12 +6984,12 @@ private struct ReplyComposerPanel: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(replyTitle)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: titleFontSize, weight: .semibold))
                     .foregroundStyle(accentColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                 Text(preview)
-                    .font(.system(size: 15, weight: .regular))
+                    .font(.system(size: previewFontSize, weight: .regular))
                     .foregroundStyle(previewTextColor)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     .multilineTextAlignment(.leading)
@@ -9136,7 +9264,11 @@ private struct PendingAttachmentRow: View {
                 Image(systemName: "xmark.circle.fill")
                     .font(.title3)
                     .symbolRenderingMode(.hierarchical)
-                    .frame(width: 36, height: 36)
+                    .frame(
+                        width: NexusControlMetric.minimumTouch,
+                        height: NexusControlMetric.minimumTouch
+                    )
+                    .contentShape(Circle())
             }
             .buttonStyle(NexusLiquidPressStyle())
             .accessibilityLabel(copy("Убрать вложение", "Remove attachment"))
@@ -11734,6 +11866,10 @@ private struct PreparedVideoNoteAttachment: View {
                         )
                         .frame(width: 25, height: 25)
                         .background(Color.black.opacity(0.40), in: Circle())
+                        .frame(
+                            width: NexusControlMetric.minimumTouch,
+                            height: NexusControlMetric.minimumTouch
+                        )
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)

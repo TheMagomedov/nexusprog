@@ -35,9 +35,6 @@ struct NexusMessagingMetricsTests {
             NexusConversationMetric.writeBarTextTopInset
                 + NexusConversationMetric.writeBarTextBottomInset == 14
         )
-        #expect((-6 ... -2).contains(
-            NexusConversationMetric.writeBarSendVerticalOffset
-        ))
         #expect(
             NexusConversationMetric.writeBarAccessorySpacing
                 == 5
@@ -61,7 +58,7 @@ struct NexusMessagingMetricsTests {
         let availableFieldWidth =
             NexusConversationMetric.referenceWidth
             - NexusConversationMetric.writeBarHorizontalInset * 2
-            - NexusConversationMetric.writeBarControlSize * 2
+            - NexusControlMetric.minimumTouch * 2
             - NexusConversationMetric.writeBarSpacing * 2
         #expect(availableFieldWidth >= 220)
     }

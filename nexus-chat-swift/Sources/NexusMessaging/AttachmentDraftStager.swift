@@ -272,11 +272,17 @@ enum AttachmentDraftStager {
             [.protectionKey: expected],
             ofItemAtPath: directory.path
         )
+        #if !targetEnvironment(simulator)
+        // CoreSimulator accepts Complete protection but omits protectionKey
+        // from attributesOfItem. Require readback on physical devices; the
+        // attribute write and all directory ownership checks still run in
+        // the simulator so genuine filesystem failures remain errors.
         let attributes = try FileManager.default.attributesOfItem(
             atPath: directory.path
         )
         guard attributes[.protectionKey] as? FileProtectionType == expected
         else { throw AttachmentImportError.unreadable }
+        #endif
         #else
         // Repair directories created by older cross-platform test builds that
         // incorrectly applied the iOS-only Complete protection attribute.

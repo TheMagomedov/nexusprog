@@ -3,16 +3,18 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/run_local_simulator.zsh [UDID] [--skip-build]
-       scripts/run_local_simulator.zsh [--udid UDID] [--skip-build]
+Usage: scripts/run_local_simulator.zsh [UDID] [--skip-build] [--screen SCREEN]
+       scripts/run_local_simulator.zsh [--udid UDID] [--skip-build] [--screen SCREEN]
 
 Build and launch the isolated Debug UI preview in an available simulator.
 Without a UDID, choose an available iPhone 17 Pro (prefer an already booted one).
 
 Options:
-  --udid UDID     Select an available iOS simulator explicitly.
-  --skip-build    Install the existing Debug app from .build/ci-derived-data.
-  -h, --help     Show this help without building or launching anything.
+  --udid UDID      Select an available iOS simulator explicitly.
+  --skip-build     Install the existing Debug app from .build/ci-derived-data.
+  --screen SCREEN  Open chats (default), chat, long-chat, settings, status,
+                   calls, or search.
+  -h, --help       Show this help without building or launching anything.
 
 Each launch uses a fresh signed-out test identity and preview fixtures.
 This UI preview does not verify backend behavior or durable offline recovery.
@@ -32,6 +34,8 @@ argument_error() {
 
 requested_udid=""
 skip_build=0
+preview_screen="chats"
+preview_screen_selected=0
 while (( $# > 0 )); do
   case "$1" in
     --skip-build)
@@ -43,6 +47,13 @@ while (( $# > 0 )); do
       [[ -z "$requested_udid" ]] || argument_error "Specify one simulator UDID"
       requested_udid="$2"
       [[ -n "$requested_udid" ]] || argument_error "Simulator UDID cannot be empty"
+      shift 2
+      ;;
+    --screen)
+      (( $# >= 2 )) || argument_error "Missing value for --screen"
+      (( ! preview_screen_selected )) || argument_error "Specify one preview screen"
+      preview_screen="$2"
+      preview_screen_selected=1
       shift 2
       ;;
     -h|--help)
@@ -60,6 +71,23 @@ while (( $# > 0 )); do
       ;;
   esac
 done
+
+preview_destination_arguments=()
+case "$preview_screen" in
+  chats) ;;
+  chat)
+    preview_destination_arguments=(--nexus-ui-preview-chat)
+    ;;
+  long-chat)
+    preview_destination_arguments=(--nexus-ui-preview-chat --nexus-ui-preview-long-chat)
+    ;;
+  settings|status|calls|search)
+    preview_destination_arguments=("--nexus-ui-preview-$preview_screen")
+    ;;
+  *)
+    argument_error "Invalid preview screen: $preview_screen"
+    ;;
+esac
 
 if [[ -n "$requested_udid" ]]; then
   [[ "$requested_udid" =~ '^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$' ]] \
@@ -143,7 +171,8 @@ env \
     --nexus-ui-preview-light \
     --nexus-ui-auth-signed-out \
     --nexus-ui-auth-language-ru \
+    "${preview_destination_arguments[@]}" \
     -AppleLanguages '(ru)' \
     -AppleLocale ru_RU
 
-print -- "Launched isolated UI preview (run $run_id). Open Simulator to inspect it."
+print -- "Launched isolated $preview_screen UI preview (run $run_id). Open Simulator to inspect it."

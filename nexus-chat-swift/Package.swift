@@ -14,7 +14,6 @@ let package = Package(
         .library(name: "NexusCore", targets: ["NexusCore"]),
         .library(name: "NexusDomain", targets: ["NexusDomain"]),
         .library(name: "NexusLocalization", targets: ["NexusLocalization"]),
-        .library(name: "NexusRollout", targets: ["NexusRollout"]),
         .library(name: "NexusNetworking", targets: ["NexusNetworking"]),
         .library(name: "NexusSecurity", targets: ["NexusSecurity"]),
         .library(name: "NexusPersistence", targets: ["NexusPersistence"]),

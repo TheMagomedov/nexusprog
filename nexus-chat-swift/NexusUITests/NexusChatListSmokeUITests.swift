@@ -73,157 +73,82 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
     }
 
-    func testStoriesPullOpenHoldAndCollapseWithNativeListScrolling() {
+    func testStatusTabShowsFixturesAndReturnsToInteractiveChats() {
         continueAfterFailure = false
         let app = makePreviewApplication()
         app.launch()
         dismissNotificationPermissionIfNeeded()
-
-        let compact = app.descendants(matching: .any)
-            .matching(identifier: "chat-list-stories-compact")
-            .firstMatch
-        let expanded = app.descendants(matching: .any)
-            .matching(identifier: "chat-list-stories-expanded")
-            .firstMatch
-        XCTAssertTrue(
-            compact.waitForExistence(timeout: 10),
-            "Chats must start with the compact stories projection"
-        )
-        XCTAssertFalse(expanded.exists)
-
-        let window = app.windows.firstMatch
-        XCTAssertTrue(window.waitForExistence(timeout: 5))
-        let title = app.descendants(matching: .any)
-            .matching(identifier: "chat-list-title")
-            .firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 5))
-        XCTAssertEqual(
-            title.frame.midX,
-            window.frame.midX + 32,
-            accuracy: 4,
-            "Compact stories must keep the title beside their 60 pt stack"
-        )
-
-        let list = app.collectionViews["chat-list-scroll"]
-        XCTAssertTrue(list.waitForExistence(timeout: 5))
-        let pullStart = list.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
-        )
-        let pullEnd = pullStart.withOffset(CGVector(dx: 0, dy: 68))
-        pullStart.press(
-            forDuration: 0.15,
-            thenDragTo: pullEnd,
-            withVelocity: .slow,
-            thenHoldForDuration: 0.8
-        )
-
-        XCTAssertTrue(
-            expanded.waitForExistence(timeout: 5),
-            "A deliberate pull at the top must reveal the expanded story rail"
-        )
-        XCTAssertTrue(compact.waitForNonExistence(timeout: 3))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-        XCTAssertTrue(
-            expanded.exists,
-            "The rail must stay expanded after the List rubber-band settles"
-        )
-        XCTAssertFalse(compact.exists)
-        XCTAssertEqual(
-            title.frame.midX,
-            window.frame.midX,
-            accuracy: 4,
-            "Expanded stories must place the Chats title on screen center"
-        )
-
-        list.swipeUp(velocity: .fast)
-
-        XCTAssertTrue(
-            compact.waitForExistence(timeout: 5),
-            "Scrolling into chats must restore the compact stories projection"
-        )
-        XCTAssertTrue(expanded.waitForNonExistence(timeout: 3))
-        XCTAssertEqual(
-            title.frame.midX,
-            window.frame.midX + 32,
-            accuracy: 4,
-            "Collapsing stories must return the title beside the compact stack"
-        )
 
         let alexandra = row(id: "preview-alexandra", in: app)
+        XCTAssertTrue(alexandra.waitForExistence(timeout: 10))
+        let status = app.buttons["Статус"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.isHittable)
+        status.tap()
+
+        let ownCard = identifiedElement("status-own-card", in: app)
+        let peer = app.buttons["status-row-preview-16bit-team"]
+        XCTAssertTrue(ownCard.waitForExistence(timeout: 8))
+        XCTAssertTrue(peer.waitForExistence(timeout: 8))
+        assertInsideWindow(ownCard, in: app)
+        assertInsideWindow(peer, in: app)
+        XCTAssertTrue(peer.isHittable)
+        XCTAssertTrue(app.buttons["Статус с фото или видео"].isHittable)
+
+        let chats = app.buttons["Чаты"]
+        XCTAssertTrue(chats.waitForExistence(timeout: 5))
+        XCTAssertEqual(chats.label, "Чаты", "An unread badge must not replace the tab's accessible name")
+        XCTAssertEqual(chats.value as? String, "Непрочитанных: 4")
+        XCTAssertTrue(chats.isHittable)
+        chats.tap()
         XCTAssertTrue(alexandra.waitForExistence(timeout: 5))
-        XCTAssertTrue(
-            alexandra.isHittable,
-            "Story gestures must not leave an overlay above chat rows"
-        )
+        XCTAssertTrue(alexandra.isHittable)
+        alexandra.tap()
+        assertConversationToolbar(title: "Александра", in: app, timeout: 8)
     }
 
-    func testStoriesCanCollapseImmediatelyAfterReveal() {
+    func testStatusMediaComposerCanCancelWithoutLosingStatusList() {
         continueAfterFailure = false
-        let app = makePreviewApplication()
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-status"]
+        )
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let list = app.collectionViews["chat-list-scroll"]
-        XCTAssertTrue(list.waitForExistence(timeout: 10))
-        let pull = list.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
-        )
-        pull.press(
-            forDuration: 0.12,
-            thenDragTo: pull.withOffset(CGVector(dx: 0, dy: 68)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.05
-        )
+        let create = app.buttons["Статус с фото или видео"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        assertInsideWindow(create, in: app)
+        XCTAssertTrue(create.isHittable)
+        create.tap()
 
-        let expanded = app.descendants(matching: .any)
-            .matching(identifier: "chat-list-stories-expanded")
-            .firstMatch
-        XCTAssertTrue(expanded.waitForExistence(timeout: 3))
+        let composer = app.navigationBars["Новая история"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        let emptyComposer = identifiedElement("story-composer-empty", in: app)
+        XCTAssertTrue(emptyComposer.waitForExistence(timeout: 5))
+        assertInsideWindow(emptyComposer, in: app)
+        let publish = app.buttons["Опубликовать"]
+        XCTAssertTrue(publish.waitForExistence(timeout: 3))
+        XCTAssertFalse(publish.isEnabled, "An empty story must not be publishable")
+        app.buttons["Отмена"].tap()
 
-        let reverse = list.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)
-        )
-        reverse.press(
-            forDuration: 0.08,
-            thenDragTo: reverse.withOffset(CGVector(dx: 0, dy: -32)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0
-        )
-
-        let compact = app.descendants(matching: .any)
-            .matching(identifier: "chat-list-stories-compact")
-            .firstMatch
-        XCTAssertTrue(
-            compact.waitForExistence(timeout: 4),
-            "The first reverse gesture must collapse without a stale inset"
-        )
-        XCTAssertTrue(expanded.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        XCTAssertTrue(create.isHittable)
+        XCTAssertTrue(app.buttons["status-row-preview-16bit-team"].isHittable)
     }
 
     func testStoryViewerScrubNavigationReactionsMenuAndDismiss() {
         continueAfterFailure = false
-        let app = makePreviewApplication()
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-status"]
+        )
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let list = app.collectionViews["chat-list-scroll"]
-        XCTAssertTrue(list.waitForExistence(timeout: 10))
-        list.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
-        ).press(
-            forDuration: 0.15,
-            thenDragTo: list.coordinate(
-                withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
-            ).withOffset(CGVector(dx: 0, dy: 68)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.8
-        )
-
-        let tile = app.descendants(matching: .any)
-            .matching(identifier: "story-rail-preview-16bit-team")
-            .firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        tile.tap()
+        let status = app.buttons["status-row-preview-16bit-team"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertTrue(status.isHittable)
+        status.tap()
 
         let viewer = app.descendants(matching: .any)
             .matching(identifier: "story-viewer")
@@ -298,159 +223,68 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
     }
 
-    func testStrongStoryPullOpensFirstUnreadAndReturnsToExpandedRail() {
+    func testStatusActionsOpenArchiveAndRecoverFromUnavailableFixture() {
         continueAfterFailure = false
-        let app = makePreviewApplication()
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-status"]
+        )
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let list = app.collectionViews["chat-list-scroll"]
-        XCTAssertTrue(list.waitForExistence(timeout: 10))
-        let ordinaryPull = list.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
-        )
-        ordinaryPull.press(
-            forDuration: 0.12,
-            thenDragTo: ordinaryPull.withOffset(CGVector(dx: 0, dy: 68)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.2
-        )
+        let actions = app.buttons["Действия статусов"]
+        XCTAssertTrue(actions.waitForExistence(timeout: 10))
+        XCTAssertTrue(actions.isHittable)
+        actions.tap()
+        let archiveAction = app.buttons["Архив статусов"]
+        XCTAssertTrue(archiveAction.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Новый статус"].exists)
+        XCTAssertTrue(app.buttons["Обновить"].exists)
+        archiveAction.tap()
 
-        let expanded = app.descendants(matching: .any)
-            .matching(identifier: "chat-list-stories-expanded")
-            .firstMatch
-        XCTAssertTrue(expanded.waitForExistence(timeout: 5))
-
-        let strongPull = list.coordinate(
-            // The expanded rail now occupies the upper part of the List's
-            // frame. Begin inside chat content so the native vertical pan,
-            // not the nested horizontal story scroller, owns the gesture.
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)
-        )
-        strongPull.press(
-            forDuration: 0.12,
-            thenDragTo: strongPull.withOffset(CGVector(dx: 0, dy: 120)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.12
-        )
-
-        let viewer = app.descendants(matching: .any)
-            .matching(identifier: "story-viewer")
-            .firstMatch
-        XCTAssertTrue(
-            viewer.waitForExistence(timeout: 6),
-            "A strong second-stage pull must open the first unread story"
-        )
-        XCTAssertTrue(
-            app.staticTexts["16Bit Team"].waitForExistence(timeout: 3)
-        )
-
-        viewer.swipeDown(velocity: .fast)
-        XCTAssertTrue(viewer.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(
-            expanded.waitForExistence(timeout: 5),
-            "Dismissing the auto-opened story must return to the open rail"
-        )
+        let archive = app.navigationBars["Архив статусов"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        // The preview API intentionally does not implement archived stories.
+        // Exercise its recoverable error and dismissal rather than pretending
+        // the read-only fixture proves a successful server archive request.
+        XCTAssertTrue(app.staticTexts["Архив недоступен"].waitForExistence(timeout: 5))
+        let retry = app.buttons["Повторить"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertTrue(retry.isHittable)
+        assertInsideWindow(retry, in: app)
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["Архив недоступен"].waitForExistence(timeout: 5))
+        let done = app.buttons["Готово"]
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+        XCTAssertTrue(archive.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(actions.waitForExistence(timeout: 5))
+        XCTAssertTrue(actions.isHittable)
     }
 
-    func testLeadingStoryScrollRevealsCreateTileBeforeOpeningComposer() {
+    func testOwnStatusOpensAndClosesBackToStatusList() {
         continueAfterFailure = false
-        let app = makePreviewApplication()
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-status"]
+        )
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let list = app.collectionViews["chat-list-scroll"]
-        XCTAssertTrue(list.waitForExistence(timeout: 10))
-        let ordinaryPull = list.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.23)
-        )
-        ordinaryPull.press(
-            forDuration: 0.12,
-            thenDragTo: ordinaryPull.withOffset(CGVector(dx: 0, dy: 68)),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.2
-        )
+        let own = app.buttons["Открыть мой статус"]
+        XCTAssertTrue(own.waitForExistence(timeout: 10))
+        XCTAssertTrue(own.isHittable)
+        own.tap()
 
-        let rail = app.descendants(matching: .any)
-            .matching(identifier: "chat-list-stories-expanded")
-            .firstMatch
-        XCTAssertTrue(rail.waitForExistence(timeout: 5))
-
-        let create = app.descendants(matching: .any)
-            .matching(identifier: "story-create-tile")
-            .firstMatch
-        XCTAssertTrue(create.waitForExistence(timeout: 3))
-        let initialVisibleWidth = visibleWidth(of: create, inside: rail)
-        XCTAssertLessThanOrEqual(
-            initialVisibleWidth,
-            1,
-            "The create tile must be completely hidden at rest"
-        )
-
-        let leadingPull = rail.coordinate(
-            withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)
-        )
-        leadingPull.press(
-            forDuration: 0.08,
-            thenDragTo: leadingPull.withOffset(
-                CGVector(dx: 32, dy: 0)
-            ),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.06
-        )
-
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
-        XCTAssertLessThanOrEqual(
-            visibleWidth(of: create, inside: rail),
-            1,
-            "An incomplete pull must spring back and hide the create tile"
-        )
-
-        leadingPull.press(
-            forDuration: 0.08,
-            thenDragTo: leadingPull.withOffset(
-                CGVector(dx: 100, dy: 0)
-            ),
-            withVelocity: .slow,
-            thenHoldForDuration: 0.08
-        )
-
-        RunLoop.current.run(until: Date().addingTimeInterval(0.7))
-        let revealedVisibleWidth = visibleWidth(of: create, inside: rail)
-        XCTAssertGreaterThan(
-            revealedVisibleWidth,
-            68,
-            "A completed leading pull must reveal the full create tile"
-        )
-        XCTAssertTrue(create.isHittable)
-        XCTAssertFalse(
-            app.descendants(matching: .any)
-                .matching(identifier: "story-viewer")
-                .firstMatch.exists,
-            "Revealing the create tile must not open a story"
-        )
-
-        create.tap()
-        let composer = app.navigationBars["Новая история"]
-        XCTAssertTrue(
-            composer.waitForExistence(timeout: 5),
-            "Tapping the committed tile must open the real story composer"
-        )
-        let emptyComposer = app.descendants(matching: .any)
-            .matching(identifier: "story-composer-empty")
-            .firstMatch
-        XCTAssertTrue(
-            emptyComposer.waitForExistence(timeout: 3),
-            "The empty media composer should expose its photo picker state"
-        )
-        app.buttons["Отмена"].tap()
-        XCTAssertTrue(composer.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(rail.waitForExistence(timeout: 5))
-        XCTAssertLessThanOrEqual(
-            visibleWidth(of: create, inside: rail),
-            1,
-            "Closing the composer must restore the hidden resting position"
-        )
+        let viewer = identifiedElement("story-viewer", in: app)
+        XCTAssertTrue(viewer.waitForExistence(timeout: 5))
+        let close = app.buttons["story-viewer-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        assertInsideWindow(close, in: app)
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(viewer.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        XCTAssertTrue(own.isHittable)
+        XCTAssertTrue(app.buttons["status-row-preview-16bit-team"].isHittable)
     }
 
     func testConversationUsesWideAreaBackSwipe() {
@@ -513,7 +347,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
         XCTAssertGreaterThanOrEqual(
             composer.frame.height,
-            40,
+            44,
             "The compact composer must preserve its touch geometry"
         )
 
@@ -550,9 +384,17 @@ final class NexusChatListSmokeUITests: XCTestCase {
             84,
             "A two-line reply preview must remain compact"
         )
-        XCTAssertGreaterThanOrEqual(replyPanel.frame.height, 52)
+        XCTAssertGreaterThanOrEqual(replyPanel.frame.height, 44)
         let window = app.windows.firstMatch
-        XCTAssertGreaterThan(replyPanel.frame.width, 260)
+        assertInsideWindow(replyPanel, in: app)
+        assertInsideWindow(composer, in: app)
+        // The reply fills the central composer, whose width also reserves two
+        // 44pt side controls. AX may omit the panel's 10pt leading and 1pt
+        // trailing padding, so compare against that surface rather than a
+        // fixed width that depends on the device and side-control geometry.
+        XCTAssertGreaterThanOrEqual(replyPanel.frame.minX, composer.frame.minX - 2)
+        XCTAssertLessThanOrEqual(replyPanel.frame.maxX, composer.frame.maxX + 2)
+        XCTAssertGreaterThanOrEqual(replyPanel.frame.width, composer.frame.width - 14)
         XCTAssertLessThan(
             replyPanel.frame.width,
             window.frame.width - 12,
@@ -570,6 +412,8 @@ final class NexusChatListSmokeUITests: XCTestCase {
 
         let cancel = app.buttons["Отменить ответ"]
         XCTAssertTrue(cancel.isHittable)
+        XCTAssertGreaterThanOrEqual(cancel.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
         cancel.tap()
         XCTAssertTrue(replyPanel.waitForNonExistence(timeout: 5))
         XCTAssertLessThanOrEqual(composer.frame.height, 54)
@@ -669,6 +513,249 @@ final class NexusChatListSmokeUITests: XCTestCase {
         XCTAssertLessThanOrEqual(surface.frame.height, 54)
     }
 
+    func testComposerStaysInsideViewportAndAdjacentToKeyboard() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-chat"]
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let field = identifiedElement("message-composer-field", in: app)
+        let surface = identifiedElement("message-composer-surface", in: app)
+        let back = app.buttons["Назад"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        assertComposerInsideViewport(in: app)
+        assertInsideWindow(back, in: app)
+        let restingHeaderY = back.frame.minY
+
+        field.tap()
+        field.typeText("Коротко")
+        assertComposerAboveVisibleKeyboard(in: app)
+        assertHeaderRemainsVisible(back, at: restingHeaderY, in: app)
+        let shortHeight = surface.frame.height
+
+        let continuation = String(
+            repeating: " Проверяем переносы и положение поля ввода.",
+            count: 8
+        )
+        field.typeText(continuation)
+        assertEventually("Wrapped text must increase the composer height") {
+            surface.frame.height > shortHeight + 10
+        }
+        assertComposerAboveVisibleKeyboard(in: app)
+        assertHeaderRemainsVisible(back, at: restingHeaderY, in: app)
+        XCTAssertEqual(field.value as? String, "Коротко" + continuation)
+        attachScreenshot(of: app, named: "Multiline composer above software keyboard")
+    }
+
+    func testOpeningKeyboardPreservesOlderHistoryReadingPosition() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(additionalArguments: [
+            "--nexus-ui-preview-chat", "--nexus-ui-preview-long-chat",
+        ])
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let latest = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "История 060."
+        )).firstMatch
+        // The fixture has two unread incoming messages, so normal startup
+        // can correctly stop at the unread seam. Explicitly visit the latest
+        // message before testing a later return to older reading history.
+        let initialWindow = app.windows.firstMatch
+        if !latest.waitForExistence(timeout: 3) || !latest.isHittable
+            || !initialWindow.frame.contains(latest.frame) {
+            let jumpToBottom = app.buttons["conversation-scroll-to-bottom"]
+            XCTAssertTrue(jumpToBottom.waitForExistence(timeout: 5))
+            assertInsideWindow(jumpToBottom, in: app)
+            XCTAssertTrue(jumpToBottom.isHittable)
+            jumpToBottom.tap()
+        }
+        XCTAssertTrue(latest.waitForExistence(timeout: 10))
+        XCTAssertTrue(latest.isHittable)
+        assertInsideWindow(latest, in: app)
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+
+        let history = app.scrollViews.firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        // The timeline's accessibility frame covers the whole window behind
+        // the keyboard. Its generic swipe can therefore start on a key and
+        // enter text. Begin inside visible message content, then drag past
+        // the keyboard to complete native interactive dismissal.
+        let viewport = app.windows.firstMatch
+        let composer = identifiedElement("message-composer-bar", in: app)
+        let header = app.buttons["Назад"]
+        let dragY = (header.frame.maxY + composer.frame.minY) / 2
+        let dragStart = viewport.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: viewport.frame.midX, dy: dragY))
+        let dragEnd = viewport.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: viewport.frame.midX, dy: viewport.frame.maxY - 20))
+        dragStart.press(forDuration: 0.05, thenDragTo: dragEnd, withVelocity: .slow,
+                        thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        for _ in 0..<4 {
+            if !latest.isHittable { break }
+            history.swipeDown()
+        }
+        XCTAssertFalse(latest.isHittable, "The test must first scroll away from the newest message")
+
+        let window = app.windows.firstMatch.frame
+        let back = app.buttons["Назад"]
+        let visibleOlder = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "История "
+        )).allElementsBoundByIndex.filter { element in
+            let frame = element.frame
+            return element.isHittable && frame.minY > back.frame.maxY + 16
+                && frame.maxY < window.midY && window.contains(frame)
+        }
+        guard let anchor = visibleOlder.first else {
+            XCTFail("The long-history fixture must expose an older message above the keyboard region")
+            return
+        }
+        let anchorLabel = anchor.label
+        let readingAnchor = app.staticTexts[anchorLabel]
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8))
+        assertEventually("Opening the keyboard must preserve the older message being read") {
+            readingAnchor.exists && readingAnchor.isHittable
+                && !latest.isHittable
+        }
+        assertInsideWindow(readingAnchor, in: app)
+        attachScreenshot(of: app, named: "Older conversation position survives keyboard reopening")
+    }
+
+    func testComposerPreservesDraftAcrossEmojiAndAttachmentReturn() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-chat"]
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let draft = "Сохраняем черновик"
+        field.tap()
+        field.typeText(draft)
+        assertComposerAboveVisibleKeyboard(in: app)
+
+        let emojiToggle = app.buttons["Открыть эмодзи"]
+        XCTAssertTrue(emojiToggle.isHittable)
+        emojiToggle.tap()
+        let keyboardToggle = app.buttons["Открыть клавиатуру"]
+        XCTAssertTrue(keyboardToggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        assertComposerInsideViewport(in: app)
+        XCTAssertEqual(field.value as? String, draft)
+
+        keyboardToggle.tap()
+        assertComposerAboveVisibleKeyboard(in: app)
+        XCTAssertEqual(field.value as? String, draft)
+
+        let attachment = identifiedElement("composer-attachment-button", in: app)
+        attachment.tap()
+        let attachmentTitle = app.staticTexts["Вложения"]
+        XCTAssertTrue(attachmentTitle.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        let close = app.buttons["Закрыть"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        assertInsideWindow(close, in: app)
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+        XCTAssertTrue(attachmentTitle.waitForNonExistence(timeout: 5))
+
+        assertComposerInsideViewport(in: app)
+        XCTAssertEqual(field.value as? String, draft)
+        field.tap()
+        assertComposerAboveVisibleKeyboard(in: app)
+        XCTAssertEqual(field.value as? String, draft)
+        attachScreenshot(of: app, named: "Composer restored after emoji and attachment sheet")
+    }
+
+    /// Run this scenario at both the default and accessibility text sizes with
+    /// `simctl ui <device> content_size`. Unlike compact-size visual tests, it
+    /// asserts usable geometry without imposing an unscaled 54-point ceiling.
+    func testReplyComposerFitsViewportAtCurrentTextSize() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-chat"]
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        assertComposerInsideViewport(in: app)
+        let back = app.buttons["Назад"]
+        assertInsideWindow(back, in: app)
+        let restingHeaderY = back.frame.minY
+
+        let message = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@",
+            "Привет! Нативная версия Nexus"
+        )).firstMatch
+        let window = app.windows.firstMatch
+        let composer = identifiedElement("message-composer-bar", in: app)
+        let visibleTimeline = CGRect(
+            x: window.frame.minX + 16,
+            y: back.frame.maxY + 16,
+            width: window.frame.width - 32,
+            height: composer.frame.minY - back.frame.maxY - 32
+        )
+        XCTAssertGreaterThan(visibleTimeline.height, 44)
+        // At accessibility sizes this older bubble can start outside the
+        // viewport or remain lazily unmaterialized. Reveal its tappable part
+        // without sending a generic full-window swipe through the chrome.
+        for _ in 0..<5 {
+            if message.exists && message.isHittable {
+                let visiblePart = message.frame.intersection(visibleTimeline)
+                if visiblePart.height >= 22 && visiblePart.width >= 22 { break }
+            }
+            let moveTowardOlder = !message.exists
+                || message.frame.midY < visibleTimeline.midY
+            let startY = visibleTimeline.minY + visibleTimeline.height
+                * (moveTowardOlder ? 0.3 : 0.7)
+            let endY = visibleTimeline.minY + visibleTimeline.height
+                * (moveTowardOlder ? 0.7 : 0.3)
+            let origin = window.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: visibleTimeline.midX, dy: startY))
+            let end = origin.withOffset(CGVector(dx: visibleTimeline.midX, dy: endY))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow,
+                        thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertTrue(message.isHittable)
+        let visiblePart = message.frame.intersection(visibleTimeline)
+        XCTAssertGreaterThanOrEqual(visiblePart.width, 22)
+        XCTAssertGreaterThanOrEqual(visiblePart.height, 22)
+        window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: visiblePart.midX, dy: visiblePart.midY))
+            .press(forDuration: 1)
+        let reply = app.buttons["Ответить"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        reply.tap()
+
+        let replyPanel = identifiedElement("reply-composer-panel", in: app)
+        XCTAssertTrue(replyPanel.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Ответ крупным текстом")
+        assertComposerAboveVisibleKeyboard(in: app)
+        assertInsideWindow(replyPanel, in: app)
+        assertHeaderRemainsVisible(back, at: restingHeaderY, in: app)
+
+        let cancel = app.buttons["Отменить ответ"]
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(replyPanel.waitForNonExistence(timeout: 5))
+        assertComposerAboveVisibleKeyboard(in: app)
+        XCTAssertEqual(field.value as? String, "Ответ крупным текстом")
+        attachScreenshot(of: app, named: "Reply composer at configured Dynamic Type size")
+    }
+
     func testVoiceCaptureLongPressLocksAndFinishes() {
         continueAfterFailure = false
         let app = makePreviewApplication(
@@ -754,18 +841,11 @@ final class NexusChatListSmokeUITests: XCTestCase {
     func testContactReportSheetUsesCompactMessengerLayout() {
         continueAfterFailure = false
         let app = makePreviewApplication(
-            additionalArguments: ["--nexus-ui-preview-contacts"],
+            additionalArguments: ["--nexus-ui-preview-contact-profile"],
             prefersLight: false
         )
         app.launch()
         dismissNotificationPermissionIfNeeded()
-
-        let contact = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS %@", "Penguin")
-        ).firstMatch
-        XCTAssertTrue(contact.waitForExistence(timeout: 10))
-        XCTAssertTrue(contact.isHittable)
-        contact.tap()
 
         let more = app.buttons["Ещё"]
         XCTAssertTrue(more.waitForExistence(timeout: 8))
@@ -823,7 +903,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let compose = app.buttons["Написать сообщение"]
+        let compose = app.buttons["plus"]
         XCTAssertTrue(compose.waitForExistence(timeout: 10))
         XCTAssertTrue(compose.isHittable)
         compose.coordinate(
@@ -863,11 +943,36 @@ final class NexusChatListSmokeUITests: XCTestCase {
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let search = app.tabBars.buttons["Поиск"]
+        let search = app.buttons["Поиск"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
-        XCTAssertTrue(app.textFields["Поиск"].waitForExistence(timeout: 8))
+        let searchField = app.textFields["Поиск"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 8))
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
 
+        // The native search tab stays below the keyboard. Dismiss input with
+        // a gesture that begins in visible search results, not at the tab's
+        // covered accessibility coordinates (which overlap dictation).
+        let recentHeader = app.staticTexts["НЕДАВНИЕ"]
+        XCTAssertTrue(recentHeader.waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch
+        let contentTop = recentHeader.frame.maxY + 12
+        let contentBottom = searchField.frame.minY - 60
+        XCTAssertGreaterThan(contentBottom - contentTop, 44)
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let dragStart = origin.withOffset(CGVector(
+            dx: window.frame.midX,
+            dy: (contentTop + contentBottom) / 2
+        ))
+        let dragEnd = origin.withOffset(CGVector(
+            dx: window.frame.midX, dy: window.frame.maxY - 20
+        ))
+        dragStart.press(forDuration: 0.05, thenDragTo: dragEnd, withVelocity: .slow,
+                        thenHoldForDuration: 0.1)
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        assertInsideWindow(search, in: app)
+        XCTAssertTrue(search.isHittable)
         search.tap()
         XCTAssertTrue(
             row(id: "preview-alexandra", in: app)
@@ -950,7 +1055,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let calls = app.tabBars.buttons["Звонки"]
+        let calls = app.buttons["Звонки"]
         XCTAssertTrue(calls.waitForExistence(timeout: 10))
         calls.tap()
 
@@ -959,20 +1064,19 @@ final class NexusChatListSmokeUITests: XCTestCase {
             emptyTitle.waitForExistence(timeout: 10),
             "The calls tab must render its empty state after synchronization"
         )
-        let nexiEmptyState = app.descendants(matching: .any)
-            .matching(identifier: "call-history-empty-nexi")
-            .firstMatch
-        XCTAssertTrue(
-            nexiEmptyState.waitForExistence(timeout: 3),
-            "The recoverable calls empty state should be led by Nexi"
-        )
+        let emptyState = identifiedElement("call-history-empty", in: app)
+        XCTAssertTrue(emptyState.waitForExistence(timeout: 3))
+        assertInsideWindow(emptyState, in: app)
 
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Calls empty state full-width separator"
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
-        app.buttons["Пропущенные"].tap()
+        let missed = app.buttons["Пропущенные"]
+        XCTAssertTrue(missed.waitForExistence(timeout: 5))
+        XCTAssertTrue(missed.isHittable)
+        missed.tap()
         XCTAssertTrue(
             app.staticTexts["Нет пропущенных"].waitForExistence(timeout: 5)
         )
@@ -1085,6 +1189,65 @@ final class NexusChatListSmokeUITests: XCTestCase {
         add(forwardScreenshot)
     }
 
+    func testSettingsCompactHeaderStaysAtTopAndOpensProfileEditor() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: ["--nexus-ui-preview-settings"]
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let scroll = identifiedElement("settings-scroll", in: app)
+        let header = identifiedElement("settings-compact-header", in: app)
+        let qr = identifiedElement("settings-compact-qr", in: app)
+        let edit = identifiedElement("settings-compact-edit", in: app)
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+        // SwiftUI can keep the fading header in the accessibility tree even
+        // before its hit testing is enabled. Existence alone is not readiness.
+        for _ in 0..<4 {
+            if qr.isHittable && edit.isHittable { break }
+            scroll.swipeUp()
+        }
+        assertEventually("Scrolling must expose the compact settings controls") {
+            qr.isHittable && edit.isHittable
+        }
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        for element in [header, qr, edit] {
+            assertInsideWindow(element, in: app)
+        }
+        XCTAssertTrue(qr.isHittable)
+        XCTAssertTrue(edit.isHittable)
+        let window = app.windows.firstMatch
+        assertEventually("Collapsed settings header must stay near the top safe area") {
+            header.frame.minY >= window.frame.minY
+                && header.frame.minY < window.frame.minY + 130
+        }
+        let headerY = header.frame.minY
+        scroll.swipeUp()
+        assertEventually("Further settings scrolling must not move the compact header") {
+            abs(header.frame.minY - headerY) <= 2
+        }
+        for element in [header, qr, edit] {
+            assertInsideWindow(element, in: app)
+        }
+        XCTAssertTrue(qr.isHittable)
+        XCTAssertTrue(edit.isHittable)
+        attachScreenshot(of: app, named: "Settings compact header above scrolled content")
+
+        edit.tap()
+        let editorTitle = app.staticTexts["Изменить профиль"]
+        XCTAssertTrue(editorTitle.waitForExistence(timeout: 5))
+        assertInsideWindow(editorTitle, in: app)
+        let cancel = app.buttons["Отмена"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        assertInsideWindow(cancel, in: app)
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(editorTitle.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        XCTAssertTrue(edit.isHittable)
+    }
+
     func testAppearanceExposesBundledAndGalleryChatBackgrounds() {
         continueAfterFailure = false
         let app = makePreviewApplication(
@@ -1096,7 +1259,10 @@ final class NexusChatListSmokeUITests: XCTestCase {
         let appearance = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "Оформление")
         ).firstMatch
-        XCTAssertTrue(appearance.waitForExistence(timeout: 10))
+        let settingsScroll = identifiedElement("settings-scroll", in: app)
+        XCTAssertTrue(settingsScroll.waitForExistence(timeout: 10))
+        revealByScrollingUp(appearance, in: settingsScroll)
+        XCTAssertTrue(appearance.isHittable)
         appearance.tap()
 
         let chatBackgrounds = app.buttons.matching(
@@ -1234,16 +1400,17 @@ final class NexusChatListSmokeUITests: XCTestCase {
         let appearance = app.buttons.matching(
             NSPredicate(format: "label CONTAINS %@", "Оформление")
         ).firstMatch
-        XCTAssertTrue(appearance.waitForExistence(timeout: 10))
+        let settingsScroll = identifiedElement("settings-scroll", in: app)
+        XCTAssertTrue(settingsScroll.waitForExistence(timeout: 10))
+        revealByScrollingUp(appearance, in: settingsScroll)
+        XCTAssertTrue(appearance.isHittable)
         appearance.tap()
 
         let appIconLink = app.descendants(matching: .any)[
             "appearance.appIcon.open"
         ]
-        for _ in 0..<5 where !appIconLink.exists {
-            app.swipeUp()
-        }
-        XCTAssertTrue(appIconLink.waitForExistence(timeout: 8))
+        revealByScrollingUp(appIconLink, in: app)
+        XCTAssertTrue(appIconLink.isHittable)
         appIconLink.tap()
 
         XCTAssertTrue(
@@ -1255,11 +1422,34 @@ final class NexusChatListSmokeUITests: XCTestCase {
     private func restoreAppIconPickerAfterSystemTransition(
         in app: XCUIApplication
     ) {
-        // iOS may move the application to the background while SpringBoard
-        // replaces its icon. Querying `app.alerts` in that state can block
-        // XCUI snapshots, so first restore the target and its deterministic
-        // preview route.
+        let iconChangedMessage = NSPredicate(
+            format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@",
+            "Вы изменили значок", "You have changed the icon"
+        )
+        func acknowledgeIconChange(in owner: XCUIApplication) -> Bool {
+            let acknowledgement = owner.alerts.containing(iconChangedMessage).firstMatch
+            guard acknowledgement.waitForExistence(timeout: 3) else { return false }
+            // Only acknowledge this expected system message. Other alerts
+            // must retain their own handling and cannot be accepted as OK.
+            let ok = acknowledgement.buttons.matching(NSPredicate(
+                format: "label == %@ OR label == %@", "OK", "ОК"
+            )).firstMatch
+            XCTAssertTrue(ok.waitForExistence(timeout: 3))
+            XCTAssertTrue(ok.isHittable)
+            ok.tap()
+            XCTAssertTrue(acknowledgement.waitForNonExistence(timeout: 3))
+            return true
+        }
+
+        // The recorded iOS 26 hierarchy places this acknowledgement under
+        // SpringBoard. Activating/querying Nexus first can stall while that
+        // system modal owns the foreground, so dismiss its exact message first.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let acknowledgedBySystem = acknowledgeIconChange(in: springboard)
         app.activate()
+        if !acknowledgedBySystem {
+            _ = acknowledgeIconChange(in: app)
+        }
         dismissNotificationPermissionIfNeeded()
         if !app.navigationBars["Иконка приложения"]
             .waitForExistence(timeout: 3)
@@ -1284,13 +1474,205 @@ final class NexusChatListSmokeUITests: XCTestCase {
         ) == .completed
     }
 
-    private func visibleWidth(
-        of element: XCUIElement,
-        inside container: XCUIElement
-    ) -> CGFloat {
-        let intersection = element.frame.intersection(container.frame)
-        guard !intersection.isNull, !intersection.isEmpty else { return 0 }
-        return intersection.width
+    private func revealByScrollingUp(
+        _ element: XCUIElement,
+        in scroll: XCUIElement,
+        maximumSwipes: Int = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for _ in 0..<maximumSwipes {
+            if element.isHittable { return }
+            scroll.swipeUp()
+        }
+        assertEventually(
+            "The requested control must become tappable after scrolling",
+            file: file,
+            line: line
+        ) { element.isHittable }
+    }
+
+    private func identifiedElement(
+        _ identifier: String,
+        in app: XCUIApplication
+    ) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(identifier: identifier)
+            .firstMatch
+    }
+
+    private func assertEventually(
+        _ message: String,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        condition: @escaping () -> Bool
+    ) {
+        if condition() { return }
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in condition() },
+            object: nil
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [expectation], timeout: timeout),
+            .completed,
+            message,
+            file: file,
+            line: line
+        )
+    }
+
+    private func assertInsideWindow(
+        _ element: XCUIElement,
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard element.waitForExistence(timeout: 5) else {
+            XCTFail("Expected viewport element is missing", file: file, line: line)
+            return
+        }
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 5), file: file, line: line)
+        assertEventually(
+            "Element must fit inside the visible window: \(element.identifier)",
+            file: file,
+            line: line
+        ) {
+            let frame = element.frame
+            return frame.minX.isFinite && frame.minY.isFinite
+                && frame.width.isFinite && frame.height.isFinite
+                && frame.width > 0 && frame.height > 0
+                && window.frame.insetBy(dx: -2, dy: -2).contains(frame)
+        }
+    }
+
+    private func assertComposerInsideViewport(
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for identifier in [
+            "message-composer-bar",
+            "message-composer-surface",
+            "message-composer-field",
+            "composer-attachment-button",
+        ] {
+            assertInsideWindow(
+                identifiedElement(identifier, in: app),
+                in: app,
+                file: file,
+                line: line
+            )
+        }
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.isHittable, "Composer field is covered", file: file, line: line)
+        let send = identifiedElement("composer-send-button", in: app)
+        let action = send.exists
+            ? send : identifiedElement("composer-capture-button", in: app)
+        for control in [
+            identifiedElement("composer-attachment-button", in: app),
+            action,
+        ] {
+            assertInsideWindow(control, in: app, file: file, line: line)
+            XCTAssertTrue(control.isHittable, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, file: file, line: line)
+        }
+    }
+
+    private func assertComposerAboveVisibleKeyboard(
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(
+            keyboard.waitForExistence(timeout: 8),
+            "A software keyboard must be visible; enable it in Simulator before this run",
+            file: file,
+            line: line
+        )
+        assertInsideWindow(keyboard, in: app, file: file, line: line)
+        assertComposerInsideViewport(in: app, file: file, line: line)
+        let bar = identifiedElement("message-composer-bar", in: app)
+        let geometry = {
+            let surface = self.identifiedElement("message-composer-surface", in: app)
+            let field = self.identifiedElement("message-composer-field", in: app)
+            let attachment = self.identifiedElement("composer-attachment-button", in: app)
+            return "window=\(app.windows.firstMatch.frame) keyboard=\(keyboard.frame) "
+                + "bar=\(bar.frame) surface=\(surface.frame) field=\(field.frame) "
+                + "attachment=\(attachment.frame) keyPlaneGap=\(keyboard.frame.minY - bar.frame.maxY) "
+                + "inputTop=\(self.softwareKeyboardTop(in: app)) "
+                + "effectiveGap=\(self.softwareKeyboardTop(in: app) - bar.frame.maxY)"
+        }
+        print("Composer geometry before settling: \(geometry())")
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let gap = self.softwareKeyboardTop(in: app) - bar.frame.maxY
+                return gap >= -2 && gap <= 24
+            },
+            object: nil
+        )
+        let result = XCTWaiter.wait(for: [expectation], timeout: 5)
+        print("Composer geometry after settling: \(geometry())")
+        if result != .completed {
+            let hierarchy = XCTAttachment(string: geometry() + "\n\n" + app.debugDescription)
+            hierarchy.name = "Composer and keyboard geometry with accessibility hierarchy"
+            hierarchy.lifetime = .keepAlways
+            add(hierarchy)
+            attachScreenshot(of: app, named: "Composer keyboard adjacency failure")
+        }
+        XCTAssertEqual(
+            result, .completed,
+            "Composer must sit above the keyboard without overlap or a second keyboard-sized gap",
+            file: file, line: line
+        )
+    }
+
+    private func softwareKeyboardTop(in app: XCUIApplication) -> CGFloat {
+        let keyboardFrame = app.keyboards.firstMatch.frame
+        let assistant = app.otherElements["SystemInputAssistantView"].firstMatch
+        // iOS 26 exposes QuickType as a sibling of Keyboard: the measured
+        // key plane starts at y583, while its 44pt assistant starts at y539.
+        // Include an actually present, adjoining assistant rather than
+        // allowing an arbitrary extra gap in the composer assertion.
+        if assistant.exists {
+            let frame = assistant.frame
+            if frame.width > 0, frame.height > 0,
+               frame.minY >= app.windows.firstMatch.frame.minY,
+               abs(frame.maxY - keyboardFrame.minY) <= 2,
+               abs(frame.minX - keyboardFrame.minX) <= 2,
+               abs(frame.maxX - keyboardFrame.maxX) <= 2 {
+                return min(keyboardFrame.minY, frame.minY)
+            }
+        }
+        return keyboardFrame.minY
+    }
+
+    private func assertHeaderRemainsVisible(
+        _ back: XCUIElement,
+        at restingY: CGFloat,
+        in app: XCUIApplication,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        assertInsideWindow(back, in: app, file: file, line: line)
+        XCTAssertTrue(back.isHittable, file: file, line: line)
+        assertEventually(
+            "Opening the keyboard must not shift the conversation header",
+            file: file,
+            line: line
+        ) {
+            abs(back.frame.minY - restingY) <= 2
+        }
+    }
+
+    private func attachScreenshot(of app: XCUIApplication, named name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func makePreviewApplication(

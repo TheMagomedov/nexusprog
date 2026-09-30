@@ -242,7 +242,16 @@ required. Open Simulator yourself to view the running app.
 ./scripts/run_local_simulator.zsh
 ./scripts/run_local_simulator.zsh --skip-build
 ./scripts/run_local_simulator.zsh --udid YOUR_SIMULATOR_UDID --skip-build
+./scripts/run_local_simulator.zsh --screen chat
+./scripts/run_local_simulator.zsh --screen long-chat --skip-build
 ```
+
+The default screen is `chats`. Use `--screen` to open `chat`, `long-chat`,
+`settings`, `status`, `calls`, or `search` directly. `long-chat` opens the
+conversation with the large-history fixture.
+
+The [local iOS review](Docs/audit/LOCAL_IOS_REVIEW_2026-09-30.md) records the
+verified UI fixes, remaining local work, and backend integration checks.
 
 Builds reuse `.build/ci-derived-data` and `.build/ci-source-packages`;
 `--skip-build` installs the existing Debug artifact and does not incorporate

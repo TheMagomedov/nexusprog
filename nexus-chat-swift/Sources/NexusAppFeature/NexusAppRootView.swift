@@ -913,19 +913,6 @@ private struct NexusAuthenticatedShell: View {
         shellTabs
         #endif
         }
-#if os(iOS)
-        // A conversation owns its keyboard transition so its navigation
-        // chrome never gets vertically centred out of the visible viewport.
-        // The bridge changes only the keyboard region while a chat is open;
-        // the ordinary container safe areas remain system-managed.
-        .background {
-            NexusKeyboardSafeAreaHostBridge(
-                excludesKeyboard: selectedChatRoute != nil
-            )
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-        }
-#endif
     }
 
     /// Deterministic visual-test entry point. It is compiled to a no-op in
@@ -940,6 +927,12 @@ private struct NexusAuthenticatedShell: View {
         }
         if arguments.contains("--nexus-ui-preview-status") {
             selection = .status
+            return
+        }
+        if arguments.contains("--nexus-ui-preview-contact-profile") {
+            selection = .chats
+            routedContactID = "preview-penguin"
+            showsContactDirectory = true
             return
         }
         if arguments.contains("--nexus-ui-preview-contacts") {
@@ -1888,9 +1881,14 @@ private struct NexusShellTabLabel: View {
         } icon: {
             tabIcon
         }
+        // The native tab must announce its destination even when the custom
+        // icon contains a numeric badge. Read that count as its value only.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tab.title)
         .accessibilityValue(
             unreadCount > 0 ? "Непрочитанных: \(unreadCount)" : ""
         )
+        .accessibilityIdentifier("shell-tab-\(tab.rawValue)")
     }
 
     @ViewBuilder
@@ -1930,106 +1928,6 @@ private struct NexusShellTabLabel: View {
         unreadCount > 99 ? "99+" : String(unreadCount)
     }
 }
-
-#if os(iOS)
-/// A type-erased public-API surface for the generic `UIHostingController`.
-/// SwiftUI's app lifecycle owns the concrete root type, so the representable
-/// discovers that controller through normal view-controller containment.
-@MainActor
-private protocol NexusHostingSafeAreaRegionsConfiguring: AnyObject {
-    var safeAreaRegions: SafeAreaRegions { get set }
-}
-
-extension UIHostingController: NexusHostingSafeAreaRegionsConfiguring {}
-
-/// Keeps the full conversation viewport stable while the keyboard animates.
-/// `NexusConversationView` then positions its composer from the keyboard frame,
-/// matching messaging apps where the header remains fixed and only the bottom
-/// chrome follows the keyboard.
-private struct NexusKeyboardSafeAreaHostBridge: UIViewControllerRepresentable {
-    let excludesKeyboard: Bool
-
-    func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller()
-        controller.excludesKeyboard = excludesKeyboard
-        return controller
-    }
-
-    func updateUIViewController(
-        _ uiViewController: Controller,
-        context: Context
-    ) {
-        uiViewController.excludesKeyboard = excludesKeyboard
-        uiViewController.applyWhenContained()
-    }
-
-    static func dismantleUIViewController(
-        _ uiViewController: Controller,
-        coordinator: Void
-    ) {
-        uiViewController.restoreDefaultRegions()
-    }
-
-    @MainActor
-    final class Controller: UIViewController {
-        var excludesKeyboard = false
-        private weak var configuredHost: UIViewController?
-        private var deferredApplication: Task<Void, Never>?
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            applyWhenContained()
-        }
-
-        func applyWhenContained() {
-            deferredApplication?.cancel()
-            deferredApplication = Task { @MainActor [weak self] in
-                await Task.yield()
-                guard let self else { return }
-                self.applyCurrentPolicy()
-            }
-        }
-
-        func restoreDefaultRegions() {
-            deferredApplication?.cancel()
-            deferredApplication = nil
-            guard let host = configuredHost
-                as? any NexusHostingSafeAreaRegionsConfiguring
-            else { return }
-            host.safeAreaRegions = .all
-            configuredHost = nil
-        }
-
-        private func applyCurrentPolicy() {
-            guard let hostController = nearestHostingController(),
-                  let host = hostController
-                    as? any NexusHostingSafeAreaRegionsConfiguring
-            else { return }
-
-            if configuredHost !== hostController {
-                restoreDefaultRegions()
-                configuredHost = hostController
-            }
-            host.safeAreaRegions = excludesKeyboard ? .container : .all
-        }
-
-        private func nearestHostingController() -> UIViewController? {
-            var candidate = parent
-            while let current = candidate {
-                if current is any NexusHostingSafeAreaRegionsConfiguring {
-                    return current
-                }
-                candidate = current.parent
-            }
-            return nil
-        }
-
-        deinit {
-            deferredApplication?.cancel()
-        }
-    }
-}
-#endif
 
 struct SelectedChatRoute: Identifiable, Equatable {
     let id: UUID

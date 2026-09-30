@@ -240,6 +240,9 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
         before: PageCursor?,
         limit: Int
     ) async throws -> Page<Message> {
+        if usesIsolatedLongChatFixture {
+            return longChatPage(context: context, before: before, limit: limit)
+        }
         _ = before
         _ = limit
         let now = Date()
@@ -292,6 +295,65 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
             ],
             next: nil
         )
+    }
+
+    /// Opt-in history for keyboard/reading-position UI regressions. The normal
+    /// three-message preview stays unchanged, and production storage is never
+    /// selected by this fixture's launch configuration.
+    private var usesIsolatedLongChatFixture: Bool {
+        #if targetEnvironment(simulator)
+        let process = ProcessInfo.processInfo
+        guard process.arguments.contains("--nexus-ui-preview-long-chat"),
+              process.arguments.contains("--nexus-ui-preview"),
+              process.arguments.contains("--nexus-ui-auth-signed-out"),
+              process.environment["NEXUS_UI_TEST_PREVIEW"] == "1",
+              process.environment["NEXUS_UI_TEST_AUTH_MODE"] == "signed-out",
+              let runID = process.environment["NEXUS_UI_TEST_AUTH_RUN_ID"],
+              UUID(uuidString: runID) != nil
+        else { return false }
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    private func longChatPage(
+        context: MessagingContext,
+        before: PageCursor?,
+        limit: Int
+    ) -> Page<Message> {
+        let beforeSequence = before.flatMap { Int($0.value) } ?? 61
+        let numbers = (1...60)
+            .filter { $0 < beforeSequence }
+            .suffix(max(0, limit))
+        let peer = UserID("preview-peer")
+        let start = Date(timeIntervalSince1970: 1_784_356_860)
+        let messages = numbers.map { number in
+            let ordinal = String(format: "%03d", number)
+            let identifier = "preview-history-\(ordinal)"
+            let isOutgoing = number.isMultiple(of: 2)
+            return Message(
+                accountID: context.accountID,
+                chatID: context.chatID,
+                messageID: MessageID(identifier),
+                clientMessageID: ClientMessageID(identifier),
+                senderID: isOutgoing ? context.currentUserID : peer,
+                senderDisplayName: isOutgoing ? nil : "Александра",
+                content: .text(
+                    "История \(ordinal). Сообщение для проверки сохранения "
+                        + "позиции при открытии клавиатуры."
+                ),
+                createdAt: start.addingTimeInterval(TimeInterval(number * 60)),
+                sequence: Int64(number),
+                version: 1,
+                deliveryState: .read,
+                isOutgoing: isOutgoing
+            )
+        }
+        let next = numbers.first.flatMap { first in
+            first > 1 ? PageCursor(String(first)) : nil
+        }
+        return Page(items: messages, next: next)
     }
 
     func sendText(

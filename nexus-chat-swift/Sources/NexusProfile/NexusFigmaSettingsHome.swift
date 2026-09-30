@@ -204,8 +204,14 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         .coordinateSpace(name: "nexus-settings-scroll")
         .ignoresSafeArea(edges: .top)
         .scrollIndicators(.hidden)
+        .accessibilityIdentifier("settings-scroll")
         .nexusSoftScrollEdges()
         .onPreferenceChange(SettingsScrollOffsetPreferenceKey.self) { minY in
+          // The native tracker includes adjusted content insets. Only use
+          // the legacy coordinate-space fallback where it is unavailable.
+          #if os(iOS)
+          if #available(iOS 18.0, *) { return }
+          #endif
           recordScrollOffset(-minY)
         }
         .nexusTrackScrollOffset(recordScrollOffset)
@@ -216,8 +222,24 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
           )
         )
 
+        // Keep the system status text readable when a profile photograph or
+        // a scrolling row passes behind it. This does not change app appearance.
+        VStack(spacing: 0) {
+          settingsBackground.frame(height: geometry.safeAreaInsets.top)
+          LinearGradient(
+            colors: [settingsBackground, settingsBackground.opacity(0)],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+          .frame(height: 12)
+        }
+        .offset(y: -geometry.safeAreaInsets.top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .zIndex(3)
+
         if let profile = store.profile {
-          compactHeader(profile, safeAreaTop: geometry.safeAreaInsets.top)
+          compactHeader(profile)
             .offset(y: ProfileSettingsFigmaMetrics.compactToolbarVerticalOffset)
             .opacity(compactHeaderOpacity)
             .allowsHitTesting(compactHeaderOpacity > 0.92)
@@ -458,11 +480,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
   }
 
   private func compactHeader(
-    _ profile: UserProfile,
-    safeAreaTop: CGFloat
+    _ profile: UserProfile
   ) -> some View {
     VStack(spacing: 0) {
-      Color.clear.frame(height: safeAreaTop)
       NexusLiquidContainer(spacing: 12) {
         HStack(spacing: 12) {
           NavigationLink {
@@ -477,6 +497,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
           )
           .contentShape(Circle())
           .accessibilityLabel("QR-код профиля")
+          .accessibilityIdentifier("settings-compact-qr")
 
           Spacer(minLength: 0)
           NexusLiquidCapsule {
@@ -497,16 +518,21 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
           }
           .buttonStyle(NexusLiquidPressStyle())
           .disabled(store.isProfileMutationRunning)
+          .accessibilityIdentifier("settings-compact-edit")
         }
       }
       .padding(.horizontal, 16)
       .frame(height: ProfileSettingsFigmaMetrics.compactToolbarHeight)
     }
-    .frame(height: safeAreaTop + ProfileSettingsFigmaMetrics.compactToolbarHeight)
+    // This overlay already starts inside the container's top safe area.
+    // The scrolling hero alone extends behind the status bar.
+    .frame(height: ProfileSettingsFigmaMetrics.compactToolbarHeight)
     // Each control owns its compact Liquid Glass surface. Leaving the canvas
     // transparent lets the native soft scroll-edge effect dissolve rows under
     // the header instead of turning the whole width into a solid dark bar.
     .background(Color.clear.allowsHitTesting(false))
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("settings-compact-header")
   }
 
   private var heroHeight: CGFloat {
@@ -740,7 +766,7 @@ private struct SettingsProfileHero: View {
       .accessibilityLabel("Развернуть фотографию профиля")
       .accessibilityHint("Показывает фотографию на весь заголовок")
       Spacer(minLength: 7)
-      identity(foreground: .white, centered: true)
+      identity(foreground: .primary, centered: true)
         .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
         .padding(.bottom, 12)
         .opacity(identityCollapseOpacity)
@@ -752,7 +778,7 @@ private struct SettingsProfileHero: View {
       NavigationLink {
         ProfileQRCodeView(store: store)
       } label: {
-        SettingsHeaderCircle(systemImage: "qrcode", lightForeground: true)
+        SettingsHeaderCircle(systemImage: "qrcode")
       }
       .buttonStyle(NexusLiquidPressStyle())
       .frame(
@@ -764,7 +790,7 @@ private struct SettingsProfileHero: View {
 
       Spacer()
       Button(action: edit) {
-        SettingsHeaderCircle(text: "Изм.", lightForeground: true)
+        SettingsHeaderCircle(text: "Изм.")
       }
       .buttonStyle(NexusLiquidPressStyle())
     }
@@ -881,14 +907,14 @@ private struct SettingsProfileLoadingHero: View {
           Group {
             switch phase {
             case .idle, .loading:
-              ProgressView().tint(.white)
+              ProgressView().tint(.primary)
               Text("Загружаем профиль")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             case .failed(let message):
               Text(message)
                 .font(.footnote)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .padding(.horizontal, 32)
@@ -898,7 +924,7 @@ private struct SettingsProfileLoadingHero: View {
             case .loaded:
               Text("Профиль недоступен")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
             }
           }
           .transition(
@@ -916,7 +942,7 @@ private struct SettingsProfileLoadingHero: View {
 
 private struct SettingsNexusProfileBackdrop: View {
   var body: some View {
-    Color.black
+    settingsBackground
   }
 }
 
@@ -965,7 +991,7 @@ private struct SettingsHeaderCircle: View {
       NexusLiquidOrb {
         Image(systemName: systemImage)
           .font(.system(size: 20, weight: .medium))
-          .foregroundStyle(Color.white)
+          .foregroundStyle(lightForeground ? Color.white : Color.primary)
           .frame(
             width: ProfileSettingsFigmaMetrics.headerOrbSize,
             height: ProfileSettingsFigmaMetrics.headerOrbSize
@@ -975,7 +1001,7 @@ private struct SettingsHeaderCircle: View {
       NexusLiquidCapsule {
         Text(text)
           .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(Color.white)
+          .foregroundStyle(lightForeground ? Color.white : Color.primary)
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
           .padding(.horizontal, 15)

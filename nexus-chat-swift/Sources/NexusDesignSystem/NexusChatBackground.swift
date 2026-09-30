@@ -369,11 +369,13 @@ public struct NexusChatBackgroundArtwork: View {
 
     @ViewBuilder
     private var sourceImage: some View {
-        if selection == .custom, let customImage {
-            customImage
-                .resizable()
-                .scaledToFill()
-                .clipped()
+        if selection == .custom, let customImageData {
+            NexusCustomChatBackgroundArtwork(
+                data: customImageData,
+                fallbackAssetName: selection.resolvedAssetName(
+                    for: effectiveColorScheme
+                )
+            )
         } else {
             Image(selection.resolvedAssetName(for: effectiveColorScheme))
                 .resizable()
@@ -385,14 +387,46 @@ public struct NexusChatBackgroundArtwork: View {
     private var effectiveColorScheme: ColorScheme {
         forcedColorScheme ?? environmentColorScheme
     }
+}
 
-    private var customImage: Image? {
-        guard let customImageData else { return nil }
+/// One resolution per input, including failed resolutions. A changed input
+/// must fall back until it has been resolved, never display the previous image.
+struct NexusChatBackgroundImageResolution {
+    private var sourceData: Data?
+    private var resolvedImage: Image?
+
+    mutating func resolve(_ data: Data, using decode: (Data) -> Image?) {
+        guard sourceData != data else { return }
+        sourceData = data
+        resolvedImage = decode(data)
+    }
+
+    func image(matching data: Data) -> Image? {
+        sourceData == data ? resolvedImage : nil
+    }
+}
+
+private struct NexusCustomChatBackgroundArtwork: View {
+    let data: Data
+    let fallbackAssetName: String
+    @State private var resolution = NexusChatBackgroundImageResolution()
+
+    var body: some View {
+        (resolution.image(matching: data) ?? Image(fallbackAssetName))
+            .resizable()
+            .scaledToFill()
+            .clipped()
+            .onChange(of: data, initial: true) { _, data in
+                resolution.resolve(data, using: Self.decode)
+            }
+    }
+
+    private static func decode(_ data: Data) -> Image? {
         #if canImport(UIKit)
-        guard let image = UIImage(data: customImageData) else { return nil }
+        guard let image = UIImage(data: data) else { return nil }
         return Image(uiImage: image)
         #elseif canImport(AppKit)
-        guard let image = NSImage(data: customImageData) else { return nil }
+        guard let image = NSImage(data: data) else { return nil }
         return Image(nsImage: image)
         #else
         return nil
@@ -404,7 +438,14 @@ public struct NexusLiveChatBackground: View {
     @AppStorage private var selectionRawValue: String
     @AppStorage private var customRevision: Int
     @State private var customImageData: Data?
+    @State private var loadedTaskID: LoadIdentity?
     private let accountID: String?
+
+    private struct LoadIdentity: Equatable {
+        let accountID: String?
+        let selectionRawValue: String
+        let customRevision: Int
+    }
 
     public init(accountID: String? = nil) {
         self.accountID = accountID
@@ -423,17 +464,22 @@ public struct NexusLiveChatBackground: View {
     public var body: some View {
         NexusChatBackgroundArtwork(
             selection: selection,
-            customImageData: customImageData
+            customImageData: loadedTaskID == loadTaskID ? customImageData : nil
         )
         .task(id: loadTaskID) {
+            let requestedIdentity = loadTaskID
             guard selection == .custom else {
                 customImageData = nil
+                loadedTaskID = nil
                 return
             }
             let loaded = await NexusChatBackgroundImageStore.shared.load(
                 accountID: accountID
             )
+            guard !Task.isCancelled, requestedIdentity == loadTaskID
+            else { return }
             customImageData = loaded
+            loadedTaskID = requestedIdentity
             if loaded == nil {
                 selectionRawValue =
                     NexusChatBackgroundSelection.automatic.rawValue
@@ -445,7 +491,11 @@ public struct NexusLiveChatBackground: View {
         NexusChatBackgroundPreferences.decode(selectionRawValue)
     }
 
-    private var loadTaskID: String {
-        "\(selectionRawValue)-\(customRevision)"
+    private var loadTaskID: LoadIdentity {
+        LoadIdentity(
+            accountID: accountID,
+            selectionRawValue: selectionRawValue,
+            customRevision: customRevision
+        )
     }
 }

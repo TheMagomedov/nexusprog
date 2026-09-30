@@ -51,7 +51,7 @@ struct AttachmentDraftStagerTests {
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
 
-    @Test("voice, photo/video and video-note draft roots are explicitly owned")
+    @Test("native draft roots support protected writes and owned cleanup")
     func ownsEveryNativeDraftDirectory() throws {
         let attachment = try AttachmentDraftStager.stage(
             data: Data("photo".utf8),
@@ -63,6 +63,25 @@ struct AttachmentDraftStagerTests {
         try Data("video-note".utf8).write(to: videoNote, options: .atomic)
 
         let urls = [attachment, voice, videoNote]
+        defer {
+            for url in urls { AttachmentDraftStager.discardOwnedFile(at: url) }
+        }
+        for url in urls {
+            try AttachmentDraftStager.applyCompleteFileProtection(
+                toOwnedFile: url
+            )
+            #if os(iOS) && !targetEnvironment(simulator)
+            for protectedURL in [url, url.deletingLastPathComponent()] {
+                let attributes = try FileManager.default.attributesOfItem(
+                    atPath: protectedURL.path
+                )
+                #expect(attributes[.protectionKey] as? FileProtectionType
+                    == .complete)
+            }
+            #endif
+        }
+        #expect(try Data(contentsOf: voice) == Data("voice".utf8))
+        #expect(try Data(contentsOf: videoNote) == Data("video-note".utf8))
         #expect(urls.allSatisfy(AttachmentDraftStager.isOwnedDraftFile))
         #expect(Set(urls.map {
             $0.deletingLastPathComponent().lastPathComponent

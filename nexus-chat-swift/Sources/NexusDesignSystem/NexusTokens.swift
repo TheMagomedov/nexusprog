@@ -37,6 +37,15 @@ public enum NexusColor {
     public static let success = Color(red: 0.20, green: 0.78, blue: 0.52)
     public static let warning = Color(red: 1.0, green: 0.67, blue: 0.22)
     public static let danger = Color(red: 1.0, green: 0.31, blue: 0.39)
+    /// Neutral Telegram-style unread badge used across chats and communities.
+    public static let unreadBadge = Color(
+        red: 0.58,
+        green: 0.59,
+        blue: 0.62
+    )
+    public static let unreadBadgeText = Color.black.opacity(0.88)
+    /// White in the production dark appearance and black in light previews.
+    public static let loadingIndicator = Color.primary
     public static let textPrimary = Color.primary
     public static let textSecondary = Color.secondary
     public static let separator = Color.primary.opacity(0.10)

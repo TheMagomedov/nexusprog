@@ -1,8 +1,11 @@
 # E2EE handoff evidence status
 
-Status: `HANDOFF 0035 SOURCE IMPORTED — XCFRAMEWORK HASHED — FEATURE OFF — DEVICE INTEROP OPEN`  
-Snapshot: `2026-07-23`  
-Backend handoff: `NexusChat_iOS_Backend_Handoff_0035.zip`  
+Status: `HANDOFF 0035 SOURCE IMPORTED — XCFRAMEWORK HASHED — RELEASE GATE ENFORCED — FEATURE OFF`
+
+Snapshot: `2026-08-10`
+
+Backend handoff: `NexusChat_iOS_Backend_Handoff_0035.zip`
+
 Protocol: `nexus-e2ee-v1`, native ABI `2`, algorithm `vodozemac_olm_v1`
 
 ## Evidence boundary
@@ -107,6 +110,44 @@ complete integration run.
   capability checks are additional gates, not a way around client readiness.
 - Neither a successful archive build, manifest check, link, nor simulator run
   may change the production flags.
+
+### Fail-closed release contract
+
+The release policy records four outstanding blockers in source: Messaging
+integration, authenticated backend-contract evidence, physical
+Android↔iPhone interoperability, and independent cryptographic review plus
+provenance. `clientBuildReady` is separately pinned to `false`. Both reviewed
+conditions must pass before activation or an availability claim can be
+authorized; a caller can no longer inject its own build-readiness Boolean into
+`E2EEAvailability`. Marketing authorization is a separate source constant and
+also remains pinned to `false`; it is not derived from ABI health or a server
+capability response.
+
+While qualification is blocked, operational core, prekey/envelope backend,
+send/receive, and local key/state entry points return the deterministic
+`E2EEActivationError.releaseQualificationBlocked` error before invoking the C
+ABI, HTTP client, Keychain vault, persistence closure, or plaintext display.
+The exact version operation and the public capability read remain diagnostic
+only. Key deletion and local wipe remain available so logout, account removal,
+and confirmed deletion can always perform crypto-erasure.
+
+The app coordinator's `.loaded(apiVersion:algorithm:)` state therefore means
+only that the linked C ABI answered the read-only version health probe. It is
+not production readiness, server conformance, active message encryption, or
+permission to describe the product as E2EE-enabled. Internal `@testable`
+qualification helpers retain deterministic ordering/vector coverage without
+exposing a public production bypass.
+
+The native release verifier independently requires the blocked source
+manifest, keeps `NexusMessaging` isolated from `NexusE2EE`, rejects direct
+E2EE/prekey routes or C-core imports outside the adapter, and rejects exact
+positive E2EE-readiness strings in release-facing app source. Denial and
+unavailable-context copy is not treated as a positive claim.
+
+The older handoff's statement that the public capability response is the
+source of truth is historical supplier guidance, not current activation
+authority. No authenticated staging conformance evidence is available in this
+workspace; even a server response with `enabled=true` must fail closed.
 
 ## Required evidence before activation
 

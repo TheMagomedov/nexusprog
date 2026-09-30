@@ -79,8 +79,7 @@ public actor UserDefaultsProfilePreferences: ProfilePreferences {
 
     private func accountSuffix(_ accountID: UserID) throws -> String {
         let value = accountID.rawValue
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else {
+        guard NexusAccountIdentifierPolicy.isValid(value) else {
             throw NexusError.invalidInput(
                 field: "account_id",
                 message: "Не выбран аккаунт для настроек"

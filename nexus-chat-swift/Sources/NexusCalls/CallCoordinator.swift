@@ -25,6 +25,22 @@ struct BoundedICEDeduplicator: Sendable {
     }
 }
 
+enum CallDeliveryAcknowledgementRetryPolicy {
+    static let maximumAttempts = 3
+
+    static func delay(afterFailedAttempt attempt: Int) -> Duration {
+        let boundedAttempt = max(0, min(attempt, maximumAttempts - 2))
+        return .milliseconds(250 * Int64(1 << boundedAttempt))
+    }
+}
+
+enum CallPeerDisconnectRecoveryPolicy {
+    /// WebRTC `.disconnected` is explicitly transient. Give ICE a short chance
+    /// to recover, then consult the authoritative call record rather than
+    /// guessing that the peer has ended the call.
+    static let gracePeriod: Duration = .seconds(2)
+}
+
 /// Serializes CallKit, REST, signaling, and peer-connection state for every
 /// call_id. It deliberately has no "accepted" state that can be reached by a
 /// CallKit tap alone.
@@ -57,8 +73,28 @@ public actor CallCoordinator {
         var bufferedLocalICE: [CallICECandidate]
         var observedLocalICE: BoundedICEDeduplicator
         var connectedAt: Date?
+        var peerConnectionState: CallPeerConnectionState
+        var deliveryAcknowledged: Bool
+        var deliveryAcknowledgementExhausted: Bool
         var answerAttemptID: UUID?
         var pendingAnswerAction: (any CallAnswerActionCompleting)?
+    }
+
+    private struct ManagedCallIdentity: Equatable, Sendable {
+        let callID: CallID
+        let callUUID: UUID
+        let expiryGeneration: UInt64
+    }
+
+    private struct DeliveryAcknowledgementOperation {
+        let identity: ManagedCallIdentity
+        let task: Task<Bool, Never>
+    }
+
+    private struct PeerDisconnectRecoveryOperation {
+        let identity: ManagedCallIdentity
+        let generation: UInt64
+        let task: Task<Void, Never>
     }
 
     private struct PendingOutgoingCall {
@@ -83,8 +119,14 @@ public actor CallCoordinator {
     private let now: @Sendable () -> Date
     private let uuid: @Sendable () -> UUID
     private let expirySleep: CallExpirySleep
+    private let deliveryAcknowledgementSleep: CallExpirySleep
+    private let peerDisconnectSleep: CallExpirySleep
     private var calls: [CallID: ManagedCall] = [:]
     private var expiryTasks: [CallID: Task<Void, Never>] = [:]
+    private var deliveryAcknowledgementOperations:
+        [CallID: DeliveryAcknowledgementOperation] = [:]
+    private var peerDisconnectRecoveryOperations:
+        [CallID: PeerDisconnectRecoveryOperation] = [:]
     private var pendingOutgoingCalls: [UUID: PendingOutgoingCall] = [:]
     private var pendingOutgoingUUIDByRoute: [CallID: UUID] = [:]
     private var canonicalCallIDByPeerRoute: [CallID: CallID] = [:]
@@ -92,6 +134,7 @@ public actor CallCoordinator {
     private var earlyOutgoingNonterminalEvents: [CallID: [CallSignalingInboundEvent]] = [:]
     private var outgoingTimeoutTasks: [UUID: Task<Void, Never>] = [:]
     private var nextExpiryGeneration: UInt64 = 0
+    private var nextPeerDisconnectRecoveryGeneration: UInt64 = 0
     private var nextOutgoingGeneration: UInt64 = 0
     private let outgoingTimeout: Duration
     private let outgoingSleep: CallExpirySleep
@@ -110,6 +153,12 @@ public actor CallCoordinator {
         outgoingTimeout: Duration = .seconds(45),
         outgoingSleep: @escaping CallExpirySleep = { duration in
             try await Task.sleep(for: duration)
+        },
+        deliveryAcknowledgementSleep: @escaping CallExpirySleep = { duration in
+            try await Task.sleep(for: duration)
+        },
+        peerDisconnectSleep: @escaping CallExpirySleep = { duration in
+            try await Task.sleep(for: duration)
         }
     ) {
         self.rest = rest
@@ -122,6 +171,8 @@ public actor CallCoordinator {
         self.expirySleep = expirySleep
         self.outgoingTimeout = outgoingTimeout
         self.outgoingSleep = outgoingSleep
+        self.deliveryAcknowledgementSleep = deliveryAcknowledgementSleep
+        self.peerDisconnectSleep = peerDisconnectSleep
     }
 
     @discardableResult
@@ -165,6 +216,9 @@ public actor CallCoordinator {
             bufferedLocalICE: [],
             observedLocalICE: BoundedICEDeduplicator(),
             connectedAt: nil,
+            peerConnectionState: .new,
+            deliveryAcknowledged: false,
+            deliveryAcknowledgementExhausted: false,
             answerAttemptID: nil,
             pendingAnswerAction: nil
         )
@@ -207,29 +261,159 @@ public actor CallCoordinator {
     @discardableResult
     public func acknowledgeDelivery(
         callID: CallID,
-        authorization: CallDeliveryAuthorization
+        authorization: CallDeliveryAuthorization,
+        sessionIsValid: @escaping @Sendable () async -> Bool = { true }
     ) async -> Bool {
-        guard let call = calls[callID] else { return false }
-        do {
-            switch authorization {
-            case .accessTokenAvailable:
-                try await rest.delivered(
-                    callID: callID,
-                    body: CallDeliveredBody()
-                )
-            case .nativeSecret:
-                guard let secret = call.deliverySecret else {
-                    throw CallCoordinatorError.missingDeliverySecret
-                }
-                try await rest.nativeDelivered(
-                    callID: callID,
-                    body: CallNativeDeliveredBody(deliverySecret: secret)
+        guard let call = calls[callID],
+              call.deliveryAuthorization == authorization
+        else { return false }
+        if call.deliveryAcknowledged { return true }
+        guard !call.deliveryAcknowledgementExhausted else { return false }
+
+        let identity = managedCallIdentity(call)
+        let task: Task<Bool, Never>
+        if let operation = deliveryAcknowledgementOperations[callID],
+           operation.identity == identity
+        {
+            task = operation.task
+        } else {
+            task = Task { [weak self] in
+                guard let self else { return false }
+                return await self.performDeliveryAcknowledgement(
+                    identity: identity,
+                    authorization: authorization,
+                    sessionIsValid: sessionIsValid
                 )
             }
-            return true
-        } catch {
-            return false
+            deliveryAcknowledgementOperations[callID] =
+                DeliveryAcknowledgementOperation(
+                    identity: identity,
+                    task: task
+                )
         }
+
+        // The retry train belongs to this call/session generation, not to an
+        // arbitrary waiter. A duplicate delivery callback may be cancelled
+        // without sabotaging the owner operation; call removal is the sole
+        // cancellation authority for the shared task.
+        let result = await task.value
+        if deliveryAcknowledgementOperations[callID]?.identity == identity {
+            deliveryAcknowledgementOperations.removeValue(forKey: callID)
+        }
+        return result
+    }
+
+    private func performDeliveryAcknowledgement(
+        identity: ManagedCallIdentity,
+        authorization: CallDeliveryAuthorization,
+        sessionIsValid: @escaping @Sendable () async -> Bool
+    ) async -> Bool {
+        for attempt in 0..<CallDeliveryAcknowledgementRetryPolicy.maximumAttempts {
+            guard await canAcknowledgeDelivery(
+                identity: identity,
+                authorization: authorization,
+                sessionIsValid: sessionIsValid
+            ) else {
+                markDeliveryAcknowledgementExhausted(ifCurrent: identity)
+                return false
+            }
+            guard let call = calls[identity.callID] else { return false }
+
+            do {
+                switch authorization {
+                case .accessTokenAvailable:
+                    try await rest.delivered(
+                        callID: identity.callID,
+                        body: CallDeliveredBody()
+                    )
+                case .nativeSecret:
+                    guard let secret = call.deliverySecret else {
+                        throw CallCoordinatorError.missingDeliverySecret
+                    }
+                    try await rest.nativeDelivered(
+                        callID: identity.callID,
+                        body: CallNativeDeliveredBody(deliverySecret: secret)
+                    )
+                }
+                guard !Task.isCancelled, await sessionIsValid(),
+                      deliveryCallMatches(
+                          identity,
+                          authorization: authorization
+                      )
+                else {
+                    markDeliveryAcknowledgementExhausted(ifCurrent: identity)
+                    return false
+                }
+                calls[identity.callID]?.deliveryAcknowledged = true
+                return true
+            } catch {
+                guard deliveryCallMatches(
+                    identity,
+                    authorization: authorization
+                ) else { return false }
+                // The live REST adapter normalizes timeouts, 5xx responses and
+                // lower transport failures to `.transport`. Authentication,
+                // authorization, conflict and rate-limit responses require a
+                // different owner/server decision and must not be hammered on
+                // this fixed 250/500 ms schedule.
+                guard (error as? CallServerError) == .transport else {
+                    markDeliveryAcknowledgementExhausted(ifCurrent: identity)
+                    return false
+                }
+                guard attempt + 1
+                    < CallDeliveryAcknowledgementRetryPolicy.maximumAttempts
+                else {
+                    markDeliveryAcknowledgementExhausted(ifCurrent: identity)
+                    return false
+                }
+                do {
+                    try await deliveryAcknowledgementSleep(
+                        CallDeliveryAcknowledgementRetryPolicy.delay(
+                            afterFailedAttempt: attempt
+                        )
+                    )
+                } catch {
+                    markDeliveryAcknowledgementExhausted(ifCurrent: identity)
+                    return false
+                }
+            }
+        }
+        markDeliveryAcknowledgementExhausted(ifCurrent: identity)
+        return false
+    }
+
+    private func canAcknowledgeDelivery(
+        identity: ManagedCallIdentity,
+        authorization: CallDeliveryAuthorization,
+        sessionIsValid: @escaping @Sendable () async -> Bool
+    ) async -> Bool {
+        guard !Task.isCancelled,
+              deliveryCallMatches(identity, authorization: authorization),
+              await sessionIsValid()
+        else { return false }
+        return !Task.isCancelled
+            && deliveryCallMatches(identity, authorization: authorization)
+    }
+
+    private func deliveryCallMatches(
+        _ identity: ManagedCallIdentity,
+        authorization: CallDeliveryAuthorization
+    ) -> Bool {
+        guard let call = calls[identity.callID] else { return false }
+        return managedCallIdentity(call) == identity
+            && call.deliveryAuthorization == authorization
+            && !call.deliveryAcknowledged
+            && !call.deliveryAcknowledgementExhausted
+    }
+
+    private func markDeliveryAcknowledgementExhausted(
+        ifCurrent identity: ManagedCallIdentity
+    ) {
+        guard let call = calls[identity.callID],
+              managedCallIdentity(call) == identity,
+              !call.deliveryAcknowledged
+        else { return }
+        calls[identity.callID]?.deliveryAcknowledgementExhausted = true
     }
 
     /// Reserves the CallKit UUID before any asynchronous outgoing work begins.
@@ -417,6 +601,9 @@ public actor CallCoordinator {
                 bufferedLocalICE: current.bufferedLocalICE,
                 observedLocalICE: current.observedLocalICE,
                 connectedAt: nil,
+                peerConnectionState: .new,
+                deliveryAcknowledged: false,
+                deliveryAcknowledgementExhausted: false,
                 answerAttemptID: nil,
                 pendingAnswerAction: nil
             )
@@ -708,7 +895,12 @@ public actor CallCoordinator {
         guard var call = calls[callID] else { return nil }
         switch state {
         case .connected:
-            guard call.answerSent else { return snapshot(callID: callID) }
+            cancelPeerDisconnectRecovery(callID: callID)
+            call.peerConnectionState = .connected
+            guard call.answerSent else {
+                calls[callID] = call
+                return snapshot(callID: callID)
+            }
             let wasConnected = call.connectedAt != nil
             call.phase = .connected
             if call.connectedAt == nil { call.connectedAt = now() }
@@ -725,8 +917,18 @@ public actor CallCoordinator {
             }
         case .failed, .closed:
             await terminate(callID: callID, disposition: .failed)
-        case .new, .connecting, .disconnected:
-            break
+        case .disconnected:
+            call.peerConnectionState = .disconnected
+            calls[callID] = call
+            if call.peer != nil {
+                schedulePeerDisconnectRecovery(
+                    identity: managedCallIdentity(call)
+                )
+            }
+        case .new, .connecting:
+            cancelPeerDisconnectRecovery(callID: callID)
+            call.peerConnectionState = state
+            calls[callID] = call
         }
         return snapshot(callID: callID)
     }
@@ -778,13 +980,14 @@ public actor CallCoordinator {
         guard let call = calls[callID], call.answerSent else {
             throw CallCoordinatorError.callNotFound
         }
-        do {
-            try await signaling.send(
-                .ice(to: call.callerID, callID: callID, candidate: candidate)
-            )
-        } catch {
-            try await rest.sendICE(callID: callID, body: CallICEBody(candidate: candidate))
-        }
+        _ = call
+        // The REST route journals and forwards candidates server-side. A
+        // disconnected WebSocket only queues in process memory, which loses
+        // candidates on termination while reporting apparent success.
+        try await rest.sendICE(
+            callID: callID,
+            body: CallICEBody(candidate: candidate)
+        )
     }
 
     /// Remote candidates may arrive before setRemoteDescription and are then
@@ -1262,8 +1465,103 @@ public actor CallCoordinator {
         )
     }
 
+    private func managedCallIdentity(_ call: ManagedCall) -> ManagedCallIdentity {
+        ManagedCallIdentity(
+            callID: call.callID,
+            callUUID: call.callUUID,
+            expiryGeneration: call.expiryGeneration
+        )
+    }
+
+    private func schedulePeerDisconnectRecovery(
+        identity: ManagedCallIdentity
+    ) {
+        if peerDisconnectRecoveryOperations[identity.callID]?.identity
+            == identity
+        {
+            return
+        }
+        cancelPeerDisconnectRecovery(callID: identity.callID)
+        nextPeerDisconnectRecoveryGeneration &+= 1
+        let generation = nextPeerDisconnectRecoveryGeneration
+        let sleep = peerDisconnectSleep
+        let task = Task { [weak self] in
+            do {
+                try await sleep(CallPeerDisconnectRecoveryPolicy.gracePeriod)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await self?.peerDisconnectGraceElapsed(
+                identity: identity,
+                generation: generation
+            )
+        }
+        peerDisconnectRecoveryOperations[identity.callID] =
+            PeerDisconnectRecoveryOperation(
+                identity: identity,
+                generation: generation,
+                task: task
+            )
+    }
+
+    private func peerDisconnectGraceElapsed(
+        identity: ManagedCallIdentity,
+        generation: UInt64
+    ) async {
+        guard let operation = peerDisconnectRecoveryOperations[
+            identity.callID
+        ], operation.identity == identity, operation.generation == generation,
+            let call = calls[identity.callID],
+            managedCallIdentity(call) == identity,
+            call.peerConnectionState == .disconnected
+        else { return }
+
+        do {
+            let setup = try await rest.setup(callID: identity.callID)
+            guard let current = calls[identity.callID],
+                  managedCallIdentity(current) == identity
+            else { return }
+            // Backend status is authoritative even if ICE reconnects while the
+            // setup request is in flight. A nonterminal response never ends a
+            // call solely because WebRTC emitted its transient state.
+            if setup.terminal || setup.status.isTerminal {
+                await terminate(
+                    callID: identity.callID,
+                    disposition: .remoteEnded
+                )
+                return
+            }
+        } catch {
+            // Transport failure says nothing about call terminality. Keep the
+            // local call and let signaling/peer state deliver later evidence.
+        }
+        finishPeerDisconnectRecovery(
+            callID: identity.callID,
+            generation: generation
+        )
+    }
+
+    private func finishPeerDisconnectRecovery(
+        callID: CallID,
+        generation: UInt64
+    ) {
+        guard peerDisconnectRecoveryOperations[callID]?.generation
+            == generation
+        else { return }
+        peerDisconnectRecoveryOperations.removeValue(forKey: callID)
+    }
+
+    private func cancelPeerDisconnectRecovery(callID: CallID) {
+        peerDisconnectRecoveryOperations.removeValue(forKey: callID)?
+            .task.cancel()
+    }
+
     private func removeCall(callID: CallID) -> ManagedCall? {
         let call = calls.removeValue(forKey: callID)
+        deliveryAcknowledgementOperations.removeValue(forKey: callID)?
+            .task.cancel()
+        cancelPeerDisconnectRecovery(callID: callID)
         cancelExpiryWatchdog(callID: callID)
         if let call, call.direction == .outgoing {
             canonicalCallIDByPeerRoute.removeValue(forKey: call.peerRoutingID)

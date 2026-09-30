@@ -16,6 +16,16 @@ struct NexiRigV4RuntimeBridgeTests {
     #expect(NexiRigV5RuntimeBridge.validationIssues.isEmpty)
   }
 
+  @Test("Cached V5 runtime snapshot preserves every authored node")
+  func cachedV5RuntimeSnapshotIsStable() {
+    let authoredNodes = NexiSceneLibrary.rig.nodes
+
+    for _ in 0..<16 {
+      #expect(NexiRigV5RuntimeBridge.validationIssues.isEmpty)
+      #expect(NexiRigV5RuntimeBridge.runtimeRig.nodes == authoredNodes)
+    }
+  }
+
   @Test("Independent controls stay independent in the runtime puppet")
   func independentControls() {
     #expect(

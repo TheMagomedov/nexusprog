@@ -12,6 +12,23 @@ authoritative production-контракты безопасного удален�
 недостающих контрактов или evidence; получение handoff не означает полной
 backend/Flutter parity либо готовности к production rollout.
 
+Точный delta-контракт после native reliability/security hardening, включая
+уникальные acceptance IDs, negative cases и rollback criteria, находится в
+[`NATIVE_SWIFT_BACKEND_DELTA_2026-08-10.md`](../backend/NATIVE_SWIFT_BACKEND_DELTA_2026-08-10.md).
+Все server-side пункты в нём имеют статус `PROPOSED/UNVERIFIED` до подписанной
+staging-приёмки.
+
+Полный исполнимый план для backend/platform-разработчика — от PostgreSQL,
+миграций, object storage и transactional outbox до REST, WebSocket, push,
+звонков, CI/CD, observability, backup/DR и staging acceptance — находится в
+[`BACKEND_IMPLEMENTATION_MASTER_PLAN_RU_2026-08-11.md`](../backend/BACKEND_IMPLEMENTATION_MASTER_PLAN_RU_2026-08-11.md).
+Он также не является доказательством уже развёрнутого server runtime.
+
+Отдельный signed remote rollout/kill-switch контракт, его trust boundary и
+stop criteria описаны в
+[`REMOTE_ROLLOUT_HANDOFF_2026-08-10.md`](../Security/REMOTE_ROLLOUT_HANDOFF_2026-08-10.md);
+он имеет статус `PROPOSED/UNVERIFIED`, production key/endpoints ещё не получены.
+
 ## 1. Удаление аккаунта — контракт получен и подключён
 
 Production-конфигурация iOS использует полученные 2026-07-15 paths и поля:
@@ -52,6 +69,18 @@ restrictions и доказательство, что backend Admin SDK и APNs k
 относятся к тому же окружению. Нужен signed-device trace реального FCM token и
 доставки. Нельзя подменять значения конфигурации или отправлять raw APNs device
 token вместо FCM token.
+
+Для каждого regular FCM data/notification payload, который должен открыть
+экран или запустить background reconciliation, backend обязан передавать
+канонические bounded-поля `account_id`, `event_id`, `event` и идентификатор
+затронутой сущности (`chat_id`, при наличии `message_id`). `account_id` — это
+ID аккаунта-получателя, а не отправителя. `user_id` намеренно не принимается
+как owner: в существующих call/message payload он неоднозначен. Клиент ещё
+читает legacy camelCase `accountId`/`eventId`, но новый backend contract должен
+использовать snake_case. Без точного совпадения `account_id` с одновременно
+активными AuthRoute и credential push не создаёт route и не запускает REST.
+Silent push должен ставить APNs `content-available: 1`; push остаётся только
+сигналом invalidation и не должен содержать plaintext, signed URL или ключи.
 
 Старый обнаруженный `.p8` необходимо отозвать и заменить; новый APNs private
 key, Firebase service-account и другие серверные credentials iOS-разработчику и

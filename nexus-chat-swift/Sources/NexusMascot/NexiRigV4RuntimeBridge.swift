@@ -143,15 +143,10 @@ enum NexiRigV4RuntimeBridge {
 
 /// Production entry point for the V5 Core Animation puppet.
 enum NexiRigV5RuntimeBridge {
-  static var runtimeRig: NexiRigDefinition {
-    precondition(
-      validationIssues.isEmpty,
-      "Nexi V5 production/runtime bridge is invalid"
-    )
-    return NexiSceneLibrary.rig
-  }
-
-  static var validationIssues: [String] {
+  /// The authored rig and manifests are immutable for the process lifetime.
+  /// Cache their validation so constructing another native mascot does not
+  /// rescan the complete node graph and atlas-slot manifest on the main actor.
+  static let validationIssues: [String] = {
     var issues = NexiRigV5AssetCatalog.validationIssues
     issues += NexiSceneLibrary.rig.validationIssues
 
@@ -173,5 +168,13 @@ enum NexiRigV5RuntimeBridge {
       issues.append("V5 rig is missing \(missing.rawValue)")
     }
     return issues
-  }
+  }()
+
+  static let runtimeRig: NexiRigDefinition = {
+    precondition(
+      validationIssues.isEmpty,
+      "Nexi V5 production/runtime bridge is invalid"
+    )
+    return NexiSceneLibrary.rig
+  }()
 }

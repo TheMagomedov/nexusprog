@@ -115,13 +115,20 @@ public protocol SpecialMediaRemoteAPI: SpecialMediaBrowsingAPI {
         conversation: SpecialMediaConversationContext
     ) async throws -> SpecialMediaAcknowledgement
 
-    /// Resolves an ambiguous durable send by the same chat-scoped idempotency
-    /// identity used by `POST /messages/`. A missing message is represented by
-    /// `nil`; every other server/transport failure is preserved.
-    func messageByClientTempID(
+    /// Reads only the bounded commit proof returned by the backend lookup.
+    /// This receipt intentionally has no message sequence or content.
+    func messageCommitReceipt(
         conversation: SpecialMediaConversationContext,
         clientMessageID: ClientMessageID
-    ) async throws -> Message?
+    ) async throws -> MessageCommitReceipt?
+
+    /// Fetches the authoritative full timeline projection for a positive
+    /// commit receipt. Implementations must not synthesize message fields from
+    /// the minimal receipt.
+    func committedMessageProjection(
+        conversation: SpecialMediaConversationContext,
+        receipt: MessageCommitReceipt
+    ) async throws -> Message
 
     func sendGIF(
         conversation: SpecialMediaConversationContext,
@@ -148,14 +155,42 @@ public extension SpecialMediaRemoteAPI {
     /// Existing non-live adapters remain source compatible, but durable retry
     /// fails closed until they implement reconciliation. Returning `nil` here
     /// would permit a blind duplicate POST after an app restart.
-    func messageByClientTempID(
+    func messageCommitReceipt(
         conversation: SpecialMediaConversationContext,
         clientMessageID: ClientMessageID
-    ) async throws -> Message? {
+    ) async throws -> MessageCommitReceipt? {
         _ = conversation
         _ = clientMessageID
         throw NexusError.invariantViolation(
             "Сверка отложенной отправки не настроена"
+        )
+    }
+
+    func committedMessageProjection(
+        conversation: SpecialMediaConversationContext,
+        receipt: MessageCommitReceipt
+    ) async throws -> Message {
+        _ = conversation
+        _ = receipt
+        throw NexusError.invariantViolation(
+            "Проекция отложенной отправки не настроена"
+        )
+    }
+
+    /// Source-compatible convenience for callers that previously requested a
+    /// full message from the minimal lookup endpoint. The implementation now
+    /// performs the required second authoritative read.
+    func messageByClientTempID(
+        conversation: SpecialMediaConversationContext,
+        clientMessageID: ClientMessageID
+    ) async throws -> Message? {
+        guard let receipt = try await messageCommitReceipt(
+            conversation: conversation,
+            clientMessageID: clientMessageID
+        ) else { return nil }
+        return try await committedMessageProjection(
+            conversation: conversation,
+            receipt: receipt
         )
     }
 
@@ -725,32 +760,30 @@ public struct LiveSpecialMediaRemoteAPI: SpecialMediaRemoteAPI, Sendable {
         )
     }
 
-    public func messageByClientTempID(
+    public func messageCommitReceipt(
         conversation: SpecialMediaConversationContext,
         clientMessageID: ClientMessageID
-    ) async throws -> Message? {
+    ) async throws -> MessageCommitReceipt? {
         try SpecialMediaInput.requireAllowed(conversation)
-        let chatID = try SpecialMediaInput.uuid(
+        _ = try SpecialMediaInput.uuid(
             conversation.messaging.chatID.rawValue,
             field: "chat_id"
         )
-        let clientID = try SpecialMediaInput.clientMessageID(clientMessageID)
-        let response = try await send(APIRequest(
-            method: .get,
-            path: "/messages/by-client-temp-id",
-            query: [
-                URLQueryItem(name: "chat_id", value: chatID),
-                URLQueryItem(name: "client_temp_id", value: clientID),
-            ],
-            expectedAccountID: conversation.messaging.accountID
-        ))
-        if response.statusCode == 404 { return nil }
-        try SpecialMediaResponse.require(response, status: 200)
-        return try LegacyMessageCodec.decodeReceipt(
-            response.body,
+        _ = try SpecialMediaInput.clientMessageID(clientMessageID)
+        return try await commitReconciler.receipt(
             context: conversation.messaging,
-            fallbackClientMessageID: clientMessageID,
-            mediaBaseURL: mediaBaseURL
+            clientMessageID: clientMessageID
+        )
+    }
+
+    public func committedMessageProjection(
+        conversation: SpecialMediaConversationContext,
+        receipt: MessageCommitReceipt
+    ) async throws -> Message {
+        try SpecialMediaInput.requireAllowed(conversation)
+        return try await commitReconciler.projection(
+            context: conversation.messaging,
+            receipt: receipt
         )
     }
 
@@ -829,6 +862,13 @@ public struct LiveSpecialMediaRemoteAPI: SpecialMediaRemoteAPI, Sendable {
         try await client.send(request)
     }
 
+    private var commitReconciler: LiveMessageCommitReconciler {
+        LiveMessageCommitReconciler(
+            client: client,
+            mediaBaseURL: mediaBaseURL
+        )
+    }
+
     private func noContent(
         method: HTTPMethod,
         path: String,
@@ -880,7 +920,9 @@ public struct LiveSpecialMediaRemoteAPI: SpecialMediaRemoteAPI, Sendable {
             fallbackClientMessageID: clientMessageID,
             mediaBaseURL: mediaBaseURL
         )
-        guard message.messageID != nil, message.sequence != nil else {
+        guard message.messageID != nil,
+              message.sequence.map({ $0 >= 0 }) ?? true
+        else {
             throw NexusError.decoding
         }
         return message

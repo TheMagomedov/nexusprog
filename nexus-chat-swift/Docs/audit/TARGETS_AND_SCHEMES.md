@@ -1,6 +1,6 @@
 # Nexus iOS — targets, schemes и build-конфигурации
 
-Дата аудита: 2026-07-18. Актуализировано: 2026-07-26.
+Дата аудита: 2026-07-18. Актуализировано: 2026-08-11.
 
 ## Xcode app project
 
@@ -47,41 +47,62 @@ Shared scheme содержит Build, Run, Profile, Analyze и Archive actions.
 | NexusNetworking | Core, Domain, Security | REST/session/auth refresh |
 | NexusPersistence | Core, Domain | SQLite3 |
 | NexusDesignSystem | Core, Networking | SwiftUI design primitives/images |
-| NexusAuth | Core, Domain, Networking, Security, DesignSystem | Auth vertical slice |
-| NexusChatList | Core, Domain, Networking, Persistence, DesignSystem | Chat list/search/management |
-| NexusMessaging | Core, Domain, Networking, Persistence, DesignSystem | Timeline/composer/media |
+| NexusMascot | DesignSystem | Nexi resources/runtime bridge |
+| NexusAuth | Core, Domain, Networking, Security, DesignSystem, Localization | Auth vertical slice |
+| NexusChatList | Core, Domain, Networking, Persistence, DesignSystem, Mascot | Chat list/search/management |
+| NexusMessaging | Core, Domain, Networking, Persistence, DesignSystem, Mascot | Timeline/composer/media |
 | NexusE2EE | Core, Networking | `NexusE2EECoreC` на iOS |
 | NexusSettings | Core, Domain, Networking, DesignSystem | Notifications/deletion contracts |
-| NexusCalls | Core, Domain, Networking, Security, DesignSystem | `WebRTC` на iOS |
-| NexusCommunities | Core, Networking, DesignSystem | Contacts/groups/channels |
+| NexusCalls | Core, Domain, Networking, Security, DesignSystem, Mascot | `WebRTC` на iOS |
+| NexusCommunities | Core, Networking, DesignSystem, Mascot | Contacts/groups/channels |
 | NexusProfile | Core, Domain, Networking, DesignSystem, Settings | Profile/settings UI and services |
 | NexusStories | Networking, DesignSystem | Stories/statuses |
-| NexusAppFeature | Все перечисленные feature/foundation modules | Composition root/app shell |
+| NexusAppFeature | Core, Domain, Networking, Security, Persistence, DesignSystem, Auth, Localization, ChatList, Messaging, E2EE, Settings, Calls, Communities, Profile, Stories | Composition root/app shell |
+
+Manifest публикует 17 library products. Ещё два Swift source targets являются
+internal boundaries:
+
+- `NexusLocalization` → Domain + processed `Localizable.xcstrings`; входит в
+  Auth/AppFeature graph, но не публикуется отдельным product;
+- `NexusRollout` → Core; **CLIENT PHASE A IMPLEMENTED / RELEASE-INACTIVE;
+  PRODUCTION UNAVAILABLE; CB-003 OPEN**. Он не является app dependency,
+  library product или частью Release artifact.
+
+Итого: 19 Swift source targets плюс 2 binary targets.
 
 ### Binary targets
 
 - `NexusE2EECoreC` → `Vendor/NexusE2EECore.xcframework`;
 - `WebRTC` → `Vendor/WebRTC.xcframework`.
 
-### Package schemes
+### Package products/schemes
 
-Xcode обнаруживает schemes для всех 16 library products:
+Manifest публикует 17 library products:
 
-`NexusAppFeature`, `NexusAuth`, `NexusCalls`, `NexusChatList`, `NexusCommunities`, `NexusCore`, `NexusDesignSystem`, `NexusDomain`, `NexusE2EE`, `NexusMessaging`, `NexusNetworking`, `NexusPersistence`, `NexusProfile`, `NexusSecurity`, `NexusSettings`, `NexusStories`.
+`NexusAppFeature`, `NexusAuth`, `NexusCalls`, `NexusChatList`,
+`NexusCommunities`, `NexusCore`, `NexusDesignSystem`, `NexusDomain`,
+`NexusE2EE`, `NexusMascot`, `NexusMessaging`, `NexusNetworking`,
+`NexusPersistence`, `NexusProfile`, `NexusSecurity`, `NexusSettings`,
+`NexusStories`.
 
-Вместе с app scheme `Nexus` это 17 доступных scheme names.
+Xcode генерирует package schemes из этого manifest; единственная вручную
+поддерживаемая shared app scheme — `Nexus`. Internal `NexusLocalization` и
+release-inactive `NexusRollout` нельзя интерпретировать как shipped product по
+наличию автоматически обнаруженного target/scheme.
 
 ## Test topology
 
-Объявлено 16 SwiftPM test targets — по одному на каждый модуль, включая
-`NexusDesignSystem`:
+Объявлено 19 SwiftPM test targets:
 
 - NexusCoreTests;
+- NexusRolloutTests;
 - NexusDomainTests;
 - NexusNetworkingTests;
 - NexusSecurityTests;
 - NexusPersistenceTests;
 - NexusDesignSystemTests;
+- NexusMascotTests;
+- NexusLocalizationTests;
 - NexusAuthTests;
 - NexusChatListTests;
 - NexusMessagingTests;
@@ -116,7 +137,7 @@ Entitlements разделены по конфигурации:
 baseline. Текущая release-проверка выполняется через
 `scripts/verify_native_release.sh` и `.github/workflows/native-swift-ci.yml`.
 
-Повторная проверка 2026-07-19: `plutil -lint` и `xcodebuild -list`
+Датированная проверка 2026-07-19 (не current-tree total): `plutil -lint` и `xcodebuild -list`
 подтвердили валидный project с targets `Nexus` и `NexusUITests`. Targeted
 Simulator run `NexusChatListSmokeUITests` завершился `TEST SUCCEEDED` (1 PASS,
 1 честный SKIP, 0 failures).

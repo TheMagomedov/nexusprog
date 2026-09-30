@@ -3,6 +3,7 @@ import Observation
 import SwiftUI
 
 #if canImport(PhotosUI)
+import CoreTransferable
 import PhotosUI
 import UniformTypeIdentifiers
 #endif
@@ -17,6 +18,35 @@ import UIKit
 import AppKit
 #endif
 
+#if canImport(PhotosUI)
+private struct StagedStoryPickerMedia: Transferable, Sendable {
+    let media: PreparedStoryMedia
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            try await importFile(received.file, kind: .image)
+        }
+        FileRepresentation(importedContentType: .movie) { received in
+            try await importFile(received.file, kind: .video)
+        }
+    }
+
+    private static func importFile(
+        _ source: URL,
+        kind: StoryMediaKind
+    ) async throws -> StagedStoryPickerMedia {
+        let media = try StoryMediaDraftStager.stage(from: source, kind: kind)
+        do {
+            try Task.checkCancellation()
+            return StagedStoryPickerMedia(media: media)
+        } catch {
+            media.removeTemporaryFile()
+            throw error
+        }
+    }
+}
+#endif
+
 public struct NexusStoryStrip: View {
     @Environment(\.nexusTopChromeSlotPresentation) private var presentation
     @Environment(\.nexusTopChromeSlotIsActive) private var isActiveProjection
@@ -25,6 +55,7 @@ public struct NexusStoryStrip: View {
     @Environment(\.nexusTopChromeStoryLaunchRequest)
     private var storyLaunchRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Bindable private var store: NexusStoriesStore
     private let currentUser: StoryOwnerSummary?
     private let composerRequest: Int
@@ -492,7 +523,10 @@ public struct NexusStoryStrip: View {
             }
         }
         .frame(
-            height: 84 + (30 * storyLaunchProgress),
+            height: StoryRailPresentationPolicy.expandedRailHeight(
+                usesAccessibilityTextSize: dynamicTypeSize.isAccessibilitySize,
+                emphasisProgress: storyLaunchProgress
+            ),
             alignment: .top
         )
     }
@@ -553,7 +587,7 @@ public struct NexusStoryStrip: View {
 
     private var loadingStrip: some View {
         HStack(spacing: NexusSpacing.sm) {
-            ProgressView()
+            ProgressView().tint(NexusColor.loadingIndicator)
             Text("Загружаем истории")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -661,6 +695,17 @@ enum StoryRailPresentationPolicy {
             rotationDegrees: Double(phase * 9)
         )
     }
+
+    /// Preserves the authored 84 pt rail at standard text sizes. Accessibility
+    /// sizes gain room for a two-line, scaled caption instead of clipping it.
+    static func expandedRailHeight(
+        usesAccessibilityTextSize: Bool,
+        emphasisProgress: CGFloat
+    ) -> CGFloat {
+        let baseHeight: CGFloat = usesAccessibilityTextSize ? 132 : 84
+        let boundedProgress = min(1, max(0, emphasisProgress))
+        return baseHeight + (30 * boundedProgress)
+    }
 }
 
 struct StoryRailFanTransform: Equatable {
@@ -731,6 +776,10 @@ private struct LeadingStoryCreateRevealBehavior: ScrollTargetBehavior {
 }
 
 private struct StoryCreateRailTile: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2)
+    private var titlePointSize: CGFloat = 11
+
     let action: () -> Void
 
     var body: some View {
@@ -749,22 +798,29 @@ private struct StoryCreateRailTile: View {
             .buttonStyle(NexusLiquidPressStyle())
 
             Text("Новая история")
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: titlePointSize, weight: .regular))
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
                 .frame(width: 72)
         }
-        .accessibilityElement(children: .combine)
+        // The tile owns one explicit primary action; its decorative glyph and
+        // physical button must not create a duplicate VoiceOver control.
+        .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Новая история")
         .accessibilityHint("Открывает редактор истории")
         .accessibilityIdentifier("story-create-tile")
-        .accessibilityAction(named: "Создать") { action() }
+        .accessibilityAction { action() }
     }
 }
 
 private struct StoryRailTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2)
+    private var titlePointSize: CGFloat = 11
 
     let title: String
     let avatarURL: URL?
@@ -842,6 +898,7 @@ private struct StoryRailTile: View {
                             .overlay(Circle().stroke(.background, lineWidth: 2))
                     }
                     .buttonStyle(NexusLiquidPressStyle())
+                    .contentShape(Circle().inset(by: -12.5))
                     .accessibilityLabel("Добавить историю")
                 }
             }
@@ -859,20 +916,29 @@ private struct StoryRailTile: View {
             )
 
             Text(title)
-                .font(.system(size: 11, weight: .regular))
+                .font(.system(size: titlePointSize, weight: .regular))
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.center)
                 .frame(width: 64)
         }
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: hasUnviewed
         )
-        .accessibilityElement(children: .combine)
+        // Export one predictable element. The add badge remains a physical
+        // button and is exposed below only when it is a distinct action.
+        .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityIdentifier("story-rail-\(transitionID)")
-        .accessibilityAction(named: "Открыть") { action() }
+        .accessibilityAction { action() }
+        .accessibilityActions {
+            if showsAddBadge, hasStory, let addAction {
+                Button("Добавить историю", action: addAction)
+            }
+        }
     }
 
     private var accessibilityLabel: String {
@@ -901,7 +967,7 @@ struct StoryAvatar: View {
                 ) {
                     switch $0 {
                     case let .success(image): image.resizable().scaledToFill()
-                    case .empty: ProgressView().controlSize(.small)
+                    case .empty: ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                     case .failure: initials
                     @unknown default: initials
                     }
@@ -947,12 +1013,12 @@ extension StoryPublishingCapabilities {
     }
 }
 
-private struct NexusStoryComposer: View {
+struct NexusStoryComposer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: NexusStoriesStore
 
-    @State private var mode: StoryComposerMode = .media
+    @State private var mode: StoryComposerMode
     @State private var text = ""
     @State private var color = "#166FD9"
     @State private var caption = ""
@@ -963,9 +1029,22 @@ private struct NexusStoryComposer: View {
     #if canImport(PhotosUI)
     @State private var pickerItem: PhotosPickerItem?
     @State private var isPreparingMedia = false
+    @State private var mediaPreparationTask: Task<Void, Never>?
+    @State private var mediaPreparationID: UUID?
     #endif
 
     private let colors = ["#166FD9", "#0D9488", "#7C3AED", "#E11D48", "#EA580C"]
+
+    init(
+        store: NexusStoriesStore,
+        initialMode: StoryComposerMode = .media
+    ) {
+        self.store = store
+        let supportedMode = store.publishingCapabilities
+            .availableComposerModes.contains(initialMode)
+            ? initialMode : .media
+        _mode = State(initialValue: supportedMode)
+    }
 
     var body: some View {
         NavigationStack {
@@ -999,7 +1078,14 @@ private struct NexusStoryComposer: View {
             guard store.messageIsError else { return }
             localMessage = value
         }
-        .onDisappear { preparedMedia?.removeTemporaryFile() }
+        .onDisappear {
+            #if canImport(PhotosUI)
+            mediaPreparationTask?.cancel()
+            mediaPreparationTask = nil
+            mediaPreparationID = nil
+            #endif
+            preparedMedia?.removeTemporaryFile()
+        }
     }
 
     @ViewBuilder
@@ -1062,8 +1148,18 @@ private struct NexusStoryComposer: View {
                                 )
                         }
                         .buttonStyle(NexusLiquidPressStyle())
-                        .accessibilityLabel("Цвет фона")
-                        .accessibilityValue(color == value ? "Выбран" : "")
+                        .accessibilityLabel(
+                            StoryComposerAccessibilityPolicy
+                                .backgroundColorLabel(hex: value)
+                        )
+                        .accessibilityValue(
+                            StoryComposerAccessibilityPolicy.selectionValue(
+                                isSelected: color == value
+                            )
+                        )
+                        .accessibilityAddTraits(
+                            color == value ? .isSelected : []
+                        )
                     }
                 }
                 Spacer(minLength: 72)
@@ -1077,7 +1173,7 @@ private struct NexusStoryComposer: View {
             Group {
                 #if canImport(PhotosUI)
                 if isPreparingMedia {
-                    ProgressView("Подготавливаем медиа")
+                    ProgressView("Подготавливаем медиа").tint(NexusColor.loadingIndicator)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .transition(.opacity)
                 } else if let preparedMedia {
@@ -1130,11 +1226,22 @@ private struct NexusStoryComposer: View {
     @ViewBuilder
     private func mediaPreview(_ media: PreparedStoryMedia) -> some View {
         ZStack(alignment: .topTrailing) {
-            if media.kind == .image, let image = platformImage(at: media.fileURL) {
-                image
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if media.kind == .image {
+                if let previewURL = media.previewFileURL,
+                   let image = platformImage(at: previewURL)
+                {
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Label(
+                        "Не удалось подготовить предпросмотр",
+                        systemImage: "photo.badge.exclamationmark"
+                    )
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                }
             } else {
                 #if canImport(AVKit)
                 LocalStoryVideoPreview(url: media.fileURL)
@@ -1208,7 +1315,7 @@ private struct NexusStoryComposer: View {
                 Button(action: publish) {
                     HStack(spacing: 7) {
                         if store.isPublishing {
-                            ProgressView().controlSize(.small)
+                            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                         } else {
                             Image(systemName: "paperplane.fill")
                         }
@@ -1292,21 +1399,46 @@ private struct NexusStoryComposer: View {
 
     #if canImport(PhotosUI)
     private func prepare(_ item: PhotosPickerItem) {
+        mediaPreparationTask?.cancel()
+        let requestID = UUID()
+        mediaPreparationID = requestID
         withAnimation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
         ) {
             isPreparingMedia = true
         }
         localMessage = nil
-        Task {
+        mediaPreparationTask = Task {
+            var stagedMedia: PreparedStoryMedia?
+            var installed = false
+            defer {
+                if !installed { stagedMedia?.removeTemporaryFile() }
+                if mediaPreparationID == requestID {
+                    mediaPreparationTask = nil
+                }
+            }
             do {
-                preparedMedia?.removeTemporaryFile()
-                preparedMedia = try await PreparedStoryMedia(item: item)
+                guard let staged = try await item.loadTransferable(
+                    type: StagedStoryPickerMedia.self
+                ) else {
+                    throw StoriesContractError.unsupportedMedia
+                }
+                stagedMedia = staged.media
+                try Task.checkCancellation()
+                let previous = preparedMedia
+                preparedMedia = staged.media
+                installed = true
+                previous?.removeTemporaryFile()
+            } catch is CancellationError {
+                return
             } catch {
+                guard mediaPreparationID == requestID else { return }
                 localMessage = (error as? LocalizedError)?.errorDescription
                     ?? "Не удалось открыть выбранный файл"
                 pickerItem = nil
             }
+            guard mediaPreparationID == requestID else { return }
+            mediaPreparationID = nil
             withAnimation(
                 NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
             ) {
@@ -1366,52 +1498,14 @@ private struct StoryComposerEmptyArtwork: View {
     }
 }
 
-private struct PreparedStoryMedia {
-    let fileURL: URL
-    let mimeType: String
-    let kind: StoryMediaKind
-
-    #if canImport(PhotosUI)
-    init(item: PhotosPickerItem) async throws {
-        let types = item.supportedContentTypes
-        let isVideo = types.contains(where: { $0.conforms(to: .movie) })
-        let type = types.first(where: {
-            isVideo ? $0.conforms(to: .movie) : $0.conforms(to: .image)
-        })
-        guard let type, let data = try await item.loadTransferable(type: Data.self),
-              !data.isEmpty
-        else { throw StoriesContractError.unsupportedMedia }
-        guard data.count <= LiveNexusStoriesAPI.maximumUploadBytes else {
-            throw StoriesContractError.fileTooLarge(
-                maxBytes: LiveNexusStoriesAPI.maximumUploadBytes
-            )
-        }
-
-        let kind: StoryMediaKind = isVideo ? .video : .image
-        let mimeType = type.preferredMIMEType
-            ?? (isVideo ? "video/mp4" : "image/jpeg")
-        let extensionValue = type.preferredFilenameExtension
-            ?? (isVideo ? "mp4" : "jpg")
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nexus-story-\(UUID().uuidString)")
-            .appendingPathExtension(extensionValue)
-        try data.write(to: url, options: [.atomic])
-        self.fileURL = url
-        self.mimeType = mimeType
-        self.kind = kind
-    }
-    #endif
-
-    func removeTemporaryFile() {
-        try? FileManager.default.removeItem(at: fileURL)
-    }
-}
-
 #if canImport(AVKit)
 private struct LocalStoryVideoPreview: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let url: URL
     @State private var player: AVPlayer
 
     init(url: URL) {
+        self.url = url
         let player = AVPlayer(url: url)
         player.isMuted = true
         _player = State(initialValue: player)
@@ -1419,12 +1513,65 @@ private struct LocalStoryVideoPreview: View {
 
     var body: some View {
         VideoPlayer(player: player)
-            .onAppear { player.play() }
-            .onDisappear { player.pause() }
+            .onAppear {
+                if player.currentItem == nil {
+                    player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                }
+                updatePlaybackForMotionPreference()
+            }
+            .onChange(of: reduceMotion) { _, _ in
+                updatePlaybackForMotionPreference()
+            }
+            .onDisappear {
+                player.pause()
+                player.replaceCurrentItem(with: nil)
+            }
             .accessibilityLabel("Предпросмотр выбранного видео")
+            .accessibilityHint(
+                reduceMotion
+                    ? "Автовоспроизведение отключено. Используйте элементы управления для запуска видео"
+                    : "Видео воспроизводится автоматически"
+            )
+    }
+
+    private func updatePlaybackForMotionPreference() {
+        if StoryMediaMotionPolicy.shouldAutoplayPreview(
+            reduceMotion: reduceMotion
+        ) {
+            player.play()
+        } else {
+            player.pause()
+        }
     }
 }
 #endif
+
+enum StoryMediaMotionPolicy {
+    static func shouldAutoplayPreview(reduceMotion: Bool) -> Bool {
+        !reduceMotion
+    }
+}
+
+enum StoryComposerAccessibilityPolicy {
+    static func backgroundColorLabel(hex: String) -> String {
+        "Цвет фона: \(backgroundColorName(hex: hex))"
+    }
+
+    static func selectionValue(isSelected: Bool) -> String {
+        isSelected ? "Выбран" : "Не выбран"
+    }
+
+    private static func backgroundColorName(hex: String) -> String {
+        switch hex.uppercased() {
+        case "#166FD9": "Синий"
+        case "#0D9488": "Бирюзовый"
+        case "#7C3AED": "Фиолетовый"
+        case "#E11D48": "Малиновый"
+        case "#EA580C": "Оранжевый"
+        default: "Пользовательский"
+        }
+    }
+}
 
 private func platformImage(at url: URL) -> Image? {
     #if canImport(UIKit)

@@ -27,6 +27,33 @@ struct NexusSecurityTests {
         #expect(await vault.tokenPair(for: secondID) == second)
     }
 
+    @Test("Profile commit cannot restore an invalidated credential snapshot")
+    func profileCommitRejectsInvalidatedCredential() async throws {
+        let provisionalID = AccountID("provisional")
+        let stableID = AccountID("stable")
+        let pair = TokenPair(accessToken: "access", refreshToken: "refresh")
+        let vault = InMemoryCredentialVault(
+            tokens: [provisionalID: pair],
+            activeAccountID: provisionalID
+        )
+        let snapshot = try #require(await vault.activeCredential())
+        #expect(await vault.invalidateActiveCredentialIfCurrent(
+            accountID: provisionalID,
+            expectedRefreshToken: pair.refreshToken
+        ))
+
+        let committed = await vault.commitProfileIfActive(
+            account("stable", addedAt: 1),
+            replacing: provisionalID,
+            expectedRefreshToken: snapshot.tokenPair.refreshToken
+        )
+
+        #expect(!committed)
+        #expect(await vault.activeCredential() == nil)
+        #expect(await vault.tokenPair(for: provisionalID) == nil)
+        #expect(await vault.tokenPair(for: stableID) == nil)
+    }
+
     @Test("Removing the active account selects a remaining account")
     func removingActiveAccount() async throws {
         let first = account("one", addedAt: 1)
@@ -139,6 +166,52 @@ struct NexusSecurityTests {
         #expect(defaults.object(forKey: "theme_dark") != nil)
         #expect(defaults.string(forKey: "language") == "ru")
         #expect(defaults.string(forKey: "unrelated.preference") == "keep")
+    }
+
+    @Test("Native and legacy purgers share the account ID boundary")
+    func accountIdentifierBoundaryIsSharedByPurgers() throws {
+        let valid = String(repeating: "a", count: 160)
+        let oversized = valid + "a"
+        let key = try #require(
+            NativeAccountPreferencePurger.accountPrefixes.first
+        ) + valid
+
+        #expect(
+            try NativeAccountPreferencePurger.accountKeysToRemove(
+                from: [key],
+                userID: valid
+            ) == Set([key])
+        )
+        #expect(throws: NativePreferencePurgeError.invalidUser) {
+            _ = try NativeAccountPreferencePurger.accountKeysToRemove(
+                from: [],
+                userID: oversized
+            )
+        }
+        #expect(throws: NativePreferencePurgeError.invalidUser) {
+            _ = try NativeAccountPreferencePurger.accountKeysToRemove(
+                from: [],
+                userID: " padded "
+            )
+        }
+        #expect(
+            LegacyFlutterLocalDataPurger.preferenceKeysToRemove(
+                from: ["flutter.user_id": valid],
+                userID: valid
+            ).contains("flutter.user_id")
+        )
+        #expect(
+            LegacyFlutterLocalDataPurger.preferenceKeysToRemove(
+                from: ["flutter.user_id": oversized],
+                userID: oversized
+            ).isEmpty
+        )
+        #expect(
+            LegacyFlutterLocalDataPurger.preferenceKeysToRemove(
+                from: ["flutter.user_id": " padded "],
+                userID: " padded "
+            ).isEmpty
+        )
     }
 
     @Test("Emergency preference purge removes all allowlisted account prefixes")

@@ -63,7 +63,10 @@ public struct NexusRemoteImage<Content: View>: View {
     }
 }
 
-private struct NexusRemoteImageLoadIdentity: Hashable {
+/// Keeps a view task tied to both the resource and its rendered pixel budget.
+/// Internal visibility lets deterministic tests prove that a layout-size change
+/// restarts decoding instead of reusing an undersized or legacy 2048 px task.
+struct NexusRemoteImageLoadIdentity: Hashable {
     let url: URL?
     let maximumPixelDimension: Int
     let displayScale: CGFloat

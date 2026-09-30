@@ -1,6 +1,6 @@
 # Nexus iOS — инвентаризация текущих экранов
 
-Дата аудита: 2026-07-18.  
+Дата аудита: 2026-07-18. Актуализировано: 2026-08-11.
 Статус здесь означает наличие Swift implementation, а не Figma parity или production qualification.
 
 ## App shell
@@ -22,10 +22,10 @@
 | Startup | Bootstrap error/retry | `NexusAppRootView` | Coordinator error state | Реализовано |
 | Security | App lock gate | `NexusAppLockGateView` | LocalAuthentication/preferences | Реализовано |
 | Security | App-switcher privacy shield | `NexusPrivacyShield` | Local presentation state | Реализовано |
-| Auth | Sign in email | `NexusAuthView` | AuthStore/LiveAuthRemoteAPI | Реализовано |
-| Auth | Registration email | `NexusAuthView` | AuthStore/LiveAuthRemoteAPI | Реализовано |
-| Auth | Code confirmation/resend/cooldown | `NexusAuthView` | AuthStore | Реализовано |
-| Auth | Initial profile setup | `NexusAuthView` | AuthStore | Реализовано |
+| Auth | Sign in email | `NexusAuthView` | AuthStore/LiveAuthRemoteAPI + RU/EN typed copy | Реализовано |
+| Auth | Registration email | `NexusAuthView` | AuthStore/LiveAuthRemoteAPI + RU/EN typed copy | Реализовано |
+| Auth | Code confirmation/resend/cooldown | `NexusAuthView` | AuthStore + RU/EN typed copy | Реализовано |
+| Auth | Initial profile setup | `NexusAuthView` | AuthStore + RU/EN typed copy | Реализовано |
 | Shell | Four-tab root | `NexusAppRootView` | Coordinator | Реализовано |
 | Shell | Search destination | `NexusAppRootView` | Global search stores | iOS 18+ отдельная destination |
 | Chats | Chat list | `ChatListView` | OfflineFirstChatListRepository | Реализовано |
@@ -68,7 +68,7 @@
 | Settings | Blocked users | `ProfileBlockedUsersView` | Profile API | Реализовано |
 | Settings | Notifications | `NotificationSettingsView` | Notification settings API/cache | Реализовано |
 | Settings | Appearance | `ProfileAppearanceView` | Local preference | Реализовано |
-| Settings | Language | `ProfileLanguageView` | Local preference | Реализовано частично; String Catalog отсутствует |
+| Settings | Language | `ProfileLanguageView` | Account-scoped local preference / locale session | Реализовано частично; 80-key RU/EN Auth catalog подключён, остальные product surfaces ещё не каталогизированы полностью |
 | Settings | Data/cache | `ProfileDataSettingsView` | Account-owned file/cache manager | Реализовано |
 | Settings | QR | `ProfileQRCodeView` | Local profile representation | Реализовано |
 | Settings | Subscriptions | `ProfileSubscriptionsView` | Profile entitlements/API state | Реализовано по подтверждённым данным |
@@ -108,4 +108,3 @@ Strict contact/location/poll/checklist documents декодируются и о�
 ## Ограничение визуального аудита
 
 Наличие экрана в таблице не означает соответствие Figma 1:1. На дату аудита полный структурированный Figma index и per-screen reference/actual/diff pipeline не завершены, поэтому ни одному экрану здесь не присвоен `parity PASS`.
-

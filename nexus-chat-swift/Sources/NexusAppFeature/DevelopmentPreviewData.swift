@@ -64,7 +64,7 @@ actor DevelopmentPreviewMessagePersistence: MessageCache, ComposerDraftStore {
         chatID: ChatID,
         clientMessageID: ClientMessageID,
         serverMessageID: MessageID,
-        sequence: Int64,
+        sequence: Int64?,
         version: Int64
     ) async throws {
         let key = conversationKey(accountID: accountID, chatID: chatID)

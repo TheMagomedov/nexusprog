@@ -7,12 +7,16 @@ import NexusDesignSystem
 import NexusDomain
 import NexusMessaging
 import NexusNetworking
+import NexusPersistence
 import NexusProfile
 import NexusSettings
 import NexusStories
 import Foundation
 import Observation
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// One stable branded surface shared by composition, protected local
 /// preparation, session restoration and the app-lock lookup. Keeping the
@@ -23,22 +27,14 @@ public struct NexusStartupSplash: View {
 
     public var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    NexusColor.ink,
-                    Color(red: 0.03, green: 0.08, blue: 0.18),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
+            NexusDarkBackground()
             VStack(spacing: NexusSpacing.lg) {
                 NexusBrandMark(size: 92)
                 Text("Nexus")
                     .font(.title.bold())
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.large)
-                    .tint(NexusColor.electricBlue)
+                    .tint(NexusColor.loadingIndicator)
             }
             .padding(NexusSpacing.xl)
         }
@@ -89,6 +85,13 @@ public struct NexusAppRootView: View {
                         chatListStore: coordinator.chatListStore(
                             for: profile.userID
                         ),
+                        navigationRestorationCache: coordinator.database,
+                        navigationRestorationPersistenceLane:
+                            coordinator.navigationRestorationPersistenceLane,
+                        navigationRestorationPersistencePermit:
+                            coordinator.navigationRestorationPersistencePermit(
+                                for: profile.userID
+                            ),
                         conversationStore: { chat in
                             coordinator.messagingStore(
                                 for: profile.userID,
@@ -198,34 +201,13 @@ public struct NexusAppRootView: View {
             themeCurtainOpacity = 0
         }
         .task(id: coordinator.authStore.route) {
+            coordinator.reconcileStartupWarning(
+                for: coordinator.authStore.route
+            )
             await coordinator.synchronizeNotificationSession()
             async let realtime: Void = coordinator.synchronizeRealtimeSession()
             async let calls: Void = coordinator.synchronizeCallSession()
             _ = await (realtime, calls)
-        }
-        .overlay(alignment: .top) {
-            Group {
-                if let warning = coordinator.startupWarning,
-                   !coordinator.isPrivacyCleanupBlocked,
-                   coordinator.mandatoryUpdateRequirement == nil
-                {
-                    StartupWarningBanner(
-                        message: warning,
-                        automaticallyDismiss:
-                            coordinator.startupWarningIsRealtimeRecovery,
-                        dismiss: coordinator.dismissStartupWarning
-                    )
-                    .transition(
-                        NexusMotion.topBannerTransition(
-                            reduceMotion: reduceMotion
-                        )
-                    )
-                }
-            }
-            .animation(
-                NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-                value: warningPresentationID
-            )
         }
         #if os(iOS)
         .fullScreenCover(
@@ -365,13 +347,6 @@ public struct NexusAppRootView: View {
         )
     }
 
-    private var warningPresentationID: String? {
-        guard !coordinator.isPrivacyCleanupBlocked,
-              coordinator.mandatoryUpdateRequirement == nil
-        else { return nil }
-        return coordinator.startupWarning
-    }
-
     /// Session termination and mandatory-update gates replace private content
     /// immediately. Their own foreground content may animate in, but the
     /// protected screen underneath is never retained for a cross-fade.
@@ -458,9 +433,9 @@ private struct NexusSessionTerminationView: View {
         ZStack {
             NexusAmbientBackground()
             VStack(spacing: NexusSpacing.md) {
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.large)
-                    .tint(NexusColor.electricBlue)
+                    .tint(NexusColor.loadingIndicator)
                 Text("Завершаем защищённую сессию…")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(NexusColor.textSecondary)
@@ -549,7 +524,7 @@ private struct NexusMandatoryUpdateRequiredView: View {
 }
 
 enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
-    case contacts
+    case status
     case calls
     case chats
     case settings
@@ -558,7 +533,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
     /// Search is rendered as the detached iOS search role, not as a fifth
     /// product destination inside the four-item tab capsule.
     static let allCases: [NexusShellTab] = [
-        .contacts,
+        .status,
         .calls,
         .chats,
         .settings,
@@ -566,7 +541,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .contacts: "Контакты"
+        case .status: "Статус"
         case .calls: "Звонки"
         case .chats: "Чаты"
         case .settings: "Настройки"
@@ -576,7 +551,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
 
     var systemImage: String {
         switch self {
-        case .contacts: "person.2"
+        case .status: "circle.dashed"
         case .calls: "phone"
         case .chats: "bubble.left.and.bubble.right"
         case .settings: "gearshape.fill"
@@ -586,7 +561,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
 
     var selectedSystemImage: String {
         switch self {
-        case .contacts: "person.2.fill"
+        case .status: "circle.dashed.inset.filled"
         case .calls: "phone.fill"
         case .chats: "bubble.left.and.bubble.right.fill"
         case .settings: "gearshape.fill"
@@ -635,6 +610,11 @@ private struct NexusAuthenticatedShell: View {
     let pendingRoute: PendingNexusAppRoute?
     let profile: UserProfile
     let chatListStore: ChatListStore
+    let navigationRestorationCache: any AppNavigationRestorationCache
+    let navigationRestorationPersistenceLane:
+        AppNavigationRestorationPersistenceLane
+    let navigationRestorationPersistencePermit:
+        AppNavigationRestorationPersistencePermit?
     let conversationStore: (ChatSummary) -> MessagingStore
     let revokeConversationStore: (ChatSummary) -> Void
     let callHistoryStore: CallHistoryStore
@@ -659,18 +639,37 @@ private struct NexusAuthenticatedShell: View {
         @MainActor (String) async throws -> ChatSummary
     let logout: () -> Void
 
-    @State private var selection: NexusShellTab = .chats
-    @State private var lastContentSelection: NexusShellTab = .chats
+    @State private var selection: NexusShellTab = {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--nexus-ui-preview-status") { return .status }
+        if arguments.contains("--nexus-ui-preview-calls") { return .calls }
+        if arguments.contains("--nexus-ui-preview-settings") { return .settings }
+        if arguments.contains("--nexus-ui-preview-search") { return .search }
+        #endif
+        return .chats
+    }()
+    @State private var lastContentSelection: NexusShellTab = {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--nexus-ui-preview-status") { return .status }
+        if arguments.contains("--nexus-ui-preview-calls") { return .calls }
+        if arguments.contains("--nexus-ui-preview-settings") { return .settings }
+        #endif
+        return .chats
+    }()
     @State private var selectedChatRoute: SelectedChatRoute?
     @State private var selectedCommunityProfileID: String?
     @State private var showsCommunityDirectory = false
+    @State private var showsContactDirectory = false
     @State private var routedContactID: String?
     @State private var conversationProfileError: String?
     @State private var pendingRouteNotice: String?
     @State private var appLockGate = AppLockStartupGateState()
     @State private var showsNewMessageComposer = false
-    @State private var storyComposerRequest = 0
     @State private var showsLogoutConfirmation = false
+    @State private var navigationRestoration =
+        AppNavigationRestorationController()
     @Namespace private var chatNavigationNamespace
 
     var body: some View {
@@ -681,7 +680,7 @@ private struct NexusAuthenticatedShell: View {
                 newMessagePresentation(rootSurface)
             }
         }
-        .tint(NexusColor.electricBlue)
+        .tint(NexusColor.textPrimary)
         .environment(
             \.nexusConversationHostIsVisible,
             appLockGate.phase == .unlocked
@@ -690,6 +689,10 @@ private struct NexusAuthenticatedShell: View {
             await presentDevelopmentPreviewDestinationIfRequested()
         }
         .task(id: pendingRoute?.id) {
+            guard appLockGate.phase == .unlocked else { return }
+            #if DEBUG
+            guard !isDevelopmentPreview else { return }
+            #endif
             await handlePendingRoute()
         }
         .onChange(of: chatListStore.chats) { _, chats in
@@ -714,17 +717,49 @@ private struct NexusAuthenticatedShell: View {
         .task(id: profile.userID) {
             await prepareAppLockGate()
         }
+        .task(id: appLockGate.phase) {
+            guard appLockGate.phase == .unlocked else { return }
+            #if DEBUG
+            if isDevelopmentPreview {
+                // Visual-test destinations must win over a persisted user tab.
+                // The regular chat-list task below may run again once its
+                // deterministic fixture is available.
+                await presentDevelopmentPreviewDestinationIfRequested()
+                return
+            }
+            #endif
+            guard activateNavigationRestorationController() else { return }
+            if pendingRoute != nil {
+                await handlePendingRoute()
+                return
+            }
+            await restoreNavigationIfEligible()
+        }
         .task(id: profile.userID) {
             guard profileStore.entitlementsPhase == .idle else { return }
             profileStore.loadEntitlements()
             await profileStore.waitForEntitlementsOperation()
         }
         .onChange(of: scenePhase) { _, newPhase in
-            guard newPhase == .background,
-                  profileStore.appLockState?.isEnabled == true
-                    || Self.cachedAppLockEnabled(for: profile.userID) == true
-            else { return }
-            appLockGate.lock()
+            if newPhase != .active {
+                navigationRestoration.flush(
+                    cache: navigationRestorationCache,
+                    persistenceLane: navigationRestorationPersistenceLane
+                )
+            }
+            guard newPhase == .background else { return }
+            if appLockGate.phase == .locked
+                || profileStore.appLockState?.isEnabled == true
+                || Self.cachedAppLockEnabled(for: profile.userID) == true
+            {
+                appLockGate.lock()
+            }
+        }
+        .onChange(of: selection) { _, _ in
+            scheduleNavigationRestorationWrite()
+        }
+        .onChange(of: selectedChatRoute) { _, _ in
+            scheduleNavigationRestorationWrite()
         }
         .onChange(of: profileStore.appLockState) { _, newState in
             guard let newState else { return }
@@ -768,8 +803,9 @@ private struct NexusAuthenticatedShell: View {
             NexusAppLockGateView(
                 store: profileStore,
                 userID: profile.userID.rawValue,
+                unlockAttemptID: appLockGate.unlockAttemptID,
                 canRetryServerCheck: appLockGate.canRetryServerCheck,
-                unlock: { appLockGate.userDidUnlock() },
+                unlock: acceptUserUnlock,
                 retry: { await refreshAppLockGate() }
             )
             .interactiveDismissDisabled(true)
@@ -784,13 +820,21 @@ private struct NexusAuthenticatedShell: View {
             NexusAppLockGateView(
                 store: profileStore,
                 userID: profile.userID.rawValue,
+                unlockAttemptID: appLockGate.unlockAttemptID,
                 canRetryServerCheck: appLockGate.canRetryServerCheck,
-                unlock: { appLockGate.userDidUnlock() },
+                unlock: acceptUserUnlock,
                 retry: { await refreshAppLockGate() }
             )
             .interactiveDismissDisabled(true)
         }
         #endif
+        .onAppear {
+            guard appLockGate.phase == .unlocked else { return }
+            _ = activateNavigationRestorationController()
+        }
+        .onDisappear {
+            navigationRestoration.deactivate()
+        }
     }
 
     @ViewBuilder
@@ -798,24 +842,58 @@ private struct NexusAuthenticatedShell: View {
         _ content: Content
     ) -> some View {
         #if os(iOS)
-        content.fullScreenCover(isPresented: $showsNewMessageComposer) {
-            NexusNewMessageView(
-                store: contactsStore,
-                openContact: openPersonalChat
-            )
-        }
+        content
+            .fullScreenCover(isPresented: $showsNewMessageComposer) {
+                NexusNewMessageView(
+                    store: contactsStore,
+                    openContact: openPersonalChat
+                )
+            }
+            .sheet(
+                isPresented: $showsContactDirectory,
+                onDismiss: { routedContactID = nil }
+            ) {
+                contactDirectoryPresentation
+            }
         #else
-        content.sheet(isPresented: $showsNewMessageComposer) {
-            NexusNewMessageView(
-                store: contactsStore,
-                openContact: openPersonalChat
-            )
-        }
+        content
+            .sheet(isPresented: $showsNewMessageComposer) {
+                NexusNewMessageView(
+                    store: contactsStore,
+                    openContact: openPersonalChat
+                )
+            }
+            .sheet(
+                isPresented: $showsContactDirectory,
+                onDismiss: { routedContactID = nil }
+            ) {
+                contactDirectoryPresentation
+            }
         #endif
     }
 
-    @ViewBuilder
+    private var contactDirectoryPresentation: some View {
+        NavigationStack {
+            NexusCommunitiesView(
+                store: contactsStore,
+                sections: [.contacts],
+                title: "Контакты",
+                routedContactID: $routedContactID,
+                callAction: startContactCall,
+                messageAction: openPersonalChat
+            )
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Закрыть") {
+                        showsContactDirectory = false
+                    }
+                }
+            }
+        }
+    }
+
     private var rootSurface: some View {
+        Group {
         #if DEBUG
         if isDevelopmentPreview,
            ProcessInfo.processInfo.arguments.contains(
@@ -834,6 +912,20 @@ private struct NexusAuthenticatedShell: View {
         #else
         shellTabs
         #endif
+        }
+#if os(iOS)
+        // A conversation owns its keyboard transition so its navigation
+        // chrome never gets vertically centred out of the visible viewport.
+        // The bridge changes only the keyboard region while a chat is open;
+        // the ordinary container safe areas remain system-managed.
+        .background {
+            NexusKeyboardSafeAreaHostBridge(
+                excludesKeyboard: selectedChatRoute != nil
+            )
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+        }
+#endif
     }
 
     /// Deterministic visual-test entry point. It is compiled to a no-op in
@@ -846,8 +938,13 @@ private struct NexusAuthenticatedShell: View {
         if arguments.contains("--nexus-ui-preview-community-profile") {
             return
         }
+        if arguments.contains("--nexus-ui-preview-status") {
+            selection = .status
+            return
+        }
         if arguments.contains("--nexus-ui-preview-contacts") {
-            selection = .contacts
+            selection = .chats
+            showsNewMessageComposer = true
             return
         }
         if arguments.contains("--nexus-ui-preview-calls") {
@@ -888,15 +985,17 @@ private struct NexusAuthenticatedShell: View {
         #endif
     }
 
-    private var contactsTab: some View {
-        NavigationStack {
-            NexusCommunitiesView(
-                store: contactsStore,
-                sections: [.contacts],
-                title: "Контакты",
-                routedContactID: $routedContactID,
-                callAction: startContactCall,
-                messageAction: openPersonalChat
+    private var statusTab: some View {
+        let presentedProfile = profileStore.profile ?? profile
+        return NavigationStack {
+            NexusStatusView(
+                store: storiesStore,
+                currentUser: StoryOwnerSummary(
+                    id: presentedProfile.userID.rawValue,
+                    username: presentedProfile.username,
+                    displayName: presentedProfile.displayName,
+                    avatarURL: presentedProfile.avatarURL
+                )
             )
         }
     }
@@ -915,7 +1014,10 @@ private struct NexusAuthenticatedShell: View {
             NexusProfileView(
                 store: profileStore,
                 notificationSettingsStore: notificationSettingsStore,
-                openRecentCalls: { selection = .calls }
+                openRecentCalls: {
+                    navigationRestoration.invalidatePendingRestoration()
+                    selection = .calls
+                }
             ) {
                 profileFooter
             }
@@ -926,10 +1028,10 @@ private struct NexusAuthenticatedShell: View {
     @available(iOS 18.0, *)
     private var modernTabs: some View {
         TabView(selection: shellTabSelection) {
-            Tab(value: NexusShellTab.contacts) {
-                contactsTab
+            Tab(value: NexusShellTab.status) {
+                statusTab
             } label: {
-                shellTabLabel(.contacts)
+                shellTabLabel(.status)
             }
 
             Tab(value: NexusShellTab.calls) {
@@ -943,7 +1045,6 @@ private struct NexusAuthenticatedShell: View {
             } label: {
                 shellTabLabel(.chats)
             }
-            .badge(chatListStore.unreadTotal)
 
             Tab(value: NexusShellTab.settings) {
                 settingsTab
@@ -962,10 +1063,10 @@ private struct NexusAuthenticatedShell: View {
 
     private var legacyTabs: some View {
         TabView(selection: shellTabSelection) {
-            contactsTab
-            .tag(NexusShellTab.contacts)
+            statusTab
+            .tag(NexusShellTab.status)
             .tabItem {
-                shellTabLabel(.contacts)
+                shellTabLabel(.status)
             }
 
             callsTab
@@ -979,7 +1080,6 @@ private struct NexusAuthenticatedShell: View {
                 .tabItem {
                     shellTabLabel(.chats)
                 }
-                .badge(chatListStore.unreadTotal)
 
             settingsTab
             .tag(NexusShellTab.settings)
@@ -992,7 +1092,8 @@ private struct NexusAuthenticatedShell: View {
     private func shellTabLabel(_ tab: NexusShellTab) -> some View {
         NexusShellTabLabel(
             tab: tab,
-            isSelected: selection == tab
+            isSelected: selection == tab,
+            unreadCount: tab == .chats ? chatListStore.unreadTotal : 0
         )
     }
 
@@ -1002,7 +1103,7 @@ private struct NexusAuthenticatedShell: View {
             // UI review must not inherit navigation or a fail-closed app-lock
             // lookup from the production installation sharing this bundle ID.
             selectedChatRoute = nil
-            appLockGate.userDidUnlock()
+            appLockGate.receiveAuthoritativeState(enabled: false)
             return
         }
         await runBoundedAppLockLookup()
@@ -1010,18 +1111,214 @@ private struct NexusAuthenticatedShell: View {
 
     @MainActor
     private func refreshAppLockGate() async {
-        await runBoundedAppLockLookup()
+        let cached = Self.cachedAppLockEnabled(for: profile.userID)
+        appLockGate.beginAuthoritativeLookup(cached: cached)
+        profileStore.refreshAppLockState()
+        await waitForBoundedAppLockLookup()
+    }
+
+    private func acceptUserUnlock(_ attemptID: UUID) {
+        guard scenePhase == .active else { return }
+        _ = appLockGate.userDidUnlock(attemptID: attemptID)
+    }
+
+    @MainActor
+    private func restoreNavigationIfEligible() async {
+        guard appLockGate.phase == .unlocked,
+              activateNavigationRestorationController()
+        else { return }
+        guard AppNavigationRestorationAdmissionPolicy.permitsRestore(
+            authenticatedUserID: profile.userID,
+            chatListAccountID: chatListStore.accountID,
+            appLockPhase: appLockGate.phase,
+            isDevelopmentPreview: isDevelopmentPreview,
+            hasPendingExternalRoute: pendingRoute != nil,
+            hasSelectedChatRoute: selectedChatRoute != nil
+        ) else { return }
+        let accountID = AccountID(profile.userID.rawValue)
+        guard let attempt = navigationRestoration.beginRestoration(),
+              let snapshot = await navigationRestoration.load(
+                  attempt,
+                  cache: navigationRestorationCache,
+                  persistenceLane: navigationRestorationPersistenceLane
+              ),
+              navigationRestoration.isCurrent(attempt),
+              appLockGate.phase == .unlocked,
+              pendingRoute == nil,
+              selectedChatRoute == nil
+        else { return }
+
+        selection = snapshot.draft.lastTab
+        lastContentSelection = snapshot.draft.lastTab
+        guard snapshot.draft.lastTab == .chats,
+              let chatIDRaw = snapshot.draft.chatID
+        else { return }
+
+        let chatID = ChatID(chatIDRaw)
+        var localCandidate = chatListStore.chats.first(where: {
+            $0.accountID == accountID && $0.chatID == chatID
+        })
+        if localCandidate == nil {
+            localCandidate = await chatListStore.cachedChatForRestoration(
+                chatID: chatID
+            )
+        }
+
+        if let localCandidate,
+           SelectedChatRouteRefreshPolicy.isEligibleForRestoration(
+               localCandidate,
+               accountID: accountID
+           ), navigationRestoration.isCurrent(attempt),
+           selectedChatRoute == nil
+        {
+            presentRestoredChat(
+                localCandidate,
+                anchor: snapshot.draft.anchor
+            )
+            if chatListStore.scope.isArchived != localCandidate.isArchived {
+                chatListStore.selectScope(
+                    localCandidate.isArchived ? .archive : .inbox
+                )
+            }
+            let confirmed = await chatListStore.reconcileAuthoritatively()
+            guard confirmed,
+                  navigationRestoration.isCurrent(attempt),
+                  selectedChatRoute == nil
+            else { return }
+            await navigationRestoration.replaceImmediately(
+                .tabOnly(.chats),
+                cache: navigationRestorationCache,
+                persistenceLane: navigationRestorationPersistenceLane
+            )
+            return
+        }
+
+        // No local candidate means no provisional route. The existing chat
+        // refresh may still confirm it without making network availability a
+        // prerequisite for showing the rest of the shell.
+        let confirmed = await chatListStore.reconcileAuthoritatively()
+        guard confirmed,
+              navigationRestoration.isCurrent(attempt),
+              appLockGate.phase == .unlocked,
+              pendingRoute == nil,
+              selectedChatRoute == nil
+        else { return }
+        var authoritativeCandidate = chatListStore.chats.first(where: {
+            $0.accountID == accountID && $0.chatID == chatID
+        })
+        if authoritativeCandidate == nil {
+            authoritativeCandidate = await chatListStore
+                .cachedChatForRestoration(chatID: chatID)
+        }
+        guard let authoritativeCandidate,
+              SelectedChatRouteRefreshPolicy.isEligibleForRestoration(
+                  authoritativeCandidate,
+                  accountID: accountID
+              )
+        else {
+            await navigationRestoration.replaceImmediately(
+                .tabOnly(.chats),
+                cache: navigationRestorationCache,
+                persistenceLane: navigationRestorationPersistenceLane
+            )
+            return
+        }
+        if chatListStore.scope.isArchived != authoritativeCandidate.isArchived {
+            chatListStore.selectScope(
+                authoritativeCandidate.isArchived ? .archive : .inbox
+            )
+        }
+        presentRestoredChat(
+            authoritativeCandidate,
+            anchor: snapshot.draft.anchor
+        )
+    }
+
+    private func presentRestoredChat(
+        _ chat: ChatSummary,
+        anchor: AppNavigationRestorationAnchor?
+    ) {
+        selectedChatRoute = SelectedChatRoute(
+            chat: chat,
+            restorationAnchor: anchor.flatMap { value in
+                ConversationRestorationAnchor(appNavigationAnchor: value)
+            }
+        )
+    }
+
+    private func scheduleNavigationRestorationWrite() {
+        guard appLockGate.phase == .unlocked,
+              !isDevelopmentPreview,
+              activateNavigationRestorationController()
+        else { return }
+        navigationRestoration.schedule(
+            currentNavigationRestorationDraft,
+            cache: navigationRestorationCache,
+            persistenceLane: navigationRestorationPersistenceLane
+        )
+    }
+
+    @discardableResult
+    private func activateNavigationRestorationController() -> Bool {
+        let accountID = AccountID(profile.userID.rawValue)
+        guard chatListStore.accountID == accountID,
+              let navigationRestorationPersistencePermit,
+              navigationRestorationPersistencePermit.accountID == accountID
+        else {
+            navigationRestoration.deactivate()
+            return false
+        }
+        return navigationRestoration.activate(
+            accountID: accountID,
+            persistencePermit: navigationRestorationPersistencePermit
+        )
+    }
+
+    private var currentNavigationRestorationDraft:
+        AppNavigationRestorationDraft
+    {
+        let contentTab = selection == .search
+            ? lastContentSelection : selection
+        let safeTab = contentTab == .search ? NexusShellTab.chats : contentTab
+        guard safeTab == .chats,
+              let route = selectedChatRoute,
+              route.chat.accountID == chatListStore.accountID
+        else { return .tabOnly(safeTab) }
+        return AppNavigationRestorationDraft(
+            lastTab: .chats,
+            chatID: route.chat.chatID.rawValue,
+            anchor: route.restorationAnchor.map { value in
+                AppNavigationRestorationAnchor(conversationAnchor: value)
+            }
+        )
+    }
+
+    private func updateRestorationAnchor(
+        _ anchor: ConversationRestorationAnchor?,
+        routeID: UUID
+    ) {
+        guard let route = selectedChatRoute,
+              route.id == routeID,
+              route.restorationAnchor != anchor
+        else { return }
+        selectedChatRoute = route.replacingRestorationAnchor(anchor)
     }
 
     /// Starts the real server lookup but bounds only the startup presentation
-    /// wait. `ProfileStore` owns the request and keeps it alive after our seven
-    /// second deadline, allowing its eventual state change to be handled by
+    /// wait. `ProfileStore` owns the request and keeps it alive after our short
+    /// presentation deadline, allowing its eventual state change to be handled by
     /// `onChange` above without duplicating or weakening backend contracts.
     @MainActor
     private func runBoundedAppLockLookup() async {
         let cached = Self.cachedAppLockEnabled(for: profile.userID)
         appLockGate.beginAuthoritativeLookup(cached: cached)
         profileStore.loadAppLockState()
+
+        await waitForBoundedAppLockLookup()
+    }
+
+    @MainActor
+    private func waitForBoundedAppLockLookup() async {
 
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(
@@ -1073,7 +1370,11 @@ private struct NexusAuthenticatedShell: View {
     }
 
     private static func cacheAppLock(_ enabled: Bool, for userID: UserID) {
-        UserDefaults.standard.set(enabled, forKey: appLockCacheKey(for: userID))
+        let key = appLockCacheKey(for: userID)
+        // This is presentation state, not a PIN or a PIN verifier. Persist both
+        // values so a network outage cannot invent a lock the user never set,
+        // while a confirmed enabled value still closes the shell immediately.
+        UserDefaults.standard.set(enabled, forKey: key)
     }
 
     private static func appLockCacheKey(for userID: UserID) -> String {
@@ -1096,39 +1397,27 @@ private struct NexusAuthenticatedShell: View {
     private func chats(
         initiallyPresentsSearch: Bool = false
     ) -> some View {
-        NavigationStack {
+        return NavigationStack {
             ChatListView(
                 store: chatListStore,
-                header: AnyView(
-                    NexusStoryStrip(
-                        store: storiesStore,
-                        currentUser: StoryOwnerSummary(
-                            id: profile.userID.rawValue,
-                            username: profile.username,
-                            displayName: profile.displayName,
-                            avatarURL: profile.avatarURL
-                        ),
-                        composerRequest: storyComposerRequest
-                    )
-                ),
                 allowsHiddenChats:
                     profileStore.entitlements?.allows("hidden_chats") == true,
                 initiallyPresentsSearch: initiallyPresentsSearch,
                 navigationTransitionNamespace: chatNavigationNamespace,
                 onOpenGlobalSearchResult: openGlobalSearchResult,
                 onOpenCommunities: {
+                    navigationRestoration.invalidatePendingRestoration()
                     showsCommunityDirectory = true
                 },
                 onComposeNewMessage: {
+                    navigationRestoration.invalidatePendingRestoration()
                     showsNewMessageComposer = true
-                },
-                onCreateStory: {
-                    storyComposerRequest &+= 1
                 },
                 onDismissSearch: {
                     if initiallyPresentsSearch { dismissDetachedSearch() }
                 }
             ) { chat in
+                navigationRestoration.invalidatePendingRestoration()
                 selectedChatRoute = SelectedChatRoute(
                     chat: chat,
                     navigationTransitionID:
@@ -1146,7 +1435,13 @@ private struct NexusAuthenticatedShell: View {
             .navigationDestination(
                 isPresented: Binding(
                     get: { selectedChatRoute != nil },
-                    set: { if !$0 { selectedChatRoute = nil } }
+                    set: {
+                        if !$0 {
+                            navigationRestoration
+                                .invalidatePendingRestoration()
+                            selectedChatRoute = nil
+                        }
+                    }
                 )
             ) {
                 if let route = selectedChatRoute {
@@ -1171,7 +1466,15 @@ private struct NexusAuthenticatedShell: View {
                         initialAccessorySurface:
                             developmentPreviewComposerSurface,
                         initiallyPresentsVideoNoteRecorder:
-                            developmentPreviewPresentsVideoNoteRecorder
+                            developmentPreviewPresentsVideoNoteRecorder,
+                        initialRestorationAnchor:
+                            route.restorationAnchor,
+                        restorationAnchorChanged: { anchor in
+                            updateRestorationAnchor(
+                                anchor,
+                                routeID: route.id
+                            )
+                        }
                     )
                     // A kind/role change is an authorization-generation change,
                     // not a cosmetic view update. Reset all destination-local
@@ -1224,6 +1527,7 @@ private struct NexusAuthenticatedShell: View {
         Binding(
             get: { selection },
             set: { requested in
+                navigationRestoration.invalidatePendingRestoration()
                 let result = NexusShellTabSelectionPolicy.resolve(
                     current: selection,
                     lastContent: lastContentSelection,
@@ -1275,12 +1579,13 @@ private struct NexusAuthenticatedShell: View {
         switch chat.kind {
         case .personal:
             return {
+                navigationRestoration.invalidatePendingRestoration()
                 Task { @MainActor in
                     do {
                         let peerID = try await resolveConversationPeerID(chat)
                         selectedChatRoute = nil
-                        selection = .contacts
                         routedContactID = peerID
+                        showsContactDirectory = true
                     } catch {
                         conversationProfileError =
                             "Профиль собеседника сейчас недоступен. Проверьте соединение и повторите попытку."
@@ -1289,6 +1594,7 @@ private struct NexusAuthenticatedShell: View {
             }
         case .group, .channel:
             return {
+                navigationRestoration.invalidatePendingRestoration()
                 let communityID = chat.chatID.rawValue
                 guard isSafeSearchIdentifier(communityID) else {
                     conversationProfileError =
@@ -1330,6 +1636,7 @@ private struct NexusAuthenticatedShell: View {
 
     @MainActor
     private func openCommunityChat(_ chatID: String) async throws {
+        navigationRestoration.invalidatePendingRestoration()
         let chat = try await authoritativeSearchChat(chatID: chatID)
         guard chat.kind == .group || chat.kind == .channel else {
             throw NexusError.forbidden
@@ -1342,6 +1649,7 @@ private struct NexusAuthenticatedShell: View {
     private func openGlobalSearchResult(
         _ result: GlobalSearchSelection
     ) async throws {
+        navigationRestoration.invalidatePendingRestoration()
         switch result {
         case let .user(userID):
             try await openPersonalChat(peerID: userID)
@@ -1418,6 +1726,7 @@ private struct NexusAuthenticatedShell: View {
 
     @MainActor
     private func openPersonalChat(peerID: String) async throws {
+        navigationRestoration.invalidatePendingRestoration()
         let chat = try await openContactChat(peerID)
         selection = .chats
         selectedChatRoute = SelectedChatRoute(chat: chat)
@@ -1426,6 +1735,11 @@ private struct NexusAuthenticatedShell: View {
     private func handlePendingRoute() async {
         guard let pendingRoute else { return }
         let accountID = AccountID(profile.userID.rawValue)
+        guard chatListStore.accountID == accountID,
+              appLockGate.phase == .unlocked,
+              activateNavigationRestorationController()
+        else { return }
+        navigationRestoration.invalidatePendingRestoration()
         guard let route = claimRoute(pendingRoute.id, accountID) else { return }
         defer { completeRoute(pendingRoute.id) }
 
@@ -1454,8 +1768,8 @@ private struct NexusAuthenticatedShell: View {
             if userID == profile.userID.rawValue {
                 selection = .settings
             } else {
-                selection = .contacts
                 routedContactID = userID
+                showsContactDirectory = true
             }
         case .callHistory:
             selection = .calls
@@ -1528,7 +1842,10 @@ private struct NexusAuthenticatedShell: View {
             "Выйти из аккаунта?",
             isPresented: $showsLogoutConfirmation
         ) {
-            Button("Выйти", role: .destructive, action: logout)
+            Button("Выйти", role: .destructive) {
+                navigationRestoration.prepareForAccountRemoval()
+                logout()
+            }
             Button("Отмена", role: .cancel) {}
         } message: {
             Text("Вы точно хотите выйти из аккаунта на этом устройстве?")
@@ -1563,6 +1880,7 @@ private struct NexusShellTabLabel: View {
 
     let tab: NexusShellTab
     let isSelected: Bool
+    let unreadCount: Int
 
     var body: some View {
         Label {
@@ -1570,6 +1888,9 @@ private struct NexusShellTabLabel: View {
         } icon: {
             tabIcon
         }
+        .accessibilityValue(
+            unreadCount > 0 ? "Непрочитанных: \(unreadCount)" : ""
+        )
     }
 
     @ViewBuilder
@@ -1578,15 +1899,137 @@ private struct NexusShellTabLabel: View {
             systemName: isSelected
                 ? tab.selectedSystemImage : tab.systemImage
         )
-        if reduceMotion {
-            image
-        } else {
-            image
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: isSelected)
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if reduceMotion {
+                    image
+                } else {
+                    image
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: isSelected)
+                }
+            }
+
+            if unreadCount > 0 {
+                Text(unreadBadgeText)
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(NexusColor.unreadBadgeText)
+                    .padding(.horizontal, unreadCount > 9 ? 4 : 0)
+                    .frame(minWidth: 16, minHeight: 16)
+                    .background(NexusColor.unreadBadge, in: Capsule())
+                    .overlay(
+                        Capsule().stroke(Color.black.opacity(0.16), lineWidth: 0.5)
+                    )
+                    .offset(x: 9, y: -7)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var unreadBadgeText: String {
+        unreadCount > 99 ? "99+" : String(unreadCount)
+    }
+}
+
+#if os(iOS)
+/// A type-erased public-API surface for the generic `UIHostingController`.
+/// SwiftUI's app lifecycle owns the concrete root type, so the representable
+/// discovers that controller through normal view-controller containment.
+@MainActor
+private protocol NexusHostingSafeAreaRegionsConfiguring: AnyObject {
+    var safeAreaRegions: SafeAreaRegions { get set }
+}
+
+extension UIHostingController: NexusHostingSafeAreaRegionsConfiguring {}
+
+/// Keeps the full conversation viewport stable while the keyboard animates.
+/// `NexusConversationView` then positions its composer from the keyboard frame,
+/// matching messaging apps where the header remains fixed and only the bottom
+/// chrome follows the keyboard.
+private struct NexusKeyboardSafeAreaHostBridge: UIViewControllerRepresentable {
+    let excludesKeyboard: Bool
+
+    func makeUIViewController(context: Context) -> Controller {
+        let controller = Controller()
+        controller.excludesKeyboard = excludesKeyboard
+        return controller
+    }
+
+    func updateUIViewController(
+        _ uiViewController: Controller,
+        context: Context
+    ) {
+        uiViewController.excludesKeyboard = excludesKeyboard
+        uiViewController.applyWhenContained()
+    }
+
+    static func dismantleUIViewController(
+        _ uiViewController: Controller,
+        coordinator: Void
+    ) {
+        uiViewController.restoreDefaultRegions()
+    }
+
+    @MainActor
+    final class Controller: UIViewController {
+        var excludesKeyboard = false
+        private weak var configuredHost: UIViewController?
+        private var deferredApplication: Task<Void, Never>?
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            applyWhenContained()
+        }
+
+        func applyWhenContained() {
+            deferredApplication?.cancel()
+            deferredApplication = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self else { return }
+                self.applyCurrentPolicy()
+            }
+        }
+
+        func restoreDefaultRegions() {
+            deferredApplication?.cancel()
+            deferredApplication = nil
+            guard let host = configuredHost
+                as? any NexusHostingSafeAreaRegionsConfiguring
+            else { return }
+            host.safeAreaRegions = .all
+            configuredHost = nil
+        }
+
+        private func applyCurrentPolicy() {
+            guard let hostController = nearestHostingController(),
+                  let host = hostController
+                    as? any NexusHostingSafeAreaRegionsConfiguring
+            else { return }
+
+            if configuredHost !== hostController {
+                restoreDefaultRegions()
+                configuredHost = hostController
+            }
+            host.safeAreaRegions = excludesKeyboard ? .container : .all
+        }
+
+        private func nearestHostingController() -> UIViewController? {
+            var candidate = parent
+            while let current = candidate {
+                if current is any NexusHostingSafeAreaRegionsConfiguring {
+                    return current
+                }
+                candidate = current.parent
+            }
+            return nil
+        }
+
+        deinit {
+            deferredApplication?.cancel()
         }
     }
 }
+#endif
 
 struct SelectedChatRoute: Identifiable, Equatable {
     let id: UUID
@@ -1594,19 +2037,35 @@ struct SelectedChatRoute: Identifiable, Equatable {
     let messageID: String?
     let threadRootMessageID: String?
     let navigationTransitionID: ChatNavigationTransitionID?
+    let restorationAnchor: ConversationRestorationAnchor?
 
     init(
         id: UUID = UUID(),
         chat: ChatSummary,
         messageID: String? = nil,
         threadRootMessageID: String? = nil,
-        navigationTransitionID: ChatNavigationTransitionID? = nil
+        navigationTransitionID: ChatNavigationTransitionID? = nil,
+        restorationAnchor: ConversationRestorationAnchor? = nil
     ) {
         self.id = id
         self.chat = chat
         self.messageID = messageID
         self.threadRootMessageID = threadRootMessageID
         self.navigationTransitionID = navigationTransitionID
+        self.restorationAnchor = restorationAnchor
+    }
+
+    func replacingRestorationAnchor(
+        _ anchor: ConversationRestorationAnchor?
+    ) -> Self {
+        Self(
+            id: id,
+            chat: chat,
+            messageID: messageID,
+            threadRootMessageID: threadRootMessageID,
+            navigationTransitionID: navigationTransitionID,
+            restorationAnchor: anchor
+        )
     }
 }
 
@@ -1615,6 +2074,30 @@ struct SelectedChatRoute: Identifiable, Equatable {
 /// a restrictive correction is accepted fail-closed even if an older cache
 /// version happens to race the authoritative refresh.
 enum SelectedChatRouteRefreshPolicy {
+    static func isEligibleForRestoration(
+        _ chat: ChatSummary,
+        accountID: AccountID
+    ) -> Bool {
+        guard chat.accountID == accountID,
+              !chat.chatID.isEmpty
+        else { return false }
+        switch chat.kind {
+        case .personal, .secret, .saved:
+            return true
+        case .group:
+            return chat.role == .owner
+                || chat.role == .admin
+                || chat.role == .member
+        case .channel:
+            return chat.role == .owner
+                || chat.role == .admin
+                || chat.role == .member
+                || chat.role == .subscriber
+        case .unknown:
+            return false
+        }
+    }
+
     static func refreshed(
         _ route: SelectedChatRoute?,
         from chats: [ChatSummary],
@@ -1628,6 +2111,10 @@ enum SelectedChatRouteRefreshPolicy {
         guard let candidate = matches.max(by: isLessAuthoritative) else {
             return absenceIsAuthoritative ? nil : route
         }
+        guard isEligibleForRestoration(
+            candidate,
+            accountID: route.chat.accountID
+        ) else { return nil }
         guard candidate != route.chat else { return route }
 
         let currentPolicy = sendPolicy(for: route.chat)
@@ -1651,7 +2138,8 @@ enum SelectedChatRouteRefreshPolicy {
             chat: candidate,
             messageID: route.messageID,
             threadRootMessageID: route.threadRootMessageID,
-            navigationTransitionID: route.navigationTransitionID
+            navigationTransitionID: route.navigationTransitionID,
+            restorationAnchor: route.restorationAnchor
         )
     }
 
@@ -1677,38 +2165,24 @@ enum SelectedChatRouteRefreshPolicy {
     }
 }
 
-private struct StartupWarningBanner: View {
-    let message: String
-    let automaticallyDismiss: Bool
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: NexusSpacing.sm) {
-            Image(systemName: "exclamationmark.shield.fill")
-                .foregroundStyle(NexusColor.warning)
-            Text(message)
-                .font(.footnote.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .frame(
-                        width: NexusControlMetric.minimumTouch,
-                        height: NexusControlMetric.minimumTouch
-                    )
-            }
-            .buttonStyle(NexusLiquidPressStyle())
-            .accessibilityLabel("Закрыть предупреждение")
+private extension ConversationRestorationAnchor {
+    init?(appNavigationAnchor: AppNavigationRestorationAnchor) {
+        switch appNavigationAnchor.kind {
+        case .serverMessageID:
+            self = .serverMessageID(appNavigationAnchor.value)
+        case .clientMessageID:
+            self = .clientMessageID(appNavigationAnchor.value)
         }
-        .padding(NexusSpacing.sm)
-        .background(.regularMaterial, in: Capsule())
-        .padding(.horizontal, NexusSpacing.md)
-        .padding(.top, NexusSpacing.xs)
-        .task(id: message) {
-            guard automaticallyDismiss else { return }
-            try? await Task.sleep(for: .seconds(4))
-            guard !Task.isCancelled else { return }
-            dismiss()
+    }
+}
+
+private extension AppNavigationRestorationAnchor {
+    init(conversationAnchor: ConversationRestorationAnchor) {
+        switch conversationAnchor {
+        case let .serverMessageID(value):
+            self.init(kind: .serverMessageID, value: value)
+        case let .clientMessageID(value):
+            self.init(kind: .clientMessageID, value: value)
         }
     }
 }

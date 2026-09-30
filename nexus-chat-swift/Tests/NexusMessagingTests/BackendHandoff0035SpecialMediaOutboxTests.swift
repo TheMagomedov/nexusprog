@@ -149,7 +149,8 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
         _ = await firstRepository.submit(original)
 
         let lookupClient = DurableSpecialMediaHTTPClient(outcomes: [
-            .response(try receipt(
+            .response(try commitReceipt(clientID: original.clientMessageID)),
+            .response(try projection(
                 clientID: original.clientMessageID,
                 playbackURL: item.playbackURL
             )),
@@ -167,7 +168,10 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
         #expect(accepted.clientMessageID == original.clientMessageID)
         #expect(accepted.pendingSpecialMedia == nil)
         #expect(await lookupClient.requests().map(\.path)
-            == ["/messages/by-client-temp-id"])
+            == [
+                "/messages/by-client-temp-id",
+                "/messages/window/\(serverMessageID)",
+            ])
         #expect(await cache.acknowledgementCount() == 1)
     }
 
@@ -188,7 +192,8 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
         try await cache.upsert([crashed])
 
         let client = DurableSpecialMediaHTTPClient(outcomes: [
-            .response(try receipt(
+            .response(try commitReceipt(clientID: crashed.clientMessageID)),
+            .response(try projection(
                 clientID: crashed.clientMessageID,
                 playbackURL: item.playbackURL
             )),
@@ -207,7 +212,10 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
         #expect(restarted.messages.first?.clientMessageID
             == crashed.clientMessageID)
         #expect(await client.requests().map(\.path)
-            == ["/messages/by-client-temp-id"])
+            == [
+                "/messages/by-client-temp-id",
+                "/messages/window/\(serverMessageID)",
+            ])
         #expect(await cache.acknowledgementCount() == 1)
         restarted.cancelAllTasks()
     }
@@ -228,7 +236,8 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
         _ = await firstRepository.submit(original)
 
         let mismatchClient = DurableSpecialMediaHTTPClient(outcomes: [
-            .response(try receipt(
+            .response(try commitReceipt(clientID: original.clientMessageID)),
+            .response(try projection(
                 clientID: original.clientMessageID,
                 playbackURL: URL(
                     string: "https://static.klipy.com/substituted.gif"
@@ -253,7 +262,10 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
         #expect(failed.pendingSpecialMedia?.attemptState
             == .reconcileBeforePost)
         #expect(await mismatchClient.requests().map(\.path)
-            == ["/messages/by-client-temp-id"])
+            == [
+                "/messages/by-client-temp-id",
+                "/messages/window/\(serverMessageID)",
+            ])
         #expect(await cache.acknowledgementCount() == 0)
     }
 
@@ -521,12 +533,16 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
         )
     }
 
+    private var serverMessageID: String {
+        "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    }
+
     private func receipt(
         clientID: ClientMessageID,
         playbackURL: URL
     ) throws -> HTTPResponse {
         let body: [String: Any] = [
-            "id": "message-special-outbox",
+            "id": serverMessageID,
             "chat_id": context.chatID.rawValue,
             "client_temp_id": clientID.rawValue,
             "sender_id": context.currentUserID.rawValue,
@@ -550,6 +566,47 @@ struct BackendHandoff0035SpecialMediaOutboxTests {
             statusCode: 200,
             headers: [:],
             body: try JSONSerialization.data(withJSONObject: body)
+        )
+    }
+
+    private func commitReceipt(
+        clientID: ClientMessageID
+    ) throws -> HTTPResponse {
+        HTTPResponse(
+            statusCode: 200,
+            headers: ["Cache-Control": "private, no-store"],
+            body: try JSONSerialization.data(withJSONObject: [
+                "committed": true,
+                "deleted": false,
+                "status": "committed",
+                "id": serverMessageID,
+                "chat_id": context.chatID.rawValue,
+                "sender_id": context.currentUserID.rawValue,
+                "client_temp_id": clientID.rawValue,
+                "created_at": "2026-07-18T12:00:00Z",
+            ])
+        )
+    }
+
+    private func projection(
+        clientID: ClientMessageID,
+        playbackURL: URL
+    ) throws -> HTTPResponse {
+        let full = try receipt(
+            clientID: clientID,
+            playbackURL: playbackURL
+        )
+        let message = try JSONSerialization.jsonObject(with: full.body)
+        return HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: try JSONSerialization.data(withJSONObject: [
+                "chat_id": context.chatID.rawValue,
+                "target_message_id": serverMessageID,
+                "messages": [message],
+                "has_older": false,
+                "has_newer": false,
+            ])
         )
     }
 
@@ -601,7 +658,7 @@ private actor DurableSpecialMediaCache: MessageCache, ComposerDraftStore {
         chatID: ChatID,
         clientMessageID: ClientMessageID,
         serverMessageID: MessageID,
-        sequence: Int64,
+        sequence: Int64?,
         version: Int64
     ) async throws {
         _ = accountID

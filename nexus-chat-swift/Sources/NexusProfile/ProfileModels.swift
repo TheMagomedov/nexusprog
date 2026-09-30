@@ -34,7 +34,7 @@ public struct ProfileRemoteCapabilities: Equatable, Sendable {
     public static let legacyObserved = ProfileRemoteCapabilities(
         displayNameEditing: .unavailable(
             reason: "Серверный контракт изменения имени пока не подтверждён. "
-                + "Текущий Flutter-клиент меняет его только локально."
+                + "Предыдущий клиент менял его только локально."
         ),
         webCheckout: .unavailable(
             reason: "Внешнее оформление подписки не подтверждено для этой сборки"
@@ -140,6 +140,65 @@ public enum ProfileInputPolicy {
             )
         }
         return value
+    }
+}
+
+public struct ProfileTwoFactorSetup: Equatable, Sendable {
+    public let secret: String
+    public let provisioningURL: URL
+
+    public init(secret: String, provisioningURL: URL) throws {
+        let cleanSecret = secret.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard (8...256).contains(cleanSecret.utf8.count),
+              cleanSecret.unicodeScalars.allSatisfy({ scalar in
+                  switch scalar.value {
+                  case 50...55, 65...90, 97...122, 61: true
+                  default: false
+                  }
+              })
+        else { throw ProfileRemoteError.malformedResponse }
+
+        let rawURL = provisioningURL.absoluteString
+        guard !rawURL.isEmpty, rawURL.utf8.count <= 2_048,
+              let components = URLComponents(
+                  url: provisioningURL,
+                  resolvingAgainstBaseURL: false
+              ),
+              components.scheme?.lowercased() == "otpauth",
+              components.host?.lowercased() == "totp",
+              components.user == nil,
+              components.password == nil,
+              components.port == nil,
+              components.fragment == nil
+        else { throw ProfileRemoteError.malformedResponse }
+
+        let secrets = (components.queryItems ?? []).compactMap { item in
+            item.name.caseInsensitiveCompare("secret") == .orderedSame
+                ? item.value : nil
+        }
+        guard secrets.count == 1,
+              secrets[0].caseInsensitiveCompare(cleanSecret) == .orderedSame
+        else { throw ProfileRemoteError.malformedResponse }
+
+        self.secret = cleanSecret
+        self.provisioningURL = provisioningURL
+    }
+}
+
+public enum ProfileTwoFactorPolicy {
+    public static func code(_ input: String) throws -> String {
+        let clean = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.utf8.count == 6,
+              clean.unicodeScalars.allSatisfy({ (48...57).contains($0.value) })
+        else {
+            throw NexusError.invalidInput(
+                field: "code",
+                message: "Введите шестизначный код из приложения-аутентификатора"
+            )
+        }
+        return clean
     }
 }
 
@@ -397,13 +456,8 @@ public enum ProfileAppLockLocalPolicy {
     }
 
     private static func key(for userID: String) -> String? {
-        let clean = userID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean.utf8.count <= 256,
-              !clean.unicodeScalars.contains(where: {
-                  CharacterSet.controlCharacters.contains($0)
-              })
-        else { return nil }
-        return "nexus.app-lock.biometrics.\(clean)"
+        guard NexusAccountIdentifierPolicy.isValid(userID) else { return nil }
+        return "nexus.app-lock.biometrics.\(userID)"
     }
 }
 

@@ -152,6 +152,73 @@ struct NexusStoriesTests {
         #expect(requests.allSatisfy { $0.allowsAuthenticationRetry })
     }
 
+    @Test("Story archive and viewers use the published REST contract")
+    func archiveAndViewersContract() async throws {
+        let storyID = "66de8cf5-2061-4d28-9503-497630921f30"
+        let userID = "dc251df2-89e8-45d1-b920-0c8ab481bd09"
+        let client = RecordingStoriesHTTPClient(responses: [
+            response(
+                """
+                [{
+                  "id":"\(storyID)",
+                  "user_id":"\(userID)",
+                  "media_type":"text",
+                  "caption":"Архивный статус",
+                  "created_at":"2026-08-01T10:00:00Z",
+                  "expires_at":"2026-08-02T10:00:00Z",
+                  "views_count":3
+                }]
+                """
+            ),
+            response(
+                """
+                [{
+                  "id":"\(userID)",
+                  "display_name":"Алиса",
+                  "username":"alice",
+                  "avatar_url":"/avatars/alice.jpg"
+                }]
+                """
+            ),
+        ])
+        let api = LiveNexusStoriesAPI(
+            client: client,
+            mediaBaseURL: URL(string: "https://api.nexus.test/api")
+        )
+
+        let archive = try await api.fetchArchivedStories(days: 90, limit: 40)
+        let viewers = try await api.fetchViewers(storyID: storyID, limit: 250)
+
+        #expect(archive.map(\.id) == [storyID])
+        #expect(archive.first?.caption == "Архивный статус")
+        #expect(viewers.map(\.displayName) == ["Алиса"])
+        #expect(
+            viewers.first?.avatarURL?.absoluteString
+                == "https://api.nexus.test/avatars/alice.jpg"
+        )
+        let requests = await client.requests
+        #expect(requests.count == 2)
+        #expect(requests[0].path == "/stories/me/archive")
+        #expect(requests[0].query.first { $0.name == "days" }?.value == "90")
+        #expect(requests[0].query.first { $0.name == "limit" }?.value == "40")
+        #expect(requests[1].path == "/stories/\(storyID)/views")
+        #expect(requests[1].query.first?.value == "250")
+        #expect(requests.allSatisfy { $0.requiresAuthentication })
+    }
+
+    @Test("Archive and viewer bounds fail before network")
+    func archiveAndViewerBounds() async {
+        let client = RecordingStoriesHTTPClient(responses: [])
+        let api = LiveNexusStoriesAPI(client: client)
+        await #expect(throws: StoriesContractError.invalidDraft("days")) {
+            _ = try await api.fetchArchivedStories(days: 0, limit: 100)
+        }
+        await #expect(throws: StoriesContractError.invalidDraft("limit")) {
+            _ = try await api.fetchViewers(storyID: "story", limit: 501)
+        }
+        #expect(await client.requests.isEmpty)
+    }
+
     @Test("Text publishing sends only current StoryCreate fields")
     func textPublishingPayload() async throws {
         let client = RecordingStoriesHTTPClient(responses: [
@@ -219,10 +286,18 @@ struct NexusStoriesTests {
         #expect(request.timeout == .seconds(120))
         let contentType = try #require(request.headers["Content-Type"])
         #expect(contentType.hasPrefix("multipart/form-data; boundary=NexusBoundary-"))
-        let multipart = String(decoding: try #require(request.body), as: UTF8.self)
+        #expect(request.body == nil)
+        let fileBody = try #require(request.fileBody)
+        #expect(
+            request.headers["Content-Length"] == String(fileBody.byteCount)
+        )
+        let capturedBody = try #require(await client.fileBodies.first)
+        let multipart = String(decoding: capturedBody, as: UTF8.self)
         #expect(multipart.contains("name=\"file\""))
         #expect(multipart.contains("Content-Type: image/jpeg"))
         #expect(multipart.contains(fileURL.lastPathComponent))
+        #expect(capturedBody.range(of: Data([0xFF, 0xD8, 0xFF, 0xD9])) != nil)
+        #expect(!FileManager.default.fileExists(atPath: fileBody.fileURL.path))
     }
 
     @Test("Story inputs enforce the published schema before network")
@@ -529,6 +604,78 @@ struct NexusStoriesTests {
         #expect(centeredDepth.scale == 1)
         #expect(centeredDepth.yOffset == 0)
         #expect(centeredDepth.rotationDegrees == 0)
+    }
+
+    @Test("Story rail keeps standard geometry and expands only for accessibility text")
+    func storyRailDynamicTypeHeightPolicy() {
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: false,
+            emphasisProgress: 0
+        ) == 84)
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: false,
+            emphasisProgress: 1
+        ) == 114)
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: true,
+            emphasisProgress: 0
+        ) == 132)
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: true,
+            emphasisProgress: 1
+        ) == 162)
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: false,
+            emphasisProgress: -10
+        ) == 84)
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: false,
+            emphasisProgress: 10
+        ) == 114)
+    }
+
+    @Test("Story preview autoplay follows Reduce Motion")
+    func storyPreviewMotionPolicy() {
+        #expect(StoryMediaMotionPolicy.shouldAutoplayPreview(
+            reduceMotion: false
+        ))
+        #expect(!StoryMediaMotionPolicy.shouldAutoplayPreview(
+            reduceMotion: true
+        ))
+    }
+
+    @Test("Story background choices have stable Russian accessibility names")
+    func storyBackgroundAccessibilityPolicy() {
+        let expected = [
+            "#166FD9": "Цвет фона: Синий",
+            "#0D9488": "Цвет фона: Бирюзовый",
+            "#7C3AED": "Цвет фона: Фиолетовый",
+            "#E11D48": "Цвет фона: Малиновый",
+            "#EA580C": "Цвет фона: Оранжевый",
+        ]
+
+        for (hex, label) in expected {
+            #expect(
+                StoryComposerAccessibilityPolicy.backgroundColorLabel(
+                    hex: hex
+                ) == label
+            )
+        }
+        #expect(
+            StoryComposerAccessibilityPolicy.backgroundColorLabel(
+                hex: "#000000"
+            ) == "Цвет фона: Пользовательский"
+        )
+        #expect(
+            StoryComposerAccessibilityPolicy.selectionValue(
+                isSelected: true
+            ) == "Выбран"
+        )
+        #expect(
+            StoryComposerAccessibilityPolicy.selectionValue(
+                isSelected: false
+            ) == "Не выбран"
+        )
     }
 
     @Test("Create story reveal is continuous and snaps only near completion")
@@ -856,11 +1003,15 @@ struct NexusStoriesTests {
 private actor RecordingStoriesHTTPClient: NexusHTTPClient {
     private var responses: [HTTPResponse]
     private(set) var requests: [APIRequest] = []
+    private(set) var fileBodies: [Data] = []
 
     init(responses: [HTTPResponse]) { self.responses = responses }
 
     func send(_ request: APIRequest) async throws -> HTTPResponse {
         requests.append(request)
+        if let fileBody = request.fileBody {
+            fileBodies.append(try Data(contentsOf: fileBody.fileURL))
+        }
         guard !responses.isEmpty else {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data())
         }

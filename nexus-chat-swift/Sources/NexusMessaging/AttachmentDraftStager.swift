@@ -160,10 +160,17 @@ enum AttachmentDraftStager {
         else { throw AttachmentImportError.unreadable }
         let destination = try ownedDirectory(.attachment)
             .appendingPathComponent(fileName)
+        #if os(iOS)
         try data.write(
             to: destination,
             options: [.atomic, .completeFileProtection]
         )
+        #else
+        // `completeFileProtection` is an iOS data-protection contract. On the
+        // macOS SwiftPM test host it can make Foundation's atomic sibling file
+        // creation fail with EPERM, while providing no production protection.
+        try data.write(to: destination, options: .atomic)
+        #endif
         return destination
     }
 
@@ -248,11 +255,36 @@ enum AttachmentDraftStager {
         let directory = expectedDirectory(value)
         try FileManager.default.createDirectory(
             at: directory,
-            withIntermediateDirectories: true,
-            attributes: [
-                .protectionKey: FileProtectionType.complete,
-            ]
+            withIntermediateDirectories: true
         )
+        let values = try directory.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey,
+        ])
+        guard values.isDirectory == true,
+              values.isSymbolicLink != true,
+              directory.resolvingSymlinksInPath().deletingLastPathComponent()
+                == FileManager.default.temporaryDirectory.standardizedFileURL
+                    .resolvingSymlinksInPath()
+        else { throw AttachmentImportError.unreadable }
+        #if os(iOS)
+        let expected = FileProtectionType.complete
+        try FileManager.default.setAttributes(
+            [.protectionKey: expected],
+            ofItemAtPath: directory.path
+        )
+        let attributes = try FileManager.default.attributesOfItem(
+            atPath: directory.path
+        )
+        guard attributes[.protectionKey] as? FileProtectionType == expected
+        else { throw AttachmentImportError.unreadable }
+        #else
+        // Repair directories created by older cross-platform test builds that
+        // incorrectly applied the iOS-only Complete protection attribute.
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.none],
+            ofItemAtPath: directory.path
+        )
+        #endif
         return directory
     }
 

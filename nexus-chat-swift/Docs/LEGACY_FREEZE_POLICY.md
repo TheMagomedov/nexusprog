@@ -83,6 +83,21 @@ canonical Swift code when all of the following hold:
 Once the approved migration window closes, removal of compatibility adapters is
 a separate native change with retention and rollback review.
 
+## Retirement gate
+
+Freeze and retirement are different states. The dated evidence snapshot
+[`Migration/FLUTTER_RETIREMENT_READINESS_2026-08-10.md`](Migration/FLUTTER_RETIREMENT_READINESS_2026-08-10.md)
+records the exact retained source tree and current blockers. It is immutable;
+future reassessments add a new dated document rather than rewriting its hashes
+or conclusion.
+
+Physical source deletion is prohibited until post-launch Gate G7 in
+`Migration/PHASE_GATES.md` passes. In particular, native Release independence
+does not prove installed-user migration, close the rollback window, satisfy
+support/export/legal retention, or authorize removal of the divergent nested
+Git history. Until then the release boundary must allow the evidence directory
+to exist while failing any attempt to build it or add it as a dependency.
+
 ## Release and CI behavior
 
 - Push CI is path-filtered to canonical Swift/Rust, current-contract, manifest,

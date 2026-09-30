@@ -4,7 +4,6 @@ import Combine
 import MapKit
 import NexusDesignSystem
 import NexusDomain
-import NexusMascot
 import NexusNetworking
 import Observation
 import SwiftUI
@@ -236,7 +235,8 @@ private enum ConversationTimelineFrameSnapshot {
 @MainActor
 private struct ConversationTimelineFrameReporter: View {
     let messageID: String
-    let report: (String, CGRect?) -> Void
+    let generation: UInt64
+    let report: (String, CGRect?, UInt64) -> Void
 
     var body: some View {
         GeometryReader { geometry in
@@ -245,12 +245,17 @@ private struct ConversationTimelineFrameReporter: View {
             )
             Color.clear
                 .onChange(of: frame, initial: true) { _, value in
-                    report(messageID, value)
+                    report(messageID, value, generation)
                 }
                 .onDisappear {
-                    report(messageID, nil)
+                    report(messageID, nil, generation)
                 }
         }
+        // A new restoration generation destroys and recreates the reporter.
+        // Its initial frame is therefore measured in a layout pass requested
+        // only after the programmatic scroll command, never relabelled from a
+        // pre-scroll GeometryProxy callback.
+        .id(generation)
     }
 }
 
@@ -260,12 +265,18 @@ private struct ConversationTimelineFrameReporter: View {
 private final class ConversationTimelineFrameCoalescer {
     private var latestFrames: [String: CGRect] = [:]
     private var scheduledTask: Task<Void, Never>?
+    private var activeGeneration: UInt64 = 0
 
     func submit(
         messageID: String,
         frame: CGRect?,
-        apply: @escaping @MainActor ([String: CGRect]) -> Void
+        generation: UInt64,
+        apply: @escaping @MainActor (
+            UInt64,
+            [String: CGRect]
+        ) -> Void
     ) {
+        guard generation == activeGeneration else { return }
         if let frame,
            let normalized =
                ConversationTimelineFrameSnapshot.normalizedIfFinite(frame)
@@ -276,19 +287,82 @@ private final class ConversationTimelineFrameCoalescer {
         }
         guard scheduledTask == nil else { return }
 
+        let scheduledGeneration = generation
         scheduledTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(16))
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.activeGeneration == scheduledGeneration
+            else { return }
             let snapshot = self.latestFrames
             self.scheduledTask = nil
-            apply(snapshot)
+            apply(scheduledGeneration, snapshot)
         }
+    }
+
+    func reset(to generation: UInt64) {
+        cancel()
+        activeGeneration = generation
     }
 
     func cancel() {
         scheduledTask?.cancel()
         scheduledTask = nil
         latestFrames = [:]
+    }
+}
+
+enum ConversationInitialGeometrySnapshotAdmission: Equatable, Sendable {
+    case stale
+    case current
+    case firstFresh
+}
+
+/// A frame snapshot is useful for read receipts only when its generation was
+/// captured by a reporter after the current programmatic initial scroll.
+/// Resetting this value also gives deterministic liveness: a generation-only
+/// geometry pulse may commit presentation without carrying any rows to ACK.
+struct ConversationInitialGeometryGate: Equatable, Sendable {
+    private(set) var generation: UInt64 = 0
+    private(set) var publishedReporterGeneration: UInt64? = 0
+    private(set) var committedGeneration: UInt64? = 0
+
+    var isAwaitingFreshGeometry: Bool {
+        committedGeneration != generation
+    }
+
+    mutating func beginProgrammaticScroll() -> UInt64 {
+        generation &+= 1
+        publishedReporterGeneration = nil
+        committedGeneration = nil
+        return generation
+    }
+
+    mutating func publishReporter(
+        afterScrollGeneration generation: UInt64
+    ) -> Bool {
+        guard generation == self.generation,
+              publishedReporterGeneration == nil
+        else { return false }
+        publishedReporterGeneration = generation
+        return true
+    }
+
+    mutating func receive(
+        snapshotGeneration: UInt64
+    ) -> ConversationInitialGeometrySnapshotAdmission {
+        guard snapshotGeneration == generation,
+              publishedReporterGeneration == snapshotGeneration
+        else { return .stale }
+        guard committedGeneration != generation else { return .current }
+        committedGeneration = generation
+        return .firstFresh
+    }
+
+    func permitsRead(snapshotGeneration: UInt64?) -> Bool {
+        guard let snapshotGeneration else { return false }
+        return committedGeneration == generation
+            && snapshotGeneration == generation
     }
 }
 
@@ -365,6 +439,36 @@ private struct ConversationReplyPresentation {
     let targetMessageID: String?
 }
 
+/// A restrained readability veil behind the floating Liquid Glass controls.
+/// The native soft scroll edge still performs the actual dissolve; this layer
+/// only adds the subtle top/bottom dimming visible in the Status destination,
+/// and never intercepts timeline gestures.
+private struct ConversationTimelineEdgeVeil: View {
+    let edge: VerticalEdge
+    let height: CGFloat
+
+    var body: some View {
+        LinearGradient(
+            colors: edge == .top
+                ? [
+                    Color.black.opacity(0.30),
+                    Color.black.opacity(0.12),
+                    Color.clear,
+                ]
+                : [
+                    Color.clear,
+                    Color.black.opacity(0.14),
+                    Color.black.opacity(0.34),
+                ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: max(0, height))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Geometry alone is not proof of user exposure: a mounted SwiftUI hierarchy
 /// can continue laying out while its scene is backgrounded or after navigation
 /// has started removing it.
@@ -375,6 +479,146 @@ enum ConversationReadVisibilityGate {
         isObscured: Bool
     ) -> Bool {
         isConversationPresented && isSceneActive && !isObscured
+    }
+}
+
+/// Content-free durable position identity used only for cold-launch
+/// restoration. A server ID is preferred when available; an immutable client
+/// ID remains a stable fallback for optimistic/offline rows.
+public enum ConversationRestorationAnchor: Equatable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable
+{
+    case serverMessageID(String)
+    case clientMessageID(String)
+
+    public var description: String {
+        switch self {
+        case .serverMessageID:
+            "ConversationRestorationAnchor.serverMessageID(<redacted>)"
+        case .clientMessageID:
+            "ConversationRestorationAnchor.clientMessageID(<redacted>)"
+        }
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        let kind = switch self {
+        case .serverMessageID: "serverMessageID"
+        case .clientMessageID: "clientMessageID"
+        }
+        return Mirror(
+            self,
+            children: ["kind": kind],
+            displayStyle: .enum
+        )
+    }
+}
+
+enum ConversationRestorationAnchorResolution: Equatable, Sendable {
+    case waitingForInitialPage
+    case target(clientMessageID: String)
+    case bottom
+}
+
+enum ConversationInitialTimelineScrollIntent: Equatable, Sendable {
+    case directMessage
+    case restoredReadingPosition
+    case unreadSeam
+
+    var anchor: UnitPoint {
+        switch self {
+        case .restoredReadingPosition: .top
+        case .directMessage, .unreadSeam: .center
+        }
+    }
+}
+
+enum ConversationRestorationAnchorPolicy {
+    static let maximumIdentifierBytes = 512
+
+    static func resolve(
+        _ anchor: ConversationRestorationAnchor,
+        messages: [Message],
+        phase: MessagingLoadPhase
+    ) -> ConversationRestorationAnchorResolution {
+        guard isValid(anchor) else { return .bottom }
+        let target: Message? = switch anchor {
+        case let .serverMessageID(value):
+            messages.first { $0.messageID?.rawValue == value }
+        case let .clientMessageID(value):
+            messages.first { $0.clientMessageID.rawValue == value }
+        }
+        if let target {
+            return .target(clientMessageID: target.clientMessageID.rawValue)
+        }
+        if messages.isEmpty, phase == .idle || phase == .loading {
+            return .waitingForInitialPage
+        }
+        return .bottom
+    }
+
+    static func captured(
+        from message: Message,
+        isNearBottom: Bool
+    ) -> ConversationRestorationAnchor? {
+        guard !isNearBottom else { return nil }
+        if let serverID = message.messageID?.rawValue,
+           isValidIdentifier(serverID)
+        {
+            return .serverMessageID(serverID)
+        }
+        let clientID = message.clientMessageID.rawValue
+        guard isValidIdentifier(clientID) else { return nil }
+        return .clientMessageID(clientID)
+    }
+
+    private static func isValid(
+        _ anchor: ConversationRestorationAnchor
+    ) -> Bool {
+        switch anchor {
+        case let .serverMessageID(value), let .clientMessageID(value):
+            isValidIdentifier(value)
+        }
+    }
+
+    static func isValidIdentifier(_ value: String) -> Bool {
+        !value.isEmpty
+            && value.utf8.count <= maximumIdentifierBytes
+            && value == value.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            )
+            && !value.unicodeScalars.contains(where: {
+                CharacterSet.controlCharacters.contains($0)
+            })
+    }
+}
+
+/// Search and backend routes carry server message IDs, while SwiftUI rows are
+/// keyed by immutable client IDs. Resolve either namespace to the row key and
+/// stop waiting once the initial load reaches a terminal phase; there is no
+/// verified targeted-fetch contract that could materialize it later.
+enum ConversationInitialMessageTargetPolicy {
+    static func resolve(
+        _ identifier: String,
+        messages: [Message],
+        phase: MessagingLoadPhase
+    ) -> ConversationRestorationAnchorResolution {
+        guard ConversationRestorationAnchorPolicy.isValidIdentifier(
+            identifier
+        ) else { return .bottom }
+        if let target = messages.first(where: {
+            $0.clientMessageID.rawValue == identifier
+                || $0.messageID?.rawValue == identifier
+        }) {
+            return .target(clientMessageID: target.clientMessageID.rawValue)
+        }
+        switch phase {
+        case .idle, .loading:
+            return .waitingForInitialPage
+        case .ready, .empty, .failed:
+            return .bottom
+        }
     }
 }
 
@@ -455,6 +699,7 @@ public struct NexusConversationView: View {
     @State private var attachmentImportTask: Task<Void, Never>?
     @State private var accessoryPresentationTask: Task<Void, Never>?
     @State private var composerFocusTask: Task<Void, Never>?
+    @State private var keyboardAnchorTask: Task<Void, Never>?
     @State private var initialPositionCommitTask: Task<Void, Never>?
     @State private var finishVoiceAfterStart = false
     @State private var captureDragState = ComposerCaptureDragState()
@@ -466,6 +711,10 @@ public struct NexusConversationView: View {
     @State private var timelineViewportHeight: CGFloat = 0
     @State private var timelineBottomY: CGFloat = .greatestFiniteMagnitude
     @State private var timelineMessageFrames: [String: CGRect] = [:]
+    @State private var timelineMessageFrameGeneration: UInt64?
+    @State private var reportingTimelineGeometryGeneration: UInt64 = 0
+    @State private var initialGeometryGate =
+        ConversationInitialGeometryGate()
     @State private var timelineScrollPositionID: String?
     @State private var timelineFrameCoalescer =
         ConversationTimelineFrameCoalescer()
@@ -487,8 +736,15 @@ public struct NexusConversationView: View {
     @State private var wideAreaBackTranslation: CGFloat = 0
     @State private var wideAreaBackCrossedThreshold = false
     @State private var pendingInitialMessageID: String?
+    @State private var pendingRestorationAnchor:
+        ConversationRestorationAnchor?
+    @State private var lastPublishedRestorationAnchor:
+        ConversationRestorationAnchor?
     @State private var pendingInitialUnreadCount: Int
     @State private var hasCommittedInitialTimelinePosition = false
+    @State private var clearsRestorationAnchorAfterInitialGeometry = false
+    @State private var keyboardOcclusion: CGFloat = 0
+    @State private var keyboardPinsTimelineToBottom = false
     @Namespace private var composerActionNamespace
     @FocusState private var isComposerFocused: Bool
 #if canImport(PhotosUI)
@@ -504,6 +760,8 @@ public struct NexusConversationView: View {
     private let callAction: (@MainActor (Bool) async throws -> Void)?
     private let capabilities: MessagingCapabilityPolicy
     private let chatBackgroundAccountID: String?
+    private let restorationAnchorChanged:
+        @MainActor (ConversationRestorationAnchor?) -> Void
 
     public init(
         store: MessagingStore,
@@ -518,7 +776,12 @@ public struct NexusConversationView: View {
         chatBackgroundAccountID: String? = nil,
         capabilities: MessagingCapabilityPolicy = .verifiedFoundation,
         initialAccessorySurface: ComposerAccessorySurface = .none,
-        initiallyPresentsVideoNoteRecorder: Bool = false
+        initiallyPresentsVideoNoteRecorder: Bool = false,
+        initialRestorationAnchor: ConversationRestorationAnchor? = nil,
+        restorationAnchorChanged:
+            @escaping @MainActor (ConversationRestorationAnchor?) -> Void = {
+                _ in
+            }
     ) {
         self.store = store
         self.title = title
@@ -528,10 +791,17 @@ public struct NexusConversationView: View {
         self.profileAction = profileAction
         self.callAction = callAction
         _pendingInitialMessageID = State(initialValue: initialMessageID)
+        _pendingRestorationAnchor = State(
+            initialValue: initialRestorationAnchor
+        )
+        _lastPublishedRestorationAnchor = State(
+            initialValue: initialRestorationAnchor
+        )
         _pendingInitialUnreadCount = State(
             initialValue: max(0, initialUnreadCount)
         )
         self.chatBackgroundAccountID = chatBackgroundAccountID
+        self.restorationAnchorChanged = restorationAnchorChanged
         self.capabilities = capabilities
         _accessoryMachine = State(initialValue: ComposerAccessoryStateMachine(
             surface: initialAccessorySurface
@@ -564,6 +834,23 @@ public struct NexusConversationView: View {
                         accessoryMachine.surface == .emojiFull
                     )
 
+                if accessoryMachine.surface != .emojiFull {
+                    VStack(spacing: 0) {
+                        conversationTopChrome
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .zIndex(4)
+
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        conversationBottomChrome
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(y: -keyboardOcclusion)
+                    .zIndex(4)
+                }
+
                 if accessoryMachine.surface == .emojiFull {
                     fullEmojiSurface
                         .transition(reduceMotion
@@ -572,12 +859,6 @@ public struct NexusConversationView: View {
                                 scale: 0.985,
                                 anchor: .bottom
                             )))
-                } else {
-                    // The timeline owns the full conversation viewport. The
-                    // top toolbar and write bar float above it as independent
-                    // glass controls, allowing messages to travel underneath
-                    // them while scrolling instead of being clipped.
-                    conversationChrome
                 }
             }
             .animation(
@@ -660,6 +941,15 @@ public struct NexusConversationView: View {
             )
             .zIndex(10)
         }
+        // Make the destination accept the keyboard-adjusted proposal instead
+        // of expanding to the timeline's ideal size and being centred outside
+        // the visible viewport. The two chrome stacks then stay pinned to the
+        // visible top and bottom edges during the native keyboard transition.
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: .infinity,
+            alignment: .topLeading
+        )
 #if os(iOS)
         // A conversation is a focused destination, not another root tab.
         // Keeping the system tab bar visible steals the composer's safe area
@@ -670,6 +960,18 @@ public struct NexusConversationView: View {
             \.nexusMediaPlaybackCoordinator,
             mediaPlaybackCoordinator
         )
+#if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillChangeFrameNotification
+        )) { notification in
+            updateKeyboardOcclusion(notification)
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIResponder.keyboardWillHideNotification
+        )) { notification in
+            updateKeyboardOcclusion(notification, forceHidden: true)
+        }
+#endif
         .onAppear {
             captureScenePhase = scenePhase
             isConversationPresented = true
@@ -726,6 +1028,12 @@ public struct NexusConversationView: View {
             guard phase == .empty, store.messages.isEmpty else { return }
             hasSeededTimelineMotion = true
         }
+        .onChange(of: timelineScrollPositionID) { _, _ in
+            publishRestorationAnchorIfNeeded()
+        }
+        .onChange(of: isTimelineNearBottom) { _, _ in
+            publishRestorationAnchorIfNeeded()
+        }
         .onDisappear {
             isConversationPresented = false
             timelineFrameCoalescer.cancel()
@@ -734,6 +1042,10 @@ public struct NexusConversationView: View {
             accessoryPresentationTask = nil
             composerFocusTask?.cancel()
             composerFocusTask = nil
+            keyboardAnchorTask?.cancel()
+            keyboardAnchorTask = nil
+            keyboardOcclusion = 0
+            keyboardPinsTimelineToBottom = false
             initialPositionCommitTask?.cancel()
             initialPositionCommitTask = nil
             mediaPlaybackCoordinator.stopAll()
@@ -805,7 +1117,7 @@ public struct NexusConversationView: View {
             )
             .presentationDetents([
                 .height(NexusConversationMetric.attachmentInspectorHeight),
-                .large,
+                .medium,
             ])
             .presentationDragIndicator(.visible)
 #if os(iOS)
@@ -937,18 +1249,34 @@ public struct NexusConversationView: View {
         }
     }
 
-    private var conversationChrome: some View {
-        VStack(spacing: 0) {
+    private var conversationTopChrome: some View {
+        Group {
             if messageSelection.isActive {
                 selectionHeader
             } else {
-                header
-                statusBanner
-                pinnedMessageBanner
+                VStack(spacing: 0) {
+                    header
+                    pinnedMessageBanner
+                }
             }
+        }
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: store.sendPolicy
+        )
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: messageSelection.isActive
+        )
+        .animation(
+            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
+            value: currentPinnedMessage?.id
+        )
+        .background(Color.clear.allowsHitTesting(false))
+    }
 
-            Spacer(minLength: 0)
-
+    private var conversationBottomChrome: some View {
+        VStack(spacing: 0) {
             if messageSelection.isActive {
                 selectionActionBar
             } else if store.sendPolicy == .allowed {
@@ -965,7 +1293,8 @@ public struct NexusConversationView: View {
                     .transition(
                         reduceMotion
                             ? .opacity
-                            : .move(edge: .bottom).combined(with: .opacity)
+                            : .move(edge: .bottom)
+                                .combined(with: .opacity)
                     )
             }
         }
@@ -976,10 +1305,6 @@ public struct NexusConversationView: View {
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: messageSelection.isActive
-        )
-        .animation(
-            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: currentPinnedMessage?.id
         )
         .background(Color.clear.allowsHitTesting(false))
     }
@@ -1247,7 +1572,7 @@ public struct NexusConversationView: View {
                 NexusLiquidCapsule {
                     Text(copy("Отмена", "Cancel"))
                         .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(NexusColor.electricBlue)
+                        .foregroundStyle(NexusColor.textPrimary)
                         .frame(minWidth: 57, minHeight: 44)
                         .padding(.horizontal, 8)
                 }
@@ -1538,7 +1863,7 @@ public struct NexusConversationView: View {
                     if store.sendPolicy == .secretRequiresE2EE {
                         Image(systemName: "lock.fill")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(NexusColor.electricBlue)
+                            .foregroundStyle(NexusColor.textPrimary)
                             .accessibilityHidden(true)
                     }
                     Text(title)
@@ -1617,7 +1942,7 @@ public struct NexusConversationView: View {
     private func headerActionGlyph(systemName: String) -> some View {
         Image(systemName: systemName)
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(NexusColor.electricBlue)
+            .foregroundStyle(NexusColor.textPrimary)
             .frame(
                 width: NexusControlMetric.minimumTouch,
                 height: NexusControlMetric.minimumTouch
@@ -1628,7 +1953,7 @@ public struct NexusConversationView: View {
     private var headerAvatar: some View {
         NexusLiquidOrb {
             ZStack {
-                Circle().fill(NexusColor.electricBlue.opacity(0.20))
+                Circle().fill(Color.primary.opacity(0.12))
                 if let avatarURL {
                     NexusRemoteImage(
                         url: avatarURL,
@@ -1644,10 +1969,12 @@ public struct NexusConversationView: View {
                         case let .success(image):
                             image.resizable().scaledToFill()
                         case .empty:
-                            ProgressView().controlSize(.mini).tint(NexusColor.cyan)
+                            ProgressView().tint(NexusColor.loadingIndicator)
+                                .controlSize(.mini)
+                                .tint(NexusColor.loadingIndicator)
                         case .failure:
                             Image(systemName: "person.crop.circle.fill")
-                                .foregroundStyle(NexusColor.electricBlue)
+                                .foregroundStyle(NexusColor.textPrimary)
                         }
                     }
                     .clipShape(Circle())
@@ -1656,7 +1983,7 @@ public struct NexusConversationView: View {
                         ? "person.2.fill"
                         : "person.crop.circle.fill")
                         .font(.system(size: 23, weight: .medium))
-                        .foregroundStyle(NexusColor.electricBlue)
+                        .foregroundStyle(NexusColor.textPrimary)
                 }
             }
             .frame(
@@ -1685,85 +2012,6 @@ public struct NexusConversationView: View {
                     "Check your connection, permissions, and peer availability."
                 )
             }
-        }
-    }
-
-    @ViewBuilder
-    private var statusBanner: some View {
-        if store.connectivity == .offline || !store.outbox.isEmpty
-            || store.errorMessage != nil || store.operationMessage != nil
-        {
-            HStack(alignment: .top, spacing: NexusSpacing.sm) {
-                Image(systemName: store.operationMessage != nil
-                      ? "checkmark.circle.fill"
-                      : (store.connectivity == .offline
-                         ? "wifi.slash" : "arrow.up.circle"))
-                    .foregroundStyle(store.connectivity == .offline
-                                     ? NexusColor.warning : NexusColor.cyan)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
-                    if store.connectivity == .offline {
-                        Text(copy(
-                            "Офлайн — история и черновик доступны",
-                            "Offline — history and draft remain available"
-                        ))
-                    } else if store.outbox.queued + store.outbox.submitting > 0 {
-                        Text(copy(
-                            "Исходящие: \(store.outbox.queued + store.outbox.submitting)",
-                            "Outgoing: \(store.outbox.queued + store.outbox.submitting)"
-                        ))
-                    }
-                    if store.outbox.failed > 0 {
-                        Button(action: store.retryOutbox) {
-                            Text(copy(
-                                "Повторить неотправленные: \(store.outbox.failed)",
-                                "Retry failed: \(store.outbox.failed)"
-                            ))
-                            .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(NexusLiquidPressStyle())
-                        .foregroundStyle(NexusColor.cyan)
-                    }
-                    if let error = store.errorMessage {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundStyle(NexusColor.textSecondary)
-                            .lineLimit(2)
-                    }
-                    if let message = store.operationMessage {
-                        HStack(spacing: NexusSpacing.xs) {
-                            Text(message)
-                                .font(.caption)
-                                .foregroundStyle(NexusColor.textSecondary)
-                                .lineLimit(2)
-                            Button(action: store.clearOperationMessage) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .symbolRenderingMode(.hierarchical)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(copy(
-                                "Скрыть уведомление",
-                                "Dismiss notice"
-                            ))
-                        }
-                    }
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(NexusColor.textPrimary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, NexusSpacing.md)
-            .padding(.vertical, NexusSpacing.xs)
-            .background(
-                Color.primary.opacity(0.07),
-                in: RoundedRectangle(
-                    cornerRadius: NexusRadius.compact,
-                    style: .continuous
-                )
-            )
-            .accessibilityElement(children: .contain)
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
         }
     }
 
@@ -1932,10 +2180,9 @@ public struct NexusConversationView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        // Chrome is intentionally overlaid rather than laid out
-                        // beside the timeline. These clearances keep the first
-                        // and last bubbles reachable at rest, while the scroll
-                        // viewport itself continues beneath the glass controls.
+                        // Chrome is supplied through safe-area insets, so these
+                        // policy clearances remain zero and never duplicate the
+                        // header/composer heights inside the scrolling content.
                         Color.clear
                             .frame(height: timelineTopClearance)
                             .animation(
@@ -1947,7 +2194,7 @@ public struct NexusConversationView: View {
                         if store.hasMore {
                             Button(action: store.loadEarlier) {
                                 if store.isLoadingEarlier {
-                                    ProgressView().controlSize(.small)
+                                    ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                                 } else {
                                     Text(copy(
                                         "Загрузить предыдущие",
@@ -2133,13 +2380,19 @@ public struct NexusConversationView: View {
                             )
                             .background {
                                 ConversationTimelineFrameReporter(
-                                    messageID: message.id
-                                ) { messageID, frame in
+                                    messageID: message.id,
+                                    generation:
+                                        reportingTimelineGeometryGeneration
+                                ) { messageID, frame, generation in
                                     timelineFrameCoalescer.submit(
                                         messageID: messageID,
-                                        frame: frame
-                                    ) { snapshot in
-                                        applyTimelineFrameSnapshot(snapshot)
+                                        frame: frame,
+                                        generation: generation
+                                    ) { generation, snapshot in
+                                        applyTimelineFrameSnapshot(
+                                            snapshot,
+                                            generation: generation
+                                        )
                                     }
                                 }
                             }
@@ -2192,13 +2445,41 @@ public struct NexusConversationView: View {
                 .coordinateSpace(name: "conversation-timeline")
                 .background {
                     GeometryReader { geometry in
-                        Color.clear.preference(
-                            key: ConversationTimelineViewportPreferenceKey.self,
-                            value: geometry.size.height
-                        )
+                        Color.clear
+                            .preference(
+                                key:
+                                    ConversationTimelineViewportPreferenceKey
+                                        .self,
+                                value: geometry.size.height
+                            )
+                            .onChange(
+                                of: reportingTimelineGeometryGeneration,
+                                initial: true
+                            ) { _, generation in
+                                receiveTimelineGeometryPulse(
+                                    generation: generation
+                                )
+                            }
                     }
                 }
                 .scrollIndicators(.hidden)
+                .nexusSoftScrollEdges([.top, .bottom])
+                .overlay(alignment: .top) {
+                    ConversationTimelineEdgeVeil(
+                        edge: .top,
+                        height: max(84, timelineTopClearance + 24)
+                    )
+                }
+                .overlay(alignment: .bottom) {
+                    ConversationTimelineEdgeVeil(
+                        edge: .bottom,
+                        height: min(
+                            164,
+                            max(92, timelineChromeBottomClearance + 24)
+                        )
+                    )
+                    .offset(y: -keyboardOcclusion)
+                }
                 .scrollDismissesKeyboard(.interactively)
                 .scrollPosition(
                     id: $timelineScrollPositionID,
@@ -2239,6 +2520,52 @@ public struct NexusConversationView: View {
                 }
                 .onChange(of: store.phase) { _, _ in
                     resolveInitialTimelinePosition(proxy)
+                }
+                .onChange(of: isComposerFocused) { _, focused in
+                    guard focused,
+                          isTimelineNearBottom,
+                          hasCommittedInitialTimelinePosition
+                    else { return }
+                    keyboardAnchorTask?.cancel()
+                    keyboardAnchorTask = Task { @MainActor in
+                        // Let the keyboard publish its safe-area transition,
+                        // then keep the existing bottom anchor in view. The
+                        // timeline stays mounted and its header is unaffected.
+                        try? await Task.sleep(for: .milliseconds(90))
+                        guard !Task.isCancelled else { return }
+                        withAnimation(
+                            reduceMotion
+                                ? nil : .easeOut(duration: 0.24)
+                        ) {
+                            unseenMessages.markCaughtUp()
+                            proxy.scrollTo(
+                                "timeline-bottom",
+                                anchor: .bottom
+                            )
+                        }
+                        keyboardAnchorTask = nil
+                    }
+                }
+                .onChange(of: keyboardOcclusion) { _, _ in
+                    guard keyboardPinsTimelineToBottom,
+                          hasCommittedInitialTimelinePosition
+                    else { return }
+                    keyboardAnchorTask?.cancel()
+                    keyboardAnchorTask = Task { @MainActor in
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        withAnimation(
+                            reduceMotion
+                                ? nil : .easeOut(duration: 0.24)
+                        ) {
+                            unseenMessages.markCaughtUp()
+                            proxy.scrollTo(
+                                "timeline-bottom",
+                                anchor: .bottom
+                            )
+                        }
+                        keyboardAnchorTask = nil
+                    }
                 }
                 .onAppear {
                     resolveInitialTimelinePosition(proxy)
@@ -2287,14 +2614,16 @@ public struct NexusConversationView: View {
                                                 size: 10,
                                                 weight: .bold
                                             ).monospacedDigit())
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(
+                                                NexusColor.unreadBadgeText
+                                            )
                                             .padding(.horizontal, 5)
                                             .frame(
                                                 minWidth: 19,
                                                 minHeight: 19
                                             )
                                             .background(
-                                                NexusColor.electricBlue,
+                                                NexusColor.unreadBadge,
                                                 in: Capsule()
                                             )
                                             .overlay {
@@ -2442,25 +2771,32 @@ public struct NexusConversationView: View {
         timelineClearance.bottom
     }
 
-    private var timelineClearance: ConversationTimelineClearance {
-        let bottomComponents: [CGFloat]
+    private var timelineChromeBottomClearance: CGFloat {
+        ConversationPresentation.timelineClearance(
+            topComponents: [],
+            bottomComponents: timelineChromeBottomComponents
+        ).bottom
+    }
+
+    private var timelineChromeBottomComponents: [CGFloat] {
         if messageSelection.isActive {
-            bottomComponents = [NexusConversationMetric.writeBarHeight]
-        } else {
-            bottomComponents = [
-                NexusConversationMetric.writeBarHeight,
-                composerExpansionClearance,
-                replyPanelClearance,
-                pendingAttachment == nil ? 0 : 60,
-                composerVoiceRecorder.isRecording || showsDraftCounter ? 20 : 0,
-                accessoryMachine.surface == .emojiCompact
-                    ? NexusConversationMetric.emojiCompactHeight : 0,
-            ]
+            return [NexusConversationMetric.writeBarHeight]
         }
-        return ConversationPresentation.timelineClearance(
+        return [
+            NexusConversationMetric.writeBarHeight,
+            composerExpansionClearance,
+            replyPanelClearance,
+            pendingAttachment == nil ? 0 : 60,
+            composerVoiceRecorder.isRecording || showsDraftCounter ? 20 : 0,
+            accessoryMachine.surface == .emojiCompact
+                ? NexusConversationMetric.emojiCompactHeight : 0,
+        ]
+    }
+
+    private var timelineClearance: ConversationTimelineClearance {
+        ConversationPresentation.timelineClearance(
             topComponents: [
                 NexusConversationMetric.toolbarHeight,
-                showsConversationStatusBanner ? 68 : 0,
                 currentPinnedMessage == nil
                     ? 0
                     : max(
@@ -2468,34 +2804,69 @@ public struct NexusConversationView: View {
                         measuredPinnedBannerHeight
                     ),
             ],
-            bottomComponents: bottomComponents
+            // The conversation intentionally ignores only the system keyboard
+            // safe area. Reserve the measured chrome plus the live keyboard
+            // occlusion inside the scroll content so the newest bubble remains
+            // immediately above the composer without compressing the header.
+            bottomComponents:
+                timelineChromeBottomComponents + [keyboardOcclusion]
         )
-    }
-
-    private var showsConversationStatusBanner: Bool {
-        store.connectivity == .offline
-            || !store.outbox.isEmpty
-            || store.errorMessage != nil
-            || store.operationMessage != nil
     }
 
     private func resolveInitialTimelinePosition(
         _ proxy: ScrollViewProxy
     ) {
         guard !hasCommittedInitialTimelinePosition,
-              initialPositionCommitTask == nil
+              initialPositionCommitTask == nil,
+              !initialGeometryGate.isAwaitingFreshGeometry
         else { return }
 
         if let initialMessageID = pendingInitialMessageID {
-            guard store.messages.contains(where: {
-                $0.id == initialMessageID
-            }) else { return }
-            pendingInitialMessageID = nil
-            performInitialTimelineScroll(
-                to: initialMessageID,
-                proxy: proxy
-            )
-            return
+            switch ConversationInitialMessageTargetPolicy.resolve(
+                initialMessageID,
+                messages: store.messages,
+                phase: store.phase
+            ) {
+            case .waitingForInitialPage:
+                return
+            case let .target(clientMessageID):
+                pendingInitialMessageID = nil
+                performInitialTimelineScroll(
+                    to: clientMessageID,
+                    intent: .directMessage,
+                    proxy: proxy
+                )
+                return
+            case .bottom:
+                pendingInitialMessageID = nil
+                pendingInitialUnreadCount = 0
+                performInitialTimelineBottomCommit(proxy)
+                return
+            }
+        }
+
+        if let restorationAnchor = pendingRestorationAnchor {
+            switch ConversationRestorationAnchorPolicy.resolve(
+                restorationAnchor,
+                messages: store.messages,
+                phase: store.phase
+            ) {
+            case .waitingForInitialPage:
+                return
+            case let .target(clientMessageID):
+                pendingRestorationAnchor = nil
+                performInitialTimelineScroll(
+                    to: clientMessageID,
+                    intent: .restoredReadingPosition,
+                    proxy: proxy
+                )
+                return
+            case .bottom:
+                pendingRestorationAnchor = nil
+                pendingInitialUnreadCount = 0
+                performInitialTimelineBottomCommit(proxy)
+                return
+            }
         }
 
         if pendingInitialUnreadCount > 0 {
@@ -2520,6 +2891,7 @@ public struct NexusConversationView: View {
                 pendingInitialUnreadCount = 0
                 performInitialTimelineScroll(
                     to: plan.targetMessageID,
+                    intent: .unreadSeam,
                     proxy: proxy
                 )
                 return
@@ -2532,31 +2904,111 @@ public struct NexusConversationView: View {
         }
 
         hasCommittedInitialTimelinePosition = true
-        markVisibleIncomingRead(timelineMessageFrames)
+        markVisibleIncomingRead(
+            timelineMessageFrames,
+            generation: timelineMessageFrameGeneration
+        )
     }
 
     private func performInitialTimelineScroll(
         to messageID: String,
+        intent: ConversationInitialTimelineScrollIntent,
         proxy: ScrollViewProxy
     ) {
+        let generation = beginInitialTimelineGeometryRefresh()
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            proxy.scrollTo(messageID, anchor: .center)
+            proxy.scrollTo(messageID, anchor: intent.anchor)
         }
+        publishFreshTimelineGeometry(afterScrollGeneration: generation)
+    }
 
-        initialPositionCommitTask = Task { @MainActor in
-            // Let ScrollViewReader apply the requested anchor and publish the
-            // resulting row frames before visibility is allowed to acknowledge
-            // any server message.
-            await Task.yield()
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            initialPositionCommitTask = nil
-            hasCommittedInitialTimelinePosition = true
-            updateTimelineBottomState()
-            markVisibleIncomingRead(timelineMessageFrames)
+    private func performInitialTimelineBottomCommit(
+        _ proxy: ScrollViewProxy
+    ) {
+        let generation = beginInitialTimelineGeometryRefresh()
+        clearsRestorationAnchorAfterInitialGeometry = true
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            unseenMessages.markCaughtUp()
+            isTimelineNearBottom = true
+            proxy.scrollTo("timeline-bottom", anchor: .bottom)
         }
+        publishFreshTimelineGeometry(afterScrollGeneration: generation)
+    }
+
+    private func beginInitialTimelineGeometryRefresh() -> UInt64 {
+        initialPositionCommitTask?.cancel()
+        initialPositionCommitTask = nil
+        let generation = initialGeometryGate.beginProgrammaticScroll()
+        timelineFrameCoalescer.reset(to: generation)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            timelineMessageFrames = [:]
+            timelineMessageFrameGeneration = nil
+            timelineBottomY = .greatestFiniteMagnitude
+        }
+        return generation
+    }
+
+    private func publishFreshTimelineGeometry(
+        afterScrollGeneration generation: UInt64
+    ) {
+        initialPositionCommitTask = Task { @MainActor in
+            // Yield only to publish a new reporter identity after ScrollView
+            // has received the command. This never commits receipts: a row
+            // reporter must still emit geometry tagged with this generation.
+            await Task.yield()
+            guard !Task.isCancelled,
+                  initialGeometryGate.publishReporter(
+                      afterScrollGeneration: generation
+                  )
+            else { return }
+            reportingTimelineGeometryGeneration = generation
+            initialPositionCommitTask = nil
+        }
+    }
+
+    private func receiveTimelineGeometryPulse(
+        generation: UInt64
+    ) {
+        let admission = initialGeometryGate.receive(
+            snapshotGeneration: generation
+        )
+        guard admission == .firstFresh else { return }
+        // This pulse carries no message frames. It can unblock an empty/no-op
+        // layout, but cannot acknowledge a pre-scroll or invisible message.
+        hasCommittedInitialTimelinePosition = true
+        if clearsRestorationAnchorAfterInitialGeometry {
+            clearsRestorationAnchorAfterInitialGeometry = false
+            publishRestorationAnchorIfNeeded()
+        }
+    }
+
+    private func publishRestorationAnchorIfNeeded() {
+        guard hasCommittedInitialTimelinePosition,
+              isConversationPresented
+        else { return }
+        let next: ConversationRestorationAnchor?
+        if isTimelineNearBottom {
+            next = nil
+        } else {
+            guard let timelineScrollPositionID,
+                  let message = store.message(
+                      clientMessageIDRawValue: timelineScrollPositionID
+                  )
+            else { return }
+            next = ConversationRestorationAnchorPolicy.captured(
+                from: message,
+                isNearBottom: false
+            )
+        }
+        guard next != lastPublishedRestorationAnchor else { return }
+        lastPublishedRestorationAnchor = next
+        restorationAnchorChanged(next)
     }
 
     private func updateTimelineBottomState() {
@@ -2658,27 +3110,50 @@ public struct NexusConversationView: View {
     /// read receipts behind what the user could actually see, rather than the
     /// newest message merely present in the loaded model.
     private func applyTimelineFrameSnapshot(
-        _ frames: [String: CGRect]
+        _ frames: [String: CGRect],
+        generation: UInt64
     ) {
+        let admission = initialGeometryGate.receive(
+            snapshotGeneration: generation
+        )
+        guard admission != .stale else { return }
         if ConversationTimelineFrameSnapshot.materiallyDiffers(
             frames,
             from: timelineMessageFrames
-        ) {
+        ) || timelineMessageFrameGeneration != generation {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 timelineMessageFrames = frames
+                timelineMessageFrameGeneration = generation
+            }
+        }
+
+        if admission == .firstFresh {
+            hasCommittedInitialTimelinePosition = true
+            updateTimelineBottomState()
+            if clearsRestorationAnchorAfterInitialGeometry {
+                clearsRestorationAnchorAfterInitialGeometry = false
+                publishRestorationAnchorIfNeeded()
             }
         }
 
         // Even an epsilon-equivalent snapshot can be the one that crosses the
         // visibility boundary, so read gating always evaluates the freshest
         // coalesced geometry rather than only committed SwiftUI state.
-        markVisibleIncomingRead(frames)
+        markVisibleIncomingRead(frames, generation: generation)
     }
 
-    private func markVisibleIncomingRead(_ frames: [String: CGRect]) {
+    private func markVisibleIncomingRead(
+        _ frames: [String: CGRect],
+        generation: UInt64? = nil
+    ) {
+        let snapshotGeneration = generation
+            ?? timelineMessageFrameGeneration
         guard hasCommittedInitialTimelinePosition,
+              initialGeometryGate.permitsRead(
+                  snapshotGeneration: snapshotGeneration
+              ),
               ConversationReadVisibilityGate.permitsRead(
             isConversationPresented: isConversationPresented,
             isSceneActive: scenePhase == .active,
@@ -2774,11 +3249,15 @@ public struct NexusConversationView: View {
             thumbnailURL = nil
             mediaSystemImage = nil
         case let .media(caption, attachments):
-            if let caption, !caption.isEmpty {
-                preview = caption
+            let trimmedCaption = caption?.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            ) ?? ""
+            if !trimmedCaption.isEmpty {
+                preview = trimmedCaption
+            } else if let attachment = attachments.first {
+                preview = replyMediaPreview(for: attachment)
             } else {
-                preview = attachments.first?.fileName
-                    ?? copy("Медиа", "Media")
+                preview = copy("Медиа", "Media")
             }
             thumbnailURL = attachments.first(where: {
                 !$0.isProtected
@@ -2841,6 +3320,39 @@ public struct NexusConversationView: View {
         }
     }
 
+    private func replyMediaPreview(
+        for attachment: MediaAttachment
+    ) -> String {
+        switch attachment.kind {
+        case .photo:
+            return copy("Фото", "Photo")
+        case .video:
+            return copy("Видео", "Video")
+        case .videoNote:
+            return copy("Видеосообщение", "Video message")
+        case .voice:
+            return copy("Голосовое сообщение", "Voice message")
+        case .audio:
+            return attachment.fileName ?? copy("Аудио", "Audio")
+        case .document:
+            return attachment.fileName ?? copy("Файл", "File")
+        case .contact:
+            return copy("Контакт", "Contact")
+        case .location:
+            return copy("Геопозиция", "Location")
+        case .poll:
+            return copy("Опрос", "Poll")
+        case .checklist:
+            return copy("Чек-лист", "Checklist")
+        case .sticker:
+            return copy("Стикер", "Sticker")
+        case .gif:
+            return "GIF"
+        case .unknown:
+            return attachment.fileName ?? copy("Медиа", "Media")
+        }
+    }
+
     private func requestMessageFocus(_ messageID: String) {
         requestedMessageID = messageID
         highlightedMessageID = messageID
@@ -2855,31 +3367,30 @@ public struct NexusConversationView: View {
     }
 
     private var emptyConversationState: some View {
-        let isSavedMessages = ConversationMascotPresentation.isSavedMessages(
+        let isSavedMessages = ConversationEmptyStatePresentation.isSavedMessages(
             chatKind: chatKind,
             title: title
         )
-        let mascotAccessibilityLabel = isSavedMessages
-            ? copy("Nexi читает", "Nexi is reading")
-            : copy(
-                "Nexi отправляет сообщение",
-                "Nexi is sending a message"
-            )
 
         return GeometryReader { geometry in
             ScrollView {
-                NexiStateView(
-                    scene: ConversationMascotPresentation.scene(
-                        for: chatKind,
-                        title: title
-                    ),
-                    title: isSavedMessages
+                VStack(spacing: 12) {
+                    Image(systemName: isSavedMessages
+                        ? "bookmark.fill"
+                        : "bubble.left.and.bubble.right.fill")
+                        .font(.system(size: 42, weight: .medium))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .accessibilityHidden(true)
+                    Text(isSavedMessages
                         ? copy("Сохраняйте важное", "Keep what matters")
                         : copy(
                             "Начните разговор с текстового сообщения",
                             "Start with a text message"
-                        ),
-                    message: isSavedMessages
+                        ))
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                    Text(isSavedMessages
                         ? copy(
                             "Отправляйте сюда сообщения, файлы и заметки — они всегда будут под рукой.",
                             "Send messages, files, and notes here to keep them close."
@@ -2887,11 +3398,12 @@ public struct NexusConversationView: View {
                         : copy(
                             "Напишите первое сообщение — оно появится здесь.",
                             "Write the first message and it will appear here."
-                        ),
-                    mascotSize: dynamicTypeSize.isAccessibilitySize
-                        ? 120 : 168,
-                    mascotAccessibilityLabel: mascotAccessibilityLabel
-                )
+                        ))
+                        .font(.subheadline)
+                        .foregroundStyle(NexusColor.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 310)
+                }
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: max(
                     0,
@@ -2903,6 +3415,7 @@ public struct NexusConversationView: View {
                 .padding(.bottom, timelineBottomClearance)
             }
             .scrollIndicators(.hidden)
+            .nexusSoftScrollEdges()
         }
         .nexusEntrance(offset: 12)
         .accessibilityElement(children: .contain)
@@ -2923,11 +3436,13 @@ public struct NexusConversationView: View {
         VStack(spacing: NexusSpacing.md) {
             Spacer(minLength: 20)
             if showsProgress {
-                ProgressView().controlSize(.large).tint(NexusColor.cyan)
+                ProgressView().tint(NexusColor.loadingIndicator)
+                    .controlSize(.large)
+                    .tint(NexusColor.loadingIndicator)
             } else {
                 Image(systemName: icon)
                     .font(.system(size: 38, weight: .semibold))
-                    .foregroundStyle(NexusColor.cyan)
+                    .foregroundStyle(NexusColor.textSecondary)
             }
             Text(title)
                 .font(.headline)
@@ -2936,7 +3451,7 @@ public struct NexusConversationView: View {
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
                     .buttonStyle(.bordered)
-                    .tint(NexusColor.electricBlue)
+                    .tint(NexusColor.textPrimary)
             }
             Spacer(minLength: 20)
         }
@@ -2970,50 +3485,6 @@ public struct NexusConversationView: View {
             alignment: .leading,
             spacing: NexusConversationMetric.writeBarAccessorySpacing
         ) {
-            if let replyTarget = store.replyTarget {
-                let presentation = replyPresentation(forSource: replyTarget)
-                ReplyComposerPanel(
-                    preview: presentation.preview,
-                    thumbnailURL: presentation.thumbnailURL,
-                    mediaSystemImage: presentation.mediaSystemImage,
-                    minimumHeight: scaledReplyPanelHeight,
-                    copy: copy,
-                    cancel: store.cancelReply
-                )
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear
-                            .onChange(
-                                of: geometry.size.height,
-                                initial: true
-                            ) { _, height in
-                                submitChromeMeasurement(
-                                    .replyHeight(height)
-                                )
-                            }
-                    }
-                }
-                .padding(
-                    .horizontal,
-                    NexusConversationMetric.writeBarHorizontalInset
-                )
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .move(edge: .bottom)
-                                .combined(with: .opacity)
-                                .combined(with: .scale(
-                                    scale: 0.985,
-                                    anchor: .bottom
-                                )),
-                            removal: .opacity.combined(with: .scale(
-                                scale: 0.985,
-                                anchor: .bottom
-                            ))
-                        )
-                )
-            }
             if let pendingAttachment {
                 PendingAttachmentRow(
                     attachment: pendingAttachment,
@@ -3042,7 +3513,7 @@ public struct NexusConversationView: View {
                         NexusLiquidOrb {
                             Group {
                                 if isImportingAttachment {
-                                    ProgressView()
+                                    ProgressView().tint(NexusColor.loadingIndicator)
                                         .controlSize(.small)
                                         .transition(.opacity)
                                 } else {
@@ -3075,7 +3546,6 @@ public struct NexusConversationView: View {
                     .disabled(
                         isImportingAttachment
                             || !store.sendPolicy.allowsPlaintext
-                            || store.replyTarget != nil
                             || composerVoiceRecorder.isRecording
                             || composerVoiceRecorder.isPreparing
                             || captureMachine.phase != .idle
@@ -3098,6 +3568,43 @@ public struct NexusConversationView: View {
                                 style: .continuous
                             )
                         ) {
+                            VStack(spacing: 0) {
+                                if let replyTarget = store.replyTarget {
+                                    let presentation = replyPresentation(
+                                        forSource: replyTarget
+                                    )
+                                    ReplyComposerPanel(
+                                        author: presentation.author,
+                                        preview: presentation.preview,
+                                        thumbnailURL:
+                                            presentation.thumbnailURL,
+                                        mediaSystemImage:
+                                            presentation.mediaSystemImage,
+                                        minimumHeight: scaledReplyPanelHeight,
+                                        copy: copy,
+                                        cancel: store.cancelReply
+                                    )
+                                    .background {
+                                        GeometryReader { geometry in
+                                            Color.clear
+                                                .onChange(
+                                                    of: geometry.size.height,
+                                                    initial: true
+                                                ) { _, height in
+                                                    submitChromeMeasurement(
+                                                        .replyHeight(height)
+                                                    )
+                                                }
+                                        }
+                                    }
+                                    .transition(
+                                        reduceMotion
+                                            ? .opacity
+                                            : .move(edge: .bottom)
+                                                .combined(with: .opacity)
+                                    )
+                                }
+
                             HStack(alignment: .bottom, spacing: 0) {
                                 TextField(
                                     copy("Сообщение", "Message"),
@@ -3111,7 +3618,16 @@ public struct NexusConversationView: View {
                                 .font(.body)
                                 .submitLabel(.send)
                                 .padding(.leading, 6)
-                                .padding(.vertical, 7)
+                                .padding(
+                                    .top,
+                                    NexusConversationMetric
+                                        .writeBarTextTopInset
+                                )
+                                .padding(
+                                    .bottom,
+                                    NexusConversationMetric
+                                        .writeBarTextBottomInset
+                                )
                                 .fixedSize(
                                     horizontal: false,
                                     vertical: true
@@ -3162,6 +3678,10 @@ public struct NexusConversationView: View {
 
                                 if showsComposerSendButton {
                                     sendButton
+                                        .offset(
+                                            y: NexusConversationMetric
+                                                .writeBarSendVerticalOffset
+                                        )
                                         .transition(reduceMotion
                                             ? .opacity
                                             : .scale(scale: 0.78)
@@ -3185,8 +3705,9 @@ public struct NexusConversationView: View {
                                             submitChromeMeasurement(
                                                 .composerHeight(height)
                                             )
-                                        }
+                                    }
                                 }
+                            }
                             }
                             .background(
                                 composerChromeMaterialTint,
@@ -3311,6 +3832,9 @@ public struct NexusConversationView: View {
             value: composerVoiceRecorder.isRecording
         )
         .onChange(of: isComposerFocused) { _, focused in
+            if focused {
+                keyboardPinsTimelineToBottom = isTimelineNearBottom
+            }
             guard focused, accessoryMachine.surface.isEmoji else { return }
             withAnimation(accessoryAnimation) {
                 accessoryMachine.dismiss()
@@ -3321,6 +3845,71 @@ public struct NexusConversationView: View {
             measuredReplyPanelHeight = scaledReplyPanelHeight
         }
     }
+
+#if os(iOS)
+    @MainActor
+    private func updateKeyboardOcclusion(
+        _ notification: Notification,
+        forceHidden: Bool = false
+    ) {
+        let userInfo = notification.userInfo
+        let animationDuration = min(
+            0.42,
+            max(
+                0.12,
+                (userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey]
+                    as? NSNumber)?.doubleValue ?? 0.25
+            )
+        )
+
+        let scenes = UIApplication.shared.connectedScenes.compactMap {
+            $0 as? UIWindowScene
+        }
+        guard let window = scenes
+            .filter({ $0.activationState == .foregroundActive })
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        else {
+            if forceHidden { keyboardOcclusion = 0 }
+            return
+        }
+
+        let resolvedOcclusion: CGFloat
+        if forceHidden {
+            resolvedOcclusion = 0
+        } else if let value = userInfo?[
+            UIResponder.keyboardFrameEndUserInfoKey
+        ] as? NSValue {
+            let keyboardFrame = window.convert(
+                value.cgRectValue,
+                from: window.screen.coordinateSpace
+            )
+            let viewBottom = window.bounds.maxY - window.safeAreaInsets.bottom
+            resolvedOcclusion = ConversationKeyboardAvoidancePolicy.occlusion(
+                viewBottom: viewBottom,
+                keyboardFrame: keyboardFrame,
+                windowBounds: window.bounds
+            )
+        } else {
+            resolvedOcclusion = 0
+        }
+
+        let normalized = resolvedOcclusion > 0.5
+            ? (resolvedOcclusion * 2).rounded() / 2 : 0
+        guard abs(normalized - keyboardOcclusion) > 0.5 else { return }
+        if normalized > 0,
+           keyboardOcclusion == 0,
+           isComposerFocused
+        {
+            keyboardPinsTimelineToBottom = isTimelineNearBottom
+        }
+        withAnimation(
+            reduceMotion ? nil : .easeOut(duration: animationDuration)
+        ) {
+            keyboardOcclusion = normalized
+        }
+    }
+#endif
 
     @ViewBuilder
     private var emojiPicker: some View {
@@ -3476,7 +4065,6 @@ public struct NexusConversationView: View {
     private var replyPanelClearance: CGFloat {
         guard store.replyTarget != nil else { return 0 }
         return max(scaledReplyPanelHeight, measuredReplyPanelHeight)
-            + NexusConversationMetric.writeBarAccessorySpacing
     }
 
     private func submitChromeMeasurement(
@@ -3537,7 +4125,7 @@ public struct NexusConversationView: View {
             ZStack {
                 Capsule(style: .continuous).fill(NexusColor.electricBlue)
                 if store.isPreparingSend {
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .controlSize(.small)
                         .tint(.white)
                         .transition(.opacity)
@@ -3557,7 +4145,12 @@ public struct NexusConversationView: View {
                 value: store.isPreparingSend
             )
             .frame(width: 44, height: 36)
-            .contentShape(Capsule(style: .continuous))
+            // The visual capsule remains 44×36. Its interactive outline grows
+            // four points vertically in each direction without participating
+            // in composer layout.
+            .contentShape(
+                Capsule(style: .continuous).inset(by: -4)
+            )
         }
         .buttonStyle(NexusLiquidPressStyle())
         .disabled(!canSendComposerContent)
@@ -3863,7 +4456,7 @@ public struct NexusConversationView: View {
                 ),
                 systemImage: "lock.fill"
             )
-            .foregroundStyle(NexusColor.electricBlue)
+            .foregroundStyle(NexusColor.textPrimary)
         } else if captureDragState.isCancelArmed {
             Label(
                 copy(
@@ -4304,15 +4897,7 @@ public struct NexusConversationView: View {
     }
 }
 
-enum ConversationMascotPresentation {
-    static func scene(
-        for chatKind: ChatKind,
-        title: String = ""
-    ) -> NexiSceneID {
-        isSavedMessages(chatKind: chatKind, title: title)
-            ? .emptySavedMessages : .emptyConversation
-    }
-
+enum ConversationEmptyStatePresentation {
     static func isSavedMessages(
         chatKind: ChatKind,
         title: String
@@ -4604,17 +5189,17 @@ private struct ConversationUnreadSeparator: View {
                 "Unread · \(count)"
             ))
             .font(.caption2.monospacedDigit().weight(.bold))
-            .foregroundStyle(NexusColor.electricBlue)
+            .foregroundStyle(NexusColor.unreadBadgeText)
             .padding(.horizontal, 9)
             .frame(minHeight: 26)
             .background(
-                NexusColor.electricBlue.opacity(0.10),
+                NexusColor.unreadBadge,
                 in: Capsule(style: .continuous)
             )
             .overlay {
                 Capsule(style: .continuous)
                     .stroke(
-                        NexusColor.electricBlue.opacity(0.24),
+                        NexusColor.unreadBadge.opacity(0.72),
                         lineWidth: 0.5
                     )
             }
@@ -4628,7 +5213,7 @@ private struct ConversationUnreadSeparator: View {
 
     private var separatorLine: some View {
         Capsule(style: .continuous)
-            .fill(NexusColor.electricBlue.opacity(0.28))
+            .fill(NexusColor.unreadBadge.opacity(0.72))
             .frame(maxWidth: .infinity)
             .frame(height: 1)
     }
@@ -4727,7 +5312,7 @@ private struct MessageBubble: View {
     private var reactions: [MessageReaction] { metadata.reactions }
 
     var body: some View {
-        VStack(spacing: reactions.isEmpty ? 0 : -14) {
+        VStack(spacing: reactions.isEmpty ? 0 : -16) {
             HStack(
                 alignment: .bottom,
                 spacing: NexusConversationMetric.messageBubbleSpacing
@@ -4893,6 +5478,16 @@ private struct MessageBubble: View {
                         ),
                         onTap: replyCanOpen ? openReply : nil
                     )
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 43)
+                    .background(
+                        palette.replyBackground(for: messageDirection),
+                        in: RoundedRectangle(
+                            cornerRadius: 11,
+                            style: .continuous
+                        )
+                    )
                 }
                 messageContentAndFooter
             }
@@ -4926,7 +5521,7 @@ private struct MessageBubble: View {
         .animation(messageMotion, value: isHighlighted)
         .overlay(alignment: .bottomLeading) {
             if isActionPending {
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.mini)
                     .padding(5)
                     .background(.ultraThinMaterial, in: Circle())
@@ -5051,7 +5646,7 @@ private struct MessageBubble: View {
         }
         .overlay(alignment: .bottomLeading) {
             if isActionPending {
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.mini)
                     .tint(.white)
                     .padding(5)
@@ -5092,7 +5687,7 @@ private struct MessageBubble: View {
         }
         .overlay(alignment: .bottomLeading) {
             if isActionPending {
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.mini)
                     .tint(.white)
                     .padding(5)
@@ -6125,14 +6720,27 @@ private struct SwipeToReplyBubble<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: replyIconAlignment) {
-            Image(systemName: "arrowshape.turn.up.left.fill")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(NexusColor.cyan)
-                .frame(width: 42, height: 42)
-                .scaleEffect(x: -1, y: 1)
-                .scaleEffect(crossedThreshold ? 1 : 0.88)
-                .opacity(min(1, abs(dragOffset) / 42))
-                .rotationEffect(.degrees(crossedThreshold ? 0 : 8))
+            Image(systemName: "arrowshape.turn.up.left")
+                .font(.system(size: 15, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(
+                    crossedThreshold
+                        ? NexusColor.electricBlue : NexusColor.textPrimary
+                )
+                .frame(width: 36, height: 36)
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay {
+                    Circle().stroke(
+                        Color.primary.opacity(crossedThreshold ? 0.20 : 0.10),
+                        lineWidth: 0.6
+                    )
+                }
+                .shadow(color: Color.black.opacity(0.16), radius: 7, y: 3)
+                .scaleEffect(0.78 + 0.22 * replyRevealProgress)
+                .opacity(replyRevealProgress)
+                .rotationEffect(.degrees(
+                    reduceMotion ? 0 : -8 * (1 - replyRevealProgress)
+                ))
                 .animation(
                     reduceMotion
                         ? nil
@@ -6194,6 +6802,14 @@ private struct SwipeToReplyBubble<Content: View>: View {
 
     private let replyIconAlignment: Alignment = .trailing
 
+    private var replyRevealProgress: CGFloat {
+        let distance = max(0, abs(dragOffset) - 8)
+        return min(
+            1,
+            distance / ConversationSwipeToReplyPolicy.triggerDistance
+        )
+    }
+
     private func elasticReplyOffset(for translation: CGSize) -> CGFloat {
         let policyOffset = ConversationSwipeToReplyPolicy.dragOffset(
             for: translation,
@@ -6219,12 +6835,11 @@ private struct SwipeToReplyBubble<Content: View>: View {
 
 private struct ReplyComposerPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency)
-    private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    let author: String
     let preview: String
     let thumbnailURL: URL?
     let mediaSystemImage: String?
@@ -6233,73 +6848,64 @@ private struct ReplyComposerPanel: View {
     let cancel: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(
-            cornerRadius: NexusConversationMetric.writeBarFieldRadius,
-            style: .continuous
-        )
+        HStack(spacing: 8) {
+            Capsule(style: .continuous)
+                .fill(accentColor)
+                .frame(width: 3, height: 40)
+                .accessibilityHidden(true)
 
-        NexusLiquidSurface(shape: shape) {
-            HStack(spacing: NexusSpacing.sm) {
-                Capsule(style: .continuous)
-                    .fill(accentColor)
-                    .frame(width: 4, height: 36)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(copy("Ответ", "Reply"))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(accentColor)
-                    Text(preview)
-                        .font(.caption)
-                        .foregroundStyle(previewTextColor)
-                        .lineLimit(
-                            dynamicTypeSize.isAccessibilitySize ? 3 : 2
-                        )
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(
-                            reduceMotion ? .identity : .opacity
-                        )
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                replyMediaPreview
-
-                Button(action: cancel) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(NexusColor.textPrimary)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            Color.primary.opacity(
-                                contrast == .increased ? 0.18 : 0.11
-                            ),
-                            in: Circle()
-                        )
-                        .frame(
-                            width: NexusControlMetric.minimumTouch,
-                            height: NexusControlMetric.minimumTouch
-                        )
-                        .contentShape(Circle())
-                }
-                .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel(copy(
-                    "Отменить ответ",
-                    "Cancel reply"
-                ))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(replyTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accentColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+                Text(preview)
+                    .font(.system(size: 15, weight: .regular))
+                    .foregroundStyle(previewTextColor)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .multilineTextAlignment(.leading)
+                    .truncationMode(.tail)
+                    .contentTransition(
+                        reduceMotion ? .identity : .opacity
+                    )
             }
-            .padding(.leading, 10)
-            .padding(.trailing, 4)
-            .padding(.vertical, 5)
-            .frame(minHeight: minimumHeight)
-            .background(surfaceTint, in: shape)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(1)
+
+            replyMediaPreview
+
+            Button(action: cancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(NexusColor.textSecondary)
+                    .frame(
+                        width: NexusControlMetric.minimumTouch,
+                        height: NexusControlMetric.minimumTouch
+                    )
+                    .contentShape(Circle())
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(copy(
+                "Отменить ответ",
+                "Cancel reply"
+            ))
         }
-        .overlay(shape.stroke(borderColor, lineWidth: 0.8))
-        .shadow(
-            color: Color.black.opacity(colorScheme == .dark ? 0.18 : 0.10),
-            radius: 10,
-            y: 4
-        )
+        .padding(.leading, 10)
+        .padding(.trailing, 1)
+        .padding(.top, 5)
+        .padding(.bottom, 3)
+        .frame(minHeight: minimumHeight)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.primary.opacity(
+                    contrast == .increased ? 0.22 : 0.11
+                ))
+                .frame(height: 0.5)
+                .padding(.leading, 13)
+                .padding(.trailing, NexusControlMetric.minimumTouch)
+                .accessibilityHidden(true)
+        }
         .animation(
             reduceMotion ? nil : NexusMotion.quick,
             value: preview
@@ -6313,7 +6919,7 @@ private struct ReplyComposerPanel: View {
         if let thumbnailURL {
             NexusRemoteImage(
                 url: thumbnailURL,
-                targetSize: CGSize(width: 38, height: 38)
+                targetSize: CGSize(width: 36, height: 36)
             ) { phase in
                 switch phase {
                 case let .success(image):
@@ -6324,14 +6930,14 @@ private struct ReplyComposerPanel: View {
                     mediaPlaceholder(systemImage: "photo")
                 }
             }
-            .frame(width: 38, height: 38)
-            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .frame(width: 36, height: 36)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .accessibilityHidden(true)
         } else if let mediaSystemImage {
             mediaPlaceholder(systemImage: mediaSystemImage)
-                .frame(width: 38, height: 38)
+                .frame(width: 36, height: 36)
                 .clipShape(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .accessibilityHidden(true)
         }
@@ -6347,10 +6953,10 @@ private struct ReplyComposerPanel: View {
     }
 
     private var accentColor: Color {
-        if colorScheme == .dark { return NexusColor.cyan }
-        return contrast == .increased
-            ? Color(red: 0.00, green: 0.22, blue: 0.58)
-            : Color(red: 0.00, green: 0.31, blue: 0.72)
+        if contrast == .increased, colorScheme == .light {
+            return Color(red: 0.00, green: 0.22, blue: 0.58)
+        }
+        return NexusColor.electricBlue
     }
 
     private var previewTextColor: Color {
@@ -6359,19 +6965,17 @@ private struct ReplyComposerPanel: View {
         )
     }
 
-    private var surfaceTint: Color {
-        if reduceTransparency {
-            return colorScheme == .dark
-                ? Color(white: 0.10)
-                : Color(white: contrast == .increased ? 0.72 : 0.80)
+    private var replyTitle: String {
+        let cleanedAuthor = author.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard !cleanedAuthor.isEmpty else {
+            return copy("В ответ", "Reply")
         }
-        return colorScheme == .dark
-            ? Color.black.opacity(contrast == .increased ? 0.48 : 0.34)
-            : Color.black.opacity(contrast == .increased ? 0.22 : 0.15)
-    }
-
-    private var borderColor: Color {
-        Color.primary.opacity(contrast == .increased ? 0.28 : 0.16)
+        return copy(
+            "В ответ — \(cleanedAuthor)",
+            "Replying to \(cleanedAuthor)"
+        )
     }
 }
 
@@ -6499,7 +7103,7 @@ private struct MessageSearchSheet: View {
                     .scrollContentBackground(.hidden)
                 }
                 if store.isSearching {
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .padding(10)
                         .background(.ultraThinMaterial, in: Capsule())
                         .frame(maxHeight: .infinity, alignment: .top)
@@ -6614,9 +7218,9 @@ private struct ForwardMessageSheet: View {
     private var content: some View {
         if store.isLoadingForwardTargets {
             VStack(spacing: NexusSpacing.sm) {
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.regular)
-                    .tint(NexusColor.electricBlue)
+                    .tint(NexusColor.loadingIndicator)
                 Text(copy("Загружаем чаты…", "Loading chats…"))
                     .font(.subheadline)
                     .foregroundStyle(NexusColor.textSecondary)
@@ -6688,9 +7292,9 @@ private struct ForwardMessageSheet: View {
                     if store.isForwarding,
                        forwardingTargetID == target.id
                     {
-                        ProgressView()
+                        ProgressView().tint(NexusColor.loadingIndicator)
                             .controlSize(.small)
-                            .tint(NexusColor.electricBlue)
+                            .tint(NexusColor.loadingIndicator)
                             .transition(.opacity.combined(
                                 with: .scale(scale: 0.86)
                             ))
@@ -7158,6 +7762,8 @@ private enum NexusPickerKind: String, CaseIterable, Identifiable {
 
 private struct NexusEmojiPickerPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("nexus.messaging.recentEmoji")
+    private var storedRecentEmoji = ""
     @State private var emojiQuery = ""
     @State private var category = EmojiCategory.recent
     @State private var kind = NexusPickerKind.emoji
@@ -7274,9 +7880,9 @@ private struct NexusEmojiPickerPanel: View {
             }
             Spacer(minLength: 8)
             if isLoadingSpecialMedia {
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.small)
-                    .tint(NexusColor.cyan)
+                    .tint(NexusColor.loadingIndicator)
                     .accessibilityLabel(copy("Загрузка", "Loading"))
             }
         }
@@ -7500,6 +8106,7 @@ private struct NexusEmojiPickerPanel: View {
                     ) {
                         ForEach(filteredEmoji, id: \.self) { emoji in
                             Button {
+                                rememberEmoji(emoji)
                                 select(emoji)
                             } label: {
                                 Text(emoji)
@@ -7648,9 +8255,9 @@ private struct NexusEmojiPickerPanel: View {
                                 {
                                     mediaPlaceholder("clock")
                                 } else {
-                                    mediaPlaceholder("sparkles")
-                                        .overlay(ProgressView().tint(
-                                            NexusColor.cyan
+                                        mediaPlaceholder("sparkles")
+                                            .overlay(ProgressView().tint(
+                                            NexusColor.loadingIndicator
                                         ))
                                 }
                             }
@@ -7695,7 +8302,9 @@ private struct NexusEmojiPickerPanel: View {
             if projection.allowsPagination,
                specialMedia.isLoadingMoreGIFs
             {
-                ProgressView().tint(NexusColor.cyan).padding(.bottom, 8)
+                ProgressView().tint(NexusColor.loadingIndicator)
+                    .tint(NexusColor.loadingIndicator)
+                    .padding(.bottom, 8)
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -7790,9 +8399,9 @@ private struct NexusEmojiPickerPanel: View {
                                 {
                                     mediaPlaceholder("clock")
                                 } else {
-                                    mediaPlaceholder("face.smiling")
-                                        .overlay(ProgressView().tint(
-                                            NexusColor.cyan
+                                        mediaPlaceholder("face.smiling")
+                                            .overlay(ProgressView().tint(
+                                            NexusColor.loadingIndicator
                                         ))
                                 }
                             }
@@ -7818,7 +8427,9 @@ private struct NexusEmojiPickerPanel: View {
             if projection.allowsPagination,
                specialMedia.isLoadingMoreStickers
             {
-                ProgressView().tint(NexusColor.cyan).padding(.bottom, 8)
+                ProgressView().tint(NexusColor.loadingIndicator)
+                    .tint(NexusColor.loadingIndicator)
+                    .padding(.bottom, 8)
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -7826,7 +8437,7 @@ private struct NexusEmojiPickerPanel: View {
 
     private var loadingState: some View {
         VStack(spacing: 10) {
-            ProgressView().tint(NexusColor.cyan)
+            ProgressView().tint(NexusColor.loadingIndicator)
             Text(copy("Загрузка…", "Loading…"))
                 .font(.footnote)
                 .foregroundStyle(NexusColor.textSecondary)
@@ -8071,11 +8682,33 @@ private struct NexusEmojiPickerPanel: View {
         let normalized = emojiQuery
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
-        guard !normalized.isEmpty else { return category.emoji }
-        return EmojiCategory.allCases.flatMap(\.searchableEmoji).compactMap {
-            emoji, keywords in
-            keywords.localizedCaseInsensitiveContains(normalized) ? emoji : nil
+        guard !normalized.isEmpty else {
+            return category == .recent ? recentEmoji : category.emoji
         }
+        let matches = EmojiCategory.allCases
+            .filter { $0 != .recent }
+            .flatMap(\.searchableEmoji)
+        var seen = Set<String>()
+        return matches.compactMap { emoji, keywords in
+            guard keywords.localizedCaseInsensitiveContains(normalized),
+                  seen.insert(emoji).inserted
+            else { return nil }
+            return emoji
+        }
+    }
+
+    private var recentEmoji: [String] {
+        let stored = storedRecentEmoji
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        return stored.isEmpty ? EmojiCategory.recent.emoji : stored
+    }
+
+    private func rememberEmoji(_ emoji: String) {
+        var recent = recentEmoji
+        recent.removeAll { $0 == emoji }
+        recent.insert(emoji, at: 0)
+        storedRecentEmoji = recent.prefix(32).joined(separator: " ")
     }
 
     private var sectionTitle: String {
@@ -8085,7 +8718,8 @@ private struct NexusEmojiPickerPanel: View {
 }
 
 private enum EmojiCategory: String, CaseIterable, Identifiable {
-    case recent, faces, animals, food, activities, travel, objects, symbols
+    case recent, faces, people, animals, food, activities, travel, objects
+    case symbols, flags
 
     var id: String { rawValue }
 
@@ -8093,12 +8727,14 @@ private enum EmojiCategory: String, CaseIterable, Identifiable {
         switch self {
         case .recent: "🕘"
         case .faces: "😀"
+        case .people: "👋"
         case .animals: "🐶"
         case .food: "🍔"
         case .activities: "⚽️"
         case .travel: "🚙"
         case .objects: "💡"
         case .symbols: "❤️"
+        case .flags: "🏳️"
         }
     }
 
@@ -8106,38 +8742,190 @@ private enum EmojiCategory: String, CaseIterable, Identifiable {
         switch self {
         case .recent: copy("Недавно использованные", "Recently used")
         case .faces: copy("Эмоции", "Smileys & emotion")
-        case .animals: copy("Животные", "Animals")
-        case .food: copy("Еда", "Food")
+        case .people: copy("Люди и жесты", "People & gestures")
+        case .animals: copy("Животные и природа", "Animals & nature")
+        case .food: copy("Еда и напитки", "Food & drink")
         case .activities: copy("Активности", "Activities")
-        case .travel: copy("Путешествия", "Travel")
+        case .travel: copy("Путешествия и места", "Travel & places")
         case .objects: copy("Предметы", "Objects")
         case .symbols: copy("Символы", "Symbols")
+        case .flags: copy("Флаги", "Flags")
         }
     }
 
+    /// RGI Unicode sequences rendered by the operating system's emoji font.
+    /// No third-party bitmap artwork or proprietary emoji pack ships in the
+    /// application bundle.
     var emoji: [String] {
         switch self {
         case .recent:
-            ["🫡", "👀", "🥲", "😘", "🐸", "😱", "🥳", "😅", "✅", "⛔️", "🔥", "❤️", "👍", "🙏", "😂", "🤔"]
+            Self.list("""
+                🫡 👀 🥲 😘 🐸 😱 🥳 😅 ✅ ⛔️ 🔥 ❤️ 👍 🙏 😂 🤔 👋 🎉 💯 🤍 🫶 😭 ✨
+                """)
         case .faces:
-            ["😀", "😃", "😄", "😁", "😆", "🥹", "😅", "😂", "🤣", "🥲", "😊", "😇", "🙂", "🙃", "😉", "😌", "😍", "🥰", "😘", "😗", "😙", "😚", "😋", "😛", "😝", "😜", "🤪", "🤨", "🧐", "🤓", "😎", "🥸", "🤩", "🥳", "😏", "😒", "😞", "😔", "😟", "😕"]
+            Self.list("""
+                😀 😃 😄 😁 😆 😅 😂 🤣 🥲 🥹 😊 😇 🙂 🙃 😉 😌 😍 🥰 😘 😗 😙 😚
+                😋 😛 😝 😜 🤪 🤨 🧐 🤓 😎 🥸 🤩 🥳 😏 😒 😞 😔 😟 😕 🙁 ☹️ 😣
+                😖 😫 😩 🥺 😢 😭 😮‍💨 😤 😠 😡 🤬 🤯 😳 🥵 🥶 😱 😨 😰 😥 😓 🫣
+                🤗 🫡 🤔 🫢 🤭 🤫 🤥 😶 😶‍🌫️ 😐 😑 😬 🫨 🫠 🙄 😯 😦 😧 😮 😲 🥱
+                😴 🤤 😪 😵 😵‍💫 🫥 🤐 🥴 🤢 🤮 🤧 😷 🤒 🤕 🤑 🤠 😈 👿 👹 👺
+                🤡 💩 👻 💀 ☠️ 👽 👾 🤖 🎃 😺 😸 😹 😻 😼 😽 🙀 😿 😾 🙈 🙉 🙊
+                💋 💌 💘 💝 💖 💗 💓 💞 💕 💟 ❣️ 💔 ❤️‍🔥 ❤️‍🩹 ❤️ 🧡 💛 💚 💙 💜
+                🤎 🖤 🤍 💯 💢 💥 💫 💦 💨 🕳️ 💬 👁️‍🗨️ 🗨️ 🗯️ 💭 💤
+                """)
+        case .people:
+            Self.list("""
+                👋 🤚 🖐️ ✋ 🖖 🫱 🫲 🫳 🫴 🫷 🫸 👌 🤌 🤏 ✌️ 🤞 🫰 🤟 🤘 🤙
+                👈 👉 👆 👇 ☝️ 🫵 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 🫶 👐 🤲 🤝 🙏 ✍️ 💅
+                🤳 💪 🦾 🦿 🦵 🦶 👂 🦻 👃 🧠 🫀 🫁 🦷 🦴 👀 👁️ 👅 👄 🫦 👶
+                🧒 👦 👧 🧑 👱 👨 🧔‍♂️ 🧔 👩 🧔‍♀️ 🧓 👴 👵 🙍 🙎 🙅 🙆 💁 🙋
+                🧏 🙇 🤦 🤷 👮 🕵️ 💂 🥷 👷 🫅 🤴 👸 👳 👲 🧕 🤵 👰 🤰 🫃 🫄
+                🤱 👼 🎅 🤶 🦸 🦹 🧙 🧚 🧛 🧜 🧝 🧞 🧟 💆 💇 🚶 🧍 🧎 🏃 💃
+                🕺 🕴️ 👯 🧖 🧗 🤺 🏇 ⛷️ 🏂 🏌️ 🏄 🚣 🏊 ⛹️ 🏋️ 🚴 🚵 🤸 🤼
+                🤽 🤾 🤹 🧘 🛀 🛌 👭 👫 👬 💏 💑 🗣️ 👤 👥 🫂 👣 🧑‍⚕️ 🧑‍🎓
+                🧑‍🏫 🧑‍⚖️ 🧑‍🌾 🧑‍🍳 🧑‍🔧 🧑‍🏭 🧑‍💼 🧑‍🔬 🧑‍💻 🧑‍🎤 🧑‍🎨
+                🧑‍✈️ 🧑‍🚀 🧑‍🚒
+                """)
         case .animals:
-            ["🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐻‍❄️", "🐨", "🐯", "🦁", "🐮", "🐷", "🐸", "🐵", "🐔", "🐧", "🐦", "🦄"]
+            Self.list("""
+                🐵 🐒 🦍 🦧 🐶 🐕 🦮 🐕‍🦺 🐩 🐺 🦊 🦝 🐱 🐈 🐈‍⬛ 🦁 🐯 🐅
+                🐆 🐴 🫎 🫏 🐎 🦄 🦓 🦌 🦬 🐮 🐂 🐃 🐄 🐷 🐖 🐗 🐽 🐏 🐑
+                🐐 🐪 🐫 🦙 🦒 🐘 🦣 🦏 🦛 🐭 🐁 🐀 🐹 🐰 🐇 🐿️ 🦫 🦔 🦇
+                🐻 🐻‍❄️ 🐨 🐼 🦥 🦦 🦨 🦘 🦡 🐾 🦃 🐔 🐓 🐣 🐤 🐥 🐦 🐧
+                🕊️ 🦅 🦆 🦢 🦉 🦤 🪶 🦩 🦚 🦜 🪽 🐦‍⬛ 🪿 🐦‍🔥 🐸 🐊 🐢 🦎
+                🐍 🐲 🐉 🦕 🦖 🐳 🐋 🐬 🦭 🐟 🐠 🐡 🦈 🐙 🐚 🪸 🪼 🐌 🦋
+                🐛 🐜 🐝 🪲 🐞 🦗 🪳 🕷️ 🕸️ 🦂 🦟 🪰 🪱 🦠 💐 🌸 💮 🪷 🏵️
+                🌹 🥀 🌺 🌻 🌼 🌷 🪻 🌱 🪴 🌲 🌳 🌴 🌵 🌾 🌿 ☘️ 🍀 🍁 🍂 🍃
+                🍄 🍄‍🟫 🪹 🪺 🪨 🌍 🌎 🌏 🌕 🌖 🌗 🌘 🌑 🌒 🌓 🌔 🌙 🌚 🌛
+                🌜 ☀️ 🌝 🌞 ⭐️ 🌟 🌠 ☁️ ⛅️ ⛈️ 🌤️ 🌥️ 🌦️ 🌧️ 🌨️ 🌩️ 🌪️ 🌫️
+                🌈 ☂️ ☔️ ⚡️ ❄️ ☃️ ⛄️ ☄️ 🔥 💧 🌊
+                """)
         case .food:
-            ["🍏", "🍎", "🍐", "🍊", "🍋", "🍌", "🍉", "🍇", "🍓", "🫐", "🍒", "🍑", "🥭", "🍍", "🥥", "🥝", "🍅", "🥑", "🍔", "🍕"]
+            Self.list("""
+                🍏 🍎 🍐 🍊 🍋 🍋‍🟩 🍌 🍉 🍇 🍓 🫐 🍈 🍒 🍑 🥭 🍍 🥥 🥝 🍅
+                🍆 🥑 🫛 🥦 🥬 🥒 🌶️ 🫑 🌽 🥕 🫒 🧄 🧅 🥔 🍠 🫚 🫘 🥐 🥯
+                🍞 🥖 🫓 🥨 🥞 🧇 🧀 🍖 🍗 🥩 🥓 🍔 🍟 🍕 🌭 🥪 🌮 🌯 🫔 🥙
+                🧆 🥚 🍳 🥘 🍲 🫕 🥣 🥗 🍿 🧈 🧂 🥫 🍱 🍘 🍙 🍚 🍛 🍜 🍝
+                🍢 🍣 🍤 🍥 🥮 🍡 🥟 🥠 🥡 🦀 🦞 🦐 🦑 🦪 🍦 🍧 🍨 🍩 🍪
+                🎂 🍰 🧁 🥧 🍫 🍬 🍭 🍮 🍯 🍼 🥛 ☕️ 🫖 🍵 🍶 🍾 🍷 🍸 🍹 🍺
+                🍻 🥂 🥃 🫗 🥤 🧋 🧃 🧉 🧊 🥢 🍽️ 🍴 🥄 🔪 🫙 🏺
+                """)
         case .activities:
-            ["⚽️", "🏀", "🏈", "⚾️", "🥎", "🎾", "🏐", "🏉", "🥏", "🎱", "🪀", "🏓", "🏸", "🏒", "⛳️", "🛹", "🎿", "🏆", "🎯", "🎮"]
+            Self.list("""
+                ⚽️ 🏀 🏈 ⚾️ 🥎 🎾 🏐 🏉 🥏 🎱 🪀 🏓 🏸 🏒 🏑 🥍 🏏 🪃 🥅
+                ⛳️ 🪁 🏹 🎣 🤿 🥊 🥋 🎽 🛹 🛼 🛷 ⛸️ 🥌 🎿 ⛷️ 🏂 🪂 🏋️ 🤼
+                🤸 ⛹️ 🤺 🤾 🏌️ 🏇 🧘 🏄 🏊 🤽 🚣 🧗 🚵 🚴 🏆 🥇 🥈 🥉 🏅
+                🎖️ 🏵️ 🎗️ 🎫 🎟️ 🎪 🤹 🎭 🩰 🎨 🎬 🎤 🎧 🎼 🎹 🥁 🪘 🪇 🎷
+                🎺 🪗 🎸 🪕 🎻 🪈 🎲 ♟️ 🎯 🎳 🎮 🎰 🧩 🪄 🎉 🎊 🎈 🎁 🎀 🪅
+                🪩 🎆 🎇 🧨 ✨ 🎑 🎄 🎋 🎍
+                """)
         case .travel:
-            ["🚗", "🚕", "🚙", "🚌", "🚎", "🏎️", "🚓", "🚑", "🚒", "🚐", "🛻", "🚚", "🏍️", "🚲", "✈️", "🚀", "🚁", "⛵️", "🚆", "🚇"]
+            Self.list("""
+                🚗 🚕 🚙 🚌 🚎 🏎️ 🚓 🚑 🚒 🚐 🛻 🚚 🚛 🚜 🦯 🦽 🦼 🛴 🚲
+                🛵 🏍️ 🛺 🚨 🚔 🚍 🚘 🚖 🛞 🚡 🚠 🚟 🚃 🚋 🚞 🚝 🚄 🚅 🚈
+                🚂 🚆 🚇 🚊 🚉 ✈️ 🛫 🛬 🛩️ 💺 🛰️ 🚀 🛸 🚁 🛶 ⛵️ 🚤 🛥️ 🛳️
+                ⛴️ 🚢 ⚓️ 🛟 ⛽️ 🚧 🚦 🚥 🗺️ 🗿 🗽 🗼 🏰 🏯 🏟️ 🎡 🎢 🎠 ⛲️
+                ⛱️ 🏖️ 🏝️ 🏜️ 🌋 ⛰️ 🏔️ 🗻 🏕️ ⛺️ 🛖 🏠 🏡 🏘️ 🏚️ 🏗️ 🏭
+                🏢 🏬 🏣 🏤 🏥 🏦 🏨 🏪 🏫 🏩 💒 🏛️ ⛪️ 🕌 🕍 🛕 🕋 ⛩️ 🛤️
+                🛣️ 🗾 🎑 🏞️ 🌅 🌄 🌠 🎇 🎆 🌇 🌆 🏙️ 🌃 🌌 🌉 🌁
+                """)
         case .objects:
-            ["⌚️", "📱", "💻", "⌨️", "🖥️", "🖨️", "🖱️", "📷", "📸", "📹", "🎥", "📞", "☎️", "💡", "🔦", "📚", "✏️", "📌", "🔑", "🎁"]
+            Self.list("""
+                ⌚️ 📱 📲 💻 ⌨️ 🖥️ 🖨️ 🖱️ 🖲️ 🕹️ 🗜️ 💽 💾 💿 📀 📼 📷 📸
+                📹 🎥 📽️ 🎞️ 📞 ☎️ 📟 📠 📺 📻 🎙️ 🎚️ 🎛️ 🧭 ⏱️ ⏲️ ⏰ 🕰️
+                ⌛️ ⏳ 📡 🔋 🪫 🔌 💡 🔦 🕯️ 🪔 🧯 🛢️ 💸 💵 💴 💶 💷 🪙 💰 💳
+                💎 ⚖️ 🪜 🧰 🪛 🔧 🔨 ⚒️ 🛠️ ⛏️ 🪚 🔩 ⚙️ 🪤 🧱 ⛓️ ⛓️‍💥 🧲 🔫
+                💣 🧨 🪓 🔪 🗡️ ⚔️ 🛡️ 🚬 ⚰️ 🪦 ⚱️ 🏺 🔮 📿 🧿 🪬 💈 ⚗️ 🔭
+                🔬 🕳️ 🩹 🩺 🩻 🩼 💊 💉 🩸 🧬 🦠 🧫 🧪 🌡️ 🧹 🪠 🧺 🧻 🚽
+                🚿 🛁 🪥 🪒 🧼 🫧 🪥 🧽 🪣 🧴 🛎️ 🔑 🗝️ 🚪 🪑 🛋️ 🛏️ 🪞 🪟
+                🧳 🛒 🎁 🎈 🎏 🎀 🪄 🪅 🪆 🧸 🪀 🪁 🧩 ♟️ 🃏 🀄️ 🎴 🎭 🖼️
+                🎨 🧵 🪡 🧶 🪢 👓 🕶️ 🥽 🥼 🦺 👔 👕 👖 🧣 🧤 🧥 🧦 👗 👘
+                🥻 🩱 🩲 🩳 👙 👚 🪭 👛 👜 👝 🛍️ 🎒 🩴 👞 👟 🥾 🥿 👠 👡
+                🩰 👢 🪮 👑 👒 🎩 🎓 🧢 🪖 ⛑️ 📚 📖 🔖 🧾 📰 🗞️ 📓 📔 📒
+                📕 📗 📘 📙 📑 🏷️ ✉️ 📧 📨 📩 📤 📥 📦 📫 📪 📬 📭 📮 🗳️
+                ✏️ ✒️ 🖋️ 🖊️ 🖌️ 🖍️ 📝 💼 📁 📂 🗂️ 📅 📆 🗒️ 🗓️ 📇 📈 📉
+                📊 📋 📌 📍 📎 🖇️ 📏 📐 ✂️ 🗃️ 🗄️ 🗑️ 🔒 🔓 🔏 🔐
+                """)
         case .symbols:
-            ["❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💔", "❣️", "💕", "💞", "💓", "💗", "💖", "💘", "💝", "✅", "❌"]
+            Self.list("""
+                ❤️ 🧡 💛 💚 💙 💜 🤎 🖤 🤍 🩷 🩵 🩶 💔 ❣️ 💕 💞 💓 💗 💖
+                💘 💝 💟 ❤️‍🔥 ❤️‍🩹 💯 💢 💥 💫 💦 💨 🕳️ 💣 💬 👁️‍🗨️ 🗨️ 🗯️
+                💭 💤 🔥 ✨ ✅ ❌ ❎ ➕ ➖ ➗ ✖️ 🟰 ♾️ ‼️ ⁉️ ❓ ❔ ❕ ❗️ 〰️ ©️
+                ®️ ™️ #️⃣ *️⃣ 0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣ 🔟 🔴 🟠 🟡
+                🟢 🔵 🟣 🟤 ⚫️ ⚪️ 🟥 🟧 🟨 🟩 🟦 🟪 🟫 ⬛️ ⬜️ ◼️ ◻️ ◾️ ◽️
+                ▪️ ▫️ 🔶 🔷 🔸 🔹 🔺 🔻 💠 🔘 🔳 🔲 ▶️ ⏩ ⏭️ ⏯️ ◀️ ⏪ ⏮️
+                🔼 ⏫ 🔽 ⏬ ⏸️ ⏹️ ⏺️ ⏏️ 🎦 🔅 🔆 📶 🛜 📳 📴 ♀️ ♂️ ⚧️ ✖️
+                ➰ ➿ 〽️ ✳️ ✴️ ❇️ ♻️ ⚜️ 🔱 📛 🔰 ⭕️ ☑️ ✔️ ☺️ ☹️ ☠️ ☮️ ✝️
+                ☪️ 🕉️ ☸️ ✡️ 🔯 🕎 ☯️ ☦️ 🛐 ⛎ ♈️ ♉️ ♊️ ♋️ ♌️ ♍️ ♎️ ♏️
+                ♐️ ♑️ ♒️ ♓️ 🆔 ⚛️ ☢️ ☣️ 📴 📳 🈶 🈚️ 🈸 🈺 🈷️ ✴️ 🆚 🉑
+                💮 🉐 ㊙️ ㊗️ 🈴 🈵 🈹 🈲 🅰️ 🅱️ 🆎 🆑 🅾️ 🆘 ❌ ⛔️ 📛 🚫
+                💢 ♨️ 🚷 🚯 🚳 🚱 🔞 📵 🚭 ❗️ ❕ ❓ ❔ ‼️ ⁉️ 💯 🔅 🔆 ⚠️ 🚸
+                🔱 ⚜️ 🔰 ♻️ ✅ 🈯️ 💹 ❇️ ✳️ ❎ 🌐 💠 Ⓜ️ 🌀 💤 🏧 🚾 ♿️ 🅿️
+                🛗 🈳 🈂️ 🛂 🛃 🛄 🛅 🚹 🚺 🚼 ⚧️ 🚻 🚮 🎦 📶 🈁 🔣 ℹ️ 🔤
+                🔡 🔠 🆖 🆗 🆙 🆒 🆕 🆓 0️⃣ 1️⃣ 2️⃣ 3️⃣ 4️⃣ 5️⃣ 6️⃣ 7️⃣ 8️⃣ 9️⃣
+                🔟 🔢 #️⃣ *️⃣ ⏏️ ▶️ ⏸️ ⏯️ ⏹️ ⏺️ ⏭️ ⏮️ ⏩ ⏪ 🔀 🔁 🔂
+                """)
+        case .flags:
+            Self.list("""
+                🏳️ 🏴 🏁 🚩 🏳️‍🌈 🏳️‍⚧️ 🏴‍☠️ 🇺🇳 🇷🇺 🇺🇦 🇧🇾 🇰🇿 🇦🇲 🇦🇿 🇬🇪
+                🇺🇿 🇰🇬 🇹🇯 🇹🇲 🇲🇩 🇩🇪 🇫🇷 🇮🇹 🇪🇸 🇵🇹 🇬🇧 🇮🇪 🇳🇱 🇧🇪 🇱🇺 🇨🇭
+                🇦🇹 🇵🇱 🇨🇿 🇸🇰 🇭🇺 🇷🇴 🇧🇬 🇬🇷 🇹🇷 🇸🇪 🇳🇴 🇫🇮 🇩🇰 🇮🇸 🇪🇪 🇱🇻
+                🇱🇹 🇷🇸 🇭🇷 🇸🇮 🇧🇦 🇲🇪 🇲🇰 🇦🇱 🇨🇾 🇲🇹 🇪🇺 🇺🇸 🇨🇦 🇲🇽 🇧🇷 🇦🇷
+                🇨🇱 🇨🇴 🇵🇪 🇺🇾 🇵🇾 🇧🇴 🇻🇪 🇨🇷 🇵🇦 🇨🇺 🇩🇴 🇯🇲 🇯🇵 🇨🇳 🇰🇷 🇮🇳
+                🇵🇰 🇧🇩 🇱🇰 🇳🇵 🇹🇭 🇻🇳 🇸🇬 🇲🇾 🇮🇩 🇵🇭 🇲🇳 🇭🇰 🇹🇼 🇦🇪 🇸🇦 🇶🇦
+                🇮🇱 🇵🇸 🇯🇴 🇱🇧 🇮🇶 🇮🇷 🇪🇬 🇲🇦 🇩🇿 🇹🇳 🇿🇦 🇳🇬 🇰🇪 🇪🇹 🇬🇭 🇦🇺
+                🇳🇿 🇫🇯 🇵🇬 🇦🇶
+                """)
         }
     }
 
     var searchableEmoji: [(String, String)] {
-        emoji.map { ($0, "\(rawValue) \($0)") }
+        emoji.map {
+            ($0, "\(rawValue) \(searchKeywords) \(Self.aliases[$0] ?? "") \($0)")
+        }
+    }
+
+    private var searchKeywords: String {
+        switch self {
+        case .recent: "recent recently недавно последние"
+        case .faces: "face smile emotion happy sad laugh cry лицо эмоции улыбка смех грусть слёзы сердце любовь"
+        case .people: "people person hand gesture body job люди человек рука жест тело профессия"
+        case .animals: "animal nature plant weather животное природа растение погода кот собака"
+        case .food: "food drink fruit meal еда напиток фрукт кофе десерт"
+        case .activities: "activity sport music game party активность спорт музыка игра праздник"
+        case .travel: "travel car train plane place house поездка машина поезд самолёт место дом"
+        case .objects: "object phone tool book clothes предмет телефон инструмент книга одежда"
+        case .symbols: "symbol heart check warning number arrow символ сердце галочка предупреждение число стрелка"
+        case .flags: "flag country флаг страна"
+        }
+    }
+
+    private static let aliases: [String: String] = [
+        "😂": "laughing смех смеюсь",
+        "😭": "cry crying плач слёзы",
+        "😍": "love eyes влюблён",
+        "😘": "kiss поцелуй",
+        "🤔": "thinking думаю мысль",
+        "👍": "like yes хорошо да",
+        "👎": "dislike no плохо нет",
+        "🙏": "please thanks prayer спасибо пожалуйста молитва",
+        "🔥": "fire hot огонь",
+        "❤️": "heart love красное сердце любовь",
+        "✅": "check done готово галочка",
+        "❌": "cross cancel ошибка отмена",
+        "🎉": "party celebration праздник поздравление",
+        "🚗": "car машина автомобиль",
+        "✈️": "plane flight самолёт полёт",
+        "☕️": "coffee кофе",
+        "🎁": "gift present подарок",
+    ]
+
+    private static func list(_ source: String) -> [String] {
+        var seen = Set<String>()
+        return source
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+            .filter { seen.insert($0).inserted }
     }
 }
 
@@ -8156,109 +8944,78 @@ private struct AttachmentPickerSheet: View {
         ZStack {
             sheetBackground.ignoresSafeArea()
 
-            VStack(spacing: 12) {
+            VStack(spacing: 14) {
                 attachmentHeader
                     .nexusStaggeredEntrance(index: 0, offset: 7)
 
-                NexusLiquidContainer(spacing: 10) {
-                    VStack(spacing: 10) {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                    ],
+                    spacing: 10
+                ) {
 #if canImport(PhotosUI)
-                        if capabilities.allows(.photo)
-                            || capabilities.allows(.video)
-                        {
-                            Button(action: choosePhoto) {
-                                NexusLiquidPanel(cornerRadius: 28) {
-                                    HStack(spacing: 14) {
-                                        Image(systemName:
-                                            "photo.on.rectangle.angled"
-                                        )
-                                        .font(.system(size: 28, weight: .medium))
-                                        .foregroundStyle(NexusColor.electricBlue)
-                                        .frame(width: 52, height: 52)
-                                        .background(
-                                            NexusColor.electricBlue.opacity(0.14),
-                                            in: RoundedRectangle(
-                                                cornerRadius: 17,
-                                                style: .continuous
-                                            )
-                                        )
-
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(copy(
-                                                "Фото и видео",
-                                                "Photos and videos"
-                                            ))
-                                            .font(.system(
-                                                size: 17,
-                                                weight: .semibold
-                                            ))
-                                            Text(copy(
-                                                "Открыть системную медиатеку",
-                                                "Open the system photo library"
-                                            ))
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(
-                                                NexusColor.textSecondary
-                                            )
-                                        }
-                                        Spacer(minLength: 0)
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(
-                                                size: 14,
-                                                weight: .semibold
-                                            ))
-                                            .foregroundStyle(
-                                                NexusColor.textSecondary
-                                            )
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 82)
-                                    .contentShape(Rectangle())
-                                }
-                            }
-                            .buttonStyle(NexusLiquidPressStyle())
-                            .nexusStaggeredEntrance(index: 1, offset: 9)
-                            .accessibilityHint(copy(
-                                "Открывает системный выбор без копирования всей медиатеки",
-                                "Opens the system picker without reading the whole library"
-                            ))
-                        }
+                    if capabilities.allows(.photo)
+                        || capabilities.allows(.video)
+                    {
+                        attachmentAction(
+                            title: copy("Фото и видео", "Photos & videos"),
+                            subtitle: copy("Медиатека", "Photo library"),
+                            systemName: "photo.on.rectangle.angled",
+                            action: choosePhoto
+                        )
+                        .accessibilityHint(copy(
+                            "Открывает системный выбор без доступа ко всей медиатеке",
+                            "Opens the system picker without reading the whole library"
+                        ))
+                    }
 #endif
-
-                        HStack(spacing: 10) {
-                            if capabilities.allows(.document) {
-                                quickAction(
-                                    title: copy("Файл", "File"),
-                                    systemName: "doc.fill",
-                                    action: chooseDocument
-                                )
-                            }
-                            if capabilities.allows(.voice) {
-                                quickAction(
-                                    title: copy("Голос", "Voice"),
-                                    systemName: "waveform",
-                                    action: chooseVoice
-                                )
-                            }
-                            if capabilities.allows(.videoNote) {
-                                quickAction(
-                                    title: copy("Кружок", "Video"),
-                                    systemName: "video.fill",
-                                    action: chooseVideoNote
-                                )
-                            }
-                        }
-                        .nexusStaggeredEntrance(index: 2, offset: 10)
+                    if capabilities.allows(.document) {
+                        attachmentAction(
+                            title: copy("Файл", "File"),
+                            subtitle: copy("Документ", "Document"),
+                            systemName: "doc.fill",
+                            action: chooseDocument
+                        )
+                    }
+                    if capabilities.allows(.voice) {
+                        attachmentAction(
+                            title: copy("Голос", "Voice"),
+                            subtitle: copy("Записать", "Record"),
+                            systemName: "waveform",
+                            action: chooseVoice
+                        )
+                    }
+                    if capabilities.allows(.videoNote) {
+                        attachmentAction(
+                            title: copy("Кружок", "Video note"),
+                            subtitle: copy("Камера", "Camera"),
+                            systemName: "video.fill",
+                            action: chooseVideoNote
+                        )
                     }
                 }
+                .nexusStaggeredEntrance(index: 1, offset: 9)
                 .padding(.horizontal, 18)
 
-                Spacer(minLength: 0)
+                Label(
+                    copy(
+                        "Вы отправляете только выбранный файл",
+                        "Only the file you choose is shared"
+                    ),
+                    systemImage: "lock.shield"
+                )
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(NexusColor.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 22)
+                .nexusStaggeredEntrance(index: 2, offset: 7)
 
-                attachmentToolbar
-                    .nexusStaggeredEntrance(index: 3, offset: 9)
+                Spacer(minLength: 8)
             }
-            .padding(.bottom, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
         }
     }
 
@@ -8274,141 +9031,80 @@ private struct AttachmentPickerSheet: View {
     }
 
     private var attachmentHeader: some View {
-        ZStack {
-            Text(copy("Вложения", "Attachments"))
-                .font(.system(size: 17, weight: .semibold))
-
-            HStack {
-                Button(action: dismiss.callAsFunction) {
-                    NexusLiquidOrb {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 20, weight: .medium))
-                            .frame(width: 48, height: 48)
-                            .contentShape(Circle())
-                    }
-                }
-                .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel(copy("Закрыть", "Close"))
-
-                Spacer(minLength: 0)
-
-                Button(action: dismiss.callAsFunction) {
-                    NexusLiquidOrb {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 15, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                }
-                .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel(copy("Свернуть", "Collapse"))
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(copy("Вложения", "Attachments"))
+                    .font(.system(size: 20, weight: .bold))
+                Text(copy(
+                    "Что отправить в чат?",
+                    "What would you like to send?"
+                ))
+                .font(.system(size: 13))
+                .foregroundStyle(NexusColor.textSecondary)
             }
-            .padding(.horizontal, 16)
+
+            Spacer(minLength: 0)
+
+            Button(action: dismiss.callAsFunction) {
+                NexusLiquidOrb {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .accessibilityLabel(copy("Закрыть", "Close"))
         }
+        .padding(.horizontal, 18)
         .frame(height: NexusConversationMetric.attachmentHeaderHeight)
     }
 
-    private var attachmentToolbar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            NexusLiquidCapsule {
-                HStack(alignment: .top, spacing: 3) {
-#if canImport(PhotosUI)
-                    if capabilities.allows(.photo)
-                        || capabilities.allows(.video)
-                    {
-                        attachmentButton(
-                            title: copy("Галерея", "Gallery"),
-                            systemName: "photo.on.rectangle",
-                            isSelected: true,
-                            action: choosePhoto
-                        )
-                    }
-#endif
-                    if capabilities.allows(.document) {
-                        attachmentButton(
-                            title: copy("Файл", "File"),
-                            systemName: "doc.fill",
-                            isSelected: false,
-                            action: chooseDocument
-                        )
-                    }
-                    if capabilities.allows(.voice) {
-                        attachmentButton(
-                            title: copy("Голос", "Voice"),
-                            systemName: "waveform",
-                            isSelected: false,
-                            action: chooseVoice
-                        )
-                    }
-                    if capabilities.allows(.videoNote) {
-                        attachmentButton(
-                            title: copy("Кружок", "Video"),
-                            systemName: "video.fill",
-                            isSelected: false,
-                            action: chooseVideoNote
-                        )
-                    }
-                }
-                .padding(4)
-            }
-        }
-        .contentMargins(.horizontal, 18, for: .scrollContent)
-        .frame(height: NexusConversationMetric.attachmentToolbarHeight)
-    }
-
-    private func quickAction(
+    private func attachmentAction(
         title: String,
+        subtitle: String,
         systemName: String,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             NexusLiquidPanel(cornerRadius: 24) {
-                VStack(spacing: 7) {
+                HStack(spacing: 12) {
                     Image(systemName: systemName)
-                        .font(.system(size: 23, weight: .semibold))
-                        .foregroundStyle(NexusColor.electricBlue)
-                    Text(title)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(NexusColor.textPrimary)
-                        .lineLimit(1)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            Color.primary.opacity(0.09),
+                            in: RoundedRectangle(
+                                cornerRadius: 15,
+                                style: .continuous
+                            )
+                        )
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(NexusColor.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        Text(subtitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(NexusColor.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
-                .frame(height: 76)
+                .frame(height: NexusConversationMetric.attachmentActionHeight)
                 .contentShape(Rectangle())
             }
         }
         .buttonStyle(NexusLiquidPressStyle())
         .frame(maxWidth: .infinity)
-    }
-
-    private func attachmentButton(
-        title: String,
-        systemName: String,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: systemName)
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(isSelected
-                        ? NexusColor.electricBlue : NexusColor.textPrimary)
-                    .frame(width: 52, height: 42)
-                Text(title)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected
-                        ? NexusColor.electricBlue : NexusColor.textPrimary)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(width: 68, height: 66, alignment: .top)
-            .background(
-                isSelected ? NexusColor.electricBlue.opacity(0.11) : .clear,
-                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(subtitle)")
     }
 }
 
@@ -8568,7 +9264,7 @@ private struct VoiceRecordingSheet: View {
                                 )
                                 .frame(width: 66, height: 66)
                             if recorder.isPreparing {
-                                ProgressView()
+                                ProgressView().tint(NexusColor.loadingIndicator)
                                     .controlSize(.regular)
                                     .tint(.white)
                             } else {
@@ -9152,7 +9848,7 @@ private struct VideoNoteRecordingSheet: View {
             || presentationPhase == .finishing
             || presentationPhase == .cancelling
         {
-            ProgressView()
+            ProgressView().tint(NexusColor.loadingIndicator)
                 .controlSize(.small)
                 .tint(.white)
         } else {
@@ -9304,7 +10000,7 @@ private struct VideoNoteRecordingSheet: View {
                             : Color.white.opacity(0.08)
                     )
                     if isFinishing || pendingCommand == .cancel {
-                        ProgressView()
+                        ProgressView().tint(NexusColor.loadingIndicator)
                             .controlSize(.regular)
                             .tint(.white)
                     } else if presentationPhase == .failed {
@@ -10035,6 +10731,10 @@ private struct MediaAttachmentCard: View {
             url: url,
             transaction: Transaction(
                 animation: reduceMotion ? nil : NexusMotion.quick
+            ),
+            targetSize: ConversationMediaDecodeSizing.photoTargetSize(
+                kind: attachment.kind,
+                albumCellSize: albumCellSize
             )
         ) { phase in
             switch phase {
@@ -10066,7 +10766,7 @@ private struct MediaAttachmentCard: View {
     private var imageProgress: some View {
         ZStack {
             Color.primary.opacity(0.055)
-            ProgressView().tint(NexusColor.cyan)
+            ProgressView().tint(NexusColor.loadingIndicator)
         }
     }
 
@@ -10088,6 +10788,10 @@ private struct MediaAttachmentCard: View {
                     store: store,
                     attachment: attachment,
                     url: url,
+                    posterTargetSize: ConversationMediaDecodeSizing
+                        .loopingVideoPosterTargetSize(
+                            albumCellSize: albumCellSize
+                        ),
                     viewerTitle: viewerTitle,
                     messageDate: messageDate,
                     canDelete: canDelete,
@@ -10180,7 +10884,7 @@ private struct MediaAttachmentCard: View {
                     title: attachment.fileName ?? copy("Документ", "Document")
                 )
                 if documentIsLoading {
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .controlSize(.small)
                         .tint(mediaAccent)
                         .padding(.trailing, 4)
@@ -10222,9 +10926,9 @@ private struct MediaAttachmentCard: View {
                             colorScheme == .dark ? 0.11 : 0.065
                         ))
 
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .controlSize(.regular)
-                        .tint(NexusColor.cyan)
+                        .tint(NexusColor.loadingIndicator)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     Text(title)
@@ -10240,7 +10944,9 @@ private struct MediaAttachmentCard: View {
             .accessibilityElement(children: .combine)
         } else {
             HStack(spacing: NexusSpacing.sm) {
-                ProgressView().controlSize(.small).tint(NexusColor.cyan)
+                ProgressView().tint(NexusColor.loadingIndicator)
+                    .controlSize(.small)
+                    .tint(NexusColor.loadingIndicator)
                 Text(title)
                     .font(.caption)
                     .foregroundStyle(NexusColor.textSecondary)
@@ -10477,16 +11183,20 @@ private struct MediaAttachmentCard: View {
 private struct NativeVideoAttachment: View {
     @Bindable var store: MessagingStore
     @State private var playbackURL: URL?
-    @State private var player: AVPlayer?
+    @State private var playbackSession = InlineVideoPlaybackSession()
     @State private var didFail = false
     @State private var presentsViewer = false
+    @State private var inlineSurfaceIsVisible = false
+    @State private var preparationGeneration: UInt64 = 0
     @State private var playbackToken = MediaPlaybackCoordinator.Token()
     @Namespace private var mediaViewerTransitionNamespace
     @Environment(\.nexusVideoNotePresentation) private var isVideoNote
     @Environment(\.nexusLoopingSilentVideoPresentation)
     private var isLoopingSilentVideo
+    @Environment(\.scenePhase) private var scenePhase
     let attachment: MediaAttachment
     let url: URL
+    let posterTargetSize: CGSize
     let viewerTitle: String
     let messageDate: Date
     let canDelete: Bool
@@ -10498,6 +11208,7 @@ private struct NativeVideoAttachment: View {
         store: MessagingStore,
         attachment: MediaAttachment,
         url: URL,
+        posterTargetSize: CGSize,
         viewerTitle: String,
         messageDate: Date,
         canDelete: Bool,
@@ -10508,6 +11219,7 @@ private struct NativeVideoAttachment: View {
         self.store = store
         self.attachment = attachment
         self.url = url
+        self.posterTargetSize = posterTargetSize
         self.viewerTitle = viewerTitle
         self.messageDate = messageDate
         self.canDelete = canDelete
@@ -10537,29 +11249,64 @@ private struct NativeVideoAttachment: View {
                     style: .continuous
                 )))
             .task(id: url) {
-                player?.pause()
+                preparationGeneration &+= 1
+                let generation = preparationGeneration
+                if playbackSession.isPrepared(for: url),
+                   let preparedURL = playbackSession.preparedURL
+                {
+                    guard generation == preparationGeneration else { return }
+                    playbackURL = preparedURL
+                    didFail = false
+                    return
+                }
+                playbackSession.resetPreparation()
                 playbackURL = nil
-                player = nil
                 didFail = false
                 do {
                     let resolved = try await NexusPlaybackResourceResolver.shared
                         .playbackURL(for: url)
+                    try Task.checkCancellation()
+                    guard generation == preparationGeneration else { return }
+                    playbackSession.prepare(
+                        sourceURL: url,
+                        playbackURL: resolved,
+                        isMuted: isLoopingSilentVideo
+                    )
                     playbackURL = resolved
-                    let preparedPlayer = AVPlayer(url: resolved)
-                    preparedPlayer.isMuted = isLoopingSilentVideo
-                    player = preparedPlayer
                 } catch is CancellationError {
                     return
                 } catch {
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled,
+                          generation == preparationGeneration
+                    else { return }
                     didFail = true
                     failure()
                 }
             }
+            .onAppear {
+                inlineSurfaceIsVisible = true
+                synchronizePlaybackVisibility()
+                playbackSession.setSceneActive(scenePhase == .active)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                playbackSession.setSceneActive(phase == .active)
+            }
+            .onDisappear {
+                inlineSurfaceIsVisible = false
+                preparationGeneration &+= 1
+                synchronizePlaybackVisibility()
+            }
+            .onChange(of: presentsViewer) { _, _ in
+                // `fullScreenCover` normally keeps its presenter mounted. The
+                // explicit OR also makes the shared-player handoff safe if a
+                // future container emits presenter `onDisappear` while the
+                // expanded surface is active.
+                synchronizePlaybackVisibility()
+            }
             .ordinaryVideoPreview(isPresented: $presentsViewer) {
-                if let player, let playbackURL {
+                if let playbackURL {
                     OrdinaryVideoPreviewSheet(
-                        player: player,
+                        player: playbackSession.player,
                         playbackToken: playbackToken,
                         playbackURL: playbackURL,
                         title: viewerTitle,
@@ -10582,7 +11329,10 @@ private struct NativeVideoAttachment: View {
     @ViewBuilder
     private var content: some View {
         Group {
-            if let playbackURL, let player {
+            if let playbackURL,
+               playbackSession.isPrepared(for: url)
+            {
+                let player = playbackSession.player
                 if isVideoNote {
                     PreparedVideoNoteAttachment(
                         player: player,
@@ -10591,11 +11341,19 @@ private struct NativeVideoAttachment: View {
                 } else if isLoopingSilentVideo {
                     PreparedLoopingVideoAttachment(
                         player: player,
+                        posterTargetSize: posterTargetSize,
                         posterPhase: store.posterResourcePhase(
                             for: attachment
                         ),
                         posterFailure: {
                             store.posterPlaybackFailed(attachment)
+                        },
+                        autoplayEligibilityChanged: {
+                            playbackSession
+                                .setSilentLoopAutoplayEligible($0)
+                        },
+                        restartLoop: {
+                            playbackSession.restartSilentLoopFromBeginning()
                         },
                         failure: failure
                     )
@@ -10633,9 +11391,15 @@ private struct NativeVideoAttachment: View {
                     systemImage: "video.slash"
                 )
             } else {
-                ProgressView().tint(NexusColor.cyan)
+                ProgressView().tint(NexusColor.loadingIndicator)
             }
         }
+    }
+
+    private func synchronizePlaybackVisibility() {
+        playbackSession.setVisible(
+            inlineSurfaceIsVisible || presentsViewer
+        )
     }
 
 }
@@ -10733,14 +11497,16 @@ private struct PreparedVideoAttachment: View {
 private struct PreparedLoopingVideoAttachment: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let player: AVPlayer
+    let posterTargetSize: CGSize
     let posterPhase: OrdinaryMediaPreparationPhase
     let posterFailure: () -> Void
+    let autoplayEligibilityChanged: (Bool) -> Void
+    let restartLoop: () -> Void
     let failure: () -> Void
     @State private var isPlaying = false
     @State private var hasPresentedVideoFrame = false
     @State private var posterDidSettle = false
     @State private var isVisible = false
-    @State private var playbackGeneration: UInt64 = 0
 
     var body: some View {
         ZStack {
@@ -10763,7 +11529,11 @@ private struct PreparedLoopingVideoAttachment: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            guard isVisible, reduceMotion, posterDidSettle else { return }
+            guard isVisible,
+                  reduceMotion,
+                  posterDidSettle,
+                  player.currentItem != nil
+            else { return }
             if isPlaying {
                 player.pause()
             } else {
@@ -10773,15 +11543,16 @@ private struct PreparedLoopingVideoAttachment: View {
         }
         .onAppear {
             isVisible = true
-            playbackGeneration &+= 1
             player.isMuted = true
             player.actionAtItemEnd = .none
-            synchronizePosterPhase(posterPhase)
+            if !posterDidSettle, !hasPresentedVideoFrame {
+                synchronizePosterPhase(posterPhase)
+            }
+            synchronizeAutoplayEligibility()
         }
         .onDisappear {
             isVisible = false
-            playbackGeneration &+= 1
-            player.pause()
+            autoplayEligibilityChanged(false)
             isPlaying = false
         }
         .onReceive(
@@ -10809,19 +11580,14 @@ private struct PreparedLoopingVideoAttachment: View {
         .onChange(of: posterPhase) { _, newPhase in
             synchronizePosterPhase(newPhase)
         }
-        .onChange(of: reduceMotion) { _, isEnabled in
-            if isEnabled {
-                player.pause()
-            } else {
-                beginPlaybackAfterPosterPresentation()
-            }
+        .onChange(of: reduceMotion) { _, _ in
+            synchronizeAutoplayEligibility()
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .AVPlayerItemDidPlayToEndTime,
             object: player.currentItem
         )) { _ in
-            player.seek(to: .zero)
-            if isVisible, !reduceMotion || isPlaying { player.play() }
+            restartLoop()
         }
         .onReceive(NotificationCenter.default.publisher(
             for: .AVPlayerItemFailedToPlayToEndTime,
@@ -10845,7 +11611,10 @@ private struct PreparedLoopingVideoAttachment: View {
     private var posterLayer: some View {
         switch posterPhase {
         case let .ready(url):
-            NexusRemoteImage(url: url) { phase in
+            NexusRemoteImage(
+                url: url,
+                targetSize: posterTargetSize
+            ) { phase in
                 switch phase {
                 case let .success(image):
                     image.resizable().scaledToFill()
@@ -10890,29 +11659,18 @@ private struct PreparedLoopingVideoAttachment: View {
 
     private func posterDecoded() {
         posterDidSettle = true
-        beginPlaybackAfterPosterPresentation()
+        synchronizeAutoplayEligibility()
     }
 
     private func posterTerminallyUnavailable() {
         posterDidSettle = true
-        beginPlaybackAfterPosterPresentation()
+        synchronizeAutoplayEligibility()
     }
 
-    private func beginPlaybackAfterPosterPresentation() {
-        guard isVisible, posterDidSettle, !reduceMotion else { return }
-        let generation = playbackGeneration
-        // Yield one main-actor turn so SwiftUI can commit the decoded poster
-        // before AVPlayer is allowed to replace it with its first frame.
-        Task { @MainActor in
-            await Task.yield()
-            guard isVisible,
-                  playbackGeneration == generation,
-                  posterDidSettle,
-                  !reduceMotion
-            else { return }
-            player.play()
-            isPlaying = true
-        }
+    private func synchronizeAutoplayEligibility() {
+        autoplayEligibilityChanged(
+            isVisible && posterDidSettle && !reduceMotion
+        )
     }
 }
 
@@ -11064,6 +11822,7 @@ private struct PreparedVideoNoteAttachment: View {
             playbackCoordinator?.deactivate(playbackToken)
             isPlaying = false
         } else {
+            guard player.currentItem != nil else { return }
             playbackCoordinator?.activate(playbackToken) {
                 player.pause()
                 isPlaying = false
@@ -11146,7 +11905,9 @@ private struct NativeAudioAttachment: View {
                 )
             } else {
                 HStack(spacing: NexusSpacing.sm) {
-                    ProgressView().controlSize(.small).tint(NexusColor.cyan)
+                    ProgressView().tint(NexusColor.loadingIndicator)
+                        .controlSize(.small)
+                        .tint(NexusColor.loadingIndicator)
                     Text(didFail ? "Аудио недоступно" : "Готовим аудио…")
                         .font(.caption)
                         .foregroundStyle(NexusColor.textSecondary)
@@ -12447,7 +13208,7 @@ private struct OrdinaryMediaViewerActionBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel(copy("Поделиться", "Share"))
         } else if case .loading = store.shareResourcePhase(for: attachment) {
-            ProgressView()
+            ProgressView().tint(NexusColor.loadingIndicator)
                 .tint(.white)
                 .frame(width: 42, height: 42)
                 .background(.ultraThinMaterial, in: Circle())
@@ -12474,7 +13235,7 @@ private struct OrdinaryMediaViewerActionBar: View {
         if case .loading = store.shareResourcePhase(for: attachment),
            pendingSave
         {
-            ProgressView()
+            ProgressView().tint(NexusColor.loadingIndicator)
                 .tint(.white)
                 .frame(width: 42, height: 42)
                 .background(.ultraThinMaterial, in: Circle())

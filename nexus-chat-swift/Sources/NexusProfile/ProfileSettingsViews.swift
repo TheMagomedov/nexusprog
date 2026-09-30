@@ -321,10 +321,7 @@ public struct ProfileEditorView: View {
           )
         )
       } catch {
-        store.presentLocalError(
-          (error as? LocalizedError)?.errorDescription
-            ?? "Не удалось прочитать выбранное изображение"
-        )
+        store.presentLocalError(ProfileStore.userFacingMessage(for: error))
       }
     }
 
@@ -460,10 +457,6 @@ public struct ActiveSessionsView: View {
       sessionContent
     }
     .profileGroupedListStyle()
-    .refreshable {
-      store.loadSessions()
-      await store.waitForSessionOperation()
-    }
     .navigationTitle("Устройства")
     .profileCompactNavigationTitle()
     .task {
@@ -494,7 +487,7 @@ public struct ActiveSessionsView: View {
         title: "Сессии недоступны",
         message: message,
         systemImage: "wifi.exclamationmark",
-        retry: store.loadSessions
+        retry: store.refreshSessions
       )
     case .loaded:
       if store.sessions.isEmpty {
@@ -518,7 +511,7 @@ public struct ActiveSessionsView: View {
               HStack {
                 Spacer()
                 if store.isRevokingOtherSessions {
-                  ProgressView().controlSize(.small)
+                  ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                 } else {
                   Text("Завершить другие сессии")
                 }
@@ -593,7 +586,7 @@ public struct ActiveSessionsView: View {
           store.revokeSession(session)
         } label: {
           if store.revokingSessionIDs.contains(session.id) {
-            ProgressView().controlSize(.small)
+            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
           } else {
             Image(systemName: "xmark.shield.fill")
           }
@@ -867,7 +860,7 @@ public struct PrivacySettingsView: View {
       case .idle, .loading:
         NexusGlassSurface(cornerRadius: NexusRadius.control) {
           HStack(spacing: NexusSpacing.sm) {
-            ProgressView().controlSize(.small)
+            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
             Text("Загружаем список…").font(.subheadline)
             Spacer()
           }
@@ -1247,7 +1240,7 @@ public struct ProfileChatBackgroundView: View {
 
           if isImporting {
             HStack(spacing: 10) {
-              ProgressView()
+              ProgressView().tint(NexusColor.loadingIndicator)
               Text("Импортируем изображение…")
                 .foregroundStyle(.secondary)
             }
@@ -1380,7 +1373,7 @@ public struct ProfileChatBackgroundView: View {
         customRevision = customRevision == Int.max ? 0 : customRevision + 1
         select(.custom)
       } catch {
-        importError = error.localizedDescription
+        importError = ProfileStore.userFacingMessage(for: error)
       }
     }
   #endif
@@ -1458,10 +1451,6 @@ public struct ProfileDataSettingsView: View {
       dataContent
     }
     .profileGroupedListStyle()
-    .refreshable {
-      store.loadDataSnapshot()
-      await store.waitForDataOperation()
-    }
     .navigationTitle("Данные и память")
     .profileCompactNavigationTitle()
     .task {
@@ -1550,7 +1539,7 @@ public struct ProfileDataSettingsView: View {
           store.clearData(item.category)
         } label: {
           if store.clearingDataCategories.contains(item.category) {
-            ProgressView().controlSize(.small)
+            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
           } else {
             Image(systemName: "trash")
           }
@@ -1594,10 +1583,6 @@ public struct ProfileQRCodeView: View {
     .profileCompactNavigationTitle()
     .task {
       if store.qrCodePhase == .idle { store.loadQRCode() }
-    }
-    .refreshable {
-      store.loadQRCode()
-      await store.waitForQRCodeOperation()
     }
   }
 
@@ -1679,6 +1664,168 @@ public struct ProfileQRCodeView: View {
   }
 }
 
+public struct ProfileTwoFactorSetupView: View {
+  @Bindable private var store: ProfileStore
+  @State private var code = ""
+  @State private var revealsSecret = false
+
+  public init(store: ProfileStore) {
+    self.store = store
+  }
+
+  public var body: some View {
+    List {
+      Section {
+        Label {
+          Text(
+            "После подключения вход потребует шестизначный код из приложения-аутентификатора."
+          )
+        } icon: {
+          Image(systemName: "checkmark.shield.fill")
+            .foregroundStyle(.green)
+        }
+      }
+
+      if let setup = store.twoFactorSetup {
+        Section("Ключ настройки") {
+          ProfileTOTPQRCodeImage(value: setup.provisioningURL.absoluteString)
+            .frame(width: 220, height: 220)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .accessibilityLabel("QR-код для приложения-аутентификатора")
+
+          HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(revealsSecret ? setup.secret : String(repeating: "•", count: 16))
+              .font(.body.monospaced())
+              .textSelection(.enabled)
+              .lineLimit(2)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .privacySensitive()
+            Button(revealsSecret ? "Скрыть" : "Показать") {
+              revealsSecret.toggle()
+            }
+            .buttonStyle(.borderless)
+          }
+
+          Link(destination: setup.provisioningURL) {
+            Label("Открыть в аутентификаторе", systemImage: "arrow.up.forward.app")
+          }
+        }
+
+        Section("Подтверждение") {
+          twoFactorCodeField
+
+          Button {
+            store.enableTwoFactor(code: code)
+          } label: {
+            HStack {
+              Text("Включить защиту")
+              Spacer()
+              if store.isTwoFactorMutationRunning {
+                ProgressView().controlSize(.small)
+              }
+            }
+          }
+          .disabled(
+            store.isTwoFactorMutationRunning
+              || (try? ProfileTwoFactorPolicy.code(code)) == nil
+          )
+        }
+      } else {
+        Section {
+          Button {
+            store.beginTwoFactorSetup()
+          } label: {
+            HStack {
+              Text("Создать ключ настройки")
+              Spacer()
+              if store.isTwoFactorMutationRunning {
+                ProgressView().controlSize(.small)
+              }
+            }
+          }
+          .disabled(store.isTwoFactorMutationRunning)
+        } footer: {
+          Text(
+            "Ключ показывается только на этом экране и не сохраняется на устройстве."
+          )
+        }
+      }
+
+      if let message = store.twoFactorMessage {
+        Section {
+          Label(
+            message,
+            systemImage: store.twoFactorMessageIsError
+              ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+          )
+          .foregroundStyle(store.twoFactorMessageIsError ? .red : .green)
+        }
+      }
+    }
+    .profileGroupedListStyle()
+    .navigationTitle("Двухэтапная проверка")
+    .profileCompactNavigationTitle()
+    .onDisappear {
+      store.discardTwoFactorSetup()
+      code = ""
+      revealsSecret = false
+    }
+  }
+
+  @ViewBuilder
+  private var twoFactorCodeField: some View {
+    #if os(iOS)
+      TextField("6-значный код", text: $code)
+        .keyboardType(.numberPad)
+        .textContentType(.oneTimeCode)
+        .onChange(of: code) { _, value in
+          code = String(value.filter(\.isNumber).prefix(6))
+        }
+    #else
+      TextField("6-значный код", text: $code)
+        .onChange(of: code) { _, value in
+          code = String(value.filter(\.isNumber).prefix(6))
+        }
+    #endif
+  }
+}
+
+private struct ProfileTOTPQRCodeImage: View {
+  let value: String
+
+  var body: some View {
+    Group {
+      if let image = Self.generatedImage(value: value) {
+        image.interpolation(.none).resizable().scaledToFit()
+      } else {
+        Image(systemName: "qrcode")
+          .resizable()
+          .scaledToFit()
+          .foregroundStyle(.black)
+          .padding(32)
+      }
+    }
+    .padding(14)
+    .background(.white, in: RoundedRectangle(cornerRadius: 18))
+    .privacySensitive()
+  }
+
+  private static func generatedImage(value: String) -> Image? {
+    let filter = CIFilter.qrCodeGenerator()
+    filter.message = Data(value.utf8)
+    filter.correctionLevel = "M"
+    guard
+      let output = filter.outputImage?.transformed(
+        by: CGAffineTransform(scaleX: 10, y: 10)
+      ),
+      let cgImage = CIContext(options: [.useSoftwareRenderer: false])
+        .createCGImage(output, from: output.extent)
+    else { return nil }
+    return Image(decorative: cgImage, scale: 1)
+  }
+}
+
 private struct ProfileQRCodeImage: View {
   let payload: ProfileQRCode
 
@@ -1731,12 +1878,6 @@ public struct ProfileSubscriptionsView: View {
       productContent
     }
     .profileGroupedListStyle()
-    .refreshable {
-      store.loadEntitlements()
-      store.loadBillingProducts()
-      await store.waitForEntitlementsOperation()
-      await store.waitForBillingOperation()
-    }
     .navigationTitle("Подписки Nexus")
     .profileCompactNavigationTitle()
     .task {
@@ -1769,7 +1910,7 @@ public struct ProfileSubscriptionsView: View {
         title: "Статус недоступен",
         message: message,
         systemImage: "exclamationmark.shield.fill",
-        retry: store.loadEntitlements
+        retry: store.refreshEntitlements
       )
     case .loaded:
       if let value = store.entitlements {
@@ -1879,7 +2020,7 @@ public struct ProfileSubscriptionsView: View {
                   store.createSubscriptionCheckout(product)
                 } label: {
                   if store.isCreatingCheckout {
-                    ProgressView().controlSize(.small)
+                    ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                   } else {
                     Text("Перейти к оформлению")
                   }
@@ -2092,7 +2233,7 @@ public struct ProfileAppLockView: View {
                 store.setAppLockPIN(pin)
               } label: {
                 if store.isAppLockMutationRunning {
-                  ProgressView().controlSize(.small)
+                  ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                 } else {
                   Text("Включить код-пароль")
                 }
@@ -2216,7 +2357,7 @@ public struct PrivacyVisibilityPickerView: View {
       if store.isPrivacyMutationRunning {
         Section {
           HStack(spacing: NexusSpacing.sm) {
-            ProgressView().controlSize(.small)
+            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
             Text("Сохраняем на сервере…")
               .font(.footnote)
               .foregroundStyle(.secondary)
@@ -2254,7 +2395,6 @@ public struct ProfileBlockedUsersView: View {
       blockedContent
     }
     .profileGroupedListStyle()
-    .refreshable { store.loadBlockedUsers() }
     .navigationTitle("Чёрный список")
     .profileCompactNavigationTitle()
     .task {

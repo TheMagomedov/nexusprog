@@ -1,0 +1,50 @@
+{
+  "alembic_head": "0061_nexus_party_birthday",
+  "alembic_heads": 1,
+  "backup_monitoring_source_validation": "passed_33_assertions",
+  "dependency_audit": {
+    "components": 70,
+    "format": "pip-audit JSON and CycloneDX 1.4",
+    "known_vulnerabilities": 0
+  },
+  "dependency_check": "pip_check_passed",
+  "docker_compose_config_quiet": "passed",
+  "hardening_configuration": "passed",
+  "not_executed": [
+    "disposable PostgreSQL migration/bootstrap/concurrency suites without a test DSN",
+    "OCI image build and digest capture because Docker engine evidence is unavailable",
+    "staging acceptance",
+    "physical iPhone/Android push, E2EE and TURN call matrix"
+  ],
+  "pytest": {
+    "junit_directory": "evidence/junit",
+    "suites": {
+      "admin-panel": {
+        "passed": 80,
+        "skipped": 1
+      },
+      "antivirus-worker": {
+        "passed": 12,
+        "skipped": 0
+      },
+      "log-aggregator": {
+        "passed": 3,
+        "skipped": 0
+      },
+      "nexus-api": {
+        "passed": 823,
+        "skipped": 45
+      },
+      "push-notifier": {
+        "passed": 7,
+        "skipped": 0
+      }
+    },
+    "total_failed": 0,
+    "total_passed": 925,
+    "total_skipped": 46
+  },
+  "python_compileall": "passed",
+  "scope": "sanitized local source snapshot; no staging, production or physical-device claims",
+  "web_delivery_source_validation": "passed_without_container_or_live_http_checks"
+}

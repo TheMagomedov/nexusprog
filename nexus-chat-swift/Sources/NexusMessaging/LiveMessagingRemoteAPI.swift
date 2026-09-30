@@ -234,6 +234,17 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         }
 
         let clientTempID = try validatedClientTempID(clientMessageID.rawValue)
+        if let reconciled = try await commitReconciler.reconciledMessage(
+            context: context,
+            clientMessageID: clientMessageID
+        ) {
+            switch reconciled.content {
+            case .text, .deleted:
+                return reconciled
+            default:
+                throw NexusError.decoding
+            }
+        }
         let body = Body(
             chatID: context.chatID.rawValue,
             text: text,
@@ -253,8 +264,12 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             APIRequest(
                 method: .post,
                 path: "/messages/",
-                headers: ["Content-Type": "application/json"],
-                body: encoded
+                headers: [
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": clientTempID,
+                ],
+                body: encoded,
+                expectedAccountID: context.accountID
             )
         )
         try response.requireSuccess()
@@ -264,7 +279,9 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             fallbackClientMessageID: clientMessageID,
             mediaBaseURL: mediaBaseURL
         )
-        guard message.messageID != nil, message.sequence != nil else {
+        guard message.messageID != nil,
+              message.sequence.map({ $0 >= 0 }) ?? true
+        else {
             throw NexusError.decoding
         }
         return message
@@ -282,7 +299,8 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             try APIRequest.json(
                 method: .patch,
                 path: "/messages/\(try pathSegment(messageID.rawValue, field: "message_id"))",
-                body: Body(text: text)
+                body: Body(text: text),
+                headers: ["Idempotency-Key": mutationOperationID()]
             )
         )
         try requireStatus(response, allowed: [200, 201, 204])
@@ -301,7 +319,8 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 query: [URLQueryItem(
                     name: "for_everyone",
                     value: scope.legacyQueryValue
-                )]
+                )],
+                headers: ["Idempotency-Key": mutationOperationID()]
             )
         )
         try requireStatus(response, allowed: [200, 204])
@@ -319,7 +338,8 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             try APIRequest.json(
                 method: .post,
                 path: "/reactions/\(try pathSegment(messageID.rawValue, field: "message_id"))",
-                body: Body(reaction: emoji)
+                body: Body(reaction: emoji),
+                headers: ["Idempotency-Key": mutationOperationID()]
             )
         )
         try requireStatus(response, allowed: [200, 201])
@@ -333,7 +353,8 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         let response = try await client.send(
             APIRequest(
                 method: .delete,
-                path: "/reactions/\(try pathSegment(messageID.rawValue, field: "message_id"))"
+                path: "/reactions/\(try pathSegment(messageID.rawValue, field: "message_id"))",
+                headers: ["Idempotency-Key": mutationOperationID()]
             )
         )
         try requireStatus(response, allowed: [200, 204])
@@ -351,7 +372,8 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 body: Body(messageID: try nonempty(
                     messageID.rawValue,
                     field: "message_id"
-                ))
+                )),
+                headers: ["Idempotency-Key": mutationOperationID()]
             )
         )
         try requireStatus(response, allowed: [200, 204])
@@ -415,7 +437,8 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         let path = "/messages/\(encodedMessageID)/pin"
         let response = try await client.send(APIRequest(
             method: pinned ? .post : .delete,
-            path: path
+            path: path,
+            headers: ["Idempotency-Key": mutationOperationID()]
         ))
         try requireStatus(response, allowed: [200, 201, 204])
     }
@@ -493,7 +516,9 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             fallbackClientMessageID: clientMessageID,
             mediaBaseURL: mediaBaseURL
         )
-        guard message.messageID != nil, message.sequence != nil else {
+        guard message.messageID != nil,
+              message.sequence.map({ $0 >= 0 }) ?? true
+        else {
             throw NexusError.decoding
         }
         return message
@@ -517,17 +542,21 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             draft,
             maximumBytes: maximumUploadBytes
         )
+        if let reconciled = try await commitReconciler.reconciledMessage(
+            context: context,
+            clientMessageID: clientMessageID
+        ) {
+            guard case .media = reconciled.content else {
+                throw NexusError.decoding
+            }
+            return reconciled
+        }
         let scoped = metadata.fileURL.startAccessingSecurityScopedResource()
         defer {
             if scoped { metadata.fileURL.stopAccessingSecurityScopedResource() }
         }
         let multipart: MultipartFileBody
         do {
-            // APIRequest currently accepts a Data body, so URLSession upload
-            // streaming cannot be introduced in this target alone. Build the
-            // one required multipart buffer directly from the file in bounded
-            // chunks instead of retaining both the full source Data and the
-            // multipart Data at the same time.
             multipart = try MultipartFileBody(
                 fieldName: "file",
                 fileName: metadata.fileName,
@@ -541,15 +570,24 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 message: "Файл изменился или недоступен перед отправкой"
             )
         }
+        defer { multipart.removeTemporaryFile() }
+        guard let requestBody = multipart.requestBody else {
+            throw NexusError.invalidInput(
+                field: "file",
+                message: "Не удалось подготовить файл к отправке"
+            )
+        }
         let uploadResponse = try await client.send(
             APIRequest(
                 method: .post,
                 path: "/files/upload",
                 headers: [
                     "Content-Type": multipart.contentType,
+                    "Idempotency-Key": "attachment-upload-\(clientTempID)",
                 ],
-                body: multipart.data,
+                fileBody: requestBody,
                 allowsAuthenticationRetry: true,
+                expectedAccountID: context.accountID,
                 timeout: .seconds(120)
             )
         )
@@ -592,9 +630,13 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             APIRequest(
                 method: .post,
                 path: "/messages/",
-                headers: ["Content-Type": "application/json"],
+                headers: [
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": clientTempID,
+                ],
                 body: encoded,
-                allowsAuthenticationRetry: true
+                allowsAuthenticationRetry: true,
+                expectedAccountID: context.accountID
             )
         )
         try messageResponse.requireSuccess()
@@ -604,7 +646,9 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             fallbackClientMessageID: clientMessageID,
             mediaBaseURL: mediaBaseURL
         )
-        guard message.messageID != nil, message.sequence != nil else {
+        guard message.messageID != nil,
+              message.sequence.map({ $0 >= 0 }) ?? true
+        else {
             throw NexusError.decoding
         }
         let sentAttachment = metadata.mediaAttachment(
@@ -747,8 +791,9 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
     }
 
     private func validatedClientTempID(_ value: String) throws -> String {
-        let value = try nonempty(value, field: "client_temp_id")
-        guard value.unicodeScalars.count <= 120,
+        let bytes = value.utf8
+        guard !bytes.isEmpty, bytes.count <= 120,
+              value == value.trimmingCharacters(in: .whitespacesAndNewlines),
               !value.unicodeScalars.contains(where: {
                   CharacterSet.controlCharacters.contains($0)
               })
@@ -759,6 +804,20 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             )
         }
         return value
+    }
+
+    private var commitReconciler: LiveMessageCommitReconciler {
+        LiveMessageCommitReconciler(
+            client: client,
+            mediaBaseURL: mediaBaseURL
+        )
+    }
+
+    /// Stable for every transport/auth replay of one APIRequest. A deliberate
+    /// later user action receives a fresh identity and therefore cannot alias
+    /// a different mutation payload at the backend journal.
+    private func mutationOperationID() -> String {
+        UUID().uuidString.lowercased()
     }
 
     private func requireStatus(
@@ -801,10 +860,20 @@ private struct OutgoingMediaMessageBody: Encodable, Sendable {
 }
 
 struct MultipartFileBody: Sendable {
+    private static let staleFileGrace: TimeInterval = 24 * 60 * 60
+
     let boundary: String
-    let data: Data
+    let fileURL: URL
+    let byteCount: Int64
 
     var contentType: String { "multipart/form-data; boundary=\(boundary)" }
+    var requestBody: APIRequestFileBody? {
+        APIRequestFileBody(fileURL: fileURL, byteCount: byteCount)
+    }
+
+    func removeTemporaryFile() {
+        Self.discardOwnedFile(fileURL)
+    }
 
     init(
         fieldName: String,
@@ -815,7 +884,10 @@ struct MultipartFileBody: Sendable {
         boundary: String = "NexusBoundary-\(UUID().uuidString)"
     ) throws {
         guard fileURL.isFileURL, expectedByteCount > 0,
-              expectedByteCount <= Int64(Int.max)
+              Self.validBoundary(boundary),
+              Self.validDispositionName(fieldName),
+              Self.validMIMEType(mimeType),
+              Self.validFilename(fileName)
         else { throw MultipartFileBodyError.invalidFile }
         self.boundary = boundary
 
@@ -829,41 +901,216 @@ struct MultipartFileBody: Sendable {
         var footer = Data()
         footer.appendUTF8("\r\n--\(boundary)--\r\n")
 
-        var value = Data()
-        let fileByteCount = Int(expectedByteCount)
-        let (headerAndFile, overflowA) = header.count
-            .addingReportingOverflow(fileByteCount)
-        let (capacity, overflowB) = headerAndFile
-            .addingReportingOverflow(footer.count)
+        let sourceValues = try fileURL.resourceValues(forKeys: [
+            .isRegularFileKey, .isReadableKey, .isSymbolicLinkKey, .fileSizeKey,
+        ])
+        guard sourceValues.isRegularFile == true,
+              sourceValues.isReadable != false,
+              sourceValues.isSymbolicLink != true,
+              Int64(sourceValues.fileSize ?? 0) == expectedByteCount
+        else { throw MultipartFileBodyError.invalidFile }
+        let (headerAndFile, overflowA) = Int64(header.count)
+            .addingReportingOverflow(expectedByteCount)
+        let (bodyByteCount, overflowB) = headerAndFile
+            .addingReportingOverflow(Int64(footer.count))
         guard !overflowA, !overflowB else {
             throw MultipartFileBodyError.invalidFile
         }
-        value.reserveCapacity(capacity)
-        value.append(header)
-
-        let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
-        var remaining = fileByteCount
-        let chunkSize = 1_024 * 1_024
-        while remaining > 0 {
-            let requested = min(chunkSize, remaining)
-            guard let chunk = try handle.read(upToCount: requested),
-                  !chunk.isEmpty,
-                  chunk.count <= remaining
+        let destination = try Self.ownedDirectory().appendingPathComponent(
+            "multipart-\(UUID().uuidString.lowercased()).body"
+        )
+        guard FileManager.default.createFile(
+            atPath: destination.path,
+            contents: nil
+        ) else { throw MultipartFileBodyError.invalidFile }
+        do {
+            #if os(iOS)
+            try FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.complete],
+                ofItemAtPath: destination.path
+            )
+            #endif
+            let input = try FileHandle(forReadingFrom: fileURL)
+            let output = try FileHandle(forWritingTo: destination)
+            defer {
+                try? input.close()
+                try? output.close()
+            }
+            try output.write(contentsOf: header)
+            var remaining = expectedByteCount
+            while remaining > 0 {
+                let requested = Int(min(Int64(256 * 1_024), remaining))
+                guard let chunk = try input.read(upToCount: requested),
+                      !chunk.isEmpty,
+                      Int64(chunk.count) <= remaining
+                else { throw MultipartFileBodyError.changedDuringRead }
+                try output.write(contentsOf: chunk)
+                remaining -= Int64(chunk.count)
+            }
+            if let extra = try input.read(upToCount: 1), !extra.isEmpty {
+                throw MultipartFileBodyError.changedDuringRead
+            }
+            try output.write(contentsOf: footer)
+            try output.synchronize()
+            let values = try destination.resourceValues(forKeys: [
+                .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+            ])
+            guard values.isRegularFile == true,
+                  values.isSymbolicLink != true,
+                  Int64(values.fileSize ?? 0) == bodyByteCount
             else { throw MultipartFileBodyError.changedDuringRead }
-            value.append(chunk)
-            remaining -= chunk.count
+            #if os(iOS)
+            try FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.complete],
+                ofItemAtPath: destination.path
+            )
+            #endif
+        } catch {
+            Self.discardOwnedFile(destination)
+            throw error
         }
-        if let extra = try handle.read(upToCount: 1), !extra.isEmpty {
-            throw MultipartFileBodyError.changedDuringRead
-        }
-        value.append(footer)
-        data = value
+        self.fileURL = destination
+        byteCount = bodyByteCount
     }
 
     private static func quoted(_ value: String) -> String {
         value.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    private static func validBoundary(_ value: String) -> Bool {
+        (16...70).contains(value.utf8.count)
+            && value.utf8.allSatisfy {
+                (0x30...0x39).contains($0)
+                    || (0x41...0x5A).contains($0)
+                    || (0x61...0x7A).contains($0)
+                    || $0 == 0x2D
+            }
+    }
+
+    private static func validDispositionName(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 70
+            && value.utf8.allSatisfy {
+                (0x30...0x39).contains($0)
+                    || (0x41...0x5A).contains($0)
+                    || (0x61...0x7A).contains($0)
+                    || $0 == 0x2D
+                    || $0 == 0x5F
+            }
+    }
+
+    private static func validMIMEType(_ value: String) -> Bool {
+        guard value.utf8.count <= 127 else { return false }
+        let parts = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.utf8.allSatisfy {
+                (0x30...0x39).contains($0)
+                    || (0x41...0x5A).contains($0)
+                    || (0x61...0x7A).contains($0)
+                    || "!#$&^_.+-".utf8.contains($0)
+            }
+        }
+    }
+
+    private static func validFilename(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= 255
+            && !value.contains("/")
+            && !value.contains("\\")
+            && !value.unicodeScalars.contains(where: {
+                CharacterSet.controlCharacters.contains($0)
+            })
+    }
+
+    private static func ownedDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "NexusMessagingUploadBodies",
+                isDirectory: true
+            ).standardizedFileURL
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true
+        )
+        let values = try directory.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey,
+        ])
+        guard values.isDirectory == true, values.isSymbolicLink != true else {
+            throw MultipartFileBodyError.invalidFile
+        }
+        #if os(iOS)
+        // Apply protection to the parent before `createFile` so multipart
+        // bytes inherit Complete Protection during construction, not only
+        // after the final size check.
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.complete],
+            ofItemAtPath: directory.path
+        )
+        #endif
+        cleanupStaleOwnedFiles(in: directory)
+        return directory
+    }
+
+    private static func cleanupStaleOwnedFiles(in directory: URL) {
+        let cutoff = Date().addingTimeInterval(-staleFileGrace)
+        guard let children = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [
+                .isRegularFileKey,
+                .isSymbolicLinkKey,
+                .contentModificationDateKey,
+            ],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for child in children {
+            let file = child.standardizedFileURL
+            let stem = file.deletingPathExtension().lastPathComponent
+            guard file.deletingLastPathComponent() == directory,
+                  stem.hasPrefix("multipart-"),
+                  UUID(uuidString: String(stem.dropFirst(10))) != nil,
+                  file.pathExtension == "body",
+                  let values = try? file.resourceValues(forKeys: [
+                      .isRegularFileKey,
+                      .isSymbolicLinkKey,
+                      .contentModificationDateKey,
+                  ]),
+                  values.isRegularFile == true,
+                  values.isSymbolicLink != true,
+                  (values.contentModificationDate ?? .distantFuture) < cutoff,
+                  file.resolvingSymlinksInPath().deletingLastPathComponent()
+                      == directory.resolvingSymlinksInPath()
+            else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    static func discardOwnedFile(_ source: URL) {
+        guard source.isFileURL else { return }
+        let file = source.standardizedFileURL
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "NexusMessagingUploadBodies",
+                isDirectory: true
+            ).standardizedFileURL
+        let stem = file.deletingPathExtension().lastPathComponent
+        guard file.deletingLastPathComponent() == directory,
+              stem.hasPrefix("multipart-"),
+              UUID(uuidString: String(stem.dropFirst(10))) != nil,
+              file.pathExtension == "body",
+              let directoryValues = try? directory.resourceValues(forKeys: [
+                .isDirectoryKey, .isSymbolicLinkKey,
+              ]),
+              directoryValues.isDirectory == true,
+              directoryValues.isSymbolicLink != true,
+              let values = try? file.resourceValues(forKeys: [
+                .isRegularFileKey, .isSymbolicLinkKey,
+              ]),
+              values.isRegularFile == true,
+              values.isSymbolicLink != true,
+              file.resolvingSymlinksInPath().deletingLastPathComponent()
+                == directory.resolvingSymlinksInPath()
+        else { return }
+        try? FileManager.default.removeItem(at: file)
     }
 }
 

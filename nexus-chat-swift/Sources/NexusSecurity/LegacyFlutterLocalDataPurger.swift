@@ -1,4 +1,5 @@
 import Foundation
+import NexusDomain
 import Security
 
 public struct LegacyFlutterStorageRoots: Sendable {
@@ -326,11 +327,7 @@ public enum LegacyFlutterLocalDataPurger {
     }
 
     private static func isSafeUserID(_ userID: String) -> Bool {
-        !userID.isEmpty
-            && userID.utf8.count <= 160
-            && !userID.unicodeScalars.contains(where: {
-                CharacterSet.controlCharacters.contains($0)
-            })
+        NexusAccountIdentifierPolicy.isValid(userID)
     }
 }
 

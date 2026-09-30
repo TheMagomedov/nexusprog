@@ -51,6 +51,7 @@ public struct NexusStoryViewer: View {
     @State private var haptics = StoryHapticEngine()
     @State private var videoPlayback = StoryVideoPlaybackController()
     @State private var mediaIsReady = true
+    @State private var viewersSelection: StoryViewersSelection?
     @FocusState private var replyIsFocused: Bool
 
     private let reactions = ["👍", "🔥", "😈", "🤓", "😁", "❤️", "👎"]
@@ -202,6 +203,15 @@ public struct NexusStoryViewer: View {
             localMessageTask = nil
             videoPlayback.stop()
         }
+        .sheet(item: $viewersSelection) { selection in
+            NavigationStack {
+                NexusStoryViewersView(
+                    store: store,
+                    storyID: selection.id
+                )
+            }
+            .presentationDetents([.medium, .large])
+        }
         .confirmationDialog(
             "Удалить историю?",
             isPresented: $showsDeleteConfirmation,
@@ -245,6 +255,7 @@ public struct NexusStoryViewer: View {
     private var progressIsPaused: Bool {
         interactionIsPaused || replyIsFocused || showsReactionTray
             || showsActionsMenu || showsDeleteConfirmation
+            || viewersSelection != nil
             || scrubIsActive || !mediaIsReady || scenePhase != .active
     }
 
@@ -907,7 +918,14 @@ public struct NexusStoryViewer: View {
         let displayedReaction = displayedReaction(for: story)
         if store.canManage(story) {
             HStack(spacing: NexusSpacing.md) {
-                Label("\(story.viewsCount)", systemImage: "eye.fill")
+                Button {
+                    viewersSelection = StoryViewersSelection(id: story.id)
+                } label: {
+                    Label("\(story.viewsCount)", systemImage: "eye.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Просмотры: \(story.viewsCount)")
+                .accessibilityHint("Показать зрителей")
                 Label("\(story.reactionsCount)", systemImage: "heart.fill")
             }
             .font(.footnote.bold().monospacedDigit())
@@ -1537,6 +1555,10 @@ public struct NexusStoryViewer: View {
         formatter.unitsStyle = .short
         return formatter.localizedString(for: date, relativeTo: .now)
     }
+}
+
+private struct StoryViewersSelection: Identifiable {
+    let id: String
 }
 
 enum StoryViewerNavigationDecision: Equatable {

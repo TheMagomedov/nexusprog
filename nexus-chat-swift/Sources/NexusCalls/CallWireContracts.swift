@@ -5,6 +5,53 @@ public enum CallHTTPMethod: String, Equatable, Sendable {
     case post = "POST"
 }
 
+public enum CallOperationIDError: Error, Equatable, Sendable {
+    case invalid
+}
+
+/// Caller-owned identity for exactly one `/calls/start` payload. It is not
+/// normalized: whitespace aliases and control characters are rejected exactly
+/// as required by handoff 0061.
+public struct CallOperationID: RawRepresentable, Hashable, Sendable,
+    Codable, CustomStringConvertible
+{
+    public let rawValue: String
+
+    public init?(rawValue: String) {
+        guard (1...128).contains(rawValue.utf8.count),
+              rawValue == rawValue.trimmingCharacters(
+                  in: .whitespacesAndNewlines
+              ),
+              !rawValue.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              })
+        else { return nil }
+        self.rawValue = rawValue
+    }
+
+    public static func generate() -> Self {
+        guard let value = Self(
+            rawValue: UUID().uuidString.lowercased()
+        ) else { preconditionFailure("UUID must be a valid call operation ID") }
+        return value
+    }
+
+    public init(from decoder: Decoder) throws {
+        let rawValue = try decoder.singleValueContainer().decode(String.self)
+        guard let value = Self(rawValue: rawValue) else {
+            throw CallOperationIDError.invalid
+        }
+        self = value
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var description: String { "<call-operation-id>" }
+}
+
 /// A redacted, transport-neutral request. The app networking adapter supplies
 /// the bearer token; no token is ever embedded in this value.
 public struct CallHTTPRequest: Sendable, CustomDebugStringConvertible,
@@ -117,18 +164,21 @@ public struct CallStartBody: Encodable, Equatable, Sendable,
     public let mediaType: CallMediaType
     public let chatID: String?
     public let offer: CallSessionDescription
+    public let clientOperationID: CallOperationID
 
     public init(
         peerID: CallUserID,
         mediaType: CallMediaType,
         chatID: String? = nil,
-        offer: CallSessionDescription
+        offer: CallSessionDescription,
+        clientOperationID: CallOperationID = .generate()
     ) {
         self.peerID = peerID
         self.mediaType = mediaType
         let cleanChatID = chatID?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.chatID = cleanChatID?.isEmpty == false ? cleanChatID : nil
         self.offer = offer
+        self.clientOperationID = clientOperationID
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -137,6 +187,7 @@ public struct CallStartBody: Encodable, Equatable, Sendable,
         case chatID = "chat_id"
         case offerSDP = "offer_sdp"
         case offerType = "offer_type"
+        case clientOperationID = "idempotency_key"
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -148,6 +199,7 @@ public struct CallStartBody: Encodable, Equatable, Sendable,
         try container.encodeIfPresent(chatID, forKey: .chatID)
         try container.encode(offer.sdp, forKey: .offerSDP)
         try container.encode(CallSDPType.offer.rawValue, forKey: .offerType)
+        try container.encode(clientOperationID, forKey: .clientOperationID)
     }
 
     public var debugDescription: String {
@@ -203,6 +255,22 @@ public enum CallRESTContract {
             path: "/api/calls/start",
             build: build,
             body: body,
+            requiresAccessToken: true,
+            additionalHeaders: [
+                "Idempotency-Key": body.clientOperationID.rawValue,
+            ]
+        )
+    }
+
+    public static func startOperation(
+        build: String,
+        clientOperationID: CallOperationID
+    ) -> CallHTTPRequest {
+        CallHTTPRequest(
+            method: .get,
+            path: "/api/calls/operations/\(pathSegment(clientOperationID.rawValue))",
+            headers: ["X-Nexus-App-Build": build],
+            body: nil,
             requiresAccessToken: true
         )
     }
@@ -345,42 +413,78 @@ public enum CallRESTContract {
         path: String,
         build: String,
         body: Body,
-        requiresAccessToken: Bool
+        requiresAccessToken: Bool,
+        additionalHeaders: [String: String] = [:]
     ) throws -> CallHTTPRequest {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
+        var headers = additionalHeaders
+        headers["Content-Type"] = "application/json"
+        headers["X-Nexus-App-Build"] = build
         return CallHTTPRequest(
             method: method,
             path: path,
-            headers: [
-                "Content-Type": "application/json",
-                "X-Nexus-App-Build": build,
-            ],
+            headers: headers,
             body: try encoder.encode(body),
             requiresAccessToken: requiresAccessToken
         )
     }
 
     private static func pathSegment(_ callID: CallID) -> String {
+        pathSegment(callID.rawValue)
+    }
+
+    private static func pathSegment(_ rawValue: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
-        return callID.rawValue.addingPercentEncoding(withAllowedCharacters: allowed)
-            ?? callID.rawValue
+        return rawValue.addingPercentEncoding(withAllowedCharacters: allowed)
+            ?? rawValue
     }
 }
 
 public struct CallStartResponse: Decodable, Equatable, Sendable {
     public let callID: CallID
     public let status: CallServerStatus?
+    public let peerID: CallUserID?
+    public let mediaType: CallMediaType?
+    public let startedAt: Date?
+    public let expiresAt: Date?
+    public let revision: Int?
+    public let idempotent: Bool?
+    public let traceID: String?
 
-    public init(callID: CallID, status: CallServerStatus? = nil) {
+    public init(
+        callID: CallID,
+        status: CallServerStatus? = nil,
+        peerID: CallUserID? = nil,
+        mediaType: CallMediaType? = nil,
+        startedAt: Date? = nil,
+        expiresAt: Date? = nil,
+        revision: Int? = nil,
+        idempotent: Bool? = nil,
+        traceID: String? = nil
+    ) {
         self.callID = callID
         self.status = status
+        self.peerID = peerID
+        self.mediaType = mediaType
+        self.startedAt = startedAt
+        self.expiresAt = expiresAt
+        self.revision = revision
+        self.idempotent = idempotent
+        self.traceID = traceID
     }
 
     private enum CodingKeys: String, CodingKey {
         case callID = "call_id"
         case status
+        case peerID = "to_user_id"
+        case mediaType = "call_type"
+        case startedAt = "started_at"
+        case expiresAt = "expires_at"
+        case revision
+        case idempotent
+        case traceID = "trace_id"
     }
 }
 
@@ -681,6 +785,9 @@ public enum CallServerError: Error, Equatable, Sendable {
 
 public protocol CallRESTServing: Sendable {
     func start(body: CallStartBody) async throws -> CallStartResponse
+    func recoverStart(
+        clientOperationID: CallOperationID
+    ) async throws -> CallStartResponse?
     func iceServers() async throws -> [RTCICEServerConfiguration]
     func delivered(callID: CallID, body: CallDeliveredBody) async throws
     func nativeDelivered(callID: CallID, body: CallNativeDeliveredBody) async throws
@@ -695,6 +802,13 @@ public protocol CallRESTServing: Sendable {
 public extension CallRESTServing {
     func start(body: CallStartBody) async throws -> CallStartResponse {
         _ = body
+        throw CallServerError.invalidResponse
+    }
+
+    func recoverStart(
+        clientOperationID: CallOperationID
+    ) async throws -> CallStartResponse? {
+        _ = clientOperationID
         throw CallServerError.invalidResponse
     }
 

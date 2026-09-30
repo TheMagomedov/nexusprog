@@ -28,7 +28,7 @@ struct NexusCoreTests {
         )
         #expect(
             environment.realtimeURL.absoluteString
-                == "wss://api.nexus-corp.ru/ws/"
+                == "wss://api.nexus-corp.ru/api/ws"
         )
         #expect(
             environment.callSignalingURL.absoluteString

@@ -1,4 +1,5 @@
 import Foundation
+import NexusDomain
 
 /// Deletes only native preferences whose ownership is encoded by an exact
 /// account suffix. Device-wide values (for example `push_install_id_v1`) and
@@ -12,6 +13,8 @@ public enum NativeAccountPreferencePurger {
         "appearance_",
         "language_",
         "nexus.notification-settings.v1.",
+        "nexus.app-lock.enabled.",
+        "nexus.app-lock.biometrics.",
         "nexus.chatBackground.selection.v1.",
         "nexus.chatBackground.customRevision.v1.",
     ]
@@ -59,14 +62,7 @@ public enum NativeAccountPreferencePurger {
     }
 
     private static func isSafeUserID(_ userID: String) -> Bool {
-        !userID.isEmpty
-            && userID.utf8.count <= 160
-            && userID == userID.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            )
-            && !userID.unicodeScalars.contains(where: {
-                CharacterSet.controlCharacters.contains($0)
-            })
+        NexusAccountIdentifierPolicy.isValid(userID)
     }
 }
 

@@ -73,6 +73,9 @@ public extension AuthRemoteAPIProtocol {
 }
 
 public struct LiveAuthRemoteAPI: AuthRemoteAPIProtocol, Sendable {
+    static let currentUserTimeout: Duration = .seconds(5)
+    static let postVerificationCurrentUserTimeout: Duration = .seconds(3)
+
     private let client: any NexusHTTPClient
 
     public init(client: any NexusHTTPClient) {
@@ -113,9 +116,6 @@ public struct LiveAuthRemoteAPI: AuthRemoteAPIProtocol, Sendable {
                 throw AuthRemoteError.malformedResponse
             }
             return .seconds(min(3_600, max(30, ttl)))
-        case 403: throw AuthRemoteError.accountBlocked
-        case 404: throw AuthRemoteError.accountNotFound
-        case 409: throw AuthRemoteError.emailAlreadyRegistered
         default: throw response.mappedError()
         }
     }
@@ -145,8 +145,12 @@ public struct LiveAuthRemoteAPI: AuthRemoteAPIProtocol, Sendable {
             timeout: .seconds(20)
         )
         let response = try await client.send(request)
-        if response.statusCode == 400 {
-            throw AuthRemoteError.invalidOrExpiredCode
+        switch response.statusCode {
+        case 400: throw AuthRemoteError.invalidOrExpiredCode
+        case 403: throw AuthRemoteError.accountBlocked
+        case 404: throw AuthRemoteError.accountNotFound
+        case 409: throw AuthRemoteError.emailAlreadyRegistered
+        default: break
         }
         guard response.statusCode == 200 else { throw response.mappedError() }
         let payload: VerificationDTO
@@ -161,7 +165,7 @@ public struct LiveAuthRemoteAPI: AuthRemoteAPIProtocol, Sendable {
         let tempToken = Self.nonBlank(payload.tempToken)
         let accessToken = Self.nonBlank(payload.accessToken)
         let refreshToken = Self.nonBlank(payload.refreshToken)
-        let userID = Self.nonBlank(payload.userId).map { UserID($0) }
+        let userID = try Self.userID(payload.userId)
         // OpenAPI intentionally leaves the 200 response schema open. Preserve
         // compatibility with the shipped client: explicit `is_new` wins;
         // otherwise a refresh token distinguishes an existing session.
@@ -252,34 +256,42 @@ public struct LiveAuthRemoteAPI: AuthRemoteAPIProtocol, Sendable {
         else { throw AuthRemoteError.malformedResponse }
         return ProfileCompletionResult(
             tokenPair: TokenPair(accessToken: access, refreshToken: refresh),
-            userID: Self.nonBlank(payload.userId).map { UserID($0) }
+            userID: try Self.userID(payload.userId)
         )
     }
 
     public func loadCurrentUser() async throws -> UserProfile {
-        try await loadCurrentUser(allowsAuthenticationRetry: true)
+        try await loadCurrentUser(
+            allowsAuthenticationRetry: true,
+            timeout: Self.currentUserTimeout
+        )
     }
 
     public func loadCurrentUserAfterVerification() async throws -> UserProfile {
-        try await loadCurrentUser(allowsAuthenticationRetry: false)
+        try await loadCurrentUser(
+            allowsAuthenticationRetry: false,
+            timeout: Self.postVerificationCurrentUserTimeout
+        )
     }
 
     private func loadCurrentUser(
-        allowsAuthenticationRetry: Bool
+        allowsAuthenticationRetry: Bool,
+        timeout: Duration
     ) async throws -> UserProfile {
         let response = try await client.send(
             APIRequest(
                 method: .get,
                 path: "/users/me",
-                allowsAuthenticationRetry: allowsAuthenticationRetry
+                allowsAuthenticationRetry: allowsAuthenticationRetry,
+                timeout: timeout
             )
         )
         guard response.statusCode == 200 else { throw response.mappedError() }
         let payload: UserDTO = try response.decoded(as: UserDTO.self)
-        guard !payload.id.isEmpty else {
+        guard let profile = payload.domain else {
             throw AuthRemoteError.malformedResponse
         }
-        return payload.domain
+        return profile
     }
 
     public func logout() async throws {
@@ -296,6 +308,14 @@ public struct LiveAuthRemoteAPI: AuthRemoteAPIProtocol, Sendable {
         guard response.isSuccess || response.statusCode == 401
             || response.statusCode == 404
         else { throw response.mappedError() }
+    }
+
+    private static func userID(_ rawValue: String?) throws -> UserID? {
+        guard let rawValue else { return nil }
+        guard NexusAccountIdentifierPolicy.isValid(rawValue) else {
+            throw AuthRemoteError.malformedResponse
+        }
+        return UserID(rawValue)
     }
 }
 
@@ -331,8 +351,9 @@ private struct UserDTO: Decodable, Sendable {
     let isBlocked: Bool?
     let blockedMe: Bool?
 
-    var domain: UserProfile {
-        UserProfile(
+    var domain: UserProfile? {
+        guard NexusAccountIdentifierPolicy.isValid(id) else { return nil }
+        return UserProfile(
             userID: UserID(id),
             email: email ?? "",
             username: username ?? "",

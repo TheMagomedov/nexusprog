@@ -271,25 +271,15 @@ public struct AccountDeletionView: View {
     private var errorSection: some View {
         if let message = store.errorMessage {
             Section {
-                HStack(alignment: .top, spacing: NexusSpacing.sm) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(NexusColor.danger)
-                        .accessibilityHidden(true)
-                    Text(message)
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: NexusSpacing.xs)
-                    Button {
-                        store.clearError()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Закрыть сообщение")
-                }
-                .padding(.vertical, NexusSpacing.xxs)
-                .accessibilityElement(children: .contain)
+                NexusStatusNotice(
+                    message: message,
+                    tone: .critical,
+                    accessibilityIdentifier: "account-deletion-error",
+                    dismissAccessibilityLabel: "Закрыть сообщение",
+                    dismiss: store.clearError
+                )
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
         }
     }
@@ -304,7 +294,7 @@ public struct AccountDeletionView: View {
             HStack {
                 Spacer()
                 if store.isWorking {
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .controlSize(.small)
                         .accessibilityLabel("Выполняется запрос")
                 } else {

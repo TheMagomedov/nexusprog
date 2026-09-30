@@ -183,6 +183,32 @@ public final class ChatListStore {
             && authoritativeLoadGeneration == expectedGeneration
     }
 
+    /// Reads one exact account-owned route candidate without touching the
+    /// network or publishing it into another scope. The shell may present this
+    /// row provisionally after unlock, then use the ordinary authoritative
+    /// reconciliation path to confirm deletion and role changes.
+    public func cachedChatForRestoration(
+        chatID: ChatID
+    ) async -> ChatSummary? {
+        guard !accountID.isEmpty,
+              !chatID.isEmpty,
+              chatID.rawValue.utf8.count <= 512,
+              !chatID.rawValue.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              })
+        else { return nil }
+        do {
+            guard let chat = try await repository.cachedChat(
+                accountID: accountID,
+                chatID: chatID
+            ), chat.accountID == accountID, chat.chatID == chatID
+            else { return nil }
+            return chat
+        } catch {
+            return nil
+        }
+    }
+
     public func retryGlobalSearch() {
         guard isGlobalSearchEligible else { return }
         scheduleGlobalSearch()
@@ -221,7 +247,21 @@ public final class ChatListStore {
         }
     }
 
-    /// Allows `.refreshable` and focused tests to await the task that remains
+    /// Synchronously prevents any new result from becoming current, then
+    /// returns a handle which settles only after every previously owned cache
+    /// producer (including management mutations) has actually returned.
+    public func beginCancellationBarrier() -> Task<Void, Never> {
+        let tasks = [loadTask, globalSearchTask].compactMap { $0 }
+            + Array(mutationTasks.values)
+        let managementBarrier = managementStore?.beginCancellationBarrier()
+        cancel()
+        return Task {
+            for task in tasks { await task.value }
+            await managementBarrier?.value
+        }
+    }
+
+    /// Allows explicit refresh actions and focused tests to await the task that remains
     /// owned and cancellable by this store.
     public func waitForCurrentLoad() async {
         let task = loadTask
@@ -432,10 +472,14 @@ public final class ChatListStore {
         scope: ChatListScope,
         generation expectedGeneration: UUID
     ) async {
+        let retainedCachedFallback = isShowingCachedFallback && !chats.isEmpty
         if chats.isEmpty { phase = .loading }
         isRefreshing = !chats.isEmpty
         lastErrorMessage = nil
-        isShowingCachedFallback = false
+        // Keep the stale-content notice stable while its explicit retry is in
+        // flight. Otherwise the row jumps away on tap and the shared notice's
+        // progress state is never visible. Remote success clears it below.
+        isShowingCachedFallback = retainedCachedFallback
 
         var cacheFailure: String?
         if scope == .inbox {
@@ -612,24 +656,14 @@ public final class ChatListStore {
     }
 
     private static func message(for error: Error) -> String {
-        if let localized = error as? LocalizedError,
-           let description = localized.errorDescription,
-           !description.isEmpty
-        {
-            return description
-        }
-        return "Не удалось обновить список чатов"
+        NexusUserFacingError.message(for: error)
+            ?? "Не удалось обновить список чатов"
     }
 
     private nonisolated static func globalSearchMessage(
         for error: Error
     ) -> String {
-        if let localized = error as? LocalizedError,
-           let description = localized.errorDescription,
-           !description.isEmpty
-        {
-            return description
-        }
-        return "Глобальный поиск недоступен. Локальные чаты сохранены."
+        NexusUserFacingError.message(for: error)
+            ?? "Глобальный поиск недоступен. Локальные чаты сохранены."
     }
 }

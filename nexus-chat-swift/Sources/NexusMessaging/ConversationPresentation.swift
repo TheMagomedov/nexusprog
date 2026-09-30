@@ -24,6 +24,42 @@ struct ConversationDeliveryIndicator: Equatable, Sendable {
     let isRetryInteractive: Bool
 }
 
+/// Display footprints used to budget inline media decoding.
+///
+/// These values mirror the existing SwiftUI frames; they do not change layout.
+/// Supplying the largest possible rendered size prevents the remote-image
+/// pipeline from falling back to its legacy 2048 px decode for small bubbles.
+enum ConversationMediaDecodeSizing {
+    static let standalonePhotoMaximum = CGSize(width: 290, height: 320)
+    static let standaloneSticker = CGSize(width: 184, height: 184)
+    static let loopingVideoPosterMaximum = CGSize(width: 290, height: 210)
+
+    static func photoTargetSize(
+        kind: MediaKind,
+        albumCellSize: CGSize?
+    ) -> CGSize {
+        if let albumCellSize, isUsable(albumCellSize) {
+            return albumCellSize
+        }
+        return kind == .sticker
+            ? standaloneSticker : standalonePhotoMaximum
+    }
+
+    static func loopingVideoPosterTargetSize(
+        albumCellSize: CGSize?
+    ) -> CGSize {
+        if let albumCellSize, isUsable(albumCellSize) {
+            return albumCellSize
+        }
+        return loopingVideoPosterMaximum
+    }
+
+    private static func isUsable(_ size: CGSize) -> Bool {
+        size.width.isFinite && size.height.isFinite
+            && size.width > 0 && size.height > 0
+    }
+}
+
 /// Geometry for the standalone circular video-note renderer.
 ///
 /// `leadingOffset` is resolved here instead of in the SwiftUI view so incoming
@@ -60,6 +96,43 @@ enum ConversationChromeBackgroundStyle: Equatable, Sendable {
 struct ConversationChromePolicy: Equatable, Sendable {
     let backgroundStyle: ConversationChromeBackgroundStyle
     let isBounded: Bool
+}
+
+/// Resolves only the bottom-docked part of the system keyboard. The
+/// conversation deliberately keeps its full viewport mounted and moves the
+/// bottom chrome by this amount, so the header never participates in the
+/// keyboard resize and the reading position remains stable.
+enum ConversationKeyboardAvoidancePolicy {
+    static let dockedEdgeTolerance: CGFloat = 2
+
+    static func occlusion(
+        viewBottom: CGFloat,
+        keyboardFrame: CGRect,
+        windowBounds: CGRect
+    ) -> CGFloat {
+        guard viewBottom.isFinite,
+              keyboardFrame.minY.isFinite,
+              keyboardFrame.maxY.isFinite,
+              keyboardFrame.width.isFinite,
+              keyboardFrame.height.isFinite,
+              windowBounds.minY.isFinite,
+              windowBounds.maxY.isFinite,
+              keyboardFrame.width > 0,
+              keyboardFrame.height > 0,
+              keyboardFrame.intersects(windowBounds),
+              keyboardFrame.maxY
+                >= windowBounds.maxY - dockedEdgeTolerance
+        else { return 0 }
+
+        let boundedViewBottom = min(
+            windowBounds.maxY,
+            max(windowBounds.minY, viewBottom)
+        )
+        return min(
+            windowBounds.height,
+            max(0, boundedViewBottom - keyboardFrame.minY)
+        )
+    }
 }
 
 /// Stable geometry policy for the multiline composer.

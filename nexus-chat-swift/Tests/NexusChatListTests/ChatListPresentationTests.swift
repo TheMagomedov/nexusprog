@@ -3,32 +3,21 @@ import XCTest
 @testable import NexusChatList
 
 final class ChatListPresentationTests: XCTestCase {
-    func testEmptySurfacesUseDistinctNexiScenes() {
-        XCTAssertEqual(
-            ChatListMascotPresentation.scene(for: .inbox).rawValue,
-            "emptyInbox"
-        )
-        XCTAssertEqual(
-            ChatListMascotPresentation.scene(for: .archive).rawValue,
-            "emptyArchive"
-        )
-        XCTAssertEqual(
-            ChatListMascotPresentation.scene(for: .filteredSearch).rawValue,
-            "emptySearch"
-        )
-        XCTAssertEqual(
-            ChatListMascotPresentation.scene(for: .globalSearch).rawValue,
-            "emptySearch"
-        )
-        XCTAssertEqual(
-            ChatListMascotPresentation.scene(for: .recentSearch).rawValue,
-            "emptyRecentSearch"
-        )
-    }
-
     func testStructuredFigmaChatListMetricsRemainStable() {
         XCTAssertEqual(ChatListFigmaMetrics.titleBarHeight, 52)
         XCTAssertEqual(ChatListFigmaMetrics.expandedStoriesHeight, 101)
+        XCTAssertEqual(
+            ChatListFigmaMetrics.resolvedExpandedStoriesHeight(
+                usesAccessibilityTextSize: false
+            ),
+            101
+        )
+        XCTAssertEqual(
+            ChatListFigmaMetrics.resolvedExpandedStoriesHeight(
+                usesAccessibilityTextSize: true
+            ),
+            132
+        )
         XCTAssertEqual(
             ChatListFigmaMetrics.storyProjectionActivationProgress,
             0.44
@@ -48,14 +37,25 @@ final class ChatListPresentationTests: XCTestCase {
         )
         XCTAssertEqual(
             ChatListFigmaMetrics.headerActionClusterWidth,
-            (ChatListFigmaMetrics.headerControlTouchTarget * 2)
-                + ChatListFigmaMetrics.headerActionClusterSpacing
+            ChatListFigmaMetrics.headerControlTouchTarget
         )
         XCTAssertGreaterThanOrEqual(
             ChatListFigmaMetrics.bulkActionMinimumHeight,
             44
         )
         XCTAssertEqual(ChatListFigmaMetrics.searchFavoritesHeight, 79)
+        XCTAssertEqual(
+            ChatListFigmaMetrics.resolvedSearchFavoritesHeight(
+                usesAccessibilityTextSize: false
+            ),
+            79
+        )
+        XCTAssertEqual(
+            ChatListFigmaMetrics.resolvedSearchFavoritesHeight(
+                usesAccessibilityTextSize: true
+            ),
+            132
+        )
         XCTAssertEqual(ChatListFigmaMetrics.searchSectionHeaderHeight, 32)
         XCTAssertEqual(ChatListFigmaMetrics.searchRecentRowHeight, 52)
         XCTAssertEqual(ChatListFigmaMetrics.searchRecentAvatarSize, 42)

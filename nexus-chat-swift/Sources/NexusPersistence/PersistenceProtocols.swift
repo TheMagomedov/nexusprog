@@ -37,7 +37,7 @@ public protocol MessageCache: Sendable {
         chatID: ChatID,
         clientMessageID: ClientMessageID,
         serverMessageID: MessageID,
-        sequence: Int64,
+        sequence: Int64?,
         version: Int64
     ) async throws
     func tombstone(
@@ -60,6 +60,67 @@ public protocol MessageCache: Sendable {
         expectedDocument: MediaDocument?,
         document: MediaDocument
     ) async throws -> MediaDocumentCacheUpdate
+}
+
+/// Opaque, account-scoped metadata for an ordinary attachment whose upload or
+/// message POST has not completed yet. `payload` is owned by NexusMessaging;
+/// persistence owns the generated file URL and never accepts a caller-chosen
+/// deletion target.
+public struct OrdinaryAttachmentOutboxRecord: Equatable, Sendable {
+    public let accountID: AccountID
+    public let chatID: ChatID
+    public let clientMessageID: ClientMessageID
+    public let fileURL: URL
+    public let byteCount: Int64
+    public let payload: Data
+    public let persistedMessage: Message?
+
+    public init(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientMessageID: ClientMessageID,
+        fileURL: URL,
+        byteCount: Int64,
+        payload: Data,
+        persistedMessage: Message? = nil
+    ) {
+        self.accountID = accountID
+        self.chatID = chatID
+        self.clientMessageID = clientMessageID
+        self.fileURL = fileURL
+        self.byteCount = byteCount
+        self.payload = payload
+        self.persistedMessage = persistedMessage
+    }
+}
+
+/// Durable ownership boundary for ordinary outgoing attachment files.
+/// Implementations must copy into app-owned storage and atomically persist the
+/// optimistic message plus its stable client identity before returning.
+public protocol OrdinaryAttachmentOutboxCache: Sendable {
+    func stageOrdinaryAttachment(
+        sourceFileURL: URL,
+        expectedByteCount: Int64,
+        message: Message,
+        payload: Data
+    ) async throws -> OrdinaryAttachmentOutboxRecord
+    func ordinaryAttachments(
+        accountID: AccountID,
+        chatID: ChatID
+    ) async throws -> [OrdinaryAttachmentOutboxRecord]
+    /// Atomically commits the terminal message projection and removes its
+    /// exact outbox row. Owned-file removal happens only after that transaction.
+    func finalizeOrdinaryAttachment(_ message: Message) async throws
+    func discardOrdinaryAttachment(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientMessageID: ClientMessageID,
+        removeMessage: Bool
+    ) async throws
+    func purgeOrdinaryAttachments(
+        accountID: AccountID,
+        chatID: ChatID?
+    ) async throws
 }
 
 public enum MediaDocumentCacheUpdate: Equatable, Sendable {
@@ -105,6 +166,67 @@ public protocol ComposerDraftStore: Sendable {
     ) async throws
 }
 
+/// Opaque account-scoped cold-launch navigation state. The feature layer owns
+/// the strict codec so Persistence never learns tab, chat or message-anchor
+/// semantics and cannot accidentally expose them through diagnostics.
+public struct DurableAppNavigationRestorationRecord: Equatable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable
+{
+    public let accountID: AccountID
+    public let schemaVersion: Int64
+    public let savedAtMilliseconds: Int64
+    public let payload: Data
+
+    public init(
+        accountID: AccountID,
+        schemaVersion: Int64,
+        savedAtMilliseconds: Int64,
+        payload: Data
+    ) {
+        self.accountID = accountID
+        self.schemaVersion = schemaVersion
+        self.savedAtMilliseconds = savedAtMilliseconds
+        self.payload = payload
+    }
+
+    public var description: String {
+        "DurableAppNavigationRestorationRecord(account: <redacted>, schemaVersion: \(schemaVersion), payloadBytes: \(payload.count))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(
+            self,
+            children: [
+                "schemaVersion": schemaVersion,
+                "payloadBytes": payload.count,
+            ],
+            displayStyle: .struct
+        )
+    }
+}
+
+/// Protected, backup-excluded storage boundary for one bounded navigation
+/// record per account. Mutations may return `false` when logout quarantine or
+/// a permanent deletion tombstone denies the write; callers must treat that as
+/// a terminal fail-closed result rather than retrying around the boundary.
+public protocol AppNavigationRestorationCache: Sendable {
+    func appNavigationRestoration(
+        accountID: AccountID
+    ) async throws -> DurableAppNavigationRestorationRecord?
+
+    @discardableResult
+    func replaceAppNavigationRestoration(
+        _ record: DurableAppNavigationRestorationRecord
+    ) async throws -> Bool
+
+    @discardableResult
+    func removeAppNavigationRestoration(
+        matching record: DurableAppNavigationRestorationRecord
+    ) async throws -> Bool
+}
+
 public enum DurableEventAdmission: Equatable, Sendable {
     case apply
     case duplicate
@@ -133,17 +255,183 @@ public protocol DurableEventStore: Sendable {
 /// with the local work it represents, so the event receipt, cumulative cursor
 /// and pending REST-reconciliation scopes are committed by one database
 /// transaction before the transport may emit `event_ack`.
-public struct RealtimeCheckpoint: Equatable, Sendable {
+public struct DurableRealtimeReconciliationScope: Hashable, Sendable, Codable,
+    ExpressibleByStringLiteral, CustomStringConvertible,
+    CustomDebugStringConvertible
+{
+    public enum Entity: Hashable, Sendable, CustomStringConvertible,
+        CustomDebugStringConvertible
+    {
+        case chat(ChatID)
+
+        public var description: String {
+            switch self {
+            case let .chat(chatID):
+                "chat:<redacted:\(chatID.rawValue.utf8.count)>"
+            }
+        }
+
+        public var debugDescription: String { description }
+    }
+
+    public let projection: String
+    public let entity: Entity?
+
+    public init(projection: String, entity: Entity? = nil) {
+        self.projection = projection
+        self.entity = entity
+    }
+
+    public init(_ projection: String) {
+        self.init(projection: projection)
+    }
+
+    public init(stringLiteral value: String) {
+        self.init(value)
+    }
+
+    public static func messages(chatID: ChatID) -> Self {
+        Self(projection: "messages", entity: .chat(chatID))
+    }
+
+    public var chatID: ChatID? {
+        guard case let .chat(value)? = entity else { return nil }
+        return value
+    }
+
+    public var isBroad: Bool { entity == nil }
+
+    public var description: String {
+        guard let chatID else { return projection }
+        return "\(projection)(chat:<redacted:\(chatID.rawValue.utf8.count)>)"
+    }
+
+    public var debugDescription: String { description }
+
+    private enum CodingKeys: String, CodingKey {
+        case projection
+        case entityKind = "entity_kind"
+        case entityID = "entity_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let legacy = try? decoder.singleValueContainer().decode(
+            String.self
+        ) {
+            self.init(legacy)
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let projection = try container.decode(
+            String.self,
+            forKey: .projection
+        )
+        let kind = try container.decode(String.self, forKey: .entityKind)
+        let identifier = try container.decode(String.self, forKey: .entityID)
+        guard kind == "chat" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .entityKind,
+                in: container,
+                debugDescription: "Unsupported realtime scope entity"
+            )
+        }
+        self.init(
+            projection: projection,
+            entity: .chat(ChatID(identifier))
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        guard let entity else {
+            var container = encoder.singleValueContainer()
+            try container.encode(projection)
+            return
+        }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(projection, forKey: .projection)
+        switch entity {
+        case let .chat(chatID):
+            try container.encode("chat", forKey: .entityKind)
+            try container.encode(chatID.rawValue, forKey: .entityID)
+        }
+    }
+}
+
+/// Minimal durable evidence for a forward-compatible event that this build
+/// could not classify. Payload bodies are intentionally never retained.
+public struct RealtimeQuarantineEvidence: Equatable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible
+{
+    public let eventName: String
+
+    public init(eventName: String) {
+        self.eventName = eventName
+    }
+
+    public var description: String {
+        "RealtimeQuarantineEvidence(eventName: <redacted>)"
+    }
+
+    public var debugDescription: String { description }
+}
+
+public struct RealtimeQuarantinedEvent: Equatable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible
+{
+    public let eventID: EventID
+    public let cursor: Int64
+    public let eventName: String
+
+    public init(eventID: EventID, cursor: Int64, eventName: String) {
+        self.eventID = eventID
+        self.cursor = cursor
+        self.eventName = eventName
+    }
+
+    public var description: String {
+        "RealtimeQuarantinedEvent(eventID: <redacted>, cursor: \(cursor), eventName: <redacted>)"
+    }
+
+    public var debugDescription: String { description }
+}
+
+public struct RealtimeCheckpoint: Equatable, Sendable,
+    CustomStringConvertible, CustomDebugStringConvertible
+{
     public let appliedCursor: Int64?
-    public let pendingReconciliationScopes: Set<String>
+    /// Monotonic compare-and-swap generation for the reconciliation set.
+    /// Unlike `appliedCursor`, this advances for control-plane invalidations
+    /// that do not consume a WebSocket event.
+    public let causalRevision: Int64
+    public let pendingReconciliationScopes:
+        Set<DurableRealtimeReconciliationScope>
 
     public init(
         appliedCursor: Int64?,
-        pendingReconciliationScopes: Set<String> = []
+        causalRevision: Int64 = 0,
+        pendingReconciliationScopes:
+            Set<DurableRealtimeReconciliationScope> = []
     ) {
         self.appliedCursor = appliedCursor
+        self.causalRevision = causalRevision
         self.pendingReconciliationScopes = pendingReconciliationScopes
     }
+
+    public var description: String {
+        "RealtimeCheckpoint(appliedCursor: \(appliedCursor.map(String.init) ?? "nil"), causalRevision: \(causalRevision), pendingScopeCount: \(pendingReconciliationScopes.count))"
+    }
+
+    public var debugDescription: String { description }
+}
+
+/// Outcome of converting an account-wide message invalidation into exact
+/// cached-chat markers. Capacity retention is distinct from a stale CAS so it
+/// does not trigger an unnecessary REST retry storm.
+public enum BroadRealtimeMessagesReconciliationResult: Equatable, Sendable {
+    case applied(causalRevision: Int64)
+    case alreadyReconciled(causalRevision: Int64)
+    case retainedDueToScopeLimit(causalRevision: Int64)
+    case checkpointConflict
 }
 
 public protocol RealtimeCheckpointStore: Sendable {
@@ -157,32 +445,28 @@ public protocol RealtimeCheckpointStore: Sendable {
         accountID: AccountID,
         eventID: EventID,
         cursor: Int64,
-        pendingReconciliationScopes: Set<String>
+        pendingReconciliationScopes: Set<DurableRealtimeReconciliationScope>,
+        quarantineEvidence: RealtimeQuarantineEvidence?
     ) async throws -> Bool
 
     /// Persists a replay-reset/sync requirement that is not itself a durable
     /// event and therefore must not manufacture an event receipt or cursor.
     func requireRealtimeReconciliation(
         accountID: AccountID,
-        scopes: Set<String>
+        scopes: Set<DurableRealtimeReconciliationScope>
     ) async throws
 
     /// Removes only work whose authoritative REST projection has completed.
-    /// Unknown/future scopes stay durable until a newer client understands or
-    /// deliberately rebuilds them.
+    /// It refuses to clear work if either a durable event or a control-plane
+    /// invalidation changed the checkpoint while REST was in flight. On
+    /// success the returned revision must be used by the caller's next
+    /// mutation in the same reconciliation pass.
     func markRealtimeReconciled(
         accountID: AccountID,
-        scopes: Set<String>
-    ) async throws
-
-    /// Compare-and-swap variant used by live reconciliation. It refuses to
-    /// clear work if another durable event advanced the account cursor while
-    /// the authoritative REST requests were in flight.
-    func markRealtimeReconciled(
-        accountID: AccountID,
-        scopes: Set<String>,
-        ifAppliedCursorEquals expectedCursor: Int64?
-    ) async throws -> Bool
+        scopes: Set<DurableRealtimeReconciliationScope>,
+        ifAppliedCursorEquals expectedCursor: Int64?,
+        ifCausalRevisionEquals expectedRevision: Int64
+    ) async throws -> Int64?
 
     /// Atomically installs the cursor supplied by a replay-reset boundary only
     /// when every other scope is already closed and no newer durable event
@@ -190,8 +474,26 @@ public protocol RealtimeCheckpointStore: Sendable {
     func completeRealtimeReplayReset(
         accountID: AccountID,
         reconciledCursor: Int64,
-        ifAppliedCursorEquals expectedCursor: Int64?
+        ifAppliedCursorEquals expectedCursor: Int64?,
+        ifCausalRevisionEquals expectedRevision: Int64
     ) async throws -> Bool
+}
+
+public extension RealtimeCheckpointStore {
+    func commitRealtimeEvent(
+        accountID: AccountID,
+        eventID: EventID,
+        cursor: Int64,
+        pendingReconciliationScopes: Set<DurableRealtimeReconciliationScope>
+    ) async throws -> Bool {
+        try await commitRealtimeEvent(
+            accountID: accountID,
+            eventID: eventID,
+            cursor: cursor,
+            pendingReconciliationScopes: pendingReconciliationScopes,
+            quarantineEvidence: nil
+        )
+    }
 }
 
 /// Persistence owns only an opaque, bounded payload. The typed GIF/sticker

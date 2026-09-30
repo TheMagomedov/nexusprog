@@ -17,10 +17,6 @@ public struct NotificationSettingsView: View {
         .settingsGroupedListStyle()
         .navigationTitle("Уведомления и звуки")
         .settingsCompactNavigationTitle()
-        .refreshable {
-            store.retry()
-            await store.waitForCurrentOperation()
-        }
         .task {
             if store.phase == .idle { store.load() }
         }
@@ -32,7 +28,7 @@ public struct NotificationSettingsView: View {
         case .idle, .loading:
             Section {
                 HStack(spacing: NexusSpacing.sm) {
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .controlSize(.small)
                     Text("Загружаем настройки…")
                         .foregroundStyle(.secondary)
@@ -134,7 +130,7 @@ public struct NotificationSettingsView: View {
         HStack(spacing: NexusSpacing.xs) {
             Text(title)
             if store.isSaving {
-                ProgressView()
+                ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.mini)
                     .accessibilityLabel("Сохраняем настройки")
             }
@@ -146,22 +142,22 @@ public struct NotificationSettingsView: View {
         if let message = store.errorMessage {
             messageSection(
                 message: message,
-                tint: NexusColor.danger,
-                systemImage: "exclamationmark.triangle.fill",
+                tone: .critical,
+                accessibilityIdentifier: "notification-settings-error",
                 showsRetry: false
             )
         } else if let message = store.warningMessage {
             messageSection(
                 message: message,
-                tint: NexusColor.warning,
-                systemImage: "wifi.exclamationmark",
+                tone: .warning,
+                accessibilityIdentifier: "notification-settings-warning",
                 showsRetry: true
             )
         } else if let message = store.noticeMessage {
             messageSection(
                 message: message,
-                tint: NexusColor.success,
-                systemImage: "checkmark.circle.fill",
+                tone: .success,
+                accessibilityIdentifier: "notification-settings-success",
                 showsRetry: false
             )
         }
@@ -169,36 +165,36 @@ public struct NotificationSettingsView: View {
 
     private func messageSection(
         message: String,
-        tint: Color,
-        systemImage: String,
+        tone: NexusStatusNoticeTone,
+        accessibilityIdentifier: String,
         showsRetry: Bool
     ) -> some View {
         Section {
-            HStack(alignment: .firstTextBaseline, spacing: NexusSpacing.sm) {
-                Image(systemName: systemImage)
-                    .foregroundStyle(tint)
-                    .accessibilityHidden(true)
-                Text(message)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: NexusSpacing.xs)
-                if showsRetry {
-                    Button("Повторить") { store.retry() }
-                        .font(.subheadline.weight(.semibold))
-                        .disabled(store.isSaving)
-                } else {
-                    Button {
-                        store.clearMessages()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Закрыть сообщение")
-                }
+            if showsRetry {
+                NexusStatusNotice(
+                    message: message,
+                    tone: tone,
+                    accessibilityIdentifier: accessibilityIdentifier,
+                    actionTitle: "Повторить",
+                    actionAccessibilityHint:
+                        "Повторно загрузить настройки уведомлений",
+                    isActionInProgress: store.phase == .loading
+                        || store.isSaving,
+                    action: { store.retry() }
+                )
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+            } else {
+                NexusStatusNotice(
+                    message: message,
+                    tone: tone,
+                    accessibilityIdentifier: accessibilityIdentifier,
+                    dismissAccessibilityLabel: "Закрыть сообщение",
+                    dismiss: { store.clearMessages() }
+                )
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            .padding(.vertical, NexusSpacing.xxs)
-            .accessibilityElement(children: .contain)
         }
     }
 

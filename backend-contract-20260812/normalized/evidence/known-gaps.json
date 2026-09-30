@@ -1,0 +1,42 @@
+[
+  {
+    "area": "provenance",
+    "detail": "backend-master has no .git metadata; repository URL, branch and commit cannot be stated honestly",
+    "status": "blocked"
+  },
+  {
+    "area": "push_privacy",
+    "detail": "current message push can contain plaintext title/body/sender/preview and VoIP push can contain delivery_secret; cross-client redesign is required",
+    "status": "open"
+  },
+  {
+    "area": "account_deletion",
+    "detail": "two-step flow exists but lacks a durable idempotent terminal job/tombstone and restore ledger",
+    "status": "open"
+  },
+  {
+    "area": "media_upload",
+    "detail": "foreground owner-scoped upload exists with a seven-day orphan default; durable Idempotency-Key lookup and resumable routes are absent",
+    "status": "open"
+  },
+  {
+    "area": "message_reconciliation",
+    "detail": "client_temp_id lookup exists but receipt lacks sequence, revision, idempotency_status and as_of_cursor",
+    "status": "open"
+  },
+  {
+    "area": "rest_contract",
+    "detail": "global error envelope and named success/error response schemas are not yet uniform across core endpoints",
+    "status": "open"
+  },
+  {
+    "area": "websocket_auth",
+    "detail": "new iOS must use subprotocol auth; legacy query-token fallback remains enabled for older clients",
+    "status": "compatibility_open"
+  },
+  {
+    "area": "deployment_acceptance",
+    "detail": "staging environment, immutable OCI digest, backup/restore drill and physical-device evidence are not included",
+    "status": "blocked"
+  }
+]

@@ -5,37 +5,70 @@ import Testing
 
 @Suite("Conversation presentation")
 struct ConversationPresentationTests {
-    @Test("Saved Messages and regular chats use distinct Nexi scenes")
-    func emptyConversationMascotMatchesChatKind() {
+    @Test("Inline media decoding follows the existing rendered footprints")
+    func inlineMediaDecodeTargetsMatchPresentation() {
+        let albumCell = CGSize(width: 147, height: 136)
+
+        #expect(ConversationMediaDecodeSizing.photoTargetSize(
+            kind: .photo,
+            albumCellSize: albumCell
+        ) == albumCell)
+        #expect(ConversationMediaDecodeSizing.photoTargetSize(
+            kind: .photo,
+            albumCellSize: nil
+        ) == CGSize(width: 290, height: 320))
+        #expect(ConversationMediaDecodeSizing.photoTargetSize(
+            kind: .sticker,
+            albumCellSize: nil
+        ) == CGSize(width: 184, height: 184))
+        #expect(ConversationMediaDecodeSizing.loopingVideoPosterTargetSize(
+            albumCellSize: albumCell
+        ) == albumCell)
+        #expect(ConversationMediaDecodeSizing.loopingVideoPosterTargetSize(
+            albumCellSize: nil
+        ) == CGSize(width: 290, height: 210))
+
+        let invalidCell = CGSize(width: 0, height: CGFloat.infinity)
+        #expect(ConversationMediaDecodeSizing.photoTargetSize(
+            kind: .photo,
+            albumCellSize: invalidCell
+        ) == CGSize(width: 290, height: 320))
+        #expect(ConversationMediaDecodeSizing.loopingVideoPosterTargetSize(
+            albumCellSize: invalidCell
+        ) == CGSize(width: 290, height: 210))
+    }
+
+    @Test("Saved Messages empty state is detected without mascot content")
+    func emptyConversationStateMatchesChatKind() {
         #expect(
-            ConversationMascotPresentation.scene(for: .saved).rawValue
-                == "emptySavedMessages"
+            ConversationEmptyStatePresentation.isSavedMessages(
+                chatKind: .saved,
+                title: ""
+            )
         )
         #expect(
-            ConversationMascotPresentation.scene(for: .personal).rawValue
-                == "emptyConversation"
+            !ConversationEmptyStatePresentation.isSavedMessages(
+                chatKind: .personal,
+                title: ""
+            )
         )
         #expect(
-            ConversationMascotPresentation.scene(for: .unknown).rawValue
-                == "emptyConversation"
-        )
-        #expect(
-            ConversationMascotPresentation.scene(
-                for: .personal,
+            ConversationEmptyStatePresentation.isSavedMessages(
+                chatKind: .personal,
                 title: "Saved Messages"
-            ).rawValue == "emptySavedMessages"
+            )
         )
         #expect(
-            ConversationMascotPresentation.scene(
-                for: .unknown,
+            ConversationEmptyStatePresentation.isSavedMessages(
+                chatKind: .unknown,
                 title: "  СОХРАНЁННЫЕ СООБЩЕНИЯ  "
-            ).rawValue == "emptySavedMessages"
+            )
         )
         #expect(
-            ConversationMascotPresentation.scene(
-                for: .personal,
+            !ConversationEmptyStatePresentation.isSavedMessages(
+                chatKind: .personal,
                 title: "Saved summer plans"
-            ).rawValue == "emptyConversation"
+            )
         )
     }
 
@@ -586,6 +619,32 @@ struct ConversationPresentationTests {
         #expect(!primary.isBounded)
         #expect(emoji.backgroundStyle == .bounded)
         #expect(emoji.isBounded)
+    }
+
+    @Test("Docked keyboard moves only the bottom conversation chrome")
+    func dockedKeyboardOcclusionIsDeterministic() {
+        let window = CGRect(x: 0, y: 0, width: 402, height: 874)
+
+        #expect(ConversationKeyboardAvoidancePolicy.occlusion(
+            viewBottom: 840,
+            keyboardFrame: CGRect(x: 0, y: 540, width: 402, height: 334),
+            windowBounds: window
+        ) == 300)
+        #expect(ConversationKeyboardAvoidancePolicy.occlusion(
+            viewBottom: 840,
+            keyboardFrame: CGRect(x: 60, y: 470, width: 282, height: 250),
+            windowBounds: window
+        ) == 0)
+        #expect(ConversationKeyboardAvoidancePolicy.occlusion(
+            viewBottom: 840,
+            keyboardFrame: CGRect(x: 0, y: 874, width: 402, height: 334),
+            windowBounds: window
+        ) == 0)
+        #expect(ConversationKeyboardAvoidancePolicy.occlusion(
+            viewBottom: .infinity,
+            keyboardFrame: CGRect(x: 0, y: 540, width: 402, height: 334),
+            windowBounds: window
+        ) == 0)
     }
 
     @Test("Reply swipe is physically right to left for every message")

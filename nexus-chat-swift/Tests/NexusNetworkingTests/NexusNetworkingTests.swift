@@ -608,8 +608,8 @@ struct NexusNetworkingTests {
         #expect(await vault.activeCredential() == nil)
     }
 
-    @Test("A final 401 or 403 after refresh invalidates the rotated context")
-    func retriedRequestRejectionInvalidatesRotatedSession() async throws {
+    @Test("A policy 403 after refresh preserves the rotated credential")
+    func retriedForbiddenRequestPreservesRotatedSession() async throws {
         let accountID = AccountID("account-a")
         let vault = InMemoryCredentialVault(
             tokens: [
@@ -654,6 +654,63 @@ struct NexusNetworkingTests {
         )
 
         #expect(response.statusCode == 403)
+        #expect(
+            await vault.activeCredential()
+                == ActiveCredential(
+                    accountID: accountID,
+                    tokenPair: TokenPair(
+                        accessToken: "new-access",
+                        refreshToken: "new-refresh"
+                    )
+                )
+        )
+        #expect(
+            await vault.tokenPair(for: accountID)
+                == TokenPair(
+                    accessToken: "new-access",
+                    refreshToken: "new-refresh"
+                )
+        )
+        #expect(await recorder.values.isEmpty)
+    }
+
+    @Test("A repeated 401 after refresh invalidates the rotated credential")
+    func retriedUnauthorizedRequestInvalidatesRotatedSession() async throws {
+        let accountID = AccountID("account-repeated-401")
+        let vault = InMemoryCredentialVault(
+            tokens: [
+                accountID: TokenPair(
+                    accessToken: "old-access",
+                    refreshToken: "old-refresh"
+                ),
+            ],
+            activeAccountID: accountID
+        )
+        let recorder = InvalidationRecorder()
+        let relay = AuthSessionInvalidationRelay()
+        relay.setHandler { invalidation in
+            await recorder.record(invalidation)
+        }
+        let host = testHost()
+        TestURLProtocol.install(host: host) { request in
+            if request.url?.path.hasSuffix("/refresh-token") == true {
+                return StubHTTPResponse(
+                    statusCode: 200,
+                    body: Data(
+                        #"{"access_token":"new-access","refresh_token":"new-refresh"}"#.utf8
+                    )
+                )
+            }
+            return StubHTTPResponse(statusCode: 401)
+        }
+        defer { TestURLProtocol.remove(host: host) }
+        let client = try makeClient(host: host, vault: vault, relay: relay)
+
+        let response = try await client.send(
+            APIRequest(method: .get, path: "/resource")
+        )
+
+        #expect(response.statusCode == 401)
         #expect(await vault.activeCredential() == nil)
         #expect(await vault.tokenPair(for: accountID) == nil)
         #expect(
@@ -835,6 +892,9 @@ struct NexusNetworkingTests {
                 "X-Nexus-Client-Platform": request.value(
                     forHTTPHeaderField: "X-Nexus-Client-Platform"
                 ),
+                "X-Nexus-Contract-ID": request.value(
+                    forHTTPHeaderField: "X-Nexus-Contract-ID"
+                ),
             ])
             // A successful refresh without the required rotated refresh token
             // is malformed and must never retain the old token implicitly.
@@ -863,6 +923,38 @@ struct NexusNetworkingTests {
             "X-Nexus-App-Build": "test",
             "X-Nexus-Platform": "ios",
             "X-Nexus-Client-Platform": "ios",
+            "X-Nexus-Contract-ID": NexusBackendContract.identifier,
+        ])
+    }
+
+    @Test("Every resource request advertises an immutable backend contract ID")
+    func resourceRequestContractHeaderCannotBeOverridden() async throws {
+        let host = testHost()
+        let captured = LockedHeaders()
+        TestURLProtocol.install(host: host) { request in
+            captured.set([
+                "X-Nexus-Contract-ID": request.value(
+                    forHTTPHeaderField: NexusBackendContract.headerName
+                ),
+            ])
+            return StubHTTPResponse(statusCode: 204)
+        }
+        defer { TestURLProtocol.remove(host: host) }
+        let client = try makeClient(
+            host: host,
+            vault: InMemoryCredentialVault(),
+            relay: AuthSessionInvalidationRelay()
+        )
+
+        _ = try await client.send(APIRequest(
+            method: .get,
+            path: "/contract",
+            headers: [NexusBackendContract.headerName: "legacy-contract"],
+            requiresAuthentication: false
+        ))
+
+        #expect(captured.value == [
+            "X-Nexus-Contract-ID": NexusBackendContract.identifier,
         ])
     }
 
@@ -1164,6 +1256,49 @@ struct NexusNetworkingTests {
         )
     }
 
+    @Test("Canonical nested errors win while retry remains status-owned")
+    func canonicalNestedErrorEnvelopeIsBoundedAndAdvisory() throws {
+        let conflict = HTTPResponse(
+            statusCode: 409,
+            headers: [
+                "X-Nexus-Contract-ID": NexusBackendContract.identifier,
+            ],
+            body: Data(
+                #"{"code":"root_code","retryable":false,"detail":{"code":"detail_code"},"error":{"code":"operation_conflict","message":"Retry requested","retryable":true,"trace_id":"body.trace_123456"}}"#.utf8
+            )
+        )
+        let details = try #require(conflict.errorDetails)
+
+        #expect(details.code == "operation_conflict")
+        #expect(details.message == "Retry requested")
+        #expect(details.retryable == true)
+        #expect(details.bodyTraceID?.rawValue == "body.trace_123456")
+        #expect(conflict.backendContractID == NexusBackendContract.identifier)
+        #expect(conflict.usesCurrentBackendContract)
+        #expect(conflict.failureDisposition() == .conflict)
+        #expect(conflict.failureDisposition()?.isRetryable == false)
+
+        let serverFailure = HTTPResponse(
+            statusCode: 503,
+            headers: [:],
+            body: Data(
+                #"{"error":{"code":"temporarily_unavailable","retryable":false}}"#.utf8
+            )
+        )
+        #expect(serverFailure.errorDetails?.retryable == false)
+        #expect(serverFailure.failureDisposition()?.isRetryable == true)
+
+        let invalidTrace = HTTPResponse(
+            statusCode: 400,
+            headers: [:],
+            body: Data(
+                #"{"error":{"code":"invalid_request","trace_id":"Bearer secret"}}"#.utf8
+            )
+        )
+        #expect(invalidTrace.errorDetails?.bodyTraceID == nil)
+        #expect(invalidTrace.errorDetails?.code == "invalid_request")
+    }
+
     @Test("FastAPI validation arrays retain only bounded recovery fields")
     func validationArrayErrorDecoding() throws {
         let response = HTTPResponse(
@@ -1397,6 +1532,35 @@ struct NexusNetworkingTests {
         #expect(!script.contains("176.115.139.80"))
     }
 
+    @Test("Live sessions never persist API cache, cookies or credentials")
+    func liveSessionUsesEphemeralStorage() {
+        let environment = ["NEXUS_SIMULATOR_PROXY_DISABLED": "1"]
+        let configuration = NexusURLSessionFactory.liveConfiguration(
+            environment: environment
+        )
+
+        #expect(configuration.urlCache == nil)
+        #expect(
+            configuration.requestCachePolicy
+                == .reloadIgnoringLocalCacheData
+        )
+        #expect(configuration.httpCookieStorage == nil)
+        #expect(!configuration.httpShouldSetCookies)
+        #expect(configuration.urlCredentialStorage == nil)
+
+        let webSocket = NexusURLSessionFactory.liveWebSocketConfiguration(
+            environment: environment
+        )
+        #expect(webSocket.urlCache == nil)
+        #expect(
+            webSocket.requestCachePolicy
+                == .reloadIgnoringLocalCacheData
+        )
+        #expect(webSocket.httpCookieStorage == nil)
+        #expect(!webSocket.httpShouldSetCookies)
+        #expect(webSocket.urlCredentialStorage == nil)
+    }
+
     @Test("Invalid Simulator proxy ports fail closed to the known local port")
     func simulatorProxyRejectsUnsafePort() throws {
         let dictionary = NexusURLSessionFactory.simulatorProxyDictionary(
@@ -1550,6 +1714,8 @@ struct NexusNetworkingTests {
         #expect(value.serverCursor == 1_200)
         #expect(value.resumeFrom == 1_180)
         #expect(value.capabilities.contains("future_capability"))
+        #expect(value.eventCatalogVersion == nil)
+        #expect(value.contractIDs.isEmpty)
 
         let page = try #require(
             RealtimeServerControl.parse(
@@ -1771,6 +1937,81 @@ struct NexusNetworkingTests {
             )
         }
     }
+
+    @Test("REST operation lookup resolves pending, missing, and durable ACK states")
+    func realtimeOperationStatusLookup() async throws {
+        let accountID = AccountID("operation-owner")
+        let operationID = "outbox-operation-1"
+
+        let resolvedClient = OperationStatusHTTPClient(response: HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data(
+                #"{"operation_id":"outbox-operation-1","operation":"message","status":"accepted","ack":{"event":"operation_ack","operation":"message","operation_id":"outbox-operation-1","idempotency_key":"outbox-operation-1","status":"accepted","retryable":false,"result":{"message_id":"message-1"}}}"#.utf8
+            )
+        ))
+        let resolved = try await LiveRealtimeOperationStatusResolver(
+            client: resolvedClient
+        ).resolve(operationID: operationID, expectedAccountID: accountID)
+        guard case let .resolved(acknowledgement) = resolved else {
+            Issue.record("Expected resolved acknowledgement")
+            return
+        }
+        #expect(acknowledgement.operationID == operationID)
+        #expect(acknowledgement.resolution == .succeeded)
+        let resolvedRequest = try #require(await resolvedClient.requests.first)
+        #expect(resolvedRequest.method == .get)
+        #expect(resolvedRequest.path == "/ws/operation-status")
+        #expect(
+            resolvedRequest.query
+                == [URLQueryItem(name: "operation_id", value: operationID)]
+        )
+        #expect(resolvedRequest.expectedAccountID == accountID)
+
+        let pendingClient = OperationStatusHTTPClient(response: HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data(
+                #"{"operation_id":"outbox-operation-1","operation":"message","status":"processing"}"#.utf8
+            )
+        ))
+        #expect(
+            try await LiveRealtimeOperationStatusResolver(client: pendingClient)
+                .resolve(
+                    operationID: operationID,
+                    expectedAccountID: accountID
+                ) == .pending
+        )
+
+        let missingClient = OperationStatusHTTPClient(response: HTTPResponse(
+            statusCode: 404,
+            headers: [:],
+            body: Data()
+        ))
+        #expect(
+            try await LiveRealtimeOperationStatusResolver(client: missingClient)
+                .resolve(
+                    operationID: operationID,
+                    expectedAccountID: accountID
+                ) == .notFound
+        )
+
+        let mismatchedClient = OperationStatusHTTPClient(response: HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data(
+                #"{"operation_id":"another-operation","operation":"message","status":"pending"}"#.utf8
+            )
+        ))
+        await #expect(throws: NexusError.decoding) {
+            _ = try await LiveRealtimeOperationStatusResolver(
+                client: mismatchedClient
+            ).resolve(
+                operationID: operationID,
+                expectedAccountID: accountID
+            )
+        }
+    }
 }
 
 private actor RequestRecorderHTTPClient: NexusHTTPClient {
@@ -1779,6 +2020,20 @@ private actor RequestRecorderHTTPClient: NexusHTTPClient {
     func send(_ request: APIRequest) -> HTTPResponse {
         requests.append(request)
         return HTTPResponse(statusCode: 204, headers: [:], body: Data())
+    }
+}
+
+private actor OperationStatusHTTPClient: NexusHTTPClient {
+    private let response: HTTPResponse
+    private(set) var requests: [APIRequest] = []
+
+    init(response: HTTPResponse) {
+        self.response = response
+    }
+
+    func send(_ request: APIRequest) -> HTTPResponse {
+        requests.append(request)
+        return response
     }
 }
 

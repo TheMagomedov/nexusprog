@@ -79,6 +79,42 @@ struct StoriesWireDecoder: Sendable {
         return try decodeStory(object, fallbackOwnerID: nil)
     }
 
+    func decodeStoryList(_ data: Data) throws -> [StoryItem] {
+        let root = try json(data)
+        guard let values = root as? [Any], values.count <= 300 else {
+            throw StoriesContractError.malformedResponse
+        }
+        var identifiers = Set<String>()
+        return try values.map { value in
+            guard let object = value as? [String: Any] else {
+                throw StoriesContractError.malformedResponse
+            }
+            let story = try decodeStory(object, fallbackOwnerID: nil)
+            guard identifiers.insert(story.id).inserted else {
+                throw StoriesContractError.malformedResponse
+            }
+            return story
+        }
+    }
+
+    func decodeOwners(_ data: Data) throws -> [StoryOwnerSummary] {
+        let root = try json(data)
+        guard let values = root as? [Any], values.count <= 500 else {
+            throw StoriesContractError.malformedResponse
+        }
+        var identifiers = Set<String>()
+        return try values.map { value in
+            guard let object = value as? [String: Any] else {
+                throw StoriesContractError.malformedResponse
+            }
+            let owner = try decodeOwner(object)
+            guard identifiers.insert(owner.id).inserted else {
+                throw StoriesContractError.malformedResponse
+            }
+            return owner
+        }
+    }
+
     func decodeUploadedURL(_ data: Data) throws -> URL {
         let root = try json(data)
         guard let object = root as? [String: Any],

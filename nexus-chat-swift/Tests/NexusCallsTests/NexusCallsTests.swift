@@ -597,15 +597,23 @@ struct NexusCallsTests {
 
         func control(
             version: Int,
-            capabilities: [String]
+            capabilities: [String],
+            eventCatalogVersion: String? = NexusBackendContract
+                .webSocketEventCatalogVersion,
+            contractIDs: [String] = [NexusBackendContract.identifier]
         ) throws -> RealtimeServerControl {
-            let frame = try JSONSerialization.data(withJSONObject: [
+            var object: [String: Any] = [
                 "event": "connected",
                 "protocol_version": version,
                 "capabilities": capabilities,
+                "contract_ids": contractIDs,
                 "cursor": 1_200,
                 "resume_from": 1_180,
-            ])
+            ]
+            if let eventCatalogVersion {
+                object["event_catalog_version"] = eventCatalogVersion
+            }
+            let frame = try JSONSerialization.data(withJSONObject: object)
             return try #require(RealtimeServerControl.parse(frame: frame))
         }
 
@@ -646,6 +654,26 @@ struct NexusCallsTests {
                 version: 2,
                 capabilities: ["event_cursor", "replay"]
             ),
+            try control(
+                version: 2,
+                capabilities: ["operation_ack", "event_cursor", "replay"],
+                eventCatalogVersion: "catalog-v0"
+            ),
+            try control(
+                version: 2,
+                capabilities: ["operation_ack", "event_cursor", "replay"],
+                eventCatalogVersion: nil
+            ),
+            try control(
+                version: 2,
+                capabilities: ["operation_ack", "event_cursor", "replay"],
+                contractIDs: ["another-contract/1"]
+            ),
+            try control(
+                version: 2,
+                capabilities: ["operation_ack", "event_cursor", "replay"],
+                contractIDs: []
+            ),
         ] {
             var gate = MainRealtimeHandshakeGate()
             #expect(
@@ -665,6 +693,9 @@ struct NexusCallsTests {
             "event": "connected",
             "protocol_version": 2,
             "capabilities": ["operation_ack", "event_cursor", "replay"],
+            "event_catalog_version": NexusBackendContract
+                .webSocketEventCatalogVersion,
+            "contract_ids": [NexusBackendContract.identifier],
         ])
         let connected = try #require(
             RealtimeServerControl.parse(frame: connectedData)
@@ -876,6 +907,22 @@ struct NexusCallsTests {
                 cursor: nil
             ) == nil
         )
+
+        for rawURL in [
+            "wss://user:password@example.test/ws",
+            "wss://example.test/ws#fragment",
+            "wss:///missing-host",
+        ] {
+            let unsafeURL = try #require(URL(string: rawURL))
+            #expect(
+                MainRealtimeURLBuilder.startURL(
+                    baseURL: unsafeURL,
+                    build: "730",
+                    version: "2.1.0",
+                    cursor: nil
+                ) == nil
+            )
+        }
     }
 
     @Test("direct chat target resolves the other participant without guessing IDs")
@@ -932,13 +979,17 @@ struct NexusCallsTests {
             type: .offer,
             sdp: try CallSensitiveString("v=0\r\no=ios-offer")
         )
+        let operationID = try #require(CallOperationID(
+            rawValue: "call-start-operation-1"
+        ))
         let request = try CallRESTContract.start(
             build: "42",
             body: CallStartBody(
                 peerID: peer,
                 mediaType: .video,
                 chatID: "chat-1",
-                offer: offer
+                offer: offer,
+                clientOperationID: operationID
             )
         )
         let decodedBody = try jsonObject(request.body)
@@ -949,6 +1000,20 @@ struct NexusCallsTests {
         #expect(body["chat_id"] as? String == "chat-1")
         #expect(body["offer_sdp"] as? String == "v=0\r\no=ios-offer")
         #expect(body["offer_type"] as? String == "offer")
+        #expect(body["idempotency_key"] as? String == operationID.rawValue)
+        #expect(request.headers["Idempotency-Key"] == operationID.rawValue)
+        #expect(request.headers["X-Nexus-App-Build"] == "42")
+        let lookup = CallRESTContract.startOperation(
+            build: "42",
+            clientOperationID: operationID
+        )
+        #expect(lookup.method == .get)
+        #expect(
+            lookup.path
+                == "/api/calls/operations/call-start-operation-1"
+        )
+        #expect(lookup.headers == ["X-Nexus-App-Build": "42"])
+        #expect(lookup.body == nil)
 
         let client = FixtureHTTPClient(
             response: HTTPResponse(
@@ -959,12 +1024,116 @@ struct NexusCallsTests {
                 )
             )
         )
-        let servers = try await LiveCallRESTService(client: client).iceServers()
+        let servers = try await LiveCallRESTService(
+            client: client,
+            accountID: AccountID("ios-user")
+        ).iceServers()
         #expect(servers.first?.urls == ["turn:turn.nexus.test:3478"])
         #expect(servers.first?.username == "ios")
         #expect(
             servers.first?.credential?.withUnsafeValue { $0 } == "TURN_SECRET"
         )
+    }
+
+    @Test("ICE endpoint requires at least one authenticated TURN relay")
+    func iceEndpointRejectsSTUNOnlyAndAcceptsAuthenticatedTURN() async throws {
+        let stunOnly = FixtureHTTPClient(response: HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data(
+                #"{"ice_servers":[{"urls":["stun:stun.nexus.test:3478"]}]}"#.utf8
+            )
+        ))
+        await #expect(throws: CallServerError.invalidResponse) {
+            _ = try await LiveCallRESTService(
+                client: stunOnly,
+                accountID: AccountID("turn-owner")
+            ).iceServers()
+        }
+
+        let authenticatedTURN = FixtureHTTPClient(response: HTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data(
+                #"{"ice_servers":[{"urls":["stun:stun.nexus.test:3478","turns:turn.nexus.test:5349"],"username":"turn-owner","credential":"TURN_SECRET"}]}"#.utf8
+            )
+        ))
+        let servers = try await LiveCallRESTService(
+            client: authenticatedTURN,
+            accountID: AccountID("turn-owner")
+        ).iceServers()
+        #expect(servers.count == 1)
+        #expect(servers[0].urls.contains("turns:turn.nexus.test:5349"))
+        #expect(servers[0].username == "turn-owner")
+        #expect(
+            servers[0].credential?.withUnsafeValue { $0 } == "TURN_SECRET"
+        )
+    }
+
+    @Test("lost call-start response is recovered by the same operation ID")
+    func callStartLostResponseRecovery() async throws {
+        let operationID = try #require(CallOperationID(
+            rawValue: "call-start-recovery-1"
+        ))
+        let peerID = try CallUserID("peer-recovery")
+        let startBody = CallStartBody(
+            peerID: peerID,
+            mediaType: .audio,
+            chatID: "chat-recovery",
+            offer: CallSessionDescription(
+                type: .offer,
+                sdp: try CallSensitiveString("v=0\r\no=recovery-offer")
+            ),
+            clientOperationID: operationID
+        )
+        let client = LostCallStartResponseHTTPClient(
+            lookupResponse: HTTPResponse(
+                statusCode: 200,
+                headers: [
+                    NexusBackendContract.headerName:
+                        NexusBackendContract.identifier,
+                ],
+                body: Data(
+                    #"{"call_id":"recovered-call","to_user_id":"peer-recovery","call_type":"audio","status":"initiated","started_at":"2026-08-15T12:00:00Z","expires_at":"2026-08-15T12:01:00Z","revision":1,"idempotent":true,"trace_id":"call.trace_123456"}"#.utf8
+                )
+            )
+        )
+        let service = LiveCallRESTService(
+            client: client,
+            accountID: AccountID("recovery-owner"),
+            build: "recovery-build"
+        )
+
+        let response = try await service.start(body: startBody)
+
+        #expect(response.callID == (try CallID("recovered-call")))
+        #expect(response.peerID == peerID)
+        #expect(response.mediaType == .audio)
+        #expect(response.idempotent == true)
+        let requests = await client.requests
+        #expect(requests.count == 2)
+        #expect(requests[0].method == .post)
+        #expect(requests[0].path == "/calls/start")
+        #expect(
+            requests[0].headers["Idempotency-Key"]
+                == operationID.rawValue
+        )
+        let originalBody = try #require(requests[0].body)
+        let originalJSON = try #require(
+            JSONSerialization.jsonObject(with: originalBody) as? [String: Any]
+        )
+        #expect(
+            originalJSON["idempotency_key"] as? String
+                == operationID.rawValue
+        )
+        #expect(requests[1].method == .get)
+        #expect(
+            requests[1].path
+                == "/calls/operations/call-start-recovery-1"
+        )
+        #expect(requests.allSatisfy {
+            $0.expectedAccountID == AccountID("recovery-owner")
+        })
     }
 
     @Test("live REST setup decodes explicit snake_case SDP, ICE, and TURN fields")
@@ -999,7 +1168,11 @@ struct NexusCallsTests {
             )
         )
         let client = FixtureHTTPClient(response: response)
-        let service = LiveCallRESTService(client: client, build: "fixture-build")
+        let service = LiveCallRESTService(
+            client: client,
+            accountID: AccountID("ios-user"),
+            build: "fixture-build"
+        )
 
         let snapshot = try await service.setup(callID: try CallID("call-fixture"))
 
@@ -1033,7 +1206,8 @@ struct NexusCallsTests {
             )
         )
         let service = LiveCallRESTService(
-            client: FixtureHTTPClient(response: response)
+            client: FixtureHTTPClient(response: response),
+            accountID: AccountID("ios-user")
         )
 
         let snapshot = try await service.setup(callID: try CallID("call-nested"))
@@ -1064,7 +1238,11 @@ struct NexusCallsTests {
             )
         )
         let client = FixtureHTTPClient(response: response)
-        let service = LiveCallRESTService(client: client, build: "fixture-build")
+        let service = LiveCallRESTService(
+            client: client,
+            accountID: AccountID("ios-user"),
+            build: "fixture-build"
+        )
 
         let answer = try await service.answer(
             callID: try CallID("call-fixture"),
@@ -1086,6 +1264,175 @@ struct NexusCallsTests {
         #expect(request?.method == .post)
         #expect(request?.path == "/calls/call-fixture/answer")
         #expect(request?.allowsAuthenticationRetry == true)
+    }
+
+    @Test("live REST preserves every call request while binding authenticated routes to one account")
+    func liveRESTBindsAuthenticatedRoutesToImmutableAccount() async throws {
+        let owner = AccountID("owner-a")
+        let client = AccountGateCallHTTPClient(activeAccountID: owner)
+        let service = LiveCallRESTService(
+            client: client,
+            accountID: owner,
+            build: "security-build"
+        )
+        let callID = try CallID("call-owner")
+        let startBody = CallStartBody(
+            peerID: try CallUserID("peer-owner"),
+            mediaType: .video,
+            chatID: "chat-owner",
+            offer: CallSessionDescription(
+                type: .offer,
+                sdp: try CallSensitiveString("v=0\r\no=owner-offer")
+            )
+        )
+        let answerBody = CallAnswerBody(
+            sdp: try CallSensitiveString("v=0\r\no=owner-answer"),
+            video: true
+        )
+        let iceBody = CallICEBody(candidate: try iceCandidate("owner"))
+        let nativeDeliveredBody = CallNativeDeliveredBody(
+            deliverySecret: try CallSensitiveString("DELIVERY_OWNER")
+        )
+        let nativeRejectBody = CallNativeRejectBody(
+            deliverySecret: try CallSensitiveString("REJECT_OWNER")
+        )
+
+        _ = try await service.start(body: startBody)
+        _ = try await service.iceServers()
+        try await service.delivered(callID: callID, body: CallDeliveredBody())
+        try await service.nativeDelivered(
+            callID: callID,
+            body: nativeDeliveredBody
+        )
+        _ = try await service.answer(callID: callID, body: answerBody)
+        try await service.sendICE(callID: callID, body: iceBody)
+        try await service.hangup(callID: callID)
+        try await service.reject(callID: callID)
+        try await service.nativeReject(callID: callID, body: nativeRejectBody)
+        _ = try await service.setup(callID: callID)
+
+        let expected = [
+            try CallRESTContract.start(build: "security-build", body: startBody),
+            CallRESTContract.iceServers(build: "security-build"),
+            try CallRESTContract.delivered(
+                callID: callID,
+                build: "security-build"
+            ),
+            try CallRESTContract.nativeDelivered(
+                callID: callID,
+                build: "security-build",
+                deliverySecret: nativeDeliveredBody.deliverySecret
+            ),
+            try CallRESTContract.answer(
+                callID: callID,
+                build: "security-build",
+                body: answerBody
+            ),
+            try CallRESTContract.ice(
+                callID: callID,
+                build: "security-build",
+                candidate: iceBody.candidate
+            ),
+            CallRESTContract.hangup(callID: callID, build: "security-build"),
+            CallRESTContract.reject(callID: callID, build: "security-build"),
+            try CallRESTContract.nativeReject(
+                callID: callID,
+                build: "security-build",
+                deliverySecret: nativeRejectBody.deliverySecret
+            ),
+            CallRESTContract.setup(callID: callID, build: "security-build"),
+        ]
+        let transported = await client.transportedRequests
+        #expect(transported.count == expected.count)
+
+        for (request, contract) in zip(transported, expected) {
+            #expect(request.method.rawValue == contract.method.rawValue)
+            #expect(request.path == String(contract.path.dropFirst(4)))
+            #expect(request.query.isEmpty)
+            #expect(request.headers == contract.headers)
+            #expect(request.body == contract.body)
+            #expect(request.fileBody == nil)
+            #expect(
+                request.requiresAuthentication == contract.requiresAccessToken
+            )
+            #expect(
+                request.allowsAuthenticationRetry
+                    == contract.requiresAccessToken
+            )
+            #expect(
+                request.expectedAccountID
+                    == (contract.requiresAccessToken ? owner : nil)
+            )
+            #expect(request.timeout == .seconds(30))
+        }
+    }
+
+    @Test("stale live REST owner is rejected by the account gate before transport")
+    func staleLiveRESTOwnerFailsClosedBeforeTransport() async throws {
+        let originalOwner = AccountID("owner-a")
+        let client = AccountGateCallHTTPClient(activeAccountID: originalOwner)
+        let service = LiveCallRESTService(
+            client: client,
+            accountID: originalOwner,
+            build: "security-build"
+        )
+        await client.switchActiveAccount(to: AccountID("owner-b"))
+
+        await #expect(throws: CallServerError.transport) {
+            try await service.hangup(callID: try CallID("stale-call"))
+        }
+
+        let inspected = await client.inspectedRequests
+        #expect(inspected.count == 1)
+        #expect(inspected.first?.expectedAccountID == originalOwner)
+        #expect(await client.transportedRequests.isEmpty)
+    }
+
+    @Test("call REST router replaces owners rapidly and fails closed while inactive")
+    func callRESTRouterHandlesRapidAccountSwitches() async throws {
+        let firstOwner = AccountID("owner-a")
+        let secondOwner = AccountID("owner-b")
+        let client = AccountGateCallHTTPClient(activeAccountID: firstOwner)
+        let router = AccountBoundCallRESTRouter(
+            client: client,
+            build: "security-build"
+        )
+
+        for index in 0..<20 {
+            let owner = index.isMultiple(of: 2) ? firstOwner : secondOwner
+            await client.switchActiveAccount(to: owner)
+            await router.activate(accountID: owner)
+            try await router.hangup(callID: try CallID("switch-\(index)"))
+        }
+
+        let switchedRequests = await client.transportedRequests
+        #expect(switchedRequests.count == 20)
+        for (index, request) in switchedRequests.enumerated() {
+            let owner = index.isMultiple(of: 2) ? firstOwner : secondOwner
+            #expect(request.expectedAccountID == owner)
+            #expect(request.requiresAuthentication)
+        }
+
+        await router.deactivate()
+        let inspectedBeforeInactiveCall = await client.inspectedRequests.count
+        await #expect(throws: CallServerError.unauthenticated) {
+            try await router.reject(callID: try CallID("inactive-call"))
+        }
+        #expect(
+            await client.inspectedRequests.count == inspectedBeforeInactiveCall
+        )
+
+        try await router.nativeDelivered(
+            callID: try CallID("cold-push-call"),
+            body: CallNativeDeliveredBody(
+                deliverySecret: try CallSensitiveString("COLD_PUSH_SECRET")
+            )
+        )
+        let nativeRequest = await client.transportedRequests.last
+        #expect(nativeRequest?.path == "/calls/cold-push-call/native-delivered")
+        #expect(nativeRequest?.requiresAuthentication == false)
+        #expect(nativeRequest?.allowsAuthenticationRetry == false)
+        #expect(nativeRequest?.expectedAccountID == nil)
     }
 
     @Test("incoming aliases decode, expiry is strict, and sensitive values redact")
@@ -1473,9 +1820,9 @@ struct NexusCallsTests {
             },
             mandatoryUpdateRelay: relay,
             inboundHandler: { _ in },
-            disconnectHandler: { shouldReconnect in
+            disconnectHandler: { reason in
                 await disconnects.append(
-                    shouldReconnect: shouldReconnect,
+                    reason: reason,
                     updateWasLatched: relay.isLatched
                 )
             }
@@ -1506,6 +1853,7 @@ struct NexusCallsTests {
         )
         #expect(relay.requirement?.source == .webSocketClose4006)
         #expect(await disconnects.shouldReconnectValues == [false])
+        #expect(await disconnects.reasons == [.updateRequired])
         #expect(await disconnects.updateLatchValues == [true])
     }
 
@@ -1688,6 +2036,56 @@ struct NexusCallsTests {
         ])
     }
 
+    @Test("WebSocket endpoints reject credentials and every HTTP redirect")
+    func webSocketEndpointAndRedirectPolicyIsFailClosed() throws {
+        let token = try CallSensitiveString("ACCESS_TOKEN_SECRET")
+        for rawURL in [
+            "https://signal.example.test/calls",
+            "wss://user:password@signal.example.test/calls",
+            "wss://signal.example.test/calls#fragment",
+            "wss:///missing-host",
+        ] {
+            let unsafeURL = try #require(URL(string: rawURL))
+            #expect(throws: CallWireError.invalidURL) {
+                _ = try CallSignalingConfiguration(
+                    endpointURL: unsafeURL,
+                    build: "42",
+                    version: "1.2.3",
+                    sessionID: "account-1",
+                    accessToken: token
+                )
+            }
+        }
+
+        let originalURL = try #require(
+            URL(string: "wss://signal.example.test/calls")
+        )
+        let redirectURL = try #require(
+            URL(string: "wss://attacker.example/collect")
+        )
+        let response = try #require(HTTPURLResponse(
+            url: originalURL,
+            statusCode: 302,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": redirectURL.absoluteString]
+        ))
+        var redirectedRequest: URLRequest??
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: originalURL)
+        WebSocketOpenObserver().urlSession(
+            session,
+            task: task,
+            willPerformHTTPRedirection: response,
+            newRequest: URLRequest(url: redirectURL)
+        ) { request in
+            redirectedRequest = .some(request)
+        }
+
+        #expect(redirectedRequest != nil)
+        #expect(redirectedRequest! == nil)
+    }
+
     @Test("ICE dedupe memory evicts oldest candidates and remains bounded")
     func boundedICEDedupeMemory() throws {
         var deduplicator = BoundedICEDeduplicator(capacity: 3)
@@ -1738,14 +2136,19 @@ struct NexusCallsTests {
         #expect(await action.failCount == 0)
         #expect(await fixture.factory.makeCount == 1)
         let outbound = await fixture.signaling.events
-        #expect(outbound.contains(where: {
+        #expect(outbound.count == 1)
+        #expect(outbound.first.map {
             if case .answer = $0 { return true }
             return false
-        }))
-        #expect(outbound.contains(where: {
-            if case .ice = $0 { return true }
-            return false
-        }))
+        } == true)
+        let localICEBodies = await fixture.rest.iceBodies
+        #expect(localICEBodies.count == 1)
+        #expect(localICEBodies.first?.callID == fixture.callID)
+        #expect(
+            localICEBodies.first?.body.candidate.candidate
+                .withUnsafeValue { $0 }
+                == "LOCAL_ICE_DURING_SET_LOCAL"
+        )
 
         let events = await fixture.recorder.events
         let remoteIndex = try #require(events.firstIndex(of: "peer.remote"))
@@ -1980,6 +2383,211 @@ struct NexusCallsTests {
         #expect(await fixture.rest.deliveredCount == 1)
     }
 
+    @Test("delivery acknowledgement retries once, succeeds, and remains deduplicated")
+    func deliveryAcknowledgementRetriesThenSucceeds() async throws {
+        let sleeper = ManualExpirySleeper()
+        let fixture = try await CoordinatorFixture.make(
+            deliveryAcknowledgementSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        await fixture.rest.failNextDeliveredAttempts(1)
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+
+        let acknowledgement = Task {
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            )
+        }
+        await sleeper.waitUntilDurationCount(1)
+        #expect(await fixture.rest.deliveredCount == 1)
+        #expect(await sleeper.durations == [.milliseconds(250)])
+        let duplicateWhileRetrying = Task {
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            )
+        }
+        duplicateWhileRetrying.cancel()
+        await sleeper.releaseNext()
+
+        #expect(await acknowledgement.value)
+        // A duplicate waiter's cancellation cannot abort the call-owned train.
+        #expect(await duplicateWhileRetrying.value)
+        #expect(await fixture.rest.deliveredCount == 2)
+        #expect(
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            )
+        )
+        #expect(await fixture.rest.deliveredCount == 2)
+    }
+
+    @Test("delivery acknowledgement exhausts its bounded exponential schedule")
+    func deliveryAcknowledgementExhaustsBoundedRetry() async throws {
+        let sleeper = ManualExpirySleeper()
+        let fixture = try await CoordinatorFixture.make(
+            deliveryAcknowledgementSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        await fixture.rest.failNextDeliveredAttempts(3)
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+
+        let acknowledgement = Task {
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            )
+        }
+        await sleeper.waitUntilDurationCount(1)
+        await sleeper.releaseNext()
+        await sleeper.waitUntilDurationCount(2)
+        #expect(
+            await sleeper.durations == [
+                .milliseconds(250),
+                .milliseconds(500),
+            ]
+        )
+        await sleeper.releaseNext()
+
+        #expect(await acknowledgement.value == false)
+        #expect(await fixture.rest.deliveredCount == 3)
+        #expect(
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            ) == false
+        )
+        #expect(await fixture.rest.deliveredCount == 3)
+
+        // Exhaustion belongs to this immutable call generation only.
+        await fixture.coordinator.endForSessionTeardown(callID: fixture.callID)
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+        #expect(
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            )
+        )
+        #expect(await fixture.rest.deliveredCount == 4)
+    }
+
+    @Test("permanent delivery acknowledgement failure is never retried")
+    func deliveryAcknowledgementDoesNotRetryPermanentFailure() async throws {
+        let sleeper = ManualExpirySleeper()
+        let fixture = try await CoordinatorFixture.make(
+            deliveryAcknowledgementSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        await fixture.rest.setDeliveredError(.forbidden)
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+
+        #expect(
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            ) == false
+        )
+        #expect(await fixture.rest.deliveredCount == 1)
+        #expect(await sleeper.durations.isEmpty)
+        #expect(
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            ) == false
+        )
+        #expect(await fixture.rest.deliveredCount == 1)
+    }
+
+    @Test("account switch invalidates delivery acknowledgement before retry")
+    func accountSwitchStopsDeliveryAcknowledgementRetry() async throws {
+        let sleeper = ManualExpirySleeper()
+        let session = CallDeliverySessionValidity()
+        let fixture = try await CoordinatorFixture.make(
+            deliveryAcknowledgementSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        await fixture.rest.failNextDeliveredAttempts(3)
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+
+        let acknowledgement = Task {
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable,
+                sessionIsValid: { await session.isValid() }
+            )
+        }
+        await sleeper.waitUntilDurationCount(1)
+        await session.invalidate()
+        await sleeper.releaseNext()
+
+        #expect(await acknowledgement.value == false)
+        #expect(await fixture.rest.deliveredCount == 1)
+        #expect(
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable,
+                sessionIsValid: { await session.isValid() }
+            ) == false
+        )
+        #expect(await fixture.rest.deliveredCount == 1)
+    }
+
+    @Test("terminal call cancellation prevents every later delivery retry")
+    func terminalCallCancelsDeliveryAcknowledgementRetry() async throws {
+        let sleeper = ManualExpirySleeper()
+        let fixture = try await CoordinatorFixture.make(
+            deliveryAcknowledgementSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        await fixture.rest.failNextDeliveredAttempts(3)
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+
+        let acknowledgement = Task {
+            await fixture.coordinator.acknowledgeDelivery(
+                callID: fixture.callID,
+                authorization: .accessTokenAvailable
+            )
+        }
+        await sleeper.waitUntilDurationCount(1)
+        await fixture.coordinator.receiveRealtime(
+            CallSignalingInboundEvent(
+                event: "hangup",
+                callID: fixture.callID
+            )
+        )
+        await sleeper.releaseNext()
+
+        #expect(await acknowledgement.value == false)
+        #expect(await fixture.rest.deliveredCount == 1)
+        #expect(await fixture.coordinator.snapshot(callID: fixture.callID) == nil)
+        #expect(await fixture.callKit.ended.count == 1)
+    }
+
     @Test("coordinator owns UUID lookup and teardown authorization during runtime races")
     func coordinatorOwnsPublicationIndex() async throws {
         let fixture = try await CoordinatorFixture.make()
@@ -2030,6 +2638,175 @@ struct NexusCallsTests {
         let ended = await fixture.callKit.ended
         #expect(ended.count == 1)
         #expect(ended.first?.2 == .unanswered)
+    }
+
+    @Test("peer disconnect ends the call only after authoritative terminal setup")
+    func peerDisconnectFinalizesAuthoritativeTerminalCall() async throws {
+        let sleeper = ManualExpirySleeper()
+        let fixture = try await CoordinatorFixture.make(
+            peerDisconnectSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+        #expect(
+            await fixture.coordinator.answer(
+                callID: fixture.callID,
+                action: FakeAnswerAction(recorder: fixture.recorder)
+            ) == .acceptedAwaitingPeerConnection
+        )
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .connected
+        )
+        let setupCountBeforeDisconnect = await fixture.rest.setupCount
+        await fixture.rest.setSetupResponses([
+            CallSetupSnapshot(status: .completed, terminal: true),
+        ])
+
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .disconnected
+        )
+        await sleeper.waitUntilDurationCount(1)
+        #expect(
+            await sleeper.durations
+                == [CallPeerDisconnectRecoveryPolicy.gracePeriod]
+        )
+        await sleeper.releaseNext()
+
+        #expect(await eventually {
+            await fixture.coordinator.snapshot(callID: fixture.callID) == nil
+        })
+        #expect(
+            await fixture.rest.setupCount == setupCountBeforeDisconnect + 1
+        )
+        #expect(await fixture.peer.closeCount == 1)
+        #expect(await fixture.callKit.ended.last?.2 == .remoteEnded)
+    }
+
+    @Test("peer reconnect, nonterminal setup, and setup failure preserve the live call")
+    func peerDisconnectRecoveryPreservesTransientCall() async throws {
+        let sleeper = ManualExpirySleeper()
+        let fixture = try await CoordinatorFixture.make(
+            peerDisconnectSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+        #expect(
+            await fixture.coordinator.answer(
+                callID: fixture.callID,
+                action: FakeAnswerAction(recorder: fixture.recorder)
+            ) == .acceptedAwaitingPeerConnection
+        )
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .connected
+        )
+        let setupCountBeforeDisconnect = await fixture.rest.setupCount
+
+        // A transport-only blip that reconnects inside the grace window never
+        // performs an authoritative query and cannot end the call.
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .disconnected
+        )
+        await sleeper.waitUntilDurationCount(1)
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .connected
+        )
+        await sleeper.releaseNext()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(await fixture.rest.setupCount == setupCountBeforeDisconnect)
+        #expect(
+            await fixture.coordinator.snapshot(callID: fixture.callID)?.phase
+                == .connected
+        )
+
+        // If the grace expires, nonterminal backend state preserves exactly
+        // the same connected call rather than guessing from WebRTC transport.
+        await fixture.rest.setSetupResponses([
+            CallSetupSnapshot(status: .active),
+        ])
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .disconnected
+        )
+        await sleeper.waitUntilDurationCount(2)
+        await sleeper.releaseNext()
+        #expect(await eventually {
+            await fixture.rest.setupCount == setupCountBeforeDisconnect + 1
+        })
+        #expect(
+            await fixture.coordinator.snapshot(callID: fixture.callID)?.phase
+                == .connected
+        )
+        #expect(await fixture.callKit.ended.isEmpty)
+
+        // A setup transport failure is non-authoritative and also preserves it.
+        await fixture.rest.setSetupError(CallServerError.transport)
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .disconnected
+        )
+        await sleeper.waitUntilDurationCount(3)
+        await sleeper.releaseNext()
+        #expect(await eventually {
+            await fixture.rest.setupCount == setupCountBeforeDisconnect + 2
+        })
+        #expect(
+            await fixture.coordinator.snapshot(callID: fixture.callID)?.phase
+                == .connected
+        )
+        #expect(await fixture.callKit.ended.isEmpty)
+        await fixture.coordinator.endForSessionTeardown(callID: fixture.callID)
+    }
+
+    @Test("stale peer disconnect recovery cannot terminate a reused call ID")
+    func stalePeerDisconnectRecoveryCannotTouchNewGeneration() async throws {
+        let sleeper = ManualExpirySleeper()
+        let fixture = try await CoordinatorFixture.make(
+            peerDisconnectSleep: { duration in
+                try await sleeper.sleep(for: duration)
+            }
+        )
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+        _ = await fixture.coordinator.answer(
+            callID: fixture.callID,
+            action: FakeAnswerAction(recorder: fixture.recorder)
+        )
+        await fixture.coordinator.peerConnectionStateChanged(
+            callID: fixture.callID,
+            state: .disconnected
+        )
+        await sleeper.waitUntilDurationCount(1)
+        let setupCountBeforeRemoval = await fixture.rest.setupCount
+
+        await fixture.coordinator.endForSessionTeardown(callID: fixture.callID)
+        _ = try await fixture.coordinator.receiveIncoming(
+            fixture.payload,
+            deliveryAuthorization: .accessTokenAvailable
+        )
+        await sleeper.releaseNext()
+        for _ in 0..<20 { await Task.yield() }
+
+        #expect(await fixture.rest.setupCount == setupCountBeforeRemoval)
+        #expect(
+            await fixture.coordinator.snapshot(callID: fixture.callID)?.phase
+                == .ringing
+        )
+        await fixture.coordinator.endForSessionTeardown(callID: fixture.callID)
     }
 
     @Test("reconnect setup restores ICE and authoritative terminal status closes CallKit")
@@ -2224,7 +3001,7 @@ struct NexusCallsTests {
         #expect(await granted.requestCount == 0)
     }
 
-    @Test("outgoing start preserves TURN, SDP, REST, WS, and buffered ICE order")
+    @Test("outgoing start preserves TURN, SDP, REST, and buffered ICE order")
     func outgoingStartOrdering() async throws {
         let fixture = try await OutgoingCoordinatorFixture.make()
         let route = try await fixture.coordinator.reserveOutgoing(
@@ -2258,23 +3035,21 @@ struct NexusCallsTests {
         )
 
         let signals = await fixture.signaling.events
-        #expect(signals.count == 2)
-        guard case let .offer(to, signaledCallID, sdp, video) = signals[0]
+        #expect(signals.count == 1)
+        guard let signal = signals.first,
+              case let .offer(to, signaledCallID, sdp, video) = signal
         else {
-            Issue.record("Expected outgoing offer before ICE")
+            Issue.record("Expected outgoing offer")
             return
         }
         #expect(to == fixture.peerID)
         #expect(signaledCallID == fixture.callID)
         #expect(sdp.withUnsafeValue { $0 } == "LOCAL_OFFER_SECRET")
         #expect(video)
-        guard case let .ice(_, iceCallID, candidate) = signals[1]
-        else {
-            Issue.record("Expected buffered ICE after offer")
-            return
-        }
-        #expect(iceCallID == fixture.callID)
-        #expect(candidate == earlyICE)
+        let iceBodies = await fixture.rest.iceBodies
+        #expect(iceBodies.count == 1)
+        #expect(iceBodies.first?.callID == fixture.callID)
+        #expect(iceBodies.first?.body.candidate == earlyICE)
         #expect(
             await fixture.recorder.events == [
                 "callkit.outgoing.started",
@@ -2286,7 +3061,7 @@ struct NexusCallsTests {
                 "peer.local",
                 "rest.start",
                 "signaling.send",
-                "signaling.send",
+                "rest.ice",
             ]
         )
         _ = await fixture.coordinator.endOutgoing(
@@ -2570,6 +3345,71 @@ private actor FixtureHTTPClient: NexusHTTPClient {
     }
 }
 
+private actor LostCallStartResponseHTTPClient: NexusHTTPClient {
+    private let lookupResponse: HTTPResponse
+    private(set) var requests: [APIRequest] = []
+
+    init(lookupResponse: HTTPResponse) {
+        self.lookupResponse = lookupResponse
+    }
+
+    func send(_ request: APIRequest) async throws -> HTTPResponse {
+        requests.append(request)
+        if requests.count == 1 {
+            throw URLError(.networkConnectionLost)
+        }
+        return lookupResponse
+    }
+}
+
+private enum AccountGateCallHTTPClientError: Error {
+    case accountMismatch
+}
+
+/// Models the account-ownership check performed by `LiveAPIClient` immediately
+/// before its lower transport is invoked. `inspectedRequests` reached the gate;
+/// `transportedRequests` passed it and would be serialized onto the wire.
+private actor AccountGateCallHTTPClient: NexusHTTPClient {
+    private var activeAccountID: AccountID
+    private(set) var inspectedRequests: [APIRequest] = []
+    private(set) var transportedRequests: [APIRequest] = []
+
+    init(activeAccountID: AccountID) {
+        self.activeAccountID = activeAccountID
+    }
+
+    func switchActiveAccount(to accountID: AccountID) {
+        activeAccountID = accountID
+    }
+
+    func send(_ request: APIRequest) async throws -> HTTPResponse {
+        inspectedRequests.append(request)
+        if request.requiresAuthentication {
+            guard request.expectedAccountID == activeAccountID else {
+                throw AccountGateCallHTTPClientError.accountMismatch
+            }
+        }
+        transportedRequests.append(request)
+
+        let body: Data
+        switch request.path {
+        case "/calls/start":
+            body = Data(#"{"call_id":"server-call","status":"ringing"}"#.utf8)
+        case "/calls/ice-servers":
+            body = Data(
+                #"{"ice_servers":[{"urls":["turns:turn.nexus.test:5349"],"username":"owner","credential":"TURN_SECRET"}]}"#.utf8
+            )
+        case let path where path.hasSuffix("/answer"):
+            body = Data(#"{"status":"active"}"#.utf8)
+        case let path where path.hasSuffix("/setup"):
+            body = Data(#"{"status":"ringing","terminal":false}"#.utf8)
+        default:
+            body = Data()
+        }
+        return HTTPResponse(statusCode: 200, headers: [:], body: body)
+    }
+}
+
 private func jsonObject(_ data: Data?) throws -> [String: Any]? {
     guard let data else { return nil }
     return try JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -2591,11 +3431,15 @@ private actor EventRecorder {
 private actor FakeREST: CallRESTServing {
     private let recorder: EventRecorder
     private var answerError: (any Error & Sendable)?
+    private var setupError: (any Error & Sendable)?
+    private var deliveredError: CallServerError?
+    private var deliveredFailuresRemaining = 0
     private var setupResponses: [CallSetupSnapshot]
     private var outgoingStartResponse: CallStartResponse?
     private var outgoingICEServers: [RTCICEServerConfiguration] = []
     private(set) var answerBodies: [CallAnswerBody] = []
     private(set) var startBodies: [CallStartBody] = []
+    private(set) var iceBodies: [(callID: CallID, body: CallICEBody)] = []
     private(set) var deliveredCount = 0
     private(set) var nativeDeliveredCount = 0
     private(set) var setupCount = 0
@@ -2607,6 +3451,11 @@ private actor FakeREST: CallRESTServing {
     }
 
     func setAnswerError(_ error: any Error & Sendable) { answerError = error }
+    func setSetupError(_ error: (any Error & Sendable)?) { setupError = error }
+    func setDeliveredError(_ error: CallServerError?) { deliveredError = error }
+    func failNextDeliveredAttempts(_ count: Int) {
+        deliveredFailuresRemaining = max(0, count)
+    }
     func setSetupResponses(_ values: [CallSetupSnapshot]) { setupResponses = values }
     func configureOutgoing(
         response: CallStartResponse,
@@ -2636,6 +3485,11 @@ private actor FakeREST: CallRESTServing {
     func delivered(callID _: CallID, body _: CallDeliveredBody) async throws {
         deliveredCount += 1
         await recorder.append("rest.delivered")
+        if deliveredFailuresRemaining > 0 {
+            deliveredFailuresRemaining -= 1
+            throw CallServerError.transport
+        }
+        if let deliveredError { throw deliveredError }
     }
 
     func nativeDelivered(callID _: CallID, body _: CallNativeDeliveredBody) async throws {
@@ -2655,7 +3509,8 @@ private actor FakeREST: CallRESTServing {
         )
     }
 
-    func sendICE(callID _: CallID, body _: CallICEBody) async throws {
+    func sendICE(callID: CallID, body: CallICEBody) async throws {
+        iceBodies.append((callID, body))
         await recorder.append("rest.ice")
     }
 
@@ -2671,6 +3526,7 @@ private actor FakeREST: CallRESTServing {
     func setup(callID _: CallID) async throws -> CallSetupSnapshot {
         setupCount += 1
         await recorder.append("rest.setup")
+        if let setupError { throw setupError }
         if setupResponses.count > 1 { return setupResponses.removeFirst() }
         return setupResponses[0]
     }
@@ -2921,10 +3777,21 @@ private actor ManualExpirySleeper {
         while waiters.count < expected { await Task.yield() }
     }
 
+    func waitUntilDurationCount(_ expected: Int) async {
+        while durations.count < expected { await Task.yield() }
+    }
+
     func releaseNext() {
         guard !waiters.isEmpty else { return }
         waiters.removeFirst().resume()
     }
+}
+
+private actor CallDeliverySessionValidity {
+    private var valid = true
+
+    func invalidate() { valid = false }
+    func isValid() -> Bool { valid }
 }
 
 private actor NonCooperativeExpirySleeper {
@@ -3134,16 +4001,18 @@ private actor CallInboundEventRecorder {
 }
 
 private actor CallDisconnectRecorder {
+    private(set) var reasons: [CallSignalingDisconnectReason] = []
     private(set) var shouldReconnectValues: [Bool] = []
     private(set) var updateLatchValues: [Bool] = []
 
     var count: Int { shouldReconnectValues.count }
 
     func append(
-        shouldReconnect: Bool,
+        reason: CallSignalingDisconnectReason,
         updateWasLatched: Bool
     ) {
-        shouldReconnectValues.append(shouldReconnect)
+        reasons.append(reason)
+        shouldReconnectValues.append(reason.shouldReconnect)
         updateLatchValues.append(updateWasLatched)
     }
 }
@@ -3319,6 +4188,12 @@ private struct CoordinatorFixture {
         answerPreflight: (any CallAnswerPreflighting)? = nil,
         expirySleep: @escaping CallExpirySleep = { duration in
             try await Task.sleep(for: duration)
+        },
+        deliveryAcknowledgementSleep: @escaping CallExpirySleep = { duration in
+            try await Task.sleep(for: duration)
+        },
+        peerDisconnectSleep: @escaping CallExpirySleep = { duration in
+            try await Task.sleep(for: duration)
         }
     ) async throws -> Self {
         let now = Date(timeIntervalSince1970: 1_000)
@@ -3332,7 +4207,11 @@ private struct CoordinatorFixture {
                     type: .offer,
                     sdp: try CallSensitiveString("AUTHORITATIVE_OFFER")
                 ),
-                iceServers: [RTCICEServerConfiguration(urls: ["stun:example.test"])]
+                iceServers: [RTCICEServerConfiguration(
+                    urls: ["turns:turn.nexus.test:5349"],
+                    username: "ios-user",
+                    credential: try CallSensitiveString("TURN_SECRET")
+                )]
             )
         )
         let signaling = FakeSignaling(recorder: recorder)
@@ -3359,7 +4238,9 @@ private struct CoordinatorFixture {
                 ?? FakeAnswerPreflight(granted: true),
             now: { now },
             uuid: { UUID(uuidString: "00000000-0000-0000-0000-000000000001")! },
-            expirySleep: expirySleep
+            expirySleep: expirySleep,
+            deliveryAcknowledgementSleep: deliveryAcknowledgementSleep,
+            peerDisconnectSleep: peerDisconnectSleep
         )
         await peer.setLocalDescriptionCallback {
             try? await coordinator.localICEGenerated(

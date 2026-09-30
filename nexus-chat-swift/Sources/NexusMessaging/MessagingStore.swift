@@ -33,6 +33,25 @@ private struct OrdinaryMediaAttachmentSignature: Equatable {
     init(_ value: MediaAttachment) { self.value = value }
 }
 
+private enum MessagingTimelineSequenceShape {
+    case empty
+    case allSequenced
+    case allUnsequenced
+    case mixed
+}
+
+private struct MessagingTimelineMetadata {
+    var clientIndexes: [ClientMessageID: Int] = [:]
+    var serverIndexes: [MessageID: Int] = [:]
+    var identities: [ClientMessageID] = []
+    var assetIndex = MessagingTimelineAssetIndex()
+    var mediaSignaturesByAssetAndClientID:
+        [AssetID: [ClientMessageID: OrdinaryMediaAttachmentSignature]] = [:]
+    var effectiveMediaSignatures:
+        [AssetID: OrdinaryMediaAttachmentSignature] = [:]
+    var sequenceShape: MessagingTimelineSequenceShape = .empty
+}
+
 @MainActor
 @Observable
 public final class MessagingStore {
@@ -141,6 +160,8 @@ public final class MessagingStore {
     @ObservationIgnored private let pageSize: Int
     @ObservationIgnored private let draftDebounce: Duration
     @ObservationIgnored private var nextCursor: PageCursor?
+    @ObservationIgnored private var nextCachedBeforeSequence: Int64?
+    @ObservationIgnored private var hasRemotePaginationBoundary = false
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var draftHydrated = false
     @ObservationIgnored private var draftRevision: UInt64 = 0
@@ -192,6 +213,14 @@ public final class MessagingStore {
         [ClientMessageID: Int] = [:]
     @ObservationIgnored private var messageIndexByServerID:
         [MessageID: Int] = [:]
+    @ObservationIgnored private var mediaMessageIndex =
+        MessagingTimelineAssetIndex()
+    @ObservationIgnored private var mediaSignaturesByAssetAndClientID:
+        [AssetID: [ClientMessageID: OrdinaryMediaAttachmentSignature]] = [:]
+    @ObservationIgnored private var effectiveMediaSignatures:
+        [AssetID: OrdinaryMediaAttachmentSignature] = [:]
+    @ObservationIgnored private var timelineSequenceShape:
+        MessagingTimelineSequenceShape = .empty
 
     public init(
         repository: any MessagingRepositoryProtocol,
@@ -249,9 +278,14 @@ public final class MessagingStore {
             do {
                 let value = try await repository.bootstrap(limit: limit)
                 guard !Task.isCancelled, let self else { return }
+                for (clientID, draft) in value.pendingAttachmentDrafts {
+                    self.attachmentDrafts[clientID] = draft
+                }
                 let transient = self.transientAttachmentMessages()
                 self.installMessages(value.messages + transient)
                 self.applyRemoteActions(value.actions, replacing: true)
+                self.nextCachedBeforeSequence = value.nextCachedBeforeSequence
+                self.updatePaginationAvailability()
                 self.draftHydrated = false
                 self.draft = value.draft
                 self.draftHydrated = true
@@ -262,7 +296,10 @@ public final class MessagingStore {
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 let message = Self.copy(for: error)
-                self.errorMessage = message
+                // A blocking empty-timeline failure owns its presentation.
+                // Mirroring it into the transient banner renders the same
+                // failure twice and can cover the navigation chrome.
+                self.errorMessage = nil
                 self.phase = .failed(message)
                 self.bootstrapTask = nil
             }
@@ -485,10 +522,18 @@ public final class MessagingStore {
                       !self.isRevoked
                 else { return }
                 let transient = self.transientAttachmentMessages()
-                self.installMessages(value.messages + transient)
+                self.installMessages(
+                    self.mergingFirstPage(
+                        value.messages,
+                        transient: transient
+                    )
+                )
                 self.applyRemoteActions(value.actions, replacing: true)
-                self.nextCursor = value.nextCursor
-                self.hasMore = value.nextCursor != nil
+                if !self.hasRemotePaginationBoundary {
+                    self.nextCursor = value.nextCursor
+                    self.hasRemotePaginationBoundary = true
+                }
+                self.updatePaginationAvailability()
                 self.connectivity = .online
                 self.updateContentPhase()
                 self.authoritativeRefreshGeneration = requestGeneration
@@ -510,7 +555,12 @@ public final class MessagingStore {
     }
 
     public func loadEarlier() {
-        guard !isRevoked, earlierTask == nil, let cursor = nextCursor
+        guard !isRevoked, earlierTask == nil else { return }
+        let remoteCursor = nextCursor
+        let cachedBeforeSequence = nextCachedBeforeSequence
+        guard remoteCursor != nil
+                || (!hasRemotePaginationBoundary
+                    && cachedBeforeSequence != nil)
         else { return }
         isLoadingEarlier = true
         let requestID = UUID()
@@ -519,36 +569,95 @@ public final class MessagingStore {
         let limit = pageSize
         earlierTask = Task { [weak self] in
             do {
-                let value = try await repository.refresh(
-                    before: cursor,
-                    limit: limit
-                )
-                guard !Task.isCancelled, let self,
-                      self.earlierGeneration == requestID
-                else { return }
-                let transient = self.transientAttachmentMessages()
-                // Older pages are incremental. Retain the already materialized
-                // timeline while `installMessages` resolves duplicate client
-                // identities by version and preserves newer media documents.
-                self.installMessages(
-                    self.messages + value.messages + transient
-                )
-                self.applyRemoteActions(value.actions, replacing: false)
-                self.nextCursor = value.nextCursor
-                self.hasMore = value.nextCursor != nil
-                self.connectivity = .online
-                self.updateContentPhase()
+                if let remoteCursor {
+                    let value = try await repository.refresh(
+                        before: remoteCursor,
+                        limit: limit
+                    )
+                    guard !Task.isCancelled, let self,
+                          self.earlierGeneration == requestID
+                    else { return }
+                    let transient = self.transientAttachmentMessages()
+                    self.installMessages(
+                        self.messages + value.messages + transient
+                    )
+                    self.applyRemoteActions(value.actions, replacing: false)
+                    self.nextCursor = value.nextCursor
+                    self.hasRemotePaginationBoundary = true
+                    self.updatePaginationAvailability()
+                    self.connectivity = .online
+                    self.updateContentPhase()
+                } else if let cachedBeforeSequence {
+                    let page = try await repository.cachedMessages(
+                        beforeSequence: cachedBeforeSequence,
+                        limit: limit
+                    )
+                    guard !Task.isCancelled, let self,
+                          self.earlierGeneration == requestID
+                    else { return }
+                    self.installCachedPage(page)
+                }
             } catch {
                 guard !Task.isCancelled, let self,
                       self.earlierGeneration == requestID
                 else { return }
-                self.errorMessage = Self.copy(for: error)
-                if Self.isOffline(error) { self.connectivity = .offline }
+                if remoteCursor != nil, Self.isOffline(error),
+                   let cachedBeforeSequence
+                {
+                    do {
+                        let page = try await repository.cachedMessages(
+                            beforeSequence: cachedBeforeSequence,
+                            limit: limit
+                        )
+                        guard !Task.isCancelled,
+                              self.earlierGeneration == requestID
+                        else { return }
+                        self.installCachedPage(page)
+                        self.connectivity = .offline
+                    } catch {
+                        guard !Task.isCancelled,
+                              self.earlierGeneration == requestID
+                        else { return }
+                        self.errorMessage = Self.copy(for: error)
+                        self.connectivity = .offline
+                    }
+                } else {
+                    self.errorMessage = Self.copy(for: error)
+                    if Self.isOffline(error) { self.connectivity = .offline }
+                }
             }
             guard let self, self.earlierGeneration == requestID else { return }
             self.isLoadingEarlier = false
             self.earlierTask = nil
         }
+    }
+
+    private func installCachedPage(_ page: MessagingCachedPage) {
+        let transient = transientAttachmentMessages()
+        installMessages(messages + page.messages + transient)
+        nextCachedBeforeSequence = page.nextBeforeSequence
+        updatePaginationAvailability()
+        errorMessage = nil
+        updateContentPhase()
+    }
+
+    private func mergingFirstPage(
+        _ refreshed: [Message],
+        transient: [Message]
+    ) -> [Message] {
+        guard let lowerSequence = refreshed.compactMap(\.sequence).min()
+        else { return refreshed + transient }
+        let olderMaterialized = messages.filter { message in
+            guard let sequence = message.sequence else { return true }
+            return sequence < lowerSequence
+        }
+        return olderMaterialized + refreshed + transient
+    }
+
+    private func updatePaginationAvailability() {
+        hasMore = hasRemotePaginationBoundary
+            ? nextCursor != nil
+            : nextCachedBeforeSequence != nil
     }
 
     public func send() {
@@ -766,7 +875,13 @@ public final class MessagingStore {
             do {
                 let message = try await repository.prepareAttachment(draft)
                 guard !Task.isCancelled, let self else { return }
-                self.attachmentDrafts[message.clientMessageID] = draft
+                let retained = (try? await repository.pendingAttachmentDraft(
+                    clientMessageID: message.clientMessageID
+                )) ?? draft
+                self.attachmentDrafts[message.clientMessageID] = retained
+                if retained != draft {
+                    Self.removeOwnedTemporaryFile(for: draft)
+                }
                 transferredToOutbox = true
                 self.replace(message)
                 self.queueForSubmission(message.clientMessageID)
@@ -1742,6 +1857,32 @@ public final class MessagingStore {
         cancelAllTasks()
     }
 
+    /// Installs permanent store revocation synchronously and returns a join
+    /// handle for every task that could still finish repository/cache work.
+    /// This is intentionally separate from ordinary `revoke()`: store eviction
+    /// remains non-purging and only the coordinator's real session teardown
+    /// awaits this barrier before its account-wide purge.
+    public func beginRevocationBarrier() -> Task<Void, Never> {
+        var tasks = [
+            bootstrapTask, refreshTask, earlierTask, enqueueTask,
+            draftSaveTask, outboxTask, searchTask, readTask, readRetryTask,
+            forwardTargetsTask, forwardTask, senderDirectoryTask,
+        ].compactMap { $0 }
+        tasks.append(contentsOf: actionTasks.values)
+        tasks.append(contentsOf: mediaTasks.values)
+        tasks.append(contentsOf: posterTasks.values)
+        tasks.append(contentsOf: documentTasks.values)
+        tasks.append(contentsOf: shareTasks.values)
+        let specialMediaBarrier = specialMedia?.beginRevocationBarrier()
+        let repository = repository
+        revoke()
+        return Task {
+            for task in tasks { await task.value }
+            await specialMediaBarrier?.value
+            await repository.purgeOrdinaryMedia()
+        }
+    }
+
     public func cancelAllTasks() {
         refreshGeneration = UUID()
         earlierGeneration = UUID()
@@ -2024,15 +2165,7 @@ public final class MessagingStore {
                     }
                     self.connectivity = .online
                 case let .queued(queued, reason):
-                    if let draft = self.attachmentDrafts.removeValue(forKey: id) {
-                        Self.removeOwnedTemporaryFile(for: draft)
-                        // A media retry cannot be durable without retaining
-                        // its local file. Fail honestly and ask the user to
-                        // select it again instead of leaking a temp draft.
-                        self.replace(self.withState(queued, .failed))
-                    } else {
-                        self.replace(queued)
-                    }
+                    self.replace(queued)
                     self.errorMessage = Self.copy(for: reason)
                     if Self.isOffline(reason) { self.connectivity = .offline }
                     break
@@ -2054,24 +2187,13 @@ public final class MessagingStore {
     }
 
     private func message(containing attachment: MediaAttachment) -> Message? {
-        let documentID = attachment.documentID ?? attachment.document?.id
-        let matches = messages.filter { message in
-            guard case let .media(_, attachments) = message.content else {
-                return false
-            }
-            return attachments.contains { candidate in
-                guard candidate.assetID == attachment.assetID else {
-                    return false
-                }
-                guard let documentID else { return true }
-                return candidate.documentID == documentID
-                    || candidate.document?.id == documentID
-            }
-        }
         // Asset IDs back every preparation-phase dictionary. Ambiguity across
         // timeline rows would make a durable replacement unsafe, so retain the
         // legacy URL-only path instead of guessing a message identity.
-        return matches.count == 1 ? matches[0] : nil
+        guard let clientMessageID = mediaMessageIndex.uniqueClientMessageID(
+            for: attachment
+        ) else { return nil }
+        return message(clientMessageID: clientMessageID)
     }
 
     private func installPersistedMediaResolution(
@@ -2143,17 +2265,17 @@ public final class MessagingStore {
                     from: current
                 )
             }
-            invalidateChangedMediaResources(
-                previous: messages[index],
-                replacement: replacement,
-                preservingActiveMediaResolutionsFor: assetID
-            )
             guard replacement != current else { return }
             if Self.isTimelineVisible(replacement),
                current.sequence == replacement.sequence,
                current.createdAt == replacement.createdAt,
                current.clientMessageID == replacement.clientMessageID
             {
+                invalidateChangedMediaResources(
+                    previous: current,
+                    replacement: replacement,
+                    preservingActiveMediaResolutionsFor: assetID
+                )
                 if let oldServerID = current.messageID,
                    oldServerID != replacement.messageID
                 {
@@ -2164,57 +2286,255 @@ public final class MessagingStore {
                 if let serverID = replacement.messageID {
                     messageIndexByServerID[serverID] = index
                 }
+                updateMediaMetadataForInPlaceReplacement(
+                    previous: current,
+                    replacement: replacement
+                )
             } else {
-                messages[index] = replacement
-                messages = ordered(messages)
-                rebuildMessageIndexes()
+                let invalidatedAssetIDs = invalidateChangedMediaResources(
+                    previous: current,
+                    replacement: replacement,
+                    preservingActiveMediaResolutionsFor: assetID
+                )
+                var replacements = messages
+                replacements[index] = replacement
+                installTimeline(
+                    ordered(replacements),
+                    preservingActiveMediaResolutionsFor: assetID,
+                    alreadyInvalidatedMediaAssetIDs: invalidatedAssetIDs
+                )
             }
         } else {
-            messages.append(message)
-            messages = ordered(messages)
-            rebuildMessageIndexes()
+            guard Self.isTimelineVisible(message) else {
+                discardStaleGIFRecoverySelection()
+                return
+            }
+            if canAppendToTimeline(message) {
+                appendToTimeline(message)
+            } else {
+                installTimeline(ordered(messages + [message]))
+            }
         }
         discardStaleGIFRecoverySelection()
     }
 
     private func installMessages(_ values: [Message]) {
-        let existing = Dictionary(
-            messages.map { ($0.clientMessageID, $0) },
-            uniquingKeysWith: { current, _ in current }
-        )
         let replacements = ordered(values.map { incoming in
-            guard let current = existing[incoming.clientMessageID] else {
+            guard let index = messageIndexByClientID[
+                incoming.clientMessageID
+            ], messages.indices.contains(index) else {
                 return incoming
             }
+            let current = messages[index]
             guard incoming.version >= current.version else { return current }
             return incoming.preservingNewerMediaDocuments(from: current)
         })
-        invalidateChangedMediaResources(
-            previous: messages,
-            replacements: replacements
-        )
-        messages = replacements
-        rebuildMessageIndexes()
+        installTimeline(replacements)
         discardStaleGIFRecoverySelection()
     }
 
+    private func installTimeline(
+        _ replacements: [Message],
+        preservingActiveMediaResolutionsFor preservedAssetID: AssetID? = nil,
+        alreadyInvalidatedMediaAssetIDs: Set<AssetID> = []
+    ) {
+        let metadata = makeTimelineMetadata(for: replacements)
+        invalidateChangedMediaResources(
+            previous: effectiveMediaSignatures,
+            replacements: metadata.effectiveMediaSignatures,
+            preservingActiveMediaResolutionsFor: preservedAssetID,
+            excluding: alreadyInvalidatedMediaAssetIDs
+        )
+        messages = replacements
+        applyTimelineMetadata(metadata)
+    }
+
     private func rebuildMessageIndexes() {
-        var client: [ClientMessageID: Int] = [:]
-        var server: [MessageID: Int] = [:]
-        client.reserveCapacity(messages.count)
-        server.reserveCapacity(messages.count)
-        for (index, message) in messages.enumerated() {
-            client[message.clientMessageID] = index
+        let metadata = makeTimelineMetadata(for: messages)
+        invalidateChangedMediaResources(
+            previous: effectiveMediaSignatures,
+            replacements: metadata.effectiveMediaSignatures
+        )
+        applyTimelineMetadata(metadata)
+    }
+
+    private func makeTimelineMetadata(
+        for values: [Message]
+    ) -> MessagingTimelineMetadata {
+        var metadata = MessagingTimelineMetadata()
+        metadata.clientIndexes.reserveCapacity(values.count)
+        metadata.serverIndexes.reserveCapacity(values.count)
+        metadata.identities.reserveCapacity(values.count)
+        var hasSequenced = false
+        var hasUnsequenced = false
+
+        for (index, message) in values.enumerated() {
+            metadata.clientIndexes[message.clientMessageID] = index
+            metadata.identities.append(message.clientMessageID)
             if let messageID = message.messageID {
-                server[messageID] = index
+                metadata.serverIndexes[messageID] = index
+            }
+            if message.sequence == nil {
+                hasUnsequenced = true
+            } else {
+                hasSequenced = true
+            }
+            guard case let .media(_, attachments) = message.content else {
+                continue
+            }
+            for attachment in attachments {
+                metadata.assetIndex.insert(
+                    clientMessageID: message.clientMessageID,
+                    attachment: attachment
+                )
+                let signature = OrdinaryMediaAttachmentSignature(attachment)
+                metadata.mediaSignaturesByAssetAndClientID[
+                    attachment.assetID,
+                    default: [:]
+                ][message.clientMessageID] = signature
+                // Iteration follows canonical timeline order, exactly matching
+                // the former array signature scan's last-row-wins behavior.
+                metadata.effectiveMediaSignatures[
+                    attachment.assetID
+                ] = signature
             }
         }
-        messageIndexByClientID = client
-        messageIndexByServerID = server
-        let identities = messages.map(\.clientMessageID)
-        if messageIdentities != identities {
-            messageIdentities = identities
+        metadata.sequenceShape = switch (hasSequenced, hasUnsequenced) {
+        case (false, false): .empty
+        case (true, false): .allSequenced
+        case (false, true): .allUnsequenced
+        case (true, true): .mixed
         }
+        return metadata
+    }
+
+    private func applyTimelineMetadata(
+        _ metadata: MessagingTimelineMetadata
+    ) {
+        messageIndexByClientID = metadata.clientIndexes
+        messageIndexByServerID = metadata.serverIndexes
+        mediaMessageIndex = metadata.assetIndex
+        mediaSignaturesByAssetAndClientID =
+            metadata.mediaSignaturesByAssetAndClientID
+        effectiveMediaSignatures = metadata.effectiveMediaSignatures
+        timelineSequenceShape = metadata.sequenceShape
+        if messageIdentities != metadata.identities {
+            messageIdentities = metadata.identities
+        }
+    }
+
+    private func canAppendToTimeline(_ message: Message) -> Bool {
+        guard let last = messages.last else { return true }
+        switch timelineSequenceShape {
+        case .empty:
+            return true
+        case .allSequenced:
+            guard message.sequence != nil else { return false }
+        case .allUnsequenced:
+            guard message.sequence == nil else { return false }
+        case .mixed:
+            return false
+        }
+        return !MessagingTimelineOrdering.isOrderedBefore(message, last)
+    }
+
+    private func appendToTimeline(_ message: Message) {
+        let signatures = mediaSignatures(in: message)
+        for (assetID, signature) in signatures
+            where effectiveMediaSignatures[assetID] != signature
+        {
+            invalidateMediaResourceState(for: assetID)
+        }
+
+        let index = messages.count
+        messages.append(message)
+        messageIndexByClientID[message.clientMessageID] = index
+        if let messageID = message.messageID {
+            messageIndexByServerID[messageID] = index
+        }
+        messageIdentities.append(message.clientMessageID)
+        if case let .media(_, attachments) = message.content {
+            for attachment in attachments {
+                mediaMessageIndex.insert(
+                    clientMessageID: message.clientMessageID,
+                    attachment: attachment
+                )
+            }
+        }
+        for (assetID, signature) in signatures {
+            mediaSignaturesByAssetAndClientID[assetID, default: [:]][
+                message.clientMessageID
+            ] = signature
+            effectiveMediaSignatures[assetID] = signature
+        }
+        timelineSequenceShape = switch timelineSequenceShape {
+        case .empty:
+            message.sequence == nil ? .allUnsequenced : .allSequenced
+        case .allSequenced:
+            .allSequenced
+        case .allUnsequenced:
+            .allUnsequenced
+        case .mixed:
+            .mixed
+        }
+    }
+
+    private func updateMediaMetadataForInPlaceReplacement(
+        previous: Message,
+        replacement: Message
+    ) {
+        let previousSignatures = mediaSignatures(in: previous)
+        let replacementSignatures = mediaSignatures(in: replacement)
+        if case let .media(_, attachments) = previous.content {
+            for attachment in attachments {
+                mediaMessageIndex.remove(
+                    clientMessageID: previous.clientMessageID,
+                    attachment: attachment
+                )
+            }
+        }
+        if case let .media(_, attachments) = replacement.content {
+            for attachment in attachments {
+                mediaMessageIndex.insert(
+                    clientMessageID: replacement.clientMessageID,
+                    attachment: attachment
+                )
+            }
+        }
+
+        let affectedAssetIDs = Set(previousSignatures.keys)
+            .union(replacementSignatures.keys)
+        for assetID in affectedAssetIDs {
+            if previousSignatures[assetID] != nil {
+                mediaSignaturesByAssetAndClientID[assetID]?
+                    .removeValue(forKey: previous.clientMessageID)
+            }
+            if let signature = replacementSignatures[assetID] {
+                mediaSignaturesByAssetAndClientID[assetID, default: [:]][
+                    replacement.clientMessageID
+                ] = signature
+            }
+            if mediaSignaturesByAssetAndClientID[assetID]?.isEmpty == true {
+                mediaSignaturesByAssetAndClientID.removeValue(forKey: assetID)
+            }
+            recomputeEffectiveMediaSignature(for: assetID)
+        }
+    }
+
+    private func recomputeEffectiveMediaSignature(for assetID: AssetID) {
+        guard let signatures = mediaSignaturesByAssetAndClientID[assetID],
+              let effectiveClientID = signatures.keys.max(by: { lhs, rhs in
+                  let left = messageIndexByClientID[lhs] ?? -1
+                  let right = messageIndexByClientID[rhs] ?? -1
+                  if left != right { return left < right }
+                  return lhs.rawValue < rhs.rawValue
+              }),
+              let signature = signatures[effectiveClientID]
+        else {
+            effectiveMediaSignatures.removeValue(forKey: assetID)
+            return
+        }
+        effectiveMediaSignatures[assetID] = signature
     }
 
     private func discardStaleGIFRecoverySelection() {
@@ -2232,31 +2552,42 @@ public final class MessagingStore {
     /// signed URL/document revision. Any prepared result for an older
     /// revision must be cancelled and forgotten before the replacement row is
     /// published, otherwise a late task can render or export stale bytes.
+    @discardableResult
     private func invalidateChangedMediaResources(
         previous: Message,
         replacement: Message,
         preservingActiveMediaResolutionsFor preservedAssetID: AssetID? = nil
-    ) {
+    ) -> Set<AssetID> {
         let old = mediaSignatures(in: previous)
         let new = mediaSignatures(in: replacement)
         let assetIDs = Set(old.keys).union(new.keys)
-        for assetID in assetIDs where old[assetID] != new[assetID] {
+        let changedAssetIDs = Set(assetIDs.filter {
+            old[$0] != new[$0]
+        })
+        for assetID in changedAssetIDs {
             invalidateMediaResourceState(
                 for: assetID,
                 preservingActiveResolutions: assetID == preservedAssetID
             )
         }
+        return changedAssetIDs
     }
 
     private func invalidateChangedMediaResources(
-        previous: [Message],
-        replacements: [Message]
+        previous: [AssetID: OrdinaryMediaAttachmentSignature],
+        replacements: [AssetID: OrdinaryMediaAttachmentSignature],
+        preservingActiveMediaResolutionsFor preservedAssetID: AssetID? = nil,
+        excluding excludedAssetIDs: Set<AssetID> = []
     ) {
-        let old = mediaSignatures(in: previous)
-        let new = mediaSignatures(in: replacements)
-        let assetIDs = Set(old.keys).union(new.keys)
-        for assetID in assetIDs where old[assetID] != new[assetID] {
-            invalidateMediaResourceState(for: assetID)
+        let assetIDs = Set(previous.keys).union(replacements.keys)
+        for assetID in assetIDs
+            where !excludedAssetIDs.contains(assetID)
+                && previous[assetID] != replacements[assetID]
+        {
+            invalidateMediaResourceState(
+                for: assetID,
+                preservingActiveResolutions: assetID == preservedAssetID
+            )
         }
     }
 
@@ -2319,18 +2650,6 @@ public final class MessagingStore {
         )
     }
 
-    private func mediaSignatures(
-        in messages: [Message]
-    ) -> [AssetID: OrdinaryMediaAttachmentSignature] {
-        var result: [AssetID: OrdinaryMediaAttachmentSignature] = [:]
-        for message in messages {
-            for (assetID, signature) in mediaSignatures(in: message) {
-                result[assetID] = signature
-            }
-        }
-        return result
-    }
-
     private func transientAttachmentMessages() -> [Message] {
         messages.filter { attachmentDrafts[$0.clientMessageID] != nil }
     }
@@ -2345,27 +2664,11 @@ public final class MessagingStore {
     }
 
     private func ordered(_ values: [Message]) -> [Message] {
-        var deduplicated: [ClientMessageID: Message] = [:]
-        for value in values {
-            guard Self.isTimelineVisible(value) else { continue }
-            if let current = deduplicated[value.clientMessageID],
-               current.version > value.version
-            { continue }
-            deduplicated[value.clientMessageID] = value
-        }
-        return deduplicated.values.sorted { lhs, rhs in
-            if let left = lhs.sequence, let right = rhs.sequence, left != right {
-                return left < right
-            }
-            if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-            return lhs.id < rhs.id
-        }
+        MessagingTimelineOrdering.ordered(values)
     }
 
     private static func isTimelineVisible(_ message: Message) -> Bool {
-        guard message.deliveryState != .deleted else { return false }
-        if case .deleted = message.content { return false }
-        return true
+        MessagingTimelineOrdering.isTimelineVisible(message)
     }
 
     private func updateContentPhase() {
@@ -2374,9 +2677,14 @@ public final class MessagingStore {
 
     private func applyRefreshFailure(_ error: Error) {
         let message = Self.copy(for: error)
-        errorMessage = message
         if Self.isOffline(error) { connectivity = .offline }
-        phase = messages.isEmpty ? .failed(message) : .ready
+        if messages.isEmpty {
+            errorMessage = nil
+            phase = .failed(message)
+        } else {
+            errorMessage = message
+            phase = .ready
+        }
     }
 
     private static func isOffline(_ error: Error) -> Bool {
@@ -2385,8 +2693,7 @@ public final class MessagingStore {
     }
 
     private static func copy(for error: Error) -> String {
-        (error as? LocalizedError)?.errorDescription
-            ?? "Не удалось выполнить операцию. Попробуйте ещё раз."
+        NexusUserFacingError.message(for: error) ?? ""
     }
 
     private static func mediaCopy(for error: Error) -> String {

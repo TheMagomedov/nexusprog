@@ -1,0 +1,61 @@
+{
+  "backend_branch": null,
+  "backend_commit": null,
+  "backend_repository_status": "open_git_metadata_absent",
+  "backend_repository_url": null,
+  "blocks": [
+    "Do not enable E2EE without independent review, Android-iPhone vectors and physical-device acceptance.",
+    "Do not enable production PushKit/CallKit or message push from this source package alone.",
+    "Do not treat proposed upload status or resumable routes as implemented.",
+    "Do not run Alembic from the iOS client or apply this handoff directly to a production database.",
+    "Do not infer Git commit, OCI digest, staging identity or production readiness from local tests."
+  ],
+  "contract_id": "nexus-native-backend-delta/1",
+  "contract_version": 1,
+  "created_at_utc": "2026-08-12T15:47:53.461872Z",
+  "current_contract_files": [
+    "current/IOS_BACKEND_HANDOFF.md",
+    "current/IOS_BACKEND_ACCEPTANCE_STATUS.md",
+    "current/IOS_BACKEND_ROUTE_CATALOG.md",
+    "current/IOS_BACKEND_RELEASE_RUNBOOK.md"
+  ],
+  "dependency_lock": {
+    "detail": "direct requirements are pinned with ==; full transitive hash lock is absent",
+    "status": "partial"
+  },
+  "legacy_public_reference_files": 25,
+  "migrations": {
+    "first": "0001_baseline.py",
+    "head": "0061_nexus_party_birthday",
+    "includes_0045_chat_join_requests": true,
+    "last": "0061_nexus_party_birthday_keywords.py",
+    "revision_files": 61
+  },
+  "oci_image_digest": null,
+  "oci_image_status": "open_docker_engine_unavailable",
+  "openapi": {
+    "paths": 249,
+    "schemas": 167,
+    "sha256": "6afaeafb463abe8c8fc35b573a02c8d763581d8f1ba72030fbb18dc833b66db0"
+  },
+  "package_name": "NexusChat_Backend_iOS_Handoff_0061_20260812",
+  "sbom": {
+    "path": "evidence/dependency-sbom.cdx.json",
+    "status": "verified_source_cyclonedx_70_components"
+  },
+  "schema_version": 2,
+  "source_snapshot": {
+    "files": 510,
+    "status": "implemented_not_deployed"
+  },
+  "staging_environment_id": null,
+  "staging_status": "open_not_included",
+  "supported_clients": {
+    "android": "299 / 2.0.0-native-alpha23.7",
+    "ios": "developer-owned build; exact build open"
+  },
+  "vulnerability_report": {
+    "path": "evidence/dependency-audit.json",
+    "status": "verified_source_zero_known_vulnerabilities"
+  }
+}

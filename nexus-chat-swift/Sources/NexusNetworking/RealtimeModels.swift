@@ -14,6 +14,8 @@ public enum RealtimeProtocolLimits {
     public static let maximumScopeBytes = 64
     public static let maximumCapabilityItems = 32
     public static let maximumCapabilityBytes = 64
+    public static let maximumContractItems = 16
+    public static let maximumContractIDBytes = 128
     public static let maximumOperationIDBytes = 128
     public static let maximumOperationPayloadBytes = 64 * 1_024
     public static let maximumOperationResultBytes = 64 * 1_024
@@ -254,6 +256,8 @@ public struct RealtimeReconciliationScope: RawRepresentable, Hashable,
 public struct RealtimeConnected: Equatable, Sendable {
     public let protocolVersion: Int
     public let capabilities: Set<String>
+    public let eventCatalogVersion: String?
+    public let contractIDs: Set<String>
     /// Diagnostic server head. It is deliberately not named/applied as a local
     /// cursor and must never advance durable client state.
     public let serverCursor: Int64?
@@ -309,11 +313,34 @@ public enum RealtimeServerControl: Equatable, Sendable {
             ) else { return nil }
             let cursor = optionalCursor(object, key: "cursor")
             let resumeFrom = optionalCursor(object, key: "resume_from")
+            let eventCatalogVersion: String?
+            if object.keys.contains("event_catalog_version") {
+                guard let value = RealtimeWireValue.safeString(
+                    object["event_catalog_version"],
+                    maximumBytes: RealtimeProtocolLimits.maximumCapabilityBytes
+                ) else { return nil }
+                eventCatalogVersion = value
+            } else {
+                eventCatalogVersion = nil
+            }
+            let contractIDs: Set<String>
+            if object.keys.contains("contract_ids") {
+                guard let values = RealtimeWireValue.stringSet(
+                    object["contract_ids"],
+                    maximumItems: RealtimeProtocolLimits.maximumContractItems,
+                    maximumBytes: RealtimeProtocolLimits.maximumContractIDBytes
+                ) else { return nil }
+                contractIDs = values
+            } else {
+                contractIDs = []
+            }
             guard cursor.isValid, resumeFrom.isValid else { return nil }
             return .connected(
                 RealtimeConnected(
                     protocolVersion: Int(rawVersion),
                     capabilities: capabilities,
+                    eventCatalogVersion: eventCatalogVersion,
+                    contractIDs: contractIDs,
                     serverCursor: cursor.value,
                     resumeFrom: resumeFrom.value
                 )
@@ -784,7 +811,9 @@ public extension RealtimeDurableOperationSending {
     }
 }
 
-private enum RealtimeWireValue {
+/// Module-internal bounded scalar parser shared by WebSocket frames and the
+/// authenticated REST operation-status fallback.
+enum RealtimeWireValue {
     static func isSafeString(_ value: String, maximumBytes: Int) -> Bool {
         !value.isEmpty
             && value == value.trimmingCharacters(in: .whitespacesAndNewlines)

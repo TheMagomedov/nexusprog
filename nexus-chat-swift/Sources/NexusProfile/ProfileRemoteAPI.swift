@@ -44,7 +44,7 @@ public protocol ProfileRemoteAPI: Sendable {
     func updateStatus(_ status: String) async throws -> UserProfile
     func uploadAvatar(_ upload: AvatarUpload) async throws -> URL
 
-    func loadQRCode() async throws -> ProfileQRCode
+    func loadQRCode(for userID: UserID) async throws -> ProfileQRCode
     func loadEntitlements() async throws -> ProfileEntitlements
     func loadBillingProducts() async throws -> [ProfileBillingProduct]
     func createSubscriptionCheckout(productID: String) async throws -> URL
@@ -71,9 +71,20 @@ public protocol ProfileRemoteAPI: Sendable {
     func blockUser(_ userID: String) async throws
     func unblockUser(_ userID: String) async throws
     func reportUser(_ userID: String, reason: String) async throws
+
+    func generateTwoFactorSetup() async throws -> ProfileTwoFactorSetup
+    func enableTwoFactor(
+        accountID: UserID,
+        setup: ProfileTwoFactorSetup,
+        code: String
+    ) async throws
 }
 
 public struct LiveProfileRemoteAPI: ProfileRemoteAPI {
+    static let currentUserTimeout: Duration = .seconds(8)
+    public static let appLockTimeout: Duration = .seconds(8)
+    public static let startupAppLockPrefetchTimeout: Duration = .seconds(8)
+
     private let client: any NexusHTTPClient
     private let configuration: ProfileAPIConfiguration
 
@@ -114,7 +125,11 @@ public struct LiveProfileRemoteAPI: ProfileRemoteAPI {
 
     public func loadMe() async throws -> UserProfile {
         let response = try await client.send(
-            APIRequest(method: .get, path: "/users/me")
+            APIRequest(
+                method: .get,
+                path: "/users/me",
+                timeout: Self.currentUserTimeout
+            )
         )
         try require(response, statusCodes: [200])
         let dto = try decode(ProfileUserDTO.self, response: response)
@@ -129,7 +144,9 @@ public struct LiveProfileRemoteAPI: ProfileRemoteAPI {
             body: UsernameBody(username: clean)
         )
         let response = try await client.send(request)
-        if response.statusCode == 409 { throw ProfileRemoteError.usernameTaken }
+        if response.statusCode == 400 || response.statusCode == 409 {
+            throw ProfileRemoteError.usernameTaken
+        }
         try require(response, statusCodes: [200])
         return try decode(ProfileUserDTO.self, response: response)
             .domain(mediaBaseURL: configuration.mediaBaseURL)
@@ -177,14 +194,39 @@ public struct LiveProfileRemoteAPI: ProfileRemoteAPI {
             .domain(mediaBaseURL: configuration.mediaBaseURL)
     }
 
-    public func loadQRCode() async throws -> ProfileQRCode {
+    public func loadQRCode(for userID: UserID) async throws -> ProfileQRCode {
+        guard NexusAccountIdentifierPolicy.isValid(userID.rawValue) else {
+            throw ProfileRemoteError.invalidIdentifier
+        }
         let response = try await client.send(
-            APIRequest(method: .get, path: "/users/me/qr")
+            APIRequest(
+                method: .get,
+                path: "/users/me/qr",
+                expectedAccountID: AccountID(userID.rawValue)
+            )
         )
         try require(response, statusCodes: [200])
         try requireBody(response, maximumBytes: 3 * 1_024 * 1_024)
+
+        if Self.contentType(response) == "image/png" {
+            guard response.body.starts(with: Self.pngSignature) else {
+                throw ProfileRemoteError.malformedResponse
+            }
+            return ProfileQRCode(
+                value: try ProfileQRCodeDTO.canonicalValue(for: userID),
+                pngData: response.body
+            )
+        }
+
+        // Older deployments returned a JSON wrapper. It remains acceptable
+        // only when its link names the immutable account that owns this
+        // request; a server response can never retarget the share surface.
+        let contentType = Self.contentType(response)
+        guard contentType == nil || contentType == "application/json"
+            || contentType?.hasSuffix("+json") == true
+        else { throw ProfileRemoteError.malformedResponse }
         return try decode(ProfileQRCodeDTO.self, response: response)
-            .domain(mediaBaseURL: configuration.mediaBaseURL)
+            .domain(mediaBaseURL: configuration.mediaBaseURL, userID: userID)
     }
 
     public func loadEntitlements() async throws -> ProfileEntitlements {
@@ -234,8 +276,36 @@ public struct LiveProfileRemoteAPI: ProfileRemoteAPI {
 
     public func loadAppLockState() async throws -> ProfileAppLockState {
         let response = try await client.send(
-            APIRequest(method: .get, path: "/users/me/app-lock")
+            APIRequest(
+                method: .get,
+                path: "/users/me/app-lock",
+                timeout: Self.appLockTimeout
+            )
         )
+        return try decodeAppLockState(response)
+    }
+
+    /// Starts an auxiliary app-lock lookup while authentication is still
+    /// restoring `/users/me`. A failure from this speculative request must not
+    /// refresh or invalidate the session which owns bootstrap; the normal
+    /// `loadAppLockState()` path retains the standard authenticated retry.
+    public func loadAppLockStateForStartupPrefetch() async throws
+        -> ProfileAppLockState
+    {
+        let response = try await client.send(
+            APIRequest(
+                method: .get,
+                path: "/users/me/app-lock",
+                allowsAuthenticationRetry: false,
+                timeout: Self.startupAppLockPrefetchTimeout
+            )
+        )
+        return try decodeAppLockState(response)
+    }
+
+    private func decodeAppLockState(
+        _ response: HTTPResponse
+    ) throws -> ProfileAppLockState {
         try require(response, statusCodes: [200])
         try requireBody(response, maximumBytes: 16 * 1_024)
         return try decode(ProfileAppLockDTO.self, response: response).state
@@ -485,6 +555,58 @@ public struct LiveProfileRemoteAPI: ProfileRemoteAPI {
         try response.requireSuccess()
     }
 
+    public func generateTwoFactorSetup() async throws -> ProfileTwoFactorSetup {
+        let response = try await client.send(
+            APIRequest(
+                method: .post,
+                path: "/users/2fa/generate",
+                allowsAuthenticationRetry: false,
+                timeout: .seconds(15)
+            )
+        )
+        try require(response, statusCodes: [200])
+        try requireBody(response, maximumBytes: 16 * 1_024)
+        let value = try decode(
+            ProfileTwoFactorSetupDTO.self,
+            response: response
+        )
+        guard let provisioningURL = URL(string: value.provisioningURI) else {
+            throw ProfileRemoteError.malformedResponse
+        }
+        return try ProfileTwoFactorSetup(
+            secret: value.secret,
+            provisioningURL: provisioningURL
+        )
+    }
+
+    public func enableTwoFactor(
+        accountID: UserID,
+        setup: ProfileTwoFactorSetup,
+        code: String
+    ) async throws {
+        let userID = accountID.rawValue.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        guard NexusAccountIdentifierPolicy.isValid(userID),
+              UUID(uuidString: userID) != nil
+        else { throw ProfileRemoteError.invalidIdentifier }
+        let cleanCode = try ProfileTwoFactorPolicy.code(code)
+        let request = try APIRequest.json(
+            method: .post,
+            path: "/users/2fa/enable",
+            body: TwoFactorEnableBody(
+                userID: userID,
+                secret: setup.secret,
+                code: cleanCode
+            ),
+            allowsAuthenticationRetry: false,
+            expectedAccountID: AccountID(userID),
+            timeout: .seconds(15)
+        )
+        let response = try await client.send(request)
+        try require(response, statusCodes: [200])
+    }
+
     private func mutationResult(
         _ response: HTTPResponse
     ) throws -> ProfilePhotoMutationResult {
@@ -527,6 +649,23 @@ public struct LiveProfileRemoteAPI: ProfileRemoteAPI {
         guard !response.body.isEmpty, response.body.count <= maximumBytes else {
             throw ProfileRemoteError.malformedResponse
         }
+    }
+
+    private static let pngSignature = Data([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    ])
+
+    private static func contentType(_ response: HTTPResponse) -> String? {
+        let matches = response.headers.compactMap { key, value in
+            key.caseInsensitiveCompare("Content-Type") == .orderedSame
+                ? value : nil
+        }
+        guard matches.count == 1 else { return nil }
+        let mediaType = matches[0].split(separator: ";", maxSplits: 1)
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return mediaType?.isEmpty == false ? mediaType : nil
     }
 
     private func safePathSegment(_ input: String) throws -> String {
@@ -595,9 +734,53 @@ private struct ReportBody: Encodable, Sendable {
     let reason: String
 }
 
+private struct ProfileTwoFactorSetupDTO: Decodable, Sendable {
+    let secret: String
+    let provisioningURI: String
+
+    private enum CodingKeys: String, CodingKey {
+        case secret
+        case provisioningURI = "provisioning_uri"
+    }
+}
+
+private struct TwoFactorEnableBody: Encodable, Sendable {
+    let userID: String
+    let secret: String
+    let code: String
+
+    private enum CodingKeys: String, CodingKey {
+        case userID = "user_id"
+        case secret
+        case code
+    }
+}
+
 private struct AvatarEntitlementErrorDTO: Decodable, Sendable {
     let code: String?
     let feature: String?
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if let detail = try values.decodeIfPresent(
+            AvatarEntitlementErrorDTO.self,
+            forKey: .detail
+        ) {
+            code = detail.code
+            feature = detail.feature
+            return
+        }
+        code = try values.decodeIfPresent(String.self, forKey: .code)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        feature = try values.decodeIfPresent(String.self, forKey: .feature)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case detail
+        case code
+        case feature
+    }
 }
 
 private struct PrivacyPatchBody: Encodable, Sendable {

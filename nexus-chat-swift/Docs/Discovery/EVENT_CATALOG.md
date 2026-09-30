@@ -217,6 +217,14 @@ protected text or signed URLs in the system notification. A Notification
 Service Extension does not currently exist, so redaction must be correct before
 the backend sends the alert.
 
+The native regular-push ownership contract is now fail closed: canonical
+backend payloads carry recipient `account_id`, stable `event_id`, allowlisted
+`event`, and the relevant bounded entity identifiers. The parser retains the
+shipped `accountId`/`eventId` camelCase aliases, but does not treat ambiguous
+`user_id` as the recipient. A silent delivery can reconcile only when the
+claimed owner equals both the immutable authenticated-session generation and
+the exact active credential generation before and after the REST read.
+
 ## Swift event-envelope requirement
 
 The server schema is still required, but the native domain should converge on a

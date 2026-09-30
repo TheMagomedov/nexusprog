@@ -230,6 +230,32 @@ boundaries and historical build results.
 - A compiled binary or simulator pass never substitutes for backend authority,
   a physical-device security/lifecycle matrix, or explicit rollout approval.
 
+## Local simulator preview
+
+From `nexus-chat-swift`, run `./scripts/run_local_simulator.zsh`. The script
+selects an available iPhone 17 Pro, builds Debug with ad hoc signing and the
+frozen package versions, boots the device, installs the app, and launches the
+Russian light-mode UI preview. Xcode and an installed iOS Simulator runtime are
+required. Open Simulator yourself to view the running app.
+
+```sh
+./scripts/run_local_simulator.zsh
+./scripts/run_local_simulator.zsh --skip-build
+./scripts/run_local_simulator.zsh --udid YOUR_SIMULATOR_UDID --skip-build
+```
+
+Builds reuse `.build/ci-derived-data` and `.build/ci-source-packages`;
+`--skip-build` installs the existing Debug artifact and does not incorporate
+later source changes. Every launch combines the preview gates with the existing
+signed-out test gates and a fresh run UUID, isolating the startup database and
+credential vault from the ordinary account. It does not erase simulator data.
+
+The UI fixtures are memory-only and support only part of the product. This is
+not a durable offline test harness, and successful preview navigation proves
+nothing about server integration. Service stubs are not a universal network
+deny: some resources or services may still attempt network requests. Use the
+unit/integration tests and an approved backend environment for those checks.
+
 ## Project map
 
 - [Canonical repository manifest](../PROJECT_MANIFEST.md)

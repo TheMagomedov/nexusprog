@@ -13,6 +13,8 @@ struct NexusNotificationsTests {
             "event": "message",
             "data": """
             {
+              "accountId": "account-1",
+              "eventId": "event-1",
               "notificationReason": "replyMention",
               "target": {
                 "chatId": "chat-1",
@@ -25,6 +27,8 @@ struct NexusNotificationsTests {
         ])
 
         #expect(payload.event == "message")
+        #expect(payload.accountID == "account-1")
+        #expect(payload.eventID == "event-1")
         #expect(payload.notificationReason == "reply_mention")
         #expect(payload.isMessageNotification)
         #expect(payload.chatID == "chat-1")
@@ -92,6 +96,273 @@ struct NexusNotificationsTests {
         ) == nil)
     }
 
+    @Test("Foreground presentation fails closed for a missing or stale owner")
+    func foregroundAccountIsolation() {
+        let accountA = AccountID("account-a")
+        let accountB = AccountID("account-b")
+        let missingOwner = NexusPushPayloadParser.parse([
+            "event": "message_created",
+            "chat_id": "chat-a",
+        ])
+        let staleOwner = NexusPushPayloadParser.parse([
+            "account_id": accountA.rawValue,
+            "event": "message_created",
+            "chat_id": "chat-a",
+        ])
+
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: missingOwner,
+            authenticatedAccountID: accountA,
+            credentialAccountID: accountA,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .none)
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: staleOwner,
+            authenticatedAccountID: accountB,
+            credentialAccountID: accountB,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .none)
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: staleOwner,
+            authenticatedAccountID: accountA,
+            credentialAccountID: accountB,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .none)
+    }
+
+    @Test("Only the exact visible message chat becomes badge-only")
+    func foregroundExactVisibleChat() {
+        let account = AccountID("account-a")
+        let chatA = NexusPushPayloadParser.parse([
+            "account_id": account.rawValue,
+            "event": "message_created",
+            "chat_id": "chat-a",
+        ])
+        let chatB = NexusPushPayloadParser.parse([
+            "account_id": account.rawValue,
+            "event": "message_created",
+            "chat_id": "chat-b",
+        ])
+
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: chatA,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: "chat-a",
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .badgeOnly)
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: chatB,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: "chat-a",
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .alert)
+    }
+
+    @Test("Only authoritative mute and settings snapshots suppress alerts")
+    func foregroundAuthoritativePreferences() {
+        let account = AccountID("account-a")
+        let payload = NexusPushPayloadParser.parse([
+            "account_id": account.rawValue,
+            "event": "message_created",
+            "chat_id": "chat-a",
+        ])
+
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: payload,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .alert)
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: payload,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: true,
+            authoritativeCategoryIsEnabled: nil
+        ) == .badgeOnly)
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: payload,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: false
+        ) == .badgeOnly)
+    }
+
+    @Test("Calls and unknown events keep existing alerts without a verified opt-out")
+    func foregroundCallsAndUnknownEvents() {
+        let account = AccountID("account-a")
+        let call = NexusPushPayloadParser.parse([
+            "account_id": account.rawValue,
+            "event": "incoming_call",
+            "call_id": "call-a",
+        ])
+        let unknown = NexusPushPayloadParser.parse([
+            "account_id": account.rawValue,
+            "event": "security_policy_changed",
+        ])
+
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: call,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .alert)
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: call,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: false
+        ) == .badgeOnly)
+        #expect(NexusForegroundNotificationPolicy.presentation(
+            payload: unknown,
+            authenticatedAccountID: account,
+            credentialAccountID: account,
+            visibleChatID: nil,
+            authoritativeChatIsMuted: nil,
+            authoritativeCategoryIsEnabled: nil
+        ) == .alert)
+    }
+
+    @Test("Foreground deadline resolves once and ignores a late result")
+    @MainActor
+    func foregroundDeadline() async {
+        var invocations = 0
+        let timedOut = await NexusForegroundNotificationDeadline.resolve(
+            timeout: .milliseconds(5)
+        ) {
+            invocations += 1
+            do {
+                try await Task.sleep(for: .seconds(1))
+            } catch {
+                // Return after timeout cancellation to exercise the late path.
+            }
+            return .alert
+        }
+        await Task.yield()
+
+        #expect(timedOut == .none)
+        #expect(invocations == 1)
+
+        let immediate = await NexusForegroundNotificationDeadline.resolve(
+            timeout: .seconds(1)
+        ) { .badgeOnly }
+        #expect(immediate == .badgeOnly)
+    }
+
+    @Test("Foreground reconciliation serializes distinct pushes and coalesces a stable duplicate")
+    @MainActor
+    func foregroundReconciliationQueue() async throws {
+        let accountID = "account-a"
+        let requestA = try #require(NexusBackgroundNotificationRequest(
+            payload: NexusPushPayloadParser.parse([
+                "account_id": accountID,
+                "event_id": "event-a",
+                "event": "message_created",
+                "chat_id": "chat-a",
+                "message_id": "message-a",
+            ])
+        ))
+        let requestB = try #require(NexusBackgroundNotificationRequest(
+            payload: NexusPushPayloadParser.parse([
+                "account_id": accountID,
+                "event_id": "event-b",
+                "event": "message_created",
+                "chat_id": "chat-b",
+                "message_id": "message-b",
+            ])
+        ))
+        let queue = NexusForegroundNotificationReconciliationQueue(
+            maximumPendingCount: 8
+        )
+        var reconciled: [String] = []
+
+        func enqueue(_ request: NexusBackgroundNotificationRequest) {
+            queue.enqueue(
+                stableKey: request.retainsCompletedReplay
+                    ? request.replayKey : nil,
+                operation: {
+                    reconciled.append(request.chatID ?? "broad")
+                    await Task.yield()
+                },
+                overflowOperation: {
+                    reconciled.append("overflow")
+                }
+            )
+        }
+
+        enqueue(requestA)
+        enqueue(requestB)
+        enqueue(requestA)
+        await queue.waitUntilIdle()
+
+        #expect(reconciled == ["chat-a", "chat-b"])
+
+        let withoutStableID = try #require(
+            NexusBackgroundNotificationRequest(
+                payload: NexusPushPayloadParser.parse([
+                    "account_id": accountID,
+                    "event": "message_created",
+                    "chat_id": "chat-without-id",
+                ])
+            )
+        )
+        #expect(!withoutStableID.retainsCompletedReplay)
+        enqueue(withoutStableID)
+        enqueue(withoutStableID)
+        await queue.waitUntilIdle()
+        #expect(Array(reconciled.suffix(2)) == [
+            "chat-without-id", "chat-without-id",
+        ])
+    }
+
+    @Test("Foreground cancellation barrier joins a non-cooperative operation")
+    @MainActor
+    func foregroundCancellationBarrier() async {
+        let operationGate = NotificationCancellationGate()
+        let completion = NotificationCompletionProbe()
+        let queue = NexusForegroundNotificationReconciliationQueue()
+        queue.enqueue(
+            stableKey: "in-flight",
+            operation: {
+                await operationGate.suspend()
+            },
+            overflowOperation: {}
+        )
+        await operationGate.waitUntilSuspended()
+
+        let barrier = queue.beginCancellationBarrier()
+        let observer = Task { @MainActor in
+            await barrier.value
+            await completion.finish()
+        }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(!(await completion.isFinished))
+
+        await operationGate.resume()
+        await observer.value
+        #expect(await completion.isFinished)
+        await queue.waitUntilIdle()
+    }
+
     @Test("Profile and invite links use the legacy allowlist")
     func deepLinks() throws {
         #expect(NexusDeepLinkParser.parse(try #require(URL(
@@ -137,7 +408,7 @@ struct NexusNotificationsTests {
         let client = RecordingPushHTTPClient()
         let api = LivePushTokenRemoteAPI(client: client, vault: vault)
 
-        try await api.register(
+        try await api.registerAfterReleaseAuthorization(
             token: "fcm-registration-token",
             deviceName: "ios-00112233445566778899aabb",
             accountID: accountID
@@ -149,12 +420,47 @@ struct NexusNotificationsTests {
         #expect(request.headers["Content-Type"] == "application/json")
         let body = try #require(request.body)
         let decoded = try JSONSerialization.jsonObject(with: body)
-        let object = try #require(decoded as? [String: String])
-        #expect(object == [
-            "token": "fcm-registration-token",
-            "device_name": "ios-00112233445566778899aabb",
-            "device_type": "ios",
-        ])
+        let object = try #require(decoded as? [String: Any])
+        #expect(object["token"] as? String == "fcm-registration-token")
+        #expect(
+            object["device_name"] as? String
+                == "ios-00112233445566778899aabb"
+        )
+        #expect(object["device_type"] as? String == "ios")
+        let capabilities = try #require(object["capabilities"] as? [String])
+        #expect(capabilities.isEmpty)
+        #expect(!capabilities.contains("e2ee_notification_target_v1"))
+    }
+
+    @Test("Production push enrollment remains source-gated closed")
+    func productionPushEnrollmentGatesRemainClosed() async {
+        #expect(
+            NexusApplicationReleasePolicy
+                .productionMessagePushEnrollmentEnabled == false
+        )
+        #expect(
+            NexusBackendReleasePolicy
+                .productionMessagePushEnrollmentEnabled == false
+        )
+        #expect(
+            NexusBackendReleasePolicy
+                .productionVoIPPushEnrollmentEnabled == false
+        )
+
+        let accountID = AccountID("release-gated-account")
+        let client = RecordingPushHTTPClient()
+        let api = LivePushTokenRemoteAPI(
+            client: client,
+            vault: InMemoryCredentialVault(activeAccountID: accountID)
+        )
+        await #expect(throws: PushTokenContractError.releaseDisabled) {
+            try await api.register(
+                token: "must-not-leave-device",
+                deviceName: "ios-release-gated",
+                accountID: accountID
+            )
+        }
+        #expect(await client.requests.isEmpty)
     }
 
     @Test("A stale account can never register its token on the new account")
@@ -166,7 +472,7 @@ struct NexusNotificationsTests {
         let api = LivePushTokenRemoteAPI(client: client, vault: vault)
 
         await #expect(throws: PushTokenContractError.accountChanged) {
-            try await api.register(
+            try await api.registerAfterReleaseAuthorization(
                 token: "fcm-registration-token",
                 deviceName: "ios-install",
                 accountID: AccountID("account-a")
@@ -181,6 +487,32 @@ struct NexusNotificationsTests {
         #expect(policy.delay(afterFailedAttempt: 0) == .seconds(2))
         #expect(policy.delay(afterFailedAttempt: 7) == .seconds(180))
         #expect(policy.delay(afterFailedAttempt: 10_000) == .seconds(180))
+    }
+
+    @Test("Privacy cancellation awaits an already-issued push mutation")
+    func pushPrivacyCancellationBarrier() async {
+        let accountID = AccountID("account-privacy")
+        let remote = ControlledPushTokenRemote()
+        let coordinator = PushTokenRegistrationCoordinator(
+            remote: remote,
+            deviceName: "ios-test"
+        )
+        let completion = NotificationCompletionProbe()
+        await coordinator.updateActiveAccount(accountID)
+        await coordinator.updateFCMRegistrationToken("token-privacy")
+        await remote.waitForInvocationCount(1)
+
+        let cancellation = Task {
+            await coordinator.cancelAndWait(synchronizationSequence: 2)
+            await completion.finish()
+        }
+        for _ in 0..<10 { await Task.yield() }
+        #expect(!(await completion.isFinished))
+
+        await remote.resume(at: 0, outcome: .success)
+        await cancellation.value
+        #expect(await completion.isFinished)
+        #expect(!(await coordinator.ownsActiveRegistration(for: accountID)))
     }
 
     @Test(
@@ -606,6 +938,37 @@ struct NexusNotificationsTests {
                 == "ios-00112233445566778899aabb"
         )
     }
+}
+
+private actor NotificationCancellationGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var observers: [CheckedContinuation<Void, Never>] = []
+
+    func suspend() async {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            let observers = observers
+            self.observers.removeAll()
+            for observer in observers { observer.resume() }
+        }
+    }
+
+    func waitUntilSuspended() async {
+        guard continuation == nil else { return }
+        await withCheckedContinuation { continuation in
+            observers.append(continuation)
+        }
+    }
+
+    func resume() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+private actor NotificationCompletionProbe {
+    private(set) var isFinished = false
+    func finish() { isFinished = true }
 }
 
 private actor RecordingPushHTTPClient: NexusHTTPClient {

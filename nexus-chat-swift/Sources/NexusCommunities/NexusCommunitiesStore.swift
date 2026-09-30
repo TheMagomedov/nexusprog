@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 import Observation
 
 @MainActor
@@ -148,6 +149,16 @@ public final class NexusCommunitiesStore {
     isSearchingUsers = false
   }
 
+  /// Account teardown uses the returned task to join transports which ignore
+  /// cooperative cancellation before account-scoped cleanup is released.
+  public func beginCancellationBarrier() -> Task<Void, Never> {
+    let tasks = [loadTask, searchTask, userSearchTask].compactMap { $0 }
+    cancel()
+    return Task {
+      for task in tasks { await task.value }
+    }
+  }
+
   public func select(_ section: CommunitiesSection) {
     guard selectedSection != section else { return }
     searchTask?.cancel()
@@ -263,15 +274,15 @@ public final class NexusCommunitiesStore {
   public func renameContact(userID: String, localName: String) async -> Bool {
     let name = localName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else {
-      errorMessage =
-        CommunityContractError.invalidLocalName
-        .localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.invalidLocalName
+      )
       return false
     }
     guard let current = contacts.first(where: { $0.id == userID }) else {
-      errorMessage =
-        CommunityContractError.invalidIdentifier
-        .localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.invalidIdentifier
+      )
       return false
     }
     busyUserIDs.insert(userID)
@@ -328,7 +339,9 @@ public final class NexusCommunitiesStore {
   @discardableResult
   public func reportUser(_ userID: String, reason: String) async -> Bool {
     guard userID != currentUserID, knownContact(id: userID) != nil else {
-      errorMessage = CommunityContractError.invalidIdentifier.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.invalidIdentifier
+      )
       return false
     }
     let validatedReason: String
@@ -379,7 +392,7 @@ public final class NexusCommunitiesStore {
       errorMessage =
         result.membership.isMember
         ? "Вы уже состоите в этом сообществе"
-        : CommunityContractError.actionNotAllowed.localizedDescription
+        : Self.message(for: CommunityContractError.actionNotAllowed)
       return nil
     }
     return await performJoin(id: result.id) {
@@ -390,9 +403,9 @@ public final class NexusCommunitiesStore {
   @discardableResult
   public func joinByInvite(_ value: String) async -> CommunityJoinResult? {
     guard let code = CommunityInviteCode.extract(from: value) else {
-      errorMessage =
-        CommunityContractError.invalidInviteCode
-        .localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.invalidInviteCode
+      )
       return nil
     }
     return await performJoin(id: "invite:\(code)") {
@@ -546,7 +559,9 @@ public final class NexusCommunitiesStore {
       let chatID = current.authoritativeChatID,
       !busyCommunityIDs.contains(id)
     else {
-      errorMessage = CommunityContractError.actionNotAllowed.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return false
     }
 
@@ -590,13 +605,15 @@ public final class NexusCommunitiesStore {
     guard policy.canEditCommunity, let current = knownCommunity(id: id),
       !busyCommunityIDs.contains(id)
     else {
-      errorMessage = CommunityContractError.actionNotAllowed.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return false
     }
     guard current.isPublic != nil, current.requiresApproval != nil else {
-      errorMessage =
-        CommunityContractError.communityPolicyContractUnavailable
-        .localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.communityPolicyContractUnavailable
+      )
       return false
     }
     let draft: CommunityEditDraft
@@ -647,7 +664,9 @@ public final class NexusCommunitiesStore {
     guard allowed, knownCommunity(id: id)?.membership.isMember == true,
       !busyCommunityIDs.contains(id)
     else {
-      errorMessage = CommunityContractError.actionNotAllowed.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return false
     }
     busyCommunityIDs.insert(id)
@@ -676,8 +695,9 @@ public final class NexusCommunitiesStore {
       !loadingInviteIDs.contains(communityID)
     else {
       if !policy.canCreateInvites {
-        managementErrors[inviteErrorKey(communityID)] =
-          CommunityContractError.actionNotAllowed.localizedDescription
+        managementErrors[inviteErrorKey(communityID)] = Self.message(
+          for: CommunityContractError.actionNotAllowed
+        )
       }
       return
     }
@@ -699,7 +719,9 @@ public final class NexusCommunitiesStore {
     guard policy.canCreateInvites,
       !creatingInviteIDs.contains(communityID)
     else {
-      errorMessage = CommunityContractError.actionNotAllowed.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return nil
     }
     creatingInviteIDs.insert(communityID)
@@ -735,11 +757,15 @@ public final class NexusCommunitiesStore {
         $0.code == code && $0.isActive
       })
     else {
-      errorMessage = CommunityContractError.actionNotAllowed.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return false
     }
     guard let previous = invitesByCommunity[communityID]?[index] else {
-      errorMessage = CommunityContractError.malformedResponse.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.malformedResponse
+      )
       return false
     }
     invitesByCommunity[communityID]?[index] = previous.replacingRevoked(true)
@@ -768,8 +794,9 @@ public final class NexusCommunitiesStore {
       !loadingJoinRequestIDs.contains(communityID)
     else {
       if !policy.canReviewJoinRequests {
-        managementErrors[joinRequestErrorKey(communityID)] =
-          CommunityContractError.actionNotAllowed.localizedDescription
+        managementErrors[joinRequestErrorKey(communityID)] = Self.message(
+          for: CommunityContractError.actionNotAllowed
+        )
       }
       return
     }
@@ -802,7 +829,9 @@ public final class NexusCommunitiesStore {
         where: { $0.userID == request.userID }
       )
     else {
-      errorMessage = CommunityContractError.actionNotAllowed.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return false
     }
     joinRequestsByCommunity[communityID]?.remove(at: index)
@@ -875,9 +904,9 @@ public final class NexusCommunitiesStore {
         $0.userID == user.id
       })
     else {
-      errorMessage =
-        CommunityContractError.actionNotAllowed
-        .localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return false
     }
     busyUserIDs.insert(user.id)
@@ -903,15 +932,15 @@ public final class NexusCommunitiesStore {
     mutation: CommunityMemberMutation
   ) async -> Bool {
     if case .promoteToAdmin = mutation {
-      errorMessage =
-        CommunityContractError.adminPermissionContractUnavailable
-        .localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.adminPermissionContractUnavailable
+      )
       return false
     }
     guard allows(mutation, target: target, communityID: communityID) else {
-      errorMessage =
-        CommunityContractError.actionNotAllowed
-        .localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.actionNotAllowed
+      )
       return false
     }
     busyUserIDs.insert(target.userID)
@@ -989,7 +1018,7 @@ public final class NexusCommunitiesStore {
     }
     if !anySuccess, let firstError {
       phase = .failed(Self.message(for: firstError))
-      errorMessage = Self.message(for: firstError)
+      errorMessage = nil
     } else {
       errorMessage = firstError.map(Self.message(for:))
       updatePhase()
@@ -1086,7 +1115,9 @@ public final class NexusCommunitiesStore {
 
   private func setBlocked(_ value: Bool, userID: String) async -> Bool {
     guard userID != currentUserID, let current = knownContact(id: userID) else {
-      errorMessage = CommunityContractError.invalidIdentifier.localizedDescription
+      errorMessage = Self.message(
+        for: CommunityContractError.invalidIdentifier
+      )
       return false
     }
     if current.isBlocked == value { return true }
@@ -1217,7 +1248,7 @@ public final class NexusCommunitiesStore {
   }
 
   private static func message(for error: Error) -> String {
-    (error as? LocalizedError)?.errorDescription
-      ?? error.localizedDescription
+    NexusUserFacingError.message(for: error)
+      ?? "Не удалось выполнить действие. Попробуйте ещё раз."
   }
 }

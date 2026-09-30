@@ -1,6 +1,6 @@
 # Nexus iOS — инвентаризация функций
 
-Дата аудита: 2026-07-18. Актуализировано: 2026-07-26.
+Дата аудита: 2026-07-18. Актуализировано: 2026-08-11.
 
 ## Обозначения
 
@@ -9,6 +9,9 @@
 | IMPLEMENTED | Production adapter и client flow присутствуют в Swift tree |
 | PARTIAL | Реализована ограниченная часть; указан точный пробел |
 | FAIL_CLOSED | UI/boundary может существовать, но production action намеренно недоступен |
+| CLIENT_VERIFIED | Client boundary покрыта локальными contract/regression tests; backend/device qualification может оставаться открытой |
+| RELEASE-INACTIVE | Изолированная реализация не подключена к app graph/artifact |
+| PRODUCTION UNAVAILABLE | Production authority/activation отсутствует; blocker открыт |
 | CLIENT_ONLY | Backend не требуется; локальное поведение |
 | DEBUG_ONLY | Доступно только explicit preview/demo path |
 | NOT_FOUND | Реализация в текущем Swift tree не найдена |
@@ -25,11 +28,11 @@
 | Token refresh | IMPLEMENTED | LiveAPIClient single-flight refresh |
 | Logout | IMPLEMENTED | Auth repository/vault cleanup |
 | Multiple stored accounts/account switching | PARTIAL | Vault/account boundaries есть; полный product UX/device race matrix не подтверждён |
-| Legacy Flutter credential import | PARTIAL | Allowlisted non-destructive migration; obsolete credential fails closed |
+| Legacy Flutter credential import | PARTIAL / CLIENT_VERIFIED | Bounded allowlisted non-destructive Keychain migration uses exact legacy-row identity and marks completion only after native writes. Startup preserves `repair → migration` ordering for at most two complete attempts; cancellation is not retried. Targeted bootstrap repair removes only structurally readable invalid pre-policy native owners while preserving valid accounts; malformed/ambiguous state fails closed. Full installed-version/device migration matrix remains open |
 | Four-tab shell | IMPLEMENTED | Contacts, Calls, Chats, Settings |
 | Deep link/push routing | IMPLEMENTED | App coordinator/notification router; production push token blocker остаётся |
-| State restoration | PARTIAL | Account/store caching есть; comprehensive route/scroll restoration tests не найдены |
-| Remote rollout/kill switch | FAIL_CLOSED | Signed remote manifest отсутствует; локальный bundled manifest используется |
+| Protected navigation restoration | PARTIAL / CLIENT_VERIFIED | SQLite v10 restores the last product tab, exact account-owned chat and server/client message reading anchor only after app-lock unlock and only when no external route wins. Codec and persistence API share the exact 160-byte account-ID policy; offline cache is followed by authoritative role/kind/existence reconciliation, with stale-write/logout barriers and focused route/scroll tests. Search, sheets/overlays and a full signed-device lifecycle matrix are not restored/qualified |
+| Remote rollout/kill switch | CLIENT PHASE A IMPLEMENTED / RELEASE-INACTIVE; PRODUCTION UNAVAILABLE; CB-003 OPEN | Изолированный target: 42/42 tests, gate 2 positive/41 negative, macOS + explicit arm64 Simulator/iPhoneOS SDK Release compiles и чистый canonical Release app artifact. Нет production key/HSM/fetch/safe fallback, runtime owner/transitions или device/staging drill; это не operational kill switch |
 
 ## Chats и discovery
 
@@ -114,7 +117,7 @@
 | Blocked users/reporting | IMPLEMENTED | Profile/user routes |
 | Notification preferences | IMPLEMENTED | Exact four-boolean GET/PUT contract + rollback |
 | Appearance preference | CLIENT_ONLY | Local preference/UI |
-| Language preference | PARTIAL | Picker exists; String Catalog/localized resource coverage отсутствует |
+| Language preference | PARTIAL | Picker и exact guest/account locale session есть; Auth использует один authoritative catalog с 80 полными RU/EN ключами. Shell/chat/calls/settings/stories ещё не переведены целиком в catalog, RTL/product-wide audit открыт |
 | Account-owned cache controls | IMPLEMENTED | Profile data ownership manager |
 | QR profile | IMPLEMENTED | Local render from profile identity |
 | Subscriptions/entitlements view | PARTIAL | Показывает подтверждённое state; full purchase/subscription lifecycle не найден |
@@ -133,7 +136,7 @@
 | Call history | IMPLEMENTED | LiveCallHistoryService/UI |
 | Group calls | NOT_FOUND | No production group-call runtime/UI |
 | Main WebSocket invalidation hints | IMPLEMENTED | Bounded hints + authoritative REST refresh; payload не становится UI truth |
-| Durable main WebSocket replay/ACK | IMPLEMENTED / BACKEND_QUALIFICATION_OPEN | SQLite cursor/receipts/pending scopes, cursor CAS, replay reset и ACK-after-commit реализованы; полный server catalog/reconnect matrix открыты |
+| Durable main WebSocket replay/ACK | CLIENT_VERIFIED / BACKEND_QUALIFICATION_OPEN | SQLite cursor/causal revision/receipts/exact chat scopes, cursor+revision CAS, bounded unknown quarantine, non-destructive replay reset и ACK-after-commit покрыты local tests; полный server catalog/reconnect matrix открыты |
 
 ## Push, E2EE и security
 
@@ -153,11 +156,11 @@
 | Capability | Статус |
 | --- | --- |
 | Swift package unit/contract tests | IMPLEMENTED |
-| UI test bundle | PARTIAL — `NexusUITests` chat-list launch/tap/scroll smoke |
+| UI test bundle | PARTIAL — targeted Auth/chat/conversation/stories/calls/settings smokes есть; authenticated staging, signed-device и полный current-tree matrix отсутствуют |
 | Snapshot tests | NOT_FOUND |
 | Figma reference/actual/diff automation | NOT_FOUND |
 | CI pipeline | IMPLEMENTED / PARTIAL — required native boundary/secret, Swift test + Release build и Rust audit jobs; UI/snapshot/performance/SBOM jobs открыты |
 | SwiftLint/SwiftFormat gate | NOT_FOUND |
 | Instruments baseline in repository | PARTIAL — prose baseline exists, reproducible trace artifacts не найдены |
-| Accessibility automated audit | NOT_FOUND |
-| RU/EN String Catalog | NOT_FOUND |
+| Accessibility automated audit | PARTIAL — deterministic VoiceOver semantics, 44 pt target, Dynamic Type geometry and Reduce Motion regressions есть; complete device audit отсутствует |
+| RU/EN String Catalog | PARTIAL — 80/80 Auth keys have non-empty RU and EN values; remaining product surfaces are outside this catalog |

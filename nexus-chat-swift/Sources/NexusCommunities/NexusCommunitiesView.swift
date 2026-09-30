@@ -1,5 +1,5 @@
 import NexusDesignSystem
-import NexusMascot
+import NexusCore
 import SwiftUI
 
 public struct NexusCommunitiesView: View {
@@ -38,7 +38,6 @@ public struct NexusCommunitiesView: View {
 
   public var body: some View {
     searchableDirectory
-    .refreshable { store.refresh() }
     .navigationTitle(title)
     #if os(iOS)
       .navigationBarTitleDisplayMode(.inline)
@@ -115,6 +114,7 @@ public struct NexusCommunitiesView: View {
       content
     }
     .listStyle(.plain)
+    .nexusSoftScrollEdges()
     .scrollDismissesKeyboard(.interactively)
   }
 
@@ -211,9 +211,9 @@ public struct NexusCommunitiesView: View {
       )
     ) {
       if store.isSearching {
-        ProgressView()
+        ProgressView().tint(NexusColor.loadingIndicator)
           .controlSize(.small)
-          .tint(NexusColor.electricBlue)
+          .tint(NexusColor.loadingIndicator)
           .accessibilityLabel("Идёт поиск")
       } else if !store.searchQuery.isEmpty {
         Button {
@@ -289,8 +289,9 @@ public struct NexusCommunitiesView: View {
   @ViewBuilder
   private var contactsContent: some View {
     if store.visibleContacts.isEmpty {
-      CommunitiesMascotStatusView(
-        scene: store.searchQuery.isEmpty ? .emptyContacts : .emptySearch,
+      CommunitiesStatusView(
+        systemImage: store.searchQuery.isEmpty
+          ? "person.2.slash" : "magnifyingglass",
         title: store.searchQuery.isEmpty
           ? "Контактов пока нет" : "Контакты не найдены",
         detail: store.searchQuery.isEmpty
@@ -338,8 +339,8 @@ public struct NexusCommunitiesView: View {
       .listRowBackground(Color.clear)
       .listRowSeparator(.hidden)
     } else if hasQuery, store.discoveryResults.isEmpty {
-      CommunitiesMascotStatusView(
-        scene: .emptySearch,
+      CommunitiesStatusView(
+        systemImage: "magnifyingglass",
         title: "Ничего не найдено",
         detail: "Измените запрос или вступите по приглашению"
       )
@@ -359,8 +360,8 @@ public struct NexusCommunitiesView: View {
     } else {
       let values = store.joinedCommunities(kind: kind)
       if values.isEmpty {
-        CommunitiesMascotStatusView(
-          scene: .emptyCommunities,
+        CommunitiesStatusView(
+          systemImage: kind == .channel ? "megaphone" : "person.3",
           title: "Нет \(kind.pluralTitle.lowercased())",
           detail: "Создайте \(kind.title.lowercased()) или найдите открытую через поиск"
         )
@@ -575,10 +576,10 @@ private struct CommunityRow: View {
         if community.unreadCount > 0 {
           Text("\(community.unreadCount)")
             .font(.caption2.weight(.bold).monospacedDigit())
-            .foregroundStyle(.white)
+            .foregroundStyle(NexusColor.unreadBadgeText)
             .padding(.horizontal, 7)
             .frame(minHeight: 22)
-            .background(NexusColor.electricBlue, in: Capsule())
+            .background(NexusColor.unreadBadge, in: Capsule())
             .accessibilityLabel(
               "Непрочитанных: \(community.unreadCount)"
             )
@@ -644,7 +645,7 @@ private struct CommunityDiscoveryRow: View {
   @ViewBuilder
   private var membershipAction: some View {
     if store.busyCommunityIDs.contains(result.id) {
-      ProgressView()
+      ProgressView().tint(NexusColor.loadingIndicator)
         .controlSize(.small)
         .frame(
           width: NexusControlMetric.minimumTouch,
@@ -699,6 +700,14 @@ private struct CommunityDiscoveryRow: View {
   }
 }
 
+private struct ContactProfileScrollOffsetPreferenceKey: PreferenceKey {
+  static let defaultValue: CGFloat = 0
+
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    value = nextValue()
+  }
+}
+
 private struct ContactDetailView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -720,6 +729,7 @@ private struct ContactDetailView: View {
   @State private var actionError: String?
   @State private var selectedProfileSection = ContactProfileSection.photos
   @State private var selectedPhoto: CommunityProfilePhoto?
+  @State private var profileScrollOffset: CGFloat = 0
 
   var body: some View {
     GeometryReader { geometry in
@@ -731,10 +741,30 @@ private struct ContactDetailView: View {
           }
           .frame(maxWidth: 680)
           .frame(maxWidth: .infinity)
+          .background {
+            GeometryReader { proxy in
+              Color.clear.preference(
+                key: ContactProfileScrollOffsetPreferenceKey.self,
+                value: proxy.frame(
+                  in: .named("nexus-contact-profile-scroll")
+                ).minY
+              )
+            }
+          }
         }
+        .coordinateSpace(name: "nexus-contact-profile-scroll")
         .ignoresSafeArea(edges: .top)
         .scrollDismissesKeyboard(.interactively)
         .scrollIndicators(.hidden)
+        .nexusSoftScrollEdges()
+        .onPreferenceChange(
+          ContactProfileScrollOffsetPreferenceKey.self
+        ) { minY in
+          profileScrollOffset = max(0, -minY)
+        }
+        .nexusTrackScrollOffset { contentOffset in
+          profileScrollOffset = max(0, contentOffset)
+        }
       }
     }
     .navigationTitle("Контакт")
@@ -834,7 +864,11 @@ private struct ContactDetailView: View {
   @ViewBuilder
   private func detailContent(safeAreaTop: CGFloat) -> some View {
     if let user {
-      profileHeader(user, safeAreaTop: safeAreaTop)
+      profileHeader(
+        user,
+        safeAreaTop: safeAreaTop,
+        scrollOffset: profileScrollOffset
+      )
       VStack(spacing: 24) {
         detailFeedback
         if user.isBlocked || user.blockedMe {
@@ -933,7 +967,8 @@ private struct ContactDetailView: View {
 
   private func profileHeader(
     _ user: CommunityUser,
-    safeAreaTop: CGFloat
+    safeAreaTop: CGFloat,
+    scrollOffset: CGFloat
   ) -> some View {
     let topInset = max(0, safeAreaTop)
     return GeometryReader { proxy in
@@ -978,6 +1013,9 @@ private struct ContactDetailView: View {
         )
         .overlay(Circle().stroke(.white.opacity(0.78), lineWidth: 1))
         .shadow(color: .black.opacity(0.24), radius: 8, y: 3)
+        .nexusDynamicIslandAvatar(
+          progress: min(1, max(0, scrollOffset / 120))
+        )
         .position(
           x: proxy.size.width / 2,
           y: topInset + NexusContactProfileMetric.avatarTop
@@ -1117,7 +1155,7 @@ private struct ContactDetailView: View {
       do {
         try await messageAction(userID)
       } catch {
-        actionError = error.localizedDescription
+        actionError = communitiesUserFacingMessage(for: error)
       }
     }
   }
@@ -1131,7 +1169,7 @@ private struct ContactDetailView: View {
       do {
         try await callAction(userID, user?.resolvedName ?? userID, video)
       } catch {
-        actionError = error.localizedDescription
+        actionError = communitiesUserFacingMessage(for: error)
       }
     }
   }
@@ -1685,7 +1723,7 @@ private struct ContactProfilePhotoViewer: View {
           )
           .foregroundStyle(.white)
         default:
-          ProgressView()
+          ProgressView().tint(NexusColor.loadingIndicator)
             .controlSize(.large)
             .tint(.white)
         }
@@ -2205,7 +2243,7 @@ public struct NexusChannelConversationPreviewView: View {
   private var channelLoadingCard: some View {
     CommunityProfileGroupedPanel {
       HStack(spacing: 12) {
-        ProgressView()
+        ProgressView().tint(NexusColor.loadingIndicator)
         Text("Загружаем канал")
           .font(.headline)
       }
@@ -2251,7 +2289,7 @@ public struct NexusChannelConversationPreviewView: View {
               .padding(2)
           }
           if isPrimaryActionRunning {
-            ProgressView()
+            ProgressView().tint(NexusColor.loadingIndicator)
               .tint(isJoinAction ? .white : NexusCommunityProfileMetric.accent)
               .transition(.opacity)
           } else {
@@ -2542,7 +2580,7 @@ private struct CommunityDetailView: View {
         ToolbarItem(placement: .primaryAction) {
           Menu { communityManagementMenuItems } label: {
             if isRemoving {
-              ProgressView().controlSize(.small)
+              ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
             } else {
               Image(systemName: "ellipsis.circle")
             }
@@ -3326,7 +3364,7 @@ private struct CommunityDetailView: View {
       do {
         try await openChatAction(chatID)
       } catch {
-        openChatError = error.localizedDescription
+        openChatError = communitiesUserFacingMessage(for: error)
       }
     }
   }
@@ -3560,7 +3598,7 @@ private struct CommunityDetailView: View {
         if store.loadingDetailIDs.contains(communityID),
           orderedMembers.isEmpty
         {
-          ProgressView("Загружаем участников")
+          ProgressView("Загружаем участников").tint(NexusColor.loadingIndicator)
             .frame(maxWidth: .infinity)
             .padding(.vertical, NexusSpacing.lg)
         } else if visibleMembers.isEmpty {
@@ -3903,7 +3941,6 @@ private struct CommunityManagementView: View {
           .frame(maxWidth: .infinity)
           .padding(NexusSpacing.md)
         }
-        .refreshable { await refreshSelectedSection() }
       }
       .navigationTitle("Управление")
       .modifier(CommunitiesInlineNavigationTitle())
@@ -4095,7 +4132,7 @@ private struct CommunityManagementView: View {
                 communityID: communityID,
                 code: invite.code
               ) {
-                ProgressView().controlSize(.small)
+                ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
               } else {
                 Label("Отозвать", systemImage: "xmark.circle")
               }
@@ -4183,7 +4220,7 @@ private struct CommunityManagementView: View {
           communityID: communityID,
           userID: request.userID
         ) {
-          ProgressView().controlSize(.small)
+          ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
         } else {
           Button(role: .destructive) {
             decide(request, approve: false)
@@ -4319,7 +4356,7 @@ private struct CommunityMemberRow: View {
       }
       Spacer(minLength: 0)
       if isBusy {
-        ProgressView()
+        ProgressView().tint(NexusColor.loadingIndicator)
           .controlSize(.small)
           .accessibilityLabel("Обновляем участника")
       } else if !actions.isEmpty {
@@ -4678,9 +4715,9 @@ struct AddContactView: View {
           .accessibilityIdentifier("add-contact-search-field")
 
         if store.isSearchingUsers {
-          ProgressView()
+          ProgressView().tint(NexusColor.loadingIndicator)
             .controlSize(.small)
-            .tint(NexusColor.electricBlue)
+            .tint(NexusColor.loadingIndicator)
             .accessibilityLabel("Идёт поиск")
         }
 
@@ -4821,7 +4858,7 @@ private struct AddContactSearchStatus: View {
         Circle()
           .fill(tone.opacity(0.12))
         if showsProgress {
-          ProgressView()
+          ProgressView().tint(NexusColor.loadingIndicator)
             .controlSize(.regular)
             .tint(tone)
             .accessibilityLabel("Загрузка")
@@ -4958,7 +4995,7 @@ private struct AddContactSearchResultRow: View {
   @ViewBuilder
   private var actionControl: some View {
     if isBusy {
-      ProgressView()
+      ProgressView().tint(NexusColor.loadingIndicator)
         .controlSize(.small)
         .frame(
           width: NexusControlMetric.minimumTouch,
@@ -5011,7 +5048,7 @@ private struct AddCommunityMemberView: View {
               kind: .username
             ) {
               if store.isSearchingUsers {
-                ProgressView().controlSize(.small)
+                ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
               }
             }
 
@@ -5231,7 +5268,7 @@ struct CreateCommunityView: View {
           kind: .username
         ) {
           if store.isSearchingUsers {
-            ProgressView().controlSize(.small)
+            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
           }
         }
         .onChange(of: userQuery) { _, value in
@@ -5240,7 +5277,7 @@ struct CreateCommunityView: View {
 
         if UserSearchNormalizer.normalize(userQuery).count >= 2 {
           if store.isSearchingUsers, store.userSearchResults.isEmpty {
-            ProgressView("Ищем пользователей")
+            ProgressView("Ищем пользователей").tint(NexusColor.loadingIndicator)
               .frame(maxWidth: .infinity)
               .padding(.vertical, NexusSpacing.sm)
           } else if store.userSearchResults.isEmpty {
@@ -5451,7 +5488,7 @@ private struct UserSearchRow: View {
         }
         Spacer(minLength: NexusSpacing.xs)
         if isBusy {
-          ProgressView()
+          ProgressView().tint(NexusColor.loadingIndicator)
             .controlSize(.small)
             .frame(
               width: NexusControlMetric.minimumTouch,
@@ -5742,14 +5779,14 @@ private struct CommunitiesStatusView: View {
     CommunitiesPanel {
       VStack(spacing: NexusSpacing.sm) {
         if showsProgress {
-          ProgressView()
+          ProgressView().tint(NexusColor.loadingIndicator)
             .controlSize(.large)
-            .tint(NexusColor.electricBlue)
+            .tint(NexusColor.loadingIndicator)
             .accessibilityLabel("Загрузка")
         } else {
           Image(systemName: systemImage)
             .font(.system(size: 38, weight: .semibold))
-            .foregroundStyle(NexusColor.electricBlue)
+            .foregroundStyle(NexusColor.textSecondary)
             .accessibilityHidden(true)
         }
         Text(title)
@@ -5768,54 +5805,23 @@ private struct CommunitiesStatusView: View {
   }
 }
 
-private struct CommunitiesMascotStatusView: View {
-  let scene: NexiSceneID
-  let title: String
-  let detail: String
-
-  var body: some View {
-    CommunitiesPanel {
-      NexiStateView(
-        scene: scene,
-        title: title,
-        message: detail,
-        mascotSize: 138
-      )
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, NexusSpacing.xs)
-    }
-    .nexusEntrance(offset: 10)
-  }
-}
-
 private struct CommunitiesErrorView: View {
   let message: String
   let retry: () -> Void
 
   var body: some View {
-    CommunitiesPanel {
-      VStack(spacing: NexusSpacing.sm) {
-        Image(systemName: "wifi.exclamationmark")
-          .font(.system(size: 36, weight: .semibold))
-          .foregroundStyle(NexusColor.warning)
-          .accessibilityHidden(true)
-        Text("Не удалось загрузить данные")
-          .font(.headline)
-        Text(message)
-          .font(.subheadline)
-          .foregroundStyle(NexusColor.textSecondary)
-          .multilineTextAlignment(.center)
-          .fixedSize(horizontal: false, vertical: true)
-        CompactCommunitiesButton(
-          title: "Повторить",
-          systemImage: "arrow.clockwise",
-          prominence: .prominent,
-          action: retry
-        )
-      }
-      .frame(maxWidth: .infinity)
-      .padding(.vertical, NexusSpacing.md)
-    }
+    NexusStatusNotice(
+      message: message,
+      systemImage: "wifi.exclamationmark",
+      tone: .critical,
+      accessibilityIdentifier: "communities-load-error",
+      actionTitle: "Повторить",
+      actionAccessibilityHint: "Повторно загружает данные с сервера",
+      action: retry
+    )
+    .padding(.vertical, NexusSpacing.xxs)
+    .listRowBackground(Color.clear)
+    .listRowSeparator(.hidden)
   }
 }
 
@@ -5848,51 +5854,19 @@ private struct CommunitiesFeedbackBanner: View {
   }
 
   var body: some View {
-    HStack(alignment: .top, spacing: NexusSpacing.sm) {
-      Image(
-        systemName: tone == .error
-          ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
-      )
-      .foregroundStyle(color)
-      .accessibilityHidden(true)
-      Text(message)
-        .font(.footnote.weight(.semibold))
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: NexusSpacing.xs)
-      if let actionTitle, let action {
-        Button(actionTitle, action: action)
-          .font(.caption.weight(.bold))
-          .buttonStyle(.plain)
-          .foregroundStyle(color)
-          .frame(minHeight: NexusControlMetric.minimumTouch)
-      }
-      if let dismiss {
-        Button(action: dismiss) {
-          Image(systemName: "xmark")
-            .frame(
-              width: NexusControlMetric.minimumTouch,
-              height: NexusControlMetric.minimumTouch
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Закрыть сообщение")
-      }
-    }
-    .padding(.leading, NexusSpacing.md)
-    .padding(.trailing, NexusSpacing.xxs)
-    .padding(.vertical, NexusSpacing.xs)
-    .foregroundStyle(NexusColor.textPrimary)
-    .background(
-      color.opacity(0.14),
-      in: RoundedRectangle(
-        cornerRadius: NexusRadius.control,
-        style: .continuous
-      )
+    NexusStatusNotice(
+      message: message,
+      tone: tone == .error ? .critical : .success,
+      accessibilityIdentifier: tone == .error
+        ? "communities-feedback-error" : "communities-feedback-success",
+      actionTitle: actionTitle,
+      actionAccessibilityHint: actionTitle.map {
+        "Выполняет действие: \($0)"
+      },
+      action: action,
+      dismissAccessibilityLabel: "Закрыть сообщение",
+      dismiss: dismiss
     )
-    .overlay {
-      RoundedRectangle(cornerRadius: NexusRadius.control, style: .continuous)
-        .stroke(color.opacity(0.32), lineWidth: 1)
-    }
     .transition(
       reduceMotion
         ? .opacity
@@ -5901,12 +5875,12 @@ private struct CommunitiesFeedbackBanner: View {
           removal: .opacity
         )
     )
-    .accessibilityElement(children: .contain)
   }
+}
 
-  private var color: Color {
-    tone == .error ? NexusColor.danger : NexusColor.success
-  }
+private func communitiesUserFacingMessage(for error: Error) -> String {
+  NexusUserFacingError.message(for: error)
+    ?? "Не удалось выполнить действие. Попробуйте ещё раз."
 }
 
 private struct CompactCommunitiesButton: View {

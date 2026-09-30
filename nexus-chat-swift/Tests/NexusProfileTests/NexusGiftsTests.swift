@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import NexusProfile
 
@@ -87,6 +88,48 @@ struct NexusGiftsTests {
     }
   }
 
+  @MainActor
+  @Test("Gift UI errors use closed client copy and ignore LocalizedError text")
+  func userFacingErrorBoundary() throws {
+    let unavailable = try #require(NexusGiftsStore.userFacingMessage(
+      for: GiftServiceError.unavailable(
+        reason: "https://internal.nexus.test?access_token=secret"
+      )
+    ))
+    #expect(unavailable == "Сервис временно недоступен. Попробуйте позже.")
+    #expect(!unavailable.contains("internal.nexus.test"))
+    #expect(!unavailable.contains("secret"))
+
+    #expect(NexusGiftsStore.userFacingMessage(
+      for: GiftServiceError.forbidden
+    ) == "Это действие сейчас недоступно.")
+    #expect(NexusGiftsStore.userFacingMessage(
+      for: GiftServiceError.notFound
+    ) == "Данные больше недоступны.")
+    #expect(NexusGiftsStore.userFacingMessage(
+      for: GiftServiceError.conflict
+    ) == "Данные изменились. Обновите и повторите.")
+    #expect(NexusGiftsStore.userFacingMessage(
+      for: GiftServiceError.invalidSelection
+    ) == "Проверьте введённые данные и повторите.")
+    #expect(NexusGiftsStore.userFacingMessage(
+      for: GiftServiceError.rateLimited(retryAfterSeconds: 42)
+    ) == "Слишком много попыток. Попробуйте позже.")
+    #expect(NexusGiftsStore.userFacingMessage(
+      for: GiftServiceError.malformedResponse
+    ) == "Не удалось обработать ответ сервера.")
+
+    let sensitive = try #require(NexusGiftsStore.userFacingMessage(
+      for: SensitiveGiftLocalizedError()
+    ))
+    #expect(sensitive == "Не удалось выполнить действие. Попробуйте ещё раз.")
+    #expect(!sensitive.contains("Bearer"))
+    #expect(!sensitive.contains("private/path"))
+    #expect(NexusGiftsStore.userFacingMessage(
+      for: CancellationError()
+    ) == nil)
+  }
+
   #if DEBUG
     @MainActor
     @Test("Debug fixture drives gallery and four-item craft state")
@@ -105,10 +148,28 @@ struct NexusGiftsTests {
         return
       }
       await store.selectGift(id: base.id)
+      await store.perform(.buy, gift: base)
+      #expect(store.notice == "Покупка завершена")
+      #expect(store.noticeKind == .success)
+      store.dismissNotice()
+      #expect(store.notice == nil)
+      #expect(store.noticeKind == nil)
+
+      await store.selectGift(id: "missing-gift")
+      #expect(store.notice == "Данные больше недоступны.")
+      #expect(store.noticeKind == .error)
+
+      await store.selectGift(id: base.id)
       await store.seedCraftSelection(upTo: 4)
       #expect(store.craftSelection.giftIDs.count == 4)
       #expect(store.craftPlan?.successBasisPoints == 9_200)
       #expect(store.craftPlan?.outcomes.count == 8)
     }
   #endif
+}
+
+private struct SensitiveGiftLocalizedError: LocalizedError {
+  var errorDescription: String? {
+    "Bearer super-secret at /private/path and kCFErrorDomainCFNetwork"
+  }
 }

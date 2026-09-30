@@ -1,5 +1,4 @@
 import NexusDesignSystem
-import NexusMascot
 import SwiftUI
 
 public struct CallHistoryView: View {
@@ -40,6 +39,7 @@ public struct CallHistoryView: View {
       }
     }
     .listStyle(.plain)
+    .nexusSoftScrollEdges()
     .animation(
       NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
       value: store.visibleRecords.map(\.id)
@@ -60,8 +60,9 @@ public struct CallHistoryView: View {
         } label: {
           ZStack {
             if store.isClearing {
-              ProgressView()
+              ProgressView().tint(NexusColor.loadingIndicator)
                 .controlSize(.small)
+                .tint(NexusColor.loadingIndicator)
                 .transition(.opacity)
             } else {
               Image(systemName: "ellipsis.circle")
@@ -124,10 +125,6 @@ public struct CallHistoryView: View {
     } message: {
       Text(callErrorMessage ?? "")
     }
-    .refreshable {
-      store.refresh()
-      await store.waitForCurrentOperation()
-    }
     .task {
       store.start()
       await store.waitForCurrentOperation()
@@ -137,7 +134,8 @@ public struct CallHistoryView: View {
   @ViewBuilder
   private var content: some View {
     if store.isLoading, store.records.isEmpty {
-      ProgressView("Загружаем историю")
+      ProgressView("Загружаем историю").tint(NexusColor.loadingIndicator)
+        .tint(NexusColor.loadingIndicator)
         .padding(.vertical, 56)
         .callHistoryStateRow()
         .id("loading")
@@ -163,18 +161,20 @@ public struct CallHistoryView: View {
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)
       )
     } else if store.visibleRecords.isEmpty {
-      NexiStateView(
-        scene: store.filter == .missed ? .noMissedCalls : .emptyCalls,
-        title: store.filter == .missed
-          ? "Нет пропущенных" : "История пуста",
-        message: store.filter == .missed
-          ? "Отлично — вы не пропустили ни одного звонка"
-          : "Звонки появятся здесь после синхронизации",
-        mascotSize: 142
-      )
+      ContentUnavailableView {
+        Label(
+          store.filter == .missed ? "Нет пропущенных" : "История пуста",
+          systemImage: store.filter == .missed
+            ? "phone.badge.checkmark" : "phone"
+        )
+      } description: {
+        Text(store.filter == .missed
+          ? "Вы не пропустили ни одного звонка"
+          : "Звонки появятся здесь после синхронизации")
+      }
       .callHistoryStateRow()
       .id("empty-\(store.filter.rawValue)")
-      .accessibilityIdentifier("call-history-empty-nexi")
+      .accessibilityIdentifier("call-history-empty")
       .nexusEntrance(offset: 12)
       .transition(
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)

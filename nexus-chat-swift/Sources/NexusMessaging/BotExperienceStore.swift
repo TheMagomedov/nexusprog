@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 import Observation
 
 public enum BotActionExecutionState: Equatable, Sendable {
@@ -91,19 +92,25 @@ public final class BotExperienceStore {
             } catch is CancellationError {
                 self?.actionState = .idle
             } catch {
+                guard let message = Self.userFacingMessage(for: error) else {
+                    self?.actionState = .idle
+                    return
+                }
                 self?.actionState = .unavailable(
                     actionID: action.id,
-                    message: Self.message(for: error)
+                    message: message
                 )
             }
         }
     }
 
     public func presentProfileActionUnavailable(actionID: String) {
+        guard let message = Self.userFacingMessage(
+            for: BotExperienceError.unavailable(.profileAction)
+        ) else { return }
         actionState = .unavailable(
             actionID: actionID,
-            message: BotExperienceError.unavailable(.profileAction)
-                .localizedDescription
+            message: message
         )
     }
 
@@ -121,12 +128,27 @@ public final class BotExperienceStore {
         actionState = .idle
     }
 
-    private static func message(for error: Error) -> String {
-        if let error = error as? LocalizedError,
-           let description = error.errorDescription
-        {
-            return description
+    nonisolated static func userFacingMessage(
+        for error: any Error
+    ) -> String? {
+        let unknownCode: NexusUserFacingErrorCode
+        if let botError = error as? BotExperienceError {
+            switch botError {
+            case .unavailable:
+                unknownCode = .serviceUnavailable
+            case .invalidApplicationURL,
+                 .disallowedApplicationHost,
+                 .blockedNavigation:
+                unknownCode = .permissionDenied
+            case .malformedPresentation:
+                unknownCode = .invalidResponse
+            }
+        } else {
+            unknownCode = .generic
         }
-        return BotExperienceError.unavailable(.command).localizedDescription
+        return NexusUserFacingError.message(
+            for: error,
+            unknownCode: unknownCode
+        )
     }
 }

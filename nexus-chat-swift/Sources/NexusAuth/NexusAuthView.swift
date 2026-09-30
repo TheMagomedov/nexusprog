@@ -9,6 +9,28 @@ import UIKit
 import AppKit
 #endif
 
+enum AuthNoticeSemanticTone: Equatable, Sendable {
+    case success
+    case warning
+    case critical
+}
+
+enum AuthNoticePresentationPolicy {
+    static func tone(
+        for _: AuthSuccessNotice
+    ) -> AuthNoticeSemanticTone {
+        .success
+    }
+
+    static func tone(
+        for _: AuthUserMessage,
+        route: AuthRoute
+    ) -> AuthNoticeSemanticTone {
+        if case .sessionRecovery = route { return .warning }
+        return .critical
+    }
+}
+
 /// Compact, system-native authentication flow. Authentication state and all
 /// validation remain owned by `AuthStore`; this view never invents a success
 /// state before the backend confirms it.
@@ -65,7 +87,7 @@ public struct NexusAuthView: View {
             if focusedField == .code {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button(copy("Продолжить", "Continue")) {
+                    Button(AuthCopy.continueAction(locale: locale)) {
                         store.submitCode()
                     }
                     .disabled(
@@ -78,37 +100,31 @@ public struct NexusAuthView: View {
             #endif
         }
         .confirmationDialog(
-            copy("Начать регистрацию заново?", "Restart registration?"),
+            AuthCopy.registrationRestartTitle(locale: locale),
             isPresented: $confirmsRegistrationRestart,
             titleVisibility: .visible
         ) {
             Button(
-                copy("Начать заново", "Restart"),
+                AuthCopy.registrationRestartAction(locale: locale),
                 role: .destructive,
                 action: store.restartRegistration
             )
-            Button(copy("Отмена", "Cancel"), role: .cancel) {}
+            Button(AuthCopy.cancel(locale: locale), role: .cancel) {}
         } message: {
-            Text(copy(
-                "Введённые имя и ник будут удалены.",
-                "The entered name and username will be deleted."
-            ))
+            Text(AuthCopy.registrationRestartBody(locale: locale))
         }
         .confirmationDialog(
-            copy("Начать вход заново?", "Start sign-in again?"),
+            AuthCopy.sessionRestartTitle(locale: locale),
             isPresented: $confirmsSessionRestart,
             titleVisibility: .visible
         ) {
-            Button(copy("Выйти и начать заново", "Sign out and restart"),
+            Button(AuthCopy.sessionRestartAction(locale: locale),
                    role: .destructive) {
                 store.logout()
             }
-            Button(copy("Отмена", "Cancel"), role: .cancel) {}
+            Button(AuthCopy.cancel(locale: locale), role: .cancel) {}
         } message: {
-            Text(copy(
-                "Сохранённая сессия будет удалена. Новый код потребуется запросить заново.",
-                "The saved session will be removed and you’ll need to request a new code."
-            ))
+            Text(AuthCopy.sessionRestartBody(locale: locale))
         }
         .animation(
             NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
@@ -120,7 +136,7 @@ public struct NexusAuthView: View {
         )
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: store.errorMessage != nil
+            value: store.userMessage != nil
         )
     }
 
@@ -157,7 +173,7 @@ public struct NexusAuthView: View {
                     .buttonStyle(NexusLiquidPressStyle())
                     .foregroundStyle(NexusColor.electricBlue)
                     .disabled(store.isWorking)
-                    .accessibilityLabel(copy("Назад", "Back"))
+                    .accessibilityLabel(AuthCopy.back(locale: locale))
                 } else if case .profileSetup = store.route {
                     Button(action: requestRegistrationRestart) {
                         Image(systemName: "chevron.left")
@@ -170,10 +186,11 @@ public struct NexusAuthView: View {
                     .buttonStyle(NexusLiquidPressStyle())
                     .foregroundStyle(NexusColor.electricBlue)
                     .disabled(store.isWorking)
-                    .accessibilityLabel(copy(
-                        "Начать регистрацию заново",
-                        "Restart registration"
-                    ))
+                    .accessibilityLabel(
+                        AuthCopy.registrationRestartAccessibility(
+                            locale: locale
+                        )
+                    )
                 } else {
                     Color.clear
                         .frame(
@@ -269,17 +286,14 @@ public struct NexusAuthView: View {
 
             stepHeading(
                 title: mode == .signIn
-                    ? copy("Ваш email", "Your email")
-                    : copy("Регистрация", "Create account"),
-                subtitle: copy(
-                    "Введите адрес почты — мы отправим код подтверждения.",
-                    "Enter your email and we’ll send a verification code."
-                )
+                    ? AuthCopy.emailTitle(signingIn: true, locale: locale)
+                    : AuthCopy.emailTitle(signingIn: false, locale: locale),
+                subtitle: AuthCopy.emailSubtitle(locale: locale)
             )
             .nexusStaggeredEntrance(index: 2, offset: 8)
 
             AuthTextField(
-                title: copy("Электронная почта", "Email address"),
+                title: AuthCopy.emailField(locale: locale),
                 systemImage: "envelope",
                 text: $store.email,
                 kind: .email
@@ -294,7 +308,7 @@ public struct NexusAuthView: View {
             .padding(.top, NexusSpacing.lg)
 
             errorNotice
-                .padding(.top, store.errorMessage == nil ? 0 : NexusSpacing.sm)
+                .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.sm)
 
             primaryButton(
                 title: sendCodeActionTitle,
@@ -310,8 +324,14 @@ public struct NexusAuthView: View {
                 store.chooseMode(mode == .signIn ? .registration : .signIn)
             } label: {
                 Text(mode == .signIn
-                     ? copy("Нет аккаунта? Зарегистрироваться", "No account? Sign up")
-                     : copy("Уже есть аккаунт? Войти", "Already have an account? Sign in"))
+                     ? AuthCopy.emailModeSwitch(
+                        signingIn: true,
+                        locale: locale
+                     )
+                     : AuthCopy.emailModeSwitch(
+                        signingIn: false,
+                        locale: locale
+                     ))
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, minHeight: NexusControlMetric.minimumTouch)
@@ -325,24 +345,27 @@ public struct NexusAuthView: View {
 
     private func codeStep(challenge: PendingAuthChallenge) -> some View {
         VStack(spacing: 0) {
-            stepSymbol("envelope.badge", accessibilityLabel: copy(
-                "Письмо с кодом отправлено",
-                "Verification email sent"
-            ))
+            stepSymbol(
+                "envelope.badge",
+                accessibilityLabel:
+                    AuthCopy.verificationEmailSentAccessibility(
+                        locale: locale
+                    )
+            )
             .padding(.bottom, NexusSpacing.lg)
             .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
-                title: copy("Введите код", "Enter code"),
-                subtitle: copy(
-                    "Код отправлен на \(challenge.email)",
-                    "We sent a code to \(challenge.email)"
+                title: AuthCopy.codeTitle(locale: locale),
+                subtitle: AuthCopy.codeSentTo(
+                    challenge.email,
+                    locale: locale
                 )
             )
             .nexusStaggeredEntrance(index: 1, offset: 8)
 
             Button(action: store.changeEmail) {
-                Text(copy("Изменить адрес", "Change email"))
+                Text(AuthCopy.changeEmail(locale: locale))
                     .font(.subheadline.weight(.medium))
                     .frame(minHeight: NexusControlMetric.minimumTouch)
             }
@@ -351,7 +374,7 @@ public struct NexusAuthView: View {
             .disabled(store.isWorking)
 
             AuthTextField(
-                title: copy("Код подтверждения", "Verification code"),
+                title: AuthCopy.codeField(locale: locale),
                 systemImage: "number",
                 text: $store.code,
                 kind: .oneTimeCode,
@@ -369,7 +392,7 @@ public struct NexusAuthView: View {
             successNotice
                 .padding(.top, store.successNotice == nil ? 0 : NexusSpacing.sm)
             errorNotice
-                .padding(.top, store.errorMessage == nil ? 0 : NexusSpacing.sm)
+                .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.sm)
 
             primaryButton(
                 title: verificationActionTitle,
@@ -384,21 +407,25 @@ public struct NexusAuthView: View {
             Button(action: store.resendCode) {
                 HStack(spacing: NexusSpacing.xs) {
                     if store.activeOperation == .resendCode {
-                        ProgressView()
+                        ProgressView().tint(NexusColor.loadingIndicator)
                             .controlSize(.small)
-                        Text(copy("Отправляем…", "Sending…"))
+                        Text(AuthCopy.sending(locale: locale))
                             .foregroundStyle(.secondary)
                     } else if store.sendCodeCooldownSeconds > 0 {
                         Group {
                             if store.sendCodeCooldownIsServerEnforced {
-                                Text(copy(
-                                    "Лимит сервера · \(cooldownClock(store.sendCodeCooldownSeconds))",
-                                    "Server limit · \(cooldownClock(store.sendCodeCooldownSeconds))"
+                                Text(AuthCopy.serverLimit(
+                                    cooldownClock(
+                                        store.sendCodeCooldownSeconds
+                                    ),
+                                    locale: locale
                                 ))
                             } else {
-                                Text(copy(
-                                    "Новый код через \(cooldownClock(store.sendCodeCooldownSeconds))",
-                                    "New code in \(cooldownClock(store.sendCodeCooldownSeconds))"
+                                Text(AuthCopy.newCodeIn(
+                                    cooldownClock(
+                                        store.sendCodeCooldownSeconds
+                                    ),
+                                    locale: locale
                                 ))
                             }
                         }
@@ -420,25 +447,23 @@ public struct NexusAuthView: View {
 
     private var profileStep: some View {
         VStack(spacing: 0) {
-            stepSymbol("person.crop.circle.badge.plus", accessibilityLabel: copy(
-                "Настройка профиля",
-                "Profile setup"
-            ))
+            stepSymbol(
+                "person.crop.circle.badge.plus",
+                accessibilityLabel:
+                    AuthCopy.profileSetupAccessibility(locale: locale)
+            )
             .padding(.bottom, NexusSpacing.lg)
             .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
-                title: copy("Ваш профиль", "Your profile"),
-                subtitle: copy(
-                    "Добавьте имя и уникальный ник. Их можно изменить позже.",
-                    "Add your name and a unique username. You can change them later."
-                )
+                title: AuthCopy.profileTitle(locale: locale),
+                subtitle: AuthCopy.profileSubtitle(locale: locale)
             )
             .nexusStaggeredEntrance(index: 1, offset: 8)
 
             VStack(spacing: 0) {
                 AuthTextField(
-                    title: copy("Имя", "Name"),
+                    title: AuthCopy.displayNameField(locale: locale),
                     systemImage: "person",
                     text: $store.displayName,
                     kind: .displayName,
@@ -456,7 +481,7 @@ public struct NexusAuthView: View {
                     .padding(.leading, 52)
 
                 AuthTextField(
-                    title: copy("Имя пользователя", "Username"),
+                    title: AuthCopy.usernameField(locale: locale),
                     systemImage: "at",
                     text: $store.username,
                     kind: .username,
@@ -481,10 +506,7 @@ public struct NexusAuthView: View {
             }
             .padding(.top, NexusSpacing.lg)
 
-            Text(copy(
-                "Ник: 4–20 латинских букв, цифр или символов подчёркивания.",
-                "Username: 4–20 Latin letters, numbers, or underscores."
-            ))
+            Text(AuthCopy.usernameHint(locale: locale))
             .font(.footnote)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -492,7 +514,7 @@ public struct NexusAuthView: View {
             .padding(.top, NexusSpacing.xs)
 
             errorNotice
-                .padding(.top, store.errorMessage == nil ? 0 : NexusSpacing.sm)
+                .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.sm)
 
             primaryButton(
                 title: profileActionTitle,
@@ -510,28 +532,23 @@ public struct NexusAuthView: View {
         VStack(spacing: 0) {
             stepSymbol(
                 "arrow.triangle.2.circlepath.circle",
-                accessibilityLabel: copy(
-                    "Восстанавливаем принятую сессию",
-                    "Recovering accepted session"
-                )
+                accessibilityLabel:
+                    AuthCopy.sessionRecoveryAccessibility(locale: locale)
             )
             .padding(.bottom, NexusSpacing.lg)
             .nexusStaggeredEntrance(index: 0, offset: 8)
 
             stepHeading(
-                title: copy("Код принят", "Code accepted"),
-                subtitle: copy(
-                    "Повторно вводить код не нужно. Загружаем ваш профиль с сервера.",
-                    "There is no need to enter the code again. We’re loading your profile."
-                )
+                title: AuthCopy.sessionRecoveryTitle(locale: locale),
+                subtitle: AuthCopy.sessionRecoverySubtitle(locale: locale)
             )
             .nexusStaggeredEntrance(index: 1, offset: 8)
 
             errorNotice
-                .padding(.top, store.errorMessage == nil ? 0 : NexusSpacing.lg)
+                .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.lg)
 
             primaryButton(
-                title: copy("Повторить загрузку", "Retry loading"),
+                title: AuthCopy.retryLoading(locale: locale),
                 isLoading: store.activeOperation == .recoverSession,
                 isDisabled: store.isWorking,
                 action: store.retrySessionRecovery
@@ -543,10 +560,10 @@ public struct NexusAuthView: View {
             } label: {
                 HStack(spacing: NexusSpacing.xs) {
                     if store.activeOperation == .logout {
-                        ProgressView()
+                        ProgressView().tint(NexusColor.loadingIndicator)
                             .controlSize(.small)
                     }
-                    Text(copy("Войти заново", "Start sign-in again"))
+                    Text(AuthCopy.startSignInAgain(locale: locale))
                 }
                 .font(.subheadline.weight(.semibold))
                 .frame(
@@ -566,12 +583,11 @@ public struct NexusAuthView: View {
             NexusBrandMark(size: min(92, brandSize))
             Text("Nexus")
                 .font(.title.bold())
-            ProgressView()
-                .tint(NexusColor.electricBlue)
-                .accessibilityLabel(copy(
-                    "Восстанавливаем сессию",
-                    "Restoring session"
-                ))
+            ProgressView().tint(NexusColor.loadingIndicator)
+                .tint(NexusColor.loadingIndicator)
+                .accessibilityLabel(
+                    AuthCopy.restoringSession(locale: locale)
+                )
         }
         .accessibilityElement(children: .contain)
         .nexusEntrance(offset: 8)
@@ -620,9 +636,11 @@ public struct NexusAuthView: View {
                     .opacity(isLoading ? 0 : 1)
                     .transition(.opacity)
                 if isLoading {
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .tint(.white)
-                        .accessibilityLabel(copy("Загрузка", "Loading"))
+                        .accessibilityLabel(
+                            AuthCopy.loading(locale: locale)
+                        )
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
             }
@@ -648,15 +666,18 @@ public struct NexusAuthView: View {
 
     @ViewBuilder
     private var successNotice: some View {
-        if store.successNotice == .codeSent {
-            Label(
-                copy("Код отправлен", "Code sent"),
-                systemImage: "checkmark.circle.fill"
+        if store.userMessage == nil,
+           let successNotice = store.successNotice,
+           successNotice == .codeSent
+        {
+            let tone = AuthNoticePresentationPolicy.tone(for: successNotice)
+            NexusStatusNotice(
+                message: AuthCopy.codeSent(locale: locale),
+                systemImage: tone.systemImage,
+                tone: tone.nexusTone,
+                accessibilityIdentifier: "auth-success-notice"
             )
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(NexusColor.success)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityAddTraits(.isStaticText)
             .transition(
                 reduceMotion
                     ? .identity
@@ -667,38 +688,30 @@ public struct NexusAuthView: View {
 
     @ViewBuilder
     private var errorNotice: some View {
-        if let message = store.errorMessage {
-            VStack(alignment: .leading, spacing: NexusSpacing.xs) {
-                Label {
-                    Text(message)
-                        .fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .accessibilityHidden(true)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(copy(
-                    "Ошибка. \(message)",
-                    "Error. \(message)"
-                ))
-                if let mode = store.suggestedEmailMode {
-                    Button {
-                        store.chooseMode(mode)
-                    } label: {
-                        Text(mode == .registration
-                             ? copy("Создать аккаунт", "Create account")
-                             : copy("Перейти ко входу", "Go to sign in"))
-                            .font(.footnote.weight(.semibold))
-                    }
-                    .buttonStyle(NexusLiquidPressStyle())
-                    .foregroundStyle(NexusColor.electricBlue)
-                    .disabled(store.isWorking)
-                }
-            }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(NexusColor.danger)
+        if let userMessage = store.userMessage {
+            let message = userMessage.localized(locale: locale)
+            let tone = AuthNoticePresentationPolicy.tone(
+                for: userMessage,
+                route: store.route
+            )
+            NexusStatusNotice(
+                message: message,
+                systemImage: tone.systemImage,
+                tone: tone.nexusTone,
+                accessibilityIdentifier: tone.accessibilityIdentifier,
+                actionTitle: suggestedModeTitle,
+                isActionInProgress: store.isWorking,
+                action: suggestedModeAction
+            )
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .contain)
+            .accessibilityLabel(
+                tone == .warning
+                    ? Text(message)
+                    : Text(AuthCopy.errorAccessibility(
+                        message,
+                        locale: locale
+                    ))
+            )
             .transition(
                 reduceMotion
                     ? .identity
@@ -707,18 +720,31 @@ public struct NexusAuthView: View {
         }
     }
 
+    private var suggestedModeTitle: String? {
+        guard let mode = store.suggestedEmailMode else { return nil }
+        return AuthCopy.suggestedMode(
+            registration: mode == .registration,
+            locale: locale
+        )
+    }
+
+    private var suggestedModeAction: (() -> Void)? {
+        guard let mode = store.suggestedEmailMode else { return nil }
+        return { store.chooseMode(mode) }
+    }
+
     private var navigationTitle: String {
         switch store.route {
         case let .email(mode):
             mode == .signIn
-                ? copy("Вход", "Sign in")
-                : copy("Регистрация", "Sign up")
+                ? AuthCopy.navigationSignIn(locale: locale)
+                : AuthCopy.navigationRegistration(locale: locale)
         case .code:
-            copy("Подтверждение", "Verification")
+            AuthCopy.navigationVerification(locale: locale)
         case .profileSetup:
-            copy("Профиль", "Profile")
+            AuthCopy.navigationProfile(locale: locale)
         case .sessionRecovery:
-            copy("Вход", "Sign in")
+            AuthCopy.navigationSignIn(locale: locale)
         case .bootstrapping, .authenticated:
             "Nexus"
         }
@@ -737,51 +763,39 @@ public struct NexusAuthView: View {
 
     private var sendCodeActionTitle: String {
         guard store.sendCodeCooldownSeconds > 0 else {
-            return copy("Продолжить", "Continue")
+            return AuthCopy.continueAction(locale: locale)
         }
         let time = cooldownClock(store.sendCodeCooldownSeconds)
         if store.sendCodeCooldownIsServerEnforced {
-            return copy(
-                "Лимит сервера · \(time)",
-                "Server limit · \(time)"
-            )
+            return AuthCopy.serverLimit(time, locale: locale)
         }
-        return copy(
-            "Повтор через \(time)",
-            "Retry in \(time)"
-        )
+        return AuthCopy.retryIn(time, locale: locale)
     }
 
     private var resendActionTitle: String {
         guard store.resendAttemptsRemaining == 0 else {
-            return copy("Отправить снова", "Send again")
+            return AuthCopy.sendAgain(escalated: false, locale: locale)
         }
-        return copy(
-            "Отправить снова · интервал 1 мин.",
-            "Send again · 1 min interval"
+        return AuthCopy.sendAgain(
+            escalated: true,
+            locale: locale
         )
     }
 
     private var verificationActionTitle: String {
         guard store.verificationCooldownSeconds > 0 else {
-            return copy("Продолжить", "Continue")
+            return AuthCopy.continueAction(locale: locale)
         }
         let time = cooldownClock(store.verificationCooldownSeconds)
-        return copy(
-            "Лимит сервера · \(time)",
-            "Server limit · \(time)"
-        )
+        return AuthCopy.serverLimit(time, locale: locale)
     }
 
     private var profileActionTitle: String {
         guard store.verificationCooldownSeconds > 0 else {
-            return copy("Готово", "Done")
+            return AuthCopy.done(locale: locale)
         }
         let time = cooldownClock(store.verificationCooldownSeconds)
-        return copy(
-            "Лимит сервера · \(time)",
-            "Server limit · \(time)"
-        )
+        return AuthCopy.serverLimit(time, locale: locale)
     }
 
     private func cooldownClock(_ seconds: Int) -> String {
@@ -789,7 +803,7 @@ public struct NexusAuthView: View {
         let minutes = bounded / 60
         let remainder = bounded % 60
         guard minutes > 0 else {
-            return copy("\(remainder) сек.", "\(remainder)s")
+            return AuthCopy.seconds(remainder, locale: locale)
         }
         let padded = remainder < 10 ? "0\(remainder)" : "\(remainder)"
         return "\(minutes):\(padded)"
@@ -815,16 +829,38 @@ public struct NexusAuthView: View {
         #endif
     }
 
-    private func copy(_ ru: String, _ en: String) -> String {
-        locale.language.languageCode?.identifier == "ru" ? ru : en
-    }
-
     private func requestRegistrationRestart() {
         guard store.hasProfileDraft else {
             store.restartRegistration()
             return
         }
         confirmsRegistrationRestart = true
+    }
+}
+
+private extension AuthNoticeSemanticTone {
+    var nexusTone: NexusStatusNoticeTone {
+        switch self {
+        case .success: .success
+        case .warning: .warning
+        case .critical: .critical
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .success: "checkmark.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        case .critical: "exclamationmark.circle.fill"
+        }
+    }
+
+    var accessibilityIdentifier: String {
+        switch self {
+        case .success: "auth-success-notice"
+        case .warning: "auth-recovery-notice"
+        case .critical: "auth-error-notice"
+        }
     }
 }
 

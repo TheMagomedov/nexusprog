@@ -44,11 +44,12 @@ struct BotExperienceContractTests {
     @Test("Only exact allowlisted HTTPS hosts pass validation")
     func strictHTTPSPolicy() throws {
         let valid = application(
-            url: "https://apps.nexus-corp.ru/news?theme=dark",
-            allowedHosts: ["APPS.NEXUS-CORP.RU"]
+            url: "https://APPS.NEXUS-CORP.RU/news?theme=dark",
+            allowedHosts: ["  APPS.NEXUS-CORP.RU  "]
         )
 
         try BotWebSecurityPolicy.validate(valid)
+        #expect(valid.allowedHosts == ["apps.nexus-corp.ru"])
         #expect(BotWebSecurityPolicy.allowsNavigation(
             to: try #require(URL(string: "https://apps.nexus-corp.ru/next")),
             descriptor: valid
@@ -61,6 +62,17 @@ struct BotExperienceContractTests {
             to: try #require(URL(string: "http://apps.nexus-corp.ru/next")),
             descriptor: valid
         ))
+        for rawURL in [
+            "javascript:alert(1)",
+            "data:text/html,unsafe",
+            "file:///private/etc/passwd",
+            "mailto:security@nexus-corp.ru",
+        ] {
+            #expect(!BotWebSecurityPolicy.allowsNavigation(
+                to: try #require(URL(string: rawURL)),
+                descriptor: valid
+            ))
+        }
     }
 
     @Test(
@@ -74,6 +86,28 @@ struct BotExperienceContractTests {
             "https://10.0.0.4",
             "https://172.16.4.2",
             "https://192.168.1.2",
+            "https://169.254.1.2",
+            "https://0.0.0.0",
+            "https://100.64.0.1",
+            "https://198.18.0.1",
+            "https://224.0.0.1",
+            "https://240.0.0.1",
+            "https://8.8.8.8",
+            "https://127.1",
+            "https://2130706433",
+            "https://0x7f000001",
+            "https://0177.0.0.1",
+            "https://[::]",
+            "https://[::1]",
+            "https://[fe80::1]",
+            "https://[fc00::1]",
+            "https://[::ffff:127.0.0.1]",
+            "https://apps.nexus-corp.ru.",
+            "https://éxample.com",
+            "https://xn--xample-9ua.com",
+            "https://*.nexus-corp.ru",
+            "https://service.local",
+            "https://service.test",
         ]
     )
     func unsafeURLRejected(rawURL: String) throws {
@@ -82,6 +116,143 @@ struct BotExperienceContractTests {
         ])
         #expect(throws: BotExperienceError.invalidApplicationURL) {
             try BotWebSecurityPolicy.validate(descriptor)
+        }
+    }
+
+    @Test("Malformed or unbounded allowlists fail as server presentation data")
+    func malformedAllowlistRejected() throws {
+        let validURL = "https://apps.nexus-corp.ru"
+        let invalidSets: [Set<String>] = [
+            [],
+            ["*.nexus-corp.ru"],
+            ["apps.nexus-corp.ru", "127.0.0.1"],
+            ["apps.nexus-corp.ru", "éxample.com"],
+            ["apps.nexus-corp.ru", "xn--xample-9ua.com"],
+            ["apps.nexus-corp.ru."],
+            [String(repeating: "a", count: 64) + ".nexus-corp.ru"],
+            Set((0 ... BotWebSecurityPolicy.maximumAllowedHostCount).map {
+                "app-\($0).nexus-corp.ru"
+            }),
+        ]
+
+        for allowedHosts in invalidSets {
+            let descriptor = application(
+                url: validURL,
+                allowedHosts: allowedHosts
+            )
+            #expect(throws: BotExperienceError.malformedPresentation) {
+                try BotWebSecurityPolicy.validate(descriptor)
+            }
+            #expect(!BotWebSecurityPolicy.allowsNavigation(
+                to: try #require(URL(string: validURL)),
+                descriptor: descriptor
+            ))
+        }
+    }
+
+    @Test("Launch descriptor and URL byte bounds fail before presentation")
+    func descriptorBounds() {
+        let oversizedID = BotWebApplicationDescriptor(
+            id: String(
+                repeating: "a",
+                count: BotWebSecurityPolicy.maximumDescriptorIDUTF8Bytes + 1
+            ),
+            title: "Oversized",
+            launchURL: URL(string: "https://apps.nexus-corp.ru")!,
+            allowedHosts: ["apps.nexus-corp.ru"],
+            style: .browser
+        )
+        #expect(throws: BotExperienceError.malformedPresentation) {
+            try BotWebSecurityPolicy.validate(oversizedID)
+        }
+
+        let oversizedURL = application(
+            url: "https://apps.nexus-corp.ru/?q=" + String(
+                repeating: "a",
+                count: BotWebSecurityPolicy.maximumLaunchURLUTF8Bytes
+            ),
+            allowedHosts: ["apps.nexus-corp.ru"]
+        )
+        #expect(throws: BotExperienceError.invalidApplicationURL) {
+            try BotWebSecurityPolicy.validate(oversizedURL)
+        }
+    }
+
+    @Test("Main-frame policy permits only allowlisted HTML without downloads")
+    func topLevelResponsePolicy() throws {
+        let descriptor = application(
+            url: "https://apps.nexus-corp.ru",
+            allowedHosts: ["apps.nexus-corp.ru"]
+        )
+        let allowedURL = try #require(URL(
+            string: "https://apps.nexus-corp.ru/redirected"
+        ))
+
+        #expect(BotWebSecurityPolicy.allowsTopLevelResponse(
+            url: allowedURL,
+            statusCode: 200,
+            mimeType: "text/html",
+            canShowMIMEType: true,
+            contentDisposition: nil,
+            descriptor: descriptor
+        ))
+        #expect(BotWebSecurityPolicy.allowsTopLevelResponse(
+            url: allowedURL,
+            statusCode: 302,
+            mimeType: "APPLICATION/XHTML+XML",
+            canShowMIMEType: true,
+            contentDisposition: "inline; filename=app.xhtml",
+            descriptor: descriptor
+        ))
+
+        let rejected: [(URL, Int, String?, Bool, String?)] = [
+            (URL(string: "https://redirect.example/app")!, 200, "text/html", true, nil),
+            (allowedURL, 199, "text/html", true, nil),
+            (allowedURL, 400, "text/html", true, nil),
+            (allowedURL, 200, "application/pdf", true, nil),
+            (allowedURL, 200, "text/html", false, nil),
+            (allowedURL, 200, nil, true, nil),
+            (allowedURL, 200, "text/html", true, "ATTACHMENT; filename=app.html"),
+            (allowedURL, 200, "text/html", true, "inline, attachment"),
+            (
+                allowedURL,
+                200,
+                "text/html",
+                true,
+                String(
+                    repeating: "a",
+                    count: BotWebSecurityPolicy
+                        .maximumContentDispositionUTF8Bytes + 1
+                )
+            ),
+        ]
+        for value in rejected {
+            #expect(!BotWebSecurityPolicy.allowsTopLevelResponse(
+                url: value.0,
+                statusCode: value.1,
+                mimeType: value.2,
+                canShowMIMEType: value.3,
+                contentDisposition: value.4,
+                descriptor: descriptor
+            ))
+        }
+    }
+
+    @Test("Only platform server trust receives default auth handling")
+    func credentialChallengesFailClosed() {
+        #expect(BotWebSecurityPolicy.allowsDefaultAuthenticationHandling(
+            method: NSURLAuthenticationMethodServerTrust
+        ))
+        for method in [
+            NSURLAuthenticationMethodDefault,
+            NSURLAuthenticationMethodHTTPBasic,
+            NSURLAuthenticationMethodHTTPDigest,
+            NSURLAuthenticationMethodNTLM,
+            NSURLAuthenticationMethodClientCertificate,
+        ] {
+            #expect(!BotWebSecurityPolicy.allowsDefaultAuthenticationHandling(
+                method: method
+            ))
         }
     }
 
@@ -156,6 +327,58 @@ struct BotExperienceStoreTests {
         }
     }
 
+    @Test("Bot and Mini App errors use closed client-owned copy")
+    func userFacingErrorBoundary() throws {
+        #expect(BotExperienceStore.userFacingMessage(
+            for: BotExperienceError.unavailable(.miniApplication)
+        ) == "Сервис временно недоступен. Попробуйте позже.")
+        #expect(BotExperienceStore.userFacingMessage(
+            for: BotExperienceError.invalidApplicationURL
+        ) == "Это действие сейчас недоступно.")
+        #expect(BotExperienceStore.userFacingMessage(
+            for: BotExperienceError.disallowedApplicationHost
+        ) == "Это действие сейчас недоступно.")
+        #expect(BotExperienceStore.userFacingMessage(
+            for: BotExperienceError.blockedNavigation
+        ) == "Это действие сейчас недоступно.")
+        #expect(BotExperienceStore.userFacingMessage(
+            for: BotExperienceError.malformedPresentation
+        ) == "Не удалось обработать ответ сервера.")
+        #expect(BotExperienceStore.userFacingMessage(
+            for: URLError(.notConnectedToInternet)
+        ) == "Нет подключения. Проверьте интернет и повторите.")
+
+        let sensitive = try #require(BotExperienceStore.userFacingMessage(
+            for: SensitiveBotLocalizedError()
+        ))
+        #expect(
+            sensitive == "Не удалось выполнить действие. Попробуйте ещё раз."
+        )
+        #expect(!sensitive.contains("client_secret"))
+        #expect(!sensitive.contains("internal.nexus.test"))
+        #expect(BotExperienceStore.userFacingMessage(
+            for: CancellationError()
+        ) == nil)
+    }
+
+    @Test("Profile action unavailability uses the same safe boundary")
+    func profileActionUsesSafeBoundary() {
+        let presentation = BotPresentation(
+            id: BotID(rawValue: "news"),
+            chatID: ChatID("news-chat"),
+            displayName: "Nexus News",
+            about: "News"
+        )
+        let store = BotExperienceStore(presentation: presentation)
+
+        store.presentProfileActionUnavailable(actionID: "edit")
+
+        #expect(store.actionState == .unavailable(
+            actionID: "edit",
+            message: "Сервис временно недоступен. Попробуйте позже."
+        ))
+    }
+
     #if DEBUG
     @Test("Debug application fixture is deterministic and validated before presentation")
     func debugApplicationPresentation() async throws {
@@ -203,5 +426,11 @@ struct BotExperienceStoreTests {
             await Task.yield()
         }
         return condition()
+    }
+}
+
+private struct SensitiveBotLocalizedError: LocalizedError {
+    var errorDescription: String? {
+        "client_secret=hidden at https://internal.nexus.test/launch"
     }
 }

@@ -304,6 +304,48 @@ struct NexusCommunitiesTests {
     #expect(store.errorMessage == nil)
   }
 
+  @Test("A full load failure has one redacted blocking notice source")
+  @MainActor
+  func fullLoadFailureIsSingleAndSafe() async {
+    let leakedDiagnostic =
+      "https://internal.nexus.test/communities?access_token=secret"
+    let client = RecordingCommunitiesHTTPClient(responses: [
+      response(
+        #"{"detail":"https://internal.nexus.test/communities?access_token=secret"}"#,
+        statusCode: 500
+      ),
+      response(
+        #"{"detail":"https://internal.nexus.test/communities?access_token=secret"}"#,
+        statusCode: 500
+      ),
+    ])
+    let store = NexusCommunitiesStore(
+      currentUserID: "me",
+      api: LiveNexusCommunitiesAPI(client: client)
+    )
+
+    store.start()
+    #expect(await eventually {
+      store.phase != .idle && !store.isRefreshing
+    })
+
+    let blockingMessage: String?
+    if case .failed(let message) = store.phase {
+      blockingMessage = message
+    } else {
+      blockingMessage = nil
+    }
+    #expect(
+      blockingMessage
+        == "Сервис временно недоступен. Попробуйте позже."
+    )
+    #expect(blockingMessage?.contains(leakedDiagnostic) == false)
+    #expect(
+      store.errorMessage == nil,
+      "phase.failed exclusively owns the full-load error notice"
+    )
+  }
+
   @Test("Chat decoder accepts nested list and confirmed aliases")
   func communityAliases() throws {
     let values = try CommunitiesWireDecoder().decodeCommunities(
@@ -1188,8 +1230,9 @@ struct NexusCommunitiesTests {
     #expect(await client.requests().count == requestCount)
     #expect(
       store.errorMessage
-        == CommunityContractError.adminPermissionContractUnavailable
-          .localizedDescription
+        == NexusUserFacingError.message(
+          for: CommunityContractError.adminPermissionContractUnavailable
+        )
     )
   }
 

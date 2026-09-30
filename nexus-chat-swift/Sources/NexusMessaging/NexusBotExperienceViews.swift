@@ -69,7 +69,7 @@ public struct NexusBotGreetingScreen: View {
                 Button { store.start() } label: {
                     HStack(spacing: 8) {
                         if isStartRunning {
-                            ProgressView()
+                            ProgressView().tint(NexusColor.loadingIndicator)
                                 .controlSize(.small)
                                 .tint(.white)
                         }
@@ -94,7 +94,6 @@ public struct NexusBotGreetingScreen: View {
                 ))
             }
         }
-        .overlay(alignment: .top) { statusBanner }
         .sheet(item: presentedApplicationBinding) { application in
             NexusBotWebApplicationView(
                 descriptor: application,
@@ -105,6 +104,16 @@ public struct NexusBotGreetingScreen: View {
             reduceMotion ? nil : .easeOut(duration: 0.18),
             value: store.actionState
         )
+        .alert(
+            copy("Действие недоступно", "Action unavailable"),
+            isPresented: unavailableAlertBinding
+        ) {
+            Button(copy("Понятно", "OK"), role: .cancel) {
+                store.dismissStatus()
+            }
+        } message: {
+            Text(unavailableMessage ?? "")
+        }
         .onDisappear { store.cancel() }
     }
 
@@ -113,17 +122,18 @@ public struct NexusBotGreetingScreen: View {
         return false
     }
 
-    @ViewBuilder
-    private var statusBanner: some View {
-        if case let .unavailable(_, message) = store.actionState {
-            NexusBotStatusBanner(
-                message: message,
-                dismiss: { store.dismissStatus() }
-            )
-            .padding(.top, NexusSpacing.xs)
-            .padding(.horizontal, NexusSpacing.md)
-            .transition(.move(edge: .top).combined(with: .opacity))
+    private var unavailableMessage: String? {
+        guard case let .unavailable(_, message) = store.actionState else {
+            return nil
         }
+        return message
+    }
+
+    private var unavailableAlertBinding: Binding<Bool> {
+        Binding(
+            get: { unavailableMessage != nil },
+            set: { if !$0 { store.dismissStatus() } }
+        )
     }
 
     private var presentedApplicationBinding:
@@ -181,14 +191,6 @@ public struct NexusBotProfileView: View {
             }
             .scrollIndicators(.hidden)
 
-            if case let .unavailable(_, message) = store.actionState {
-                NexusBotStatusBanner(
-                    message: message,
-                    dismiss: { store.dismissStatus() }
-                )
-                .padding(.horizontal, NexusSpacing.md)
-                .padding(.top, 8)
-            }
         }
         .sheet(item: presentedApplicationBinding) { application in
             NexusBotWebApplicationView(
@@ -196,7 +198,31 @@ public struct NexusBotProfileView: View {
                 onClose: { store.dismissApplication() }
             )
         }
+        .alert(
+            copy("Действие недоступно", "Action unavailable"),
+            isPresented: unavailableAlertBinding
+        ) {
+            Button(copy("Понятно", "OK"), role: .cancel) {
+                store.dismissStatus()
+            }
+        } message: {
+            Text(unavailableMessage ?? "")
+        }
         .onDisappear { store.cancel() }
+    }
+
+    private var unavailableMessage: String? {
+        guard case let .unavailable(_, message) = store.actionState else {
+            return nil
+        }
+        return message
+    }
+
+    private var unavailableAlertBinding: Binding<Bool> {
+        Binding(
+            get: { unavailableMessage != nil },
+            set: { if !$0 { store.dismissStatus() } }
+        )
     }
 
     private var profileHeader: some View {
@@ -222,7 +248,7 @@ public struct NexusBotProfileView: View {
                         NexusLiquidCapsule {
                             Text(copy("Изм.", "Edit"))
                                 .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(NexusColor.electricBlue)
+                                .foregroundStyle(NexusColor.textPrimary)
                                 .frame(height: 44)
                                 .padding(.horizontal, 12)
                         }
@@ -478,7 +504,7 @@ public struct NexusBotInlineActionGrid: View {
         Button { store.execute(action) } label: {
             HStack(spacing: 4) {
                 if isRunning(action) {
-                    ProgressView().controlSize(.mini)
+                    ProgressView().tint(NexusColor.loadingIndicator).controlSize(.mini)
                 }
                 Text(action.title)
                     .font(.system(size: 17, weight: .regular))
@@ -637,7 +663,7 @@ private struct NexusBotHeader: View {
                         if presentation.isVerified {
                             Image(systemName: "checkmark.seal.fill")
                                 .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(NexusColor.electricBlue)
+                                .foregroundStyle(NexusColor.textPrimary)
                                 .accessibilityHidden(true)
                         }
                         Text(presentation.displayName)
@@ -868,7 +894,7 @@ private struct NexusBotPreviewTile: View {
             case let .success(image):
                 image.resizable().scaledToFill()
             case .empty:
-                ZStack { Color.secondary.opacity(0.12); ProgressView() }
+                ZStack { Color.secondary.opacity(0.12); ProgressView().tint(NexusColor.loadingIndicator) }
             case .failure:
                 NexusBotUnavailableContent(
                     symbol: "photo",
@@ -912,36 +938,6 @@ private struct NexusBotUnavailableContent: View {
         .frame(maxWidth: .infinity, minHeight: 132)
         .background(Color.secondary.opacity(0.08))
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct NexusBotStatusBanner: View {
-    let message: String
-    let dismiss: () -> Void
-
-    var body: some View {
-        NexusLiquidPanel(cornerRadius: 18) {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(NexusColor.warning)
-                    .accessibilityHidden(true)
-                Text(message)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(NexusColor.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button(action: dismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss")
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 6)
-            .padding(.vertical, 8)
-        }
-        .accessibilityElement(children: .contain)
     }
 }
 

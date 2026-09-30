@@ -9,6 +9,12 @@ public enum AuthSessionInvalidationReason: Equatable, Sendable {
     /// Refresh succeeded, but the one permitted replay was still rejected
     /// with HTTP 401 or 403.
     case refreshedRequestRejected
+
+    /// The server closed an authenticated call-signaling socket with the
+    /// canonical session-revoked close code (4001). The call transport binds
+    /// this signal to the exact refresh-token generation that opened it before
+    /// emitting the invalidation.
+    case callSignalingSessionRevoked
 }
 
 public struct AuthSessionInvalidation: Equatable, Sendable {

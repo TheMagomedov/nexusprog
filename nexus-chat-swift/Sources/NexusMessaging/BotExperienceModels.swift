@@ -204,31 +204,37 @@ public struct BotActionReceipt: Equatable, Sendable {
 }
 
 public enum BotWebSecurityPolicy {
+    static let maximumAllowedHostCount = 16
+    static let maximumHostUTF8Bytes = 253
+    static let maximumLaunchURLUTF8Bytes = 4_096
+    static let maximumDescriptorIDUTF8Bytes = 128
+    static let maximumContentDispositionUTF8Bytes = 1_024
+
     /// Nexus never injects an access token, cookies, or a guessed endpoint into
     /// a bot URL. Only the exact HTTPS host authorized by the descriptor may
     /// become a top-level navigation.
     public static func validate(
         _ descriptor: BotWebApplicationDescriptor
     ) throws {
-        guard !descriptor.id.trimmingCharacters(
+        let descriptorID = descriptor.id.trimmingCharacters(
             in: .whitespacesAndNewlines
-        ).isEmpty,
-              let components = URLComponents(
-                  url: descriptor.launchURL,
-                  resolvingAgainstBaseURL: false
-              ),
-              components.scheme?.lowercased() == "https",
-              let host = components.host?.lowercased(),
-              !host.isEmpty,
-              components.user == nil,
-              components.password == nil,
-              components.port == nil || components.port == 443,
-              !isLocalHost(host)
+        )
+        guard !descriptorID.isEmpty,
+              descriptorID.utf8.count <= maximumDescriptorIDUTF8Bytes
+        else { throw BotExperienceError.malformedPresentation }
+
+        guard descriptor.launchURL.absoluteString.utf8.count
+                <= maximumLaunchURLUTF8Bytes,
+              let host = canonicalHTTPSHost(for: descriptor.launchURL)
         else {
             throw BotExperienceError.invalidApplicationURL
         }
 
-        guard descriptor.allowedHosts.contains(host) else {
+        guard let allowedHosts = validatedAllowedHosts(
+            descriptor.allowedHosts
+        ) else { throw BotExperienceError.malformedPresentation }
+
+        guard allowedHosts.contains(host) else {
             throw BotExperienceError.disallowedApplicationHost
         }
     }
@@ -237,34 +243,157 @@ public enum BotWebSecurityPolicy {
         to url: URL,
         descriptor: BotWebApplicationDescriptor
     ) -> Bool {
+        guard (try? validate(descriptor)) != nil,
+              url.absoluteString.utf8.count <= maximumLaunchURLUTF8Bytes,
+              let allowedHosts = validatedAllowedHosts(
+                  descriptor.allowedHosts
+              ),
+              let host = canonicalHTTPSHost(for: url)
+        else { return false }
+        return allowedHosts.contains(host)
+    }
+
+    /// A main-frame response is renderable only when it remains on the exact
+    /// descriptor host and is an ordinary HTML document. Redirect locations
+    /// are evaluated again by `allowsNavigation`; 4xx/5xx bodies, downloads,
+    /// PDFs and other active document types never enter the web surface.
+    static func allowsTopLevelResponse(
+        url: URL,
+        statusCode: Int,
+        mimeType: String?,
+        canShowMIMEType: Bool,
+        contentDisposition: String?,
+        descriptor: BotWebApplicationDescriptor
+    ) -> Bool {
+        guard (200 ... 399).contains(statusCode),
+              canShowMIMEType,
+              allowsNavigation(to: url, descriptor: descriptor),
+              let mimeType = mimeType?
+                  .trimmingCharacters(in: .whitespacesAndNewlines)
+                  .lowercased(),
+              mimeType == "text/html"
+                || mimeType == "application/xhtml+xml"
+        else { return false }
+        guard let contentDisposition else { return true }
+        guard contentDisposition.utf8.count
+                <= maximumContentDispositionUTF8Bytes,
+              !contentDisposition.contains(","),
+              !contentDisposition.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              })
+        else { return false }
+        let disposition = contentDisposition
+            .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+            .first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return disposition != "attachment"
+    }
+
+    /// Server trust remains entirely system-owned. Every method capable of
+    /// sourcing a password, client certificate or stored credential is
+    /// cancelled by the WKNavigationDelegate without consulting credential
+    /// storage.
+    static func allowsDefaultAuthenticationHandling(
+        method: String
+    ) -> Bool {
+        method == NSURLAuthenticationMethodServerTrust
+    }
+
+    private static func validatedAllowedHosts(
+        _ values: Set<String>
+    ) -> Set<String>? {
+        guard (1 ... maximumAllowedHostCount).contains(values.count) else {
+            return nil
+        }
+        var result: Set<String> = []
+        result.reserveCapacity(values.count)
+        for value in values {
+            guard let host = canonicalDNSHost(value), host == value else {
+                return nil
+            }
+            result.insert(host)
+        }
+        return result.count == values.count ? result : nil
+    }
+
+    private static func canonicalHTTPSHost(for url: URL) -> String? {
         guard let components = URLComponents(
             url: url,
             resolvingAgainstBaseURL: false
         ),
               components.scheme?.lowercased() == "https",
-              let host = components.host?.lowercased(),
               components.user == nil,
               components.password == nil,
               components.port == nil || components.port == 443,
-              !isLocalHost(host)
-        else { return false }
-        return descriptor.allowedHosts.contains(host)
+              let encodedHost = components.percentEncodedHost,
+              !encodedHost.contains("%"),
+              let rawHost = components.host,
+              let host = canonicalDNSHost(rawHost)
+        else { return nil }
+        return host
     }
 
-    private static func isLocalHost(_ host: String) -> Bool {
-        let normalized = host.trimmingCharacters(in: CharacterSet(
-            charactersIn: "[]"
-        ))
-        if normalized == "localhost" || normalized == "::1"
-            || normalized.hasSuffix(".local")
-        {
-            return true
+    /// Dynamic Mini Apps deliberately accept canonical DNS names only. This
+    /// rejects every IP literal and alternate numeric spelling rather than
+    /// trying to duplicate the OS resolver's evolving IPv4/IPv6 grammar.
+    /// Host syntax validation cannot pin DNS answers or constrain arbitrary
+    /// JavaScript/subresource connections, which is why the production
+    /// service remains unavailable until a backend and network isolation
+    /// contract exist.
+    private static func canonicalDNSHost(_ rawValue: String) -> String? {
+        let host = rawValue.lowercased()
+        guard !host.isEmpty,
+              host.utf8.count <= maximumHostUTF8Bytes,
+              !host.hasSuffix("."),
+              host.unicodeScalars.allSatisfy({ $0.isASCII })
+        else { return nil }
+
+        let labels = host.split(
+            separator: ".",
+            omittingEmptySubsequences: false
+        )
+        guard labels.count >= 2,
+              labels.allSatisfy(isCanonicalDNSLabel),
+              labels.contains(where: { label in
+                  label.contains(where: isASCIILetter)
+              }),
+              labels.last?.contains(where: isASCIILetter) == true,
+              !labels.contains(where: { $0.hasPrefix("xn--") }),
+              !isSpecialUseName(labels: labels)
+        else { return nil }
+        return host
+    }
+
+    private static func isCanonicalDNSLabel(_ label: Substring) -> Bool {
+        guard !label.isEmpty, label.utf8.count <= 63,
+              let first = label.utf8.first,
+              let last = label.utf8.last,
+              isASCIIAlphaNumeric(first),
+              isASCIIAlphaNumeric(last)
+        else { return false }
+        return label.utf8.allSatisfy {
+            isASCIIAlphaNumeric($0) || $0 == 0x2D
         }
-        let octets = normalized.split(separator: ".").compactMap { Int($0) }
-        guard octets.count == 4 else { return false }
-        if octets[0] == 10 || octets[0] == 127 { return true }
-        if octets[0] == 192 && octets[1] == 168 { return true }
-        if octets[0] == 172 && (16 ... 31).contains(octets[1]) { return true }
-        return false
+    }
+
+    private static func isSpecialUseName(
+        labels: [Substring]
+    ) -> Bool {
+        guard let finalLabel = labels.last else { return true }
+        return [
+            "arpa", "home", "internal", "invalid", "lan", "local",
+            "localdomain", "localhost", "onion", "test",
+        ].contains(finalLabel)
+    }
+
+    private static func isASCIILetter(_ character: Character) -> Bool {
+        character.asciiValue.map {
+            (0x61 ... 0x7A).contains($0)
+        } ?? false
+    }
+
+    private static func isASCIIAlphaNumeric(_ value: UInt8) -> Bool {
+        (0x61 ... 0x7A).contains(value) || (0x30 ... 0x39).contains(value)
     }
 }

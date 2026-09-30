@@ -28,11 +28,62 @@ struct AccountDeletionCleanupJournalTests {
         )
     }
 
+    @Test("Logout cleanup intent survives relaunch and remains reversible")
+    func logoutRoundTripAndClear() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            UUID().uuidString,
+            isDirectory: true
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let marker = try AccountLogoutCleanupMarker(
+            userID: "logout-user-42",
+            requestedAt: Date(timeIntervalSince1970: 234_567)
+        )
+
+        try AccountLogoutCleanupJournal(root: root).record(marker)
+        #expect(
+            try AccountLogoutCleanupJournal(root: root).pendingMarker()
+                == marker
+        )
+        try AccountLogoutCleanupJournal(root: root).clear()
+        #expect(
+            try AccountLogoutCleanupJournal(root: root).pendingMarker()
+                == nil
+        )
+    }
+
     @Test("Marker refuses unsafe user identifiers")
-    func validation() {
+    func validation() throws {
         #expect(throws: AccountDeletionCleanupJournalError.invalidMarker) {
             try AccountDeletionCleanupMarker(
                 userID: "bad\nuser",
+                confirmedAt: .now
+            )
+        }
+        #expect(throws: AccountDeletionCleanupJournalError.invalidMarker) {
+            try AccountDeletionCleanupMarker(
+                userID: " padded-deletion ",
+                confirmedAt: .now
+            )
+        }
+        #expect(throws: AccountDeletionCleanupJournalError.invalidMarker) {
+            try AccountLogoutCleanupMarker(
+                userID: " bad-user ",
+                requestedAt: .now
+            )
+        }
+        let boundary = String(repeating: "a", count: 160)
+        _ = try AccountDeletionCleanupMarker(
+            userID: boundary,
+            confirmedAt: .now
+        )
+        _ = try AccountLogoutCleanupMarker(
+            userID: boundary,
+            requestedAt: .now
+        )
+        #expect(throws: AccountDeletionCleanupJournalError.invalidMarker) {
+            try AccountDeletionCleanupMarker(
+                userID: boundary + "a",
                 confirmedAt: .now
             )
         }

@@ -37,7 +37,7 @@ struct NexusAuthTests {
             )
         )
         #expect(store.route == .email(.signIn))
-        #expect(store.errorMessage == "Сессия истекла. Войдите снова.")
+        #expect(store.userMessage == .sessionExpired)
     }
 
     @Test("Logout completion reports success and local-cleanup failure")
@@ -359,6 +359,82 @@ struct NexusAuthTests {
         #expect(await vault.activeAccountID() == stableID)
     }
 
+    @Test("Bootstrap cannot resurrect a concurrently invalidated credential")
+    func bootstrapDoesNotResurrectInvalidatedCredential() async throws {
+        let oldID = AccountID("legacy-active")
+        let stableID = AccountID("user-1")
+        let capturedPair = TokenPair(
+            accessToken: "captured-access",
+            refreshToken: "captured-refresh"
+        )
+        let account = StoredAccount(
+            accountID: oldID,
+            userID: UserID(oldID.rawValue),
+            username: "cached_user",
+            displayName: "Cached User",
+            avatarURL: nil,
+            email: "cached@example.test",
+            addedAt: Date(timeIntervalSince1970: 900)
+        )
+        let vault = InMemoryCredentialVault(
+            accounts: [account],
+            tokens: [oldID: capturedPair],
+            activeAccountID: oldID
+        )
+        let remote = InvalidatingBootstrapAuthRemote(
+            vault: vault,
+            accountID: oldID,
+            expectedRefreshToken: capturedPair.refreshToken
+        )
+        let repository = AuthRepository(remote: remote, vault: vault)
+
+        #expect(await repository.bootstrap() == .profileUnavailable)
+        #expect(await vault.activeCredential() == nil)
+        #expect(await vault.tokenPair(for: oldID) == nil)
+        #expect(await vault.tokenPair(for: stableID) == nil)
+        #expect(await vault.accounts() == [account])
+    }
+
+    @Test("Bootstrap announces a valid credential before profile hydration")
+    func bootstrapCredentialCallbackPrecedesHydration() async throws {
+        let accountID = AccountID("prefetch-user")
+        let pair = TokenPair(
+            accessToken: "prefetch-access",
+            refreshToken: "prefetch-refresh"
+        )
+        let account = StoredAccount(
+            accountID: accountID,
+            userID: UserID(accountID.rawValue),
+            username: "prefetch_user",
+            displayName: "Prefetch User",
+            avatarURL: nil,
+            email: "prefetch@example.test",
+            addedAt: Date(timeIntervalSince1970: 900)
+        )
+        let vault = InMemoryCredentialVault(
+            accounts: [account],
+            tokens: [accountID: pair],
+            activeAccountID: accountID
+        )
+        let probe = BootstrapCredentialCallbackProbe()
+        let remote = BootstrapCredentialOrderingRemote(probe: probe)
+        let repository = AuthRepository(
+            remote: remote,
+            vault: vault,
+            onBootstrapCredentialRestored: { restoredID in
+                await probe.record(restoredID)
+            }
+        )
+
+        let outcome = await repository.bootstrap(
+            nativeCredentialStateIsPrepared: true
+        )
+
+        #expect(outcome == .authenticated(remote.profile))
+        #expect(await probe.accountIDs == [accountID])
+        #expect(await remote.hydrationObservedCallback)
+    }
+
     @Test("Bootstrap deadline returns cached profile and ignores a late response")
     func bootstrapDeadlineUsesCacheWithoutLatePersistence() async throws {
         let accountID = AccountID("cached-account")
@@ -368,7 +444,7 @@ struct NexusAuthTests {
         )
         let cached = StoredAccount(
             accountID: accountID,
-            userID: UserID("cached-user"),
+            userID: UserID(accountID.rawValue),
             username: "cached_user",
             displayName: "Cached User",
             avatarURL: nil,
@@ -455,7 +531,7 @@ struct NexusAuthTests {
         )
         let cached = StoredAccount(
             accountID: accountID,
-            userID: UserID("cancelled-user"),
+            userID: UserID(accountID.rawValue),
             username: "cancelled_user",
             displayName: "Cancelled User",
             avatarURL: nil,
@@ -506,6 +582,42 @@ struct NexusAuthTests {
         #expect(await vault.tokenPair(for: accountID) == pair)
         #expect(await vault.tokenPair(for: AccountID("late-cancelled-user")) == nil)
         #expect(await vault.accounts() == [cached])
+    }
+
+    @Test("A mismatched legacy identity cannot enter the offline shell")
+    func mismatchedOfflineIdentityFailsClosed() async throws {
+        let accountID = AccountID("credential-owner")
+        let pair = TokenPair(
+            accessToken: "cached-access",
+            refreshToken: "cached-refresh"
+        )
+        let mismatched = StoredAccount(
+            accountID: accountID,
+            userID: UserID("different-user"),
+            username: "cached_user",
+            displayName: "Cached User",
+            avatarURL: nil,
+            email: "cached@example.test",
+            addedAt: Date(timeIntervalSince1970: 900)
+        )
+        let vault = InMemoryCredentialVault(
+            accounts: [mismatched],
+            tokens: [accountID: pair],
+            activeAccountID: accountID
+        )
+        let repository = AuthRepository(
+            remote: CancellationAwareHangingBootstrapRemote(),
+            vault: vault,
+            bootstrapProfileDeadline: .zero,
+            bootstrapSleep: { _ in }
+        )
+
+        #expect(await repository.bootstrap() == .profileUnavailable)
+        // The cache is not presentation-safe, but the credential remains
+        // available for a later authoritative identity repair.
+        #expect(await vault.activeAccountID() == accountID)
+        #expect(await vault.tokenPair(for: accountID) == pair)
+        #expect(await vault.accounts() == [mismatched])
     }
 
     @Test("Authoritative 401 and 403 still invalidate the active credential")
@@ -604,6 +716,7 @@ struct NexusAuthTests {
             requests[2].headers["Authorization"] == "Bearer temporary"
         )
         #expect(requests[3].requiresAuthentication)
+        #expect(requests[3].timeout == LiveAuthRemoteAPI.currentUserTimeout)
         #expect(requests[4].requiresAuthentication)
         #expect(requests[4].body == nil)
 
@@ -666,6 +779,48 @@ struct NexusAuthTests {
         #expect(registration.tokenPair == nil)
     }
 
+    @Test("Verify-code maps the current backend account outcomes")
+    func verifyCodeAccountOutcomeMappings() async {
+        let cases: [(Int, String, AuthRemoteError)] = [
+            (
+                404,
+                #"{"detail":"Аккаунт с таким email не найден. Зарегистрируйтесь."}"#,
+                .accountNotFound
+            ),
+            (
+                403,
+                #"{"detail":"Аккаунт заблокирован"}"#,
+                .accountBlocked
+            ),
+            (
+                403,
+                #"{"detail":{"code":"account_sanctioned","sanction_type":"ban"}}"#,
+                .accountBlocked
+            ),
+            (
+                409,
+                #"{"detail":"Аккаунт с таким email уже существует. Войдите в аккаунт."}"#,
+                .emailAlreadyRegistered
+            ),
+        ]
+
+        for (status, body, expected) in cases {
+            let api = LiveAuthRemoteAPI(
+                client: RecordingAuthHTTPClient(responses: [
+                    authJSON(status, body),
+                ])
+            )
+            await #expect(throws: expected) {
+                _ = try await api.verifyCode(
+                    email: "user@example.test",
+                    code: "123456",
+                    deviceName: "Test iPhone",
+                    deviceType: "ios"
+                )
+            }
+        }
+    }
+
     @Test("Set-profile accepts handoff temp-token alias and returned user ID")
     func setProfileTokenAliasAndIdentityCompatibility() async throws {
         let client = RecordingAuthHTTPClient(responses: [
@@ -714,6 +869,243 @@ struct NexusAuthTests {
         #expect(request.path == "/users/me")
         #expect(request.requiresAuthentication)
         #expect(request.allowsAuthenticationRetry == false)
+        #expect(
+            request.timeout
+                == LiveAuthRemoteAPI.postVerificationCurrentUserTimeout
+        )
+    }
+
+    @Test("Auth wire IDs reject unsafe values and accept 160 bytes")
+    func authWireIdentifierBoundary() async throws {
+        let invalidIDs = [
+            "",
+            " padded ",
+            "bad\nidentifier",
+            String(repeating: "a", count: 161),
+        ]
+
+        for rawID in invalidIDs {
+            let meAPI = LiveAuthRemoteAPI(
+                client: RecordingAuthHTTPClient(responses: [
+                    try authObjectResponse([
+                        "id": rawID,
+                        "email": "user@example.test",
+                        "username": "user",
+                        "display_name": "User",
+                    ]),
+                ])
+            )
+            await #expect(throws: AuthRemoteError.malformedResponse) {
+                _ = try await meAPI.loadCurrentUser()
+            }
+
+            let verifyAPI = LiveAuthRemoteAPI(
+                client: RecordingAuthHTTPClient(responses: [
+                    try authObjectResponse([
+                        "is_new": false,
+                        "user_id": rawID,
+                        "access_token": "access",
+                        "refresh_token": "refresh",
+                    ]),
+                ])
+            )
+            await #expect(throws: AuthRemoteError.malformedResponse) {
+                _ = try await verifyAPI.verifyCode(
+                    email: "user@example.test",
+                    code: "123456",
+                    deviceName: "Test iPhone",
+                    deviceType: "ios"
+                )
+            }
+
+            let profileAPI = LiveAuthRemoteAPI(
+                client: RecordingAuthHTTPClient(responses: [
+                    try authObjectResponse([
+                        "user_id": rawID,
+                        "access_token": "access",
+                        "refresh_token": "refresh",
+                    ]),
+                ])
+            )
+            await #expect(throws: AuthRemoteError.malformedResponse) {
+                _ = try await profileAPI.completeProfile(
+                    temporaryToken: "temporary",
+                    username: "user_name",
+                    displayName: "User",
+                    deviceName: "Test iPhone",
+                    deviceType: "ios"
+                )
+            }
+        }
+
+        let boundary = String(repeating: "a", count: 160)
+        let boundaryAPI = LiveAuthRemoteAPI(
+            client: RecordingAuthHTTPClient(responses: [
+                try authObjectResponse([
+                    "id": boundary,
+                    "email": "user@example.test",
+                    "username": "user",
+                    "display_name": "User",
+                ]),
+            ])
+        )
+        #expect(
+            try await boundaryAPI.loadCurrentUser().userID.rawValue
+                == boundary
+        )
+    }
+
+    @Test("Repository rejects injected or cached unsafe account IDs")
+    func repositoryIdentifierDefenseInDepth() async throws {
+        let paddedID = UserID(" padded ")
+        let injectedVault = InMemoryCredentialVault()
+        let injectedRepository = AuthRepository(
+            remote: InvalidIdentifierAuthRemoteStub(userID: paddedID),
+            vault: injectedVault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000))
+        )
+        let challenge = PendingAuthChallenge(
+            email: "user@example.test",
+            mode: .signIn,
+            expiresAt: Date(timeIntervalSince1970: 2_000)
+        )
+        #expect(
+            try await injectedRepository.verifyCode(
+                challenge: challenge,
+                code: "123456"
+            ) == .acceptedSessionUnavailable(.malformedAcknowledgement)
+        )
+        #expect(await injectedVault.activeCredential() == nil)
+        #expect(await injectedVault.accounts().isEmpty)
+
+        let validAccountID = AccountID("valid-account")
+        let invalidCached = StoredAccount(
+            accountID: validAccountID,
+            userID: UserID(String(repeating: "u", count: 161)),
+            username: "cached",
+            displayName: "Cached",
+            avatarURL: nil,
+            email: "cached@example.test",
+            addedAt: Date(timeIntervalSince1970: 1)
+        )
+        let cachedVault = InMemoryCredentialVault(
+            accounts: [invalidCached],
+            tokens: [
+                validAccountID: TokenPair(
+                    accessToken: "access",
+                    refreshToken: "refresh"
+                ),
+            ],
+            activeAccountID: validAccountID
+        )
+        let recoveryRemote = AuthRemoteStub()
+        let cachedRepository = AuthRepository(
+            remote: recoveryRemote,
+            vault: cachedVault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        )
+        #expect(await cachedRepository.bootstrap() == .signedOut)
+        #expect(await cachedVault.activeAccountID() == nil)
+        #expect(await cachedVault.accounts().isEmpty)
+        #expect(await cachedVault.tokenPair(for: validAccountID) == nil)
+
+        let recovered = try await cachedRepository.verifyCode(
+            challenge: challenge,
+            code: "123456"
+        )
+        #expect(recovered == .authenticated(recoveryRemote.profile))
+        #expect(await cachedVault.activeAccountID() == AccountID("user-1"))
+        #expect(await cachedVault.accounts().map(\.accountID)
+            == [AccountID("user-1")])
+
+        let invalidActiveID = AccountID(String(repeating: "a", count: 161))
+        let invalidActiveVault = InMemoryCredentialVault(
+            tokens: [
+                invalidActiveID: TokenPair(
+                    accessToken: "access",
+                    refreshToken: "refresh"
+                ),
+            ],
+            activeAccountID: invalidActiveID
+        )
+        #expect(
+            await AuthRepository(
+                remote: AuthRemoteStub(),
+                vault: invalidActiveVault
+            ).bootstrap() == .signedOut
+        )
+        #expect(await invalidActiveVault.activeAccountID() == nil)
+        #expect(await invalidActiveVault.tokenPair(for: invalidActiveID) == nil)
+
+        let invalidPending = PendingProfileCredential(
+            temporaryToken: "temporary",
+            userID: paddedID,
+            email: "new@example.test",
+            createdAt: Date(timeIntervalSince1970: 1_000)
+        )
+        let pendingVault = InMemoryCredentialVault(
+            pendingProfileCredential: invalidPending
+        )
+        #expect(
+            await AuthRepository(
+                remote: AuthRemoteStub(),
+                vault: pendingVault
+            ).bootstrap() == .signedOut
+        )
+        #expect(await pendingVault.pendingProfileCredential() == nil)
+    }
+
+    @Test("Post-repair credential and pending read faults fail closed")
+    func bootstrapVaultReadFaultsNeedProfileRecovery() async {
+        let vaults = [
+            ChallengePersistenceFailingVault(
+                failOnActiveCredentialRead: true
+            ),
+            ChallengePersistenceFailingVault(
+                failOnPendingProfileRead: true
+            ),
+            ChallengePersistenceFailingVault(
+                failOnPendingChallengeRead: true
+            ),
+        ]
+
+        for vault in vaults {
+            let repository = AuthRepository(
+                remote: AuthRemoteStub(),
+                vault: vault
+            )
+            #expect(await repository.bootstrap() == .profileUnavailable)
+        }
+    }
+
+    @Test("Prepared bootstrap skips only the duplicate repair pass")
+    func preparedBootstrapSkipsDuplicateRepair() async {
+        let preparedVault = ChallengePersistenceFailingVault(
+            failOnRepair: true
+        )
+        let preparedRepository = AuthRepository(
+            remote: AuthRemoteStub(),
+            vault: preparedVault
+        )
+
+        #expect(
+            await preparedRepository.bootstrap(
+                nativeCredentialStateIsPrepared: true
+            ) == .signedOut
+        )
+        #expect(await preparedVault.repairAttempts == 0)
+
+        let unpreparedVault = ChallengePersistenceFailingVault(
+            failOnRepair: true
+        )
+        let unpreparedRepository = AuthRepository(
+            remote: AuthRemoteStub(),
+            vault: unpreparedVault
+        )
+
+        #expect(await unpreparedRepository.bootstrap() == .profileUnavailable)
+        #expect(await unpreparedVault.repairAttempts == 1)
     }
 
     @Test("Send-code accepts the OpenAPI 200 body and rejects undocumented status")
@@ -806,11 +1198,18 @@ struct NexusAuthTests {
         )
         #expect(store.route == .code(challenge))
         #expect(await vault.pendingChallenge() == challenge)
-        #expect(store.errorMessage == nil)
+        #expect(store.userMessage == nil)
         #expect(store.successNotice == .codeSent)
         #expect((29...30).contains(store.sendCodeCooldownSeconds))
         #expect(store.sendCodeCooldownIsServerEnforced == false)
         #expect(store.resendAttemptsRemaining == 3)
+
+        // Invalid input replaces the transient code-sent confirmation, so
+        // the screen can never render success and failure simultaneously.
+        store.code = "invalid"
+        store.submitCode()
+        #expect(store.userMessage == .invalidCode)
+        #expect(store.successNotice == nil)
 
         // A resend can no longer invalidate a code that may still be in
         // flight from the initial email.
@@ -935,7 +1334,7 @@ struct NexusAuthTests {
 
         #expect(store.isWorking == false)
         #expect(store.activeOperation == nil)
-        #expect(store.errorMessage == "Введите корректный email")
+        #expect(store.userMessage == .invalidEmail)
     }
 
     @Test("Server Retry-After overrides the local resend schedule")
@@ -976,7 +1375,7 @@ struct NexusAuthTests {
         #expect(store.sendCodeCooldownSeconds >= 192)
         #expect(store.sendCodeCooldownIsServerEnforced)
         #expect(store.resendAttemptsRemaining == 3)
-        #expect(store.errorMessage?.contains("Слишком много запросов") == true)
+        #expect(isRateLimited(store.userMessage))
 
         store.resendCode()
         #expect(await client.requests.count == 1)
@@ -1019,7 +1418,7 @@ struct NexusAuthTests {
         )
         #expect(store.route == .code(challenge))
         #expect(store.successNotice == .codeSent)
-        #expect(store.errorMessage == nil)
+        #expect(store.userMessage == nil)
         #expect(await vault.challengeSaveAttempts == 1)
         #expect(try await vault.pendingChallenge() == nil)
     }
@@ -1062,7 +1461,7 @@ struct NexusAuthTests {
         }
 
         #expect(store.route == .email(.signIn))
-        #expect(store.errorMessage == nil)
+        #expect(store.userMessage == nil)
         #expect(await vault.challengeDeleteAttempts == 1)
     }
 
@@ -1161,13 +1560,14 @@ struct NexusAuthTests {
         #expect(try authObject(requests[1])["is_login"] as? Bool == false)
     }
 
-    @Test("Registration cannot advance when the email already exists")
+    @Test("Registration stays private until verify rejects an existing email")
     @MainActor
     func existingRegistrationIsRejected() async throws {
         let client = RecordingAuthHTTPClient(responses: [
+            authJSON(200, #"{"status":"code_sent","ttl":300}"#),
             authJSON(
                 409,
-                #"{"detail":{"code":"email_already_registered"}}"#
+                #"{"detail":"Аккаунт с таким email уже существует. Войдите в аккаунт."}"#
             ),
         ])
         let vault = InMemoryCredentialVault()
@@ -1191,18 +1591,33 @@ struct NexusAuthTests {
             try await Task.sleep(for: .milliseconds(5))
         }
 
-        #expect(store.route == .email(.registration))
-        #expect(store.errorMessage?.contains("уже зарегистрирован") == true)
+        let challenge = try #require({
+            if case let .code(challenge) = store.route { return challenge }
+            return nil
+        }())
+        #expect(store.userMessage == nil)
+        #expect(store.successNotice == .codeSent)
+        #expect(await vault.pendingChallenge() == challenge)
+
+        store.code = "123456"
+        store.submitCode()
+        for _ in 0..<100 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .code(challenge))
+        #expect(store.userMessage == .emailAlreadyRegistered)
         #expect(store.suggestedEmailMode == .signIn)
         #expect(store.successNotice == nil)
-        #expect(await vault.pendingChallenge() == nil)
-        let request = try #require(await client.requests.first)
-        #expect(try authObject(request)["is_login"] as? Bool == false)
+        #expect(await vault.pendingChallenge() == challenge)
+        let requests = await client.requests
+        #expect(requests.map(\.path) == ["/send-code", "/verify-code"])
+        #expect(try authObject(requests[0])["is_login"] as? Bool == false)
 
         store.chooseMode(.signIn)
         #expect(store.route == .email(.signIn))
         #expect(store.email == "existing@example.test")
-        #expect(store.errorMessage == nil)
+        #expect(store.userMessage == nil)
         #expect(store.suggestedEmailMode == nil)
     }
 
@@ -1387,7 +1802,7 @@ struct NexusAuthTests {
         }
 
         #expect(store.sendCodeCooldownSeconds > 0)
-        #expect(store.errorMessage?.contains("Слишком много запросов") == true)
+        #expect(isRateLimited(store.userMessage))
         store.submitEmail()
         #expect(await remote.sendCodeCalls == 1)
         store.finishConfirmedAccountDeletion()
@@ -1429,12 +1844,12 @@ struct NexusAuthTests {
         #expect(store.code == "123456")
         #expect(store.verificationCooldownSeconds > 0)
         #expect(store.sendCodeCooldownSeconds > 0)
-        #expect(store.errorMessage?.contains("Слишком много запросов") == true)
+        #expect(isRateLimited(store.userMessage))
         store.submitCode()
         #expect(await remote.verifyCodeCalls == 1)
         store.code = "654321"
         store.codeInputDidChange()
-        #expect(store.errorMessage?.contains("Слишком много запросов") == true)
+        #expect(isRateLimited(store.userMessage))
         store.finishConfirmedAccountDeletion()
         #expect(store.verificationCooldownSeconds == 0)
     }
@@ -1466,11 +1881,11 @@ struct NexusAuthTests {
         for _ in 0..<100 where store.isWorking {
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(store.errorMessage == "Введите код из письма")
+        #expect(store.userMessage == .invalidCode)
 
         store.code = "１２３ ٤٥٦"
         store.codeInputDidChange()
-        #expect(store.errorMessage == nil)
+        #expect(store.userMessage == nil)
         #expect(store.canSubmitCode)
     }
 
@@ -1583,7 +1998,7 @@ struct NexusAuthTests {
         }
 
         #expect(store.route == .authenticated(remote.profile))
-        #expect(store.errorMessage == nil)
+        #expect(store.userMessage == nil)
         #expect(await remote.verifyCodeCalls == 1)
         #expect(await remote.loadCurrentUserCalls == 2)
         #expect(await sleep.durations == [.milliseconds(800)])
@@ -1665,6 +2080,37 @@ struct NexusAuthTests {
         #expect(await vault.activeCredential() != nil)
     }
 
+    @Test("A post-verification 404 never returns to the consumed OTP")
+    func hydrationNotFoundKeepsAcceptedSession() async throws {
+        let remote = HydrationFailingAuthRemoteStub(error: .notFound)
+        let vault = InMemoryCredentialVault()
+        let repository = AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        )
+        let challenge = PendingAuthChallenge(
+            email: "user@example.test",
+            mode: .signIn,
+            expiresAt: Date(timeIntervalSince1970: 2_000)
+        )
+
+        let outcome = try await repository.verifyCode(
+            challenge: challenge,
+            code: "123456"
+        )
+
+        #expect(outcome == .authenticated(UserProfile(
+            userID: UserID("hydrating-user"),
+            email: "user@example.test",
+            username: "",
+            displayName: ""
+        )))
+        #expect(await vault.activeCredential() != nil)
+        #expect(await vault.pendingChallenge() == nil)
+    }
+
     @Test("Registration also survives the known first profile-hydration 401")
     func registrationRetriesProfileHydrationOnce() async throws {
         let remote = RegistrationConsistencyRaceRemoteStub()
@@ -1698,6 +2144,125 @@ struct NexusAuthTests {
         #expect(await sleep.durations == [.milliseconds(800)])
         #expect(await vault.pendingProfileCredential() == nil)
         #expect(await vault.activeAccountID() == AccountID("new-user"))
+    }
+
+    @Test("One deadline bounds both post-OTP hydration attempts")
+    func postOTPProfileHydrationUsesOneOverallDeadline() async throws {
+        let remote = DeadlineBoundedHydrationAuthRemoteStub(
+            verificationUserID: UserID("deadline-user")
+        )
+        let retrySleep = DurationRecorder()
+        let deadline = ControlledBootstrapSleep()
+        let vault = InMemoryCredentialVault()
+        let repository = AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity(),
+            verificationRetrySleep: { duration in
+                await retrySleep.record(duration)
+            },
+            postVerificationDeadlineSleep: { duration in
+                try await deadline.wait(for: duration)
+            }
+        )
+        let challenge = PendingAuthChallenge(
+            email: "deadline@example.test",
+            mode: .signIn,
+            expiresAt: Date(timeIntervalSince1970: 2_000)
+        )
+
+        let verification = Task {
+            try await repository.verifyCode(
+                challenge: challenge,
+                code: "123456"
+            )
+        }
+        for _ in 0..<1_000 {
+            if await remote.secondHydrationStarted,
+               await deadline.hasStarted {
+                break
+            }
+            await Task.yield()
+        }
+
+        #expect(await remote.loadCurrentUserCalls == 2)
+        #expect(await retrySleep.durations == [.milliseconds(800)])
+        #expect(await deadline.requestCount == 1)
+        #expect(
+            await deadline.requestedDuration
+                == AuthRepository.defaultPostVerificationHydrationDeadline
+        )
+
+        await deadline.expire()
+        let outcome = try await verification.value
+
+        #expect(outcome == .authenticated(UserProfile(
+            userID: UserID("deadline-user"),
+            email: "deadline@example.test",
+            username: "",
+            displayName: ""
+        )))
+        #expect(await remote.verifyCodeCalls == 1)
+        #expect(await vault.activeCredential() != nil)
+        #expect(await vault.pendingChallenge() == nil)
+    }
+
+    @Test("One deadline bounds post-profile hydration without replaying setup")
+    func postProfileHydrationUsesOneOverallDeadline() async throws {
+        let remote = DeadlineBoundedHydrationAuthRemoteStub(
+            verificationUserID: nil
+        )
+        let retrySleep = DurationRecorder()
+        let deadline = ControlledBootstrapSleep()
+        let vault = InMemoryCredentialVault(
+            pendingProfileCredential: PendingProfileCredential(
+                temporaryToken: "registration-secret",
+                userID: nil,
+                email: "new@example.test",
+                createdAt: Date(timeIntervalSince1970: 1_000)
+            )
+        )
+        let repository = AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity(),
+            verificationRetrySleep: { duration in
+                await retrySleep.record(duration)
+            },
+            postVerificationDeadlineSleep: { duration in
+                try await deadline.wait(for: duration)
+            }
+        )
+
+        let completion = Task {
+            try await repository.completeProfile(
+                username: "new_user",
+                displayName: "New User"
+            )
+        }
+        for _ in 0..<1_000 {
+            if await remote.secondHydrationStarted,
+               await deadline.hasStarted {
+                break
+            }
+            await Task.yield()
+        }
+
+        #expect(await remote.loadCurrentUserCalls == 2)
+        #expect(await retrySleep.durations == [.milliseconds(800)])
+        #expect(await deadline.requestCount == 1)
+        #expect(
+            await deadline.requestedDuration
+                == AuthRepository.defaultPostVerificationHydrationDeadline
+        )
+
+        await deadline.expire()
+        #expect(try await completion.value == .sessionRecovery)
+        #expect(await remote.completeProfileCalls == 1)
+        #expect(await vault.pendingProfileCredential() == nil)
+        #expect(await vault.activeCredential() != nil)
     }
 
     @Test("Existing login safely resolves a missing verify user ID from users-me")
@@ -1829,7 +2394,7 @@ struct NexusAuthTests {
         }
 
         #expect(store.route == .profileSetup(userID: nil))
-        #expect(store.errorMessage == nil)
+        #expect(store.userMessage == nil)
     }
 
     @Test("Accepted OTP without an immediate user ID never returns to code entry")
@@ -1915,14 +2480,345 @@ struct NexusAuthTests {
             try await Task.sleep(for: .milliseconds(5))
         }
 
-        #expect(store.route == .code(challenge))
+        #expect(store.route == .email(.signIn))
         #expect(store.code.isEmpty)
-        #expect(
-            store.errorMessage?.contains("Код принят сервером") == true
-        )
+        #expect(store.userMessage == .acceptedCodeStorageFailed)
         #expect(await vault.credentialSaveAttempts == 1)
         #expect(try await vault.pendingChallenge() == nil)
         #expect(try await vault.activeCredential() == nil)
+
+        store.code = "654321"
+        store.submitCode()
+        await Task.yield()
+        #expect(await vault.credentialSaveAttempts == 1)
+    }
+
+    @Test("Malformed post-verify profile never revives consumed code entry")
+    @MainActor
+    func malformedAcceptedLoginLeavesConsumedCodeRoute() async throws {
+        let challenge = PendingAuthChallenge(
+            email: "accepted@example.test",
+            mode: .signIn,
+            expiresAt: Date(timeIntervalSince1970: 2_000)
+        )
+        let remote = AcceptedHydrationFailureAuthRemoteStub(
+            failure: .malformed
+        )
+        let store = AuthStore(repository: AuthRepository(
+            remote: remote,
+            vault: InMemoryCredentialVault(pendingChallenge: challenge),
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(store.route == .code(challenge))
+
+        store.code = "123456"
+        store.submitCode()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.code.isEmpty)
+        #expect(store.route == .authenticated(UserProfile(
+            userID: UserID("accepted-user"),
+            email: "accepted@example.test",
+            username: "",
+            displayName: ""
+        )))
+        #expect(await remote.verifyCodeCalls == 1)
+        #expect(await remote.loadCurrentUserCalls == 1)
+    }
+
+    @Test("Malformed accepted verify acknowledgement exits code entry")
+    @MainActor
+    func malformedVerifyAcknowledgementNeverReturnsToCode() async throws {
+        let challenge = PendingAuthChallenge(
+            email: "accepted@example.test",
+            mode: .signIn,
+            expiresAt: Date(timeIntervalSince1970: 2_000)
+        )
+        let remote = AcceptedHydrationFailureAuthRemoteStub(
+            failure: .malformedAcknowledgement
+        )
+        let vault = InMemoryCredentialVault(pendingChallenge: challenge)
+        let store = AuthStore(repository: AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        store.code = "123456"
+        store.submitCode()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .email(.signIn))
+        #expect(store.code.isEmpty)
+        #expect(store.userMessage == .unsupportedResponse)
+        #expect(await remote.verifyCodeCalls == 1)
+        #expect(await remote.loadCurrentUserCalls == 0)
+        #expect(await vault.pendingChallenge() == nil)
+        #expect(await vault.activeCredential() == nil)
+    }
+
+    @Test("Late profile-cache storage fault recovers accepted login")
+    @MainActor
+    func acceptedLoginMetadataStorageFaultNeverReturnsToCode() async throws {
+        let challenge = PendingAuthChallenge(
+            email: "user@example.test",
+            mode: .signIn,
+            expiresAt: Date(timeIntervalSince1970: 2_000)
+        )
+        let vault = ChallengePersistenceFailingVault(
+            pendingChallenge: challenge,
+            failOnAccountSave: true
+        )
+        let store = AuthStore(repository: AuthRepository(
+            remote: AuthRemoteStub(),
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        store.code = "123456"
+        store.submitCode()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .sessionRecovery)
+        #expect(store.code.isEmpty)
+        #expect(await vault.accountSaveAttempts == 2)
+        #expect(try await vault.pendingChallenge() == nil)
+        #expect(try await vault.activeCredential() != nil)
+    }
+
+    @Test("Credential rejection after accepted login exits code entry")
+    @MainActor
+    func rejectedAcceptedLoginNeverReturnsToCode() async throws {
+        let challenge = PendingAuthChallenge(
+            email: "accepted@example.test",
+            mode: .signIn,
+            expiresAt: Date(timeIntervalSince1970: 2_000)
+        )
+        let remote = AcceptedHydrationFailureAuthRemoteStub(
+            failure: .credentialRejected
+        )
+        let vault = InMemoryCredentialVault(pendingChallenge: challenge)
+        let store = AuthStore(repository: AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        store.code = "123456"
+        store.submitCode()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .email(.signIn))
+        #expect(store.code.isEmpty)
+        #expect(store.userMessage == .sessionExpired)
+        #expect(await remote.verifyCodeCalls == 1)
+        #expect(await vault.activeCredential() == nil)
+    }
+
+    @Test("Accepted profile storage fault exits consumed profile setup")
+    @MainActor
+    func acceptedProfileStorageFaultNeverResubmitsTemporaryToken() async throws {
+        let pending = PendingProfileCredential(
+            temporaryToken: "registration-secret",
+            userID: UserID("accepted-user"),
+            email: "accepted@example.test",
+            createdAt: Date(timeIntervalSince1970: 1_000)
+        )
+        let remote = AcceptedHydrationFailureAuthRemoteStub(failure: .malformed)
+        let vault = ChallengePersistenceFailingVault(
+            pendingProfileCredential: pending,
+            failOnAccountSave: true
+        )
+        let store = AuthStore(repository: AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(store.route == .profileSetup(userID: pending.userID))
+        store.username = "accepted_user"
+        store.displayName = "Accepted User"
+        store.submitProfile()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .email(.signIn))
+        #expect(store.username.isEmpty)
+        #expect(store.displayName.isEmpty)
+        #expect(store.userMessage == .profileCreatedRecovery)
+        #expect(await remote.completeProfileCalls == 1)
+        #expect(try await vault.pendingProfileCredential() == nil)
+
+        store.username = "accepted_user"
+        store.displayName = "Accepted User"
+        store.submitProfile()
+        await Task.yield()
+        #expect(await remote.completeProfileCalls == 1)
+    }
+
+    @Test("Malformed profile hydration keeps accepted profile completion")
+    @MainActor
+    func malformedAcceptedProfileNeverReturnsToSetup() async throws {
+        let pending = PendingProfileCredential(
+            temporaryToken: "registration-secret",
+            userID: UserID("accepted-user"),
+            email: "accepted@example.test",
+            createdAt: Date(timeIntervalSince1970: 1_000)
+        )
+        let remote = AcceptedHydrationFailureAuthRemoteStub(failure: .malformed)
+        let vault = InMemoryCredentialVault(pendingProfileCredential: pending)
+        let store = AuthStore(repository: AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        store.username = "accepted_user"
+        store.displayName = "Accepted User"
+        store.submitProfile()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .authenticated(UserProfile(
+            userID: UserID("accepted-user"),
+            email: "accepted@example.test",
+            username: "accepted_user",
+            displayName: "Accepted User"
+        )))
+        #expect(store.username.isEmpty)
+        #expect(store.displayName.isEmpty)
+        #expect(await remote.completeProfileCalls == 1)
+        #expect(await remote.loadCurrentUserCalls == 1)
+        #expect(await vault.pendingProfileCredential() == nil)
+    }
+
+    @Test("Malformed accepted set-profile acknowledgement exits setup")
+    @MainActor
+    func malformedProfileAcknowledgementNeverReturnsToSetup() async throws {
+        let pending = PendingProfileCredential(
+            temporaryToken: "registration-secret",
+            userID: UserID("accepted-user"),
+            email: "accepted@example.test",
+            createdAt: Date(timeIntervalSince1970: 1_000)
+        )
+        let remote = AcceptedHydrationFailureAuthRemoteStub(
+            failure: .malformedAcknowledgement
+        )
+        let vault = InMemoryCredentialVault(pendingProfileCredential: pending)
+        let store = AuthStore(repository: AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        store.username = "accepted_user"
+        store.displayName = "Accepted User"
+        store.submitProfile()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .email(.signIn))
+        #expect(store.username.isEmpty)
+        #expect(store.displayName.isEmpty)
+        #expect(store.userMessage == .unsupportedResponse)
+        #expect(await remote.completeProfileCalls == 1)
+        #expect(await remote.loadCurrentUserCalls == 0)
+        #expect(await vault.pendingProfileCredential() == nil)
+        #expect(await vault.activeCredential() == nil)
+    }
+
+    @Test("Credential rejection after profile acceptance exits setup")
+    @MainActor
+    func rejectedAcceptedProfileNeverReturnsToSetup() async throws {
+        let pending = PendingProfileCredential(
+            temporaryToken: "registration-secret",
+            userID: UserID("accepted-user"),
+            email: "accepted@example.test",
+            createdAt: Date(timeIntervalSince1970: 1_000)
+        )
+        let remote = AcceptedHydrationFailureAuthRemoteStub(
+            failure: .credentialRejected
+        )
+        let vault = InMemoryCredentialVault(pendingProfileCredential: pending)
+        let store = AuthStore(repository: AuthRepository(
+            remote: remote,
+            vault: vault,
+            clock: FixedNexusClock(now: Date(timeIntervalSince1970: 1_000)),
+            device: TestDeviceIdentity()
+        ))
+
+        store.start()
+        for _ in 0..<200 {
+            guard store.route == .bootstrapping || store.isWorking else { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        store.username = "accepted_user"
+        store.displayName = "Accepted User"
+        store.submitProfile()
+        for _ in 0..<200 where store.isWorking {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+
+        #expect(store.route == .email(.signIn))
+        #expect(store.username.isEmpty)
+        #expect(store.displayName.isEmpty)
+        #expect(store.userMessage == .sessionExpired)
+        #expect(await remote.completeProfileCalls == 1)
+        #expect(await vault.activeCredential() == nil)
     }
 
     @Test("Registration resolves an omitted set-profile user ID through users-me")
@@ -1967,6 +2863,47 @@ private struct TestDeviceIdentity: DeviceIdentity {
 private struct CustomDeviceIdentity: DeviceIdentity {
     let deviceName: String
     let deviceType: String
+}
+
+private struct InvalidIdentifierAuthRemoteStub: AuthRemoteAPIProtocol {
+    let userID: UserID
+
+    func sendCode(email: String, mode: AuthMode) async throws -> Duration {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func verifyCode(
+        email: String,
+        code: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> VerificationResult {
+        VerificationResult(
+            isNewUser: false,
+            userID: userID,
+            temporaryToken: nil,
+            tokenPair: TokenPair(
+                accessToken: "access",
+                refreshToken: "refresh"
+            )
+        )
+    }
+
+    func completeProfile(
+        temporaryToken: String,
+        username: String,
+        displayName: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> ProfileCompletionResult {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func loadCurrentUser() async throws -> UserProfile {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func logout() async throws {}
 }
 
 private actor DeviceMetadataAuthRemoteStub: AuthRemoteAPIProtocol {
@@ -2023,25 +2960,54 @@ private actor ChallengePersistenceFailingVault: CredentialVault {
     private let failOnDelete: Bool
     private let failOnPendingProfileDelete: Bool
     private let failOnCredentialSave: Bool
+    private let failOnAccountSave: Bool
+    private let failOnActiveCredentialRead: Bool
+    private let failOnPendingProfileRead: Bool
+    private let failOnPendingChallengeRead: Bool
+    private let failOnRepair: Bool
     private(set) var challengeSaveAttempts = 0
     private(set) var challengeDeleteAttempts = 0
     private(set) var pendingProfileDeleteAttempts = 0
     private(set) var credentialSaveAttempts = 0
+    private(set) var accountSaveAttempts = 0
+    private(set) var repairAttempts = 0
 
     init(
         pendingChallenge: PendingAuthChallenge? = nil,
+        pendingProfileCredential: PendingProfileCredential? = nil,
         failOnSave: Bool = false,
         failOnDelete: Bool = false,
         failOnPendingProfileDelete: Bool = false,
-        failOnCredentialSave: Bool = false
+        failOnCredentialSave: Bool = false,
+        failOnAccountSave: Bool = false,
+        failOnActiveCredentialRead: Bool = false,
+        failOnPendingProfileRead: Bool = false,
+        failOnPendingChallengeRead: Bool = false,
+        failOnRepair: Bool = false
     ) {
         storage = InMemoryCredentialVault(
-            pendingChallenge: pendingChallenge
+            pendingChallenge: pendingChallenge,
+            pendingProfileCredential: pendingProfileCredential
         )
         self.failOnSave = failOnSave
         self.failOnDelete = failOnDelete
         self.failOnPendingProfileDelete = failOnPendingProfileDelete
         self.failOnCredentialSave = failOnCredentialSave
+        self.failOnAccountSave = failOnAccountSave
+        self.failOnActiveCredentialRead = failOnActiveCredentialRead
+        self.failOnPendingProfileRead = failOnPendingProfileRead
+        self.failOnPendingChallengeRead = failOnPendingChallengeRead
+        self.failOnRepair = failOnRepair
+    }
+
+    func repairInvalidNativeAccountState() async throws
+        -> NativeCredentialRepairReport
+    {
+        repairAttempts += 1
+        guard !failOnRepair else {
+            throw ChallengePersistenceTestError.unavailable
+        }
+        return await storage.repairInvalidNativeAccountState()
     }
 
     func accounts() async throws -> [StoredAccount] {
@@ -2061,7 +3027,10 @@ private actor ChallengePersistenceFailingVault: CredentialVault {
     }
 
     func activeCredential() async throws -> ActiveCredential? {
-        await storage.activeCredential()
+        guard !failOnActiveCredentialRead else {
+            throw ChallengePersistenceTestError.unavailable
+        }
+        return await storage.activeCredential()
     }
 
     func save(
@@ -2087,6 +3056,22 @@ private actor ChallengePersistenceFailingVault: CredentialVault {
         )
     }
 
+    func commitProfileIfActive(
+        _ account: StoredAccount,
+        replacing oldID: AccountID,
+        expectedRefreshToken: String
+    ) async throws -> Bool {
+        accountSaveAttempts += 1
+        guard !failOnAccountSave else {
+            throw ChallengePersistenceTestError.unavailable
+        }
+        return await storage.commitProfileIfActive(
+            account,
+            replacing: oldID,
+            expectedRefreshToken: expectedRefreshToken
+        )
+    }
+
     func invalidateActiveCredentialIfCurrent(
         accountID: AccountID,
         expectedRefreshToken: String
@@ -2098,6 +3083,10 @@ private actor ChallengePersistenceFailingVault: CredentialVault {
     }
 
     func save(_ account: StoredAccount) async throws {
+        accountSaveAttempts += 1
+        guard !failOnAccountSave else {
+            throw ChallengePersistenceTestError.unavailable
+        }
         await storage.save(account)
     }
 
@@ -2106,7 +3095,10 @@ private actor ChallengePersistenceFailingVault: CredentialVault {
     }
 
     func pendingChallenge() async throws -> PendingAuthChallenge? {
-        await storage.pendingChallenge()
+        guard !failOnPendingChallengeRead else {
+            throw ChallengePersistenceTestError.unavailable
+        }
+        return await storage.pendingChallenge()
     }
 
     func savePendingChallenge(
@@ -2128,7 +3120,10 @@ private actor ChallengePersistenceFailingVault: CredentialVault {
     }
 
     func pendingProfileCredential() async throws -> PendingProfileCredential? {
-        await storage.pendingProfileCredential()
+        guard !failOnPendingProfileRead else {
+            throw ChallengePersistenceTestError.unavailable
+        }
+        return await storage.pendingProfileCredential()
     }
 
     func savePendingProfileCredential(
@@ -2257,6 +3252,12 @@ private actor RegistrationRemoteStub: AuthRemoteAPIProtocol {
 }
 
 private actor HydrationFailingAuthRemoteStub: AuthRemoteAPIProtocol {
+    private let error: NexusError
+
+    init(error: NexusError = .transport) {
+        self.error = error
+    }
+
     func sendCode(email: String, mode: AuthMode) async throws -> Duration {
         .seconds(300)
     }
@@ -2289,7 +3290,7 @@ private actor HydrationFailingAuthRemoteStub: AuthRemoteAPIProtocol {
     }
 
     func loadCurrentUser() async throws -> UserProfile {
-        throw NexusError.transport
+        throw error
     }
 
     func logout() async throws {}
@@ -2337,13 +3338,65 @@ private struct RotatingBootstrapAuthRemote: AuthRemoteAPIProtocol {
     func logout() async throws {}
 }
 
+private struct InvalidatingBootstrapAuthRemote: AuthRemoteAPIProtocol {
+    let vault: InMemoryCredentialVault
+    let accountID: AccountID
+    let expectedRefreshToken: String
+    let profile = UserProfile(
+        userID: UserID("user-1"),
+        email: "user@example.test",
+        username: "nexus_user",
+        displayName: "Nexus User"
+    )
+
+    func sendCode(email: String, mode: AuthMode) async throws -> Duration {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func verifyCode(
+        email: String,
+        code: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> VerificationResult {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func completeProfile(
+        temporaryToken: String,
+        username: String,
+        displayName: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> ProfileCompletionResult {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func loadCurrentUser() async throws -> UserProfile {
+        let invalidated = await vault.invalidateActiveCredentialIfCurrent(
+            accountID: accountID,
+            expectedRefreshToken: expectedRefreshToken
+        )
+        guard invalidated else {
+            throw NexusError.invariantViolation(
+                "fixture credential was not current"
+            )
+        }
+        return profile
+    }
+
+    func logout() async throws {}
+}
+
 private actor ControlledBootstrapSleep {
     private var continuation: CheckedContinuation<Void, any Error>?
     private(set) var requestedDuration: Duration?
+    private(set) var requestCount = 0
 
     var hasStarted: Bool { continuation != nil }
 
     func wait(for duration: Duration) async throws {
+        requestCount += 1
         requestedDuration = duration
         try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
@@ -2354,6 +3407,126 @@ private actor ControlledBootstrapSleep {
         continuation?.resume()
         continuation = nil
     }
+}
+
+private actor BootstrapCredentialCallbackProbe {
+    private(set) var accountIDs: [AccountID] = []
+
+    func record(_ accountID: AccountID) {
+        accountIDs.append(accountID)
+    }
+}
+
+private actor BootstrapCredentialOrderingRemote: AuthRemoteAPIProtocol {
+    let profile = UserProfile(
+        userID: UserID("prefetch-user"),
+        email: "prefetch@example.test",
+        username: "prefetch_user",
+        displayName: "Prefetch User"
+    )
+    private let probe: BootstrapCredentialCallbackProbe
+    private(set) var hydrationObservedCallback = false
+
+    init(probe: BootstrapCredentialCallbackProbe) {
+        self.probe = probe
+    }
+
+    func sendCode(email: String, mode: AuthMode) async throws -> Duration {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func verifyCode(
+        email: String,
+        code: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> VerificationResult {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func completeProfile(
+        temporaryToken: String,
+        username: String,
+        displayName: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> ProfileCompletionResult {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func loadCurrentUser() async throws -> UserProfile {
+        hydrationObservedCallback = await probe.accountIDs == [
+            AccountID(profile.userID.rawValue),
+        ]
+        return profile
+    }
+
+    func logout() async throws {}
+}
+
+private actor DeadlineBoundedHydrationAuthRemoteStub:
+    AuthRemoteAPIProtocol
+{
+    private let verificationUserID: UserID?
+    private(set) var verifyCodeCalls = 0
+    private(set) var completeProfileCalls = 0
+    private(set) var loadCurrentUserCalls = 0
+    private(set) var secondHydrationStarted = false
+
+    init(verificationUserID: UserID?) {
+        self.verificationUserID = verificationUserID
+    }
+
+    func sendCode(email: String, mode: AuthMode) async throws -> Duration {
+        throw NexusError.invariantViolation("unused")
+    }
+
+    func verifyCode(
+        email: String,
+        code: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> VerificationResult {
+        verifyCodeCalls += 1
+        return VerificationResult(
+            isNewUser: false,
+            userID: verificationUserID,
+            temporaryToken: nil,
+            tokenPair: TokenPair(
+                accessToken: "deadline-access",
+                refreshToken: "deadline-refresh"
+            )
+        )
+    }
+
+    func completeProfile(
+        temporaryToken: String,
+        username: String,
+        displayName: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> ProfileCompletionResult {
+        completeProfileCalls += 1
+        return ProfileCompletionResult(
+            tokenPair: TokenPair(
+                accessToken: "deadline-access",
+                refreshToken: "deadline-refresh"
+            ),
+            userID: nil
+        )
+    }
+
+    func loadCurrentUser() async throws -> UserProfile {
+        loadCurrentUserCalls += 1
+        if loadCurrentUserCalls == 1 {
+            throw NexusError.unauthenticated
+        }
+        secondHydrationStarted = true
+        try await Task.sleep(for: .seconds(3_600))
+        throw NexusError.invariantViolation("unreachable")
+    }
+
+    func logout() async throws {}
 }
 
 private actor DeferredBootstrapAuthRemote: AuthRemoteAPIProtocol {
@@ -2696,6 +3869,92 @@ private actor RejectedHydrationAuthRemoteStub: AuthRemoteAPIProtocol {
     func logout() async throws {}
 }
 
+private enum AcceptedHydrationFailureMode: Sendable {
+    case malformed
+    case malformedAcknowledgement
+    case credentialRejected
+}
+
+/// Returns a successful verify/set-profile acknowledgement, then fails only
+/// the optional profile hydration that follows that irreversible boundary.
+private actor AcceptedHydrationFailureAuthRemoteStub:
+    AuthRemoteAPIProtocol
+{
+    let profile = UserProfile(
+        userID: UserID("accepted-user"),
+        email: "accepted@example.test",
+        username: "accepted_user",
+        displayName: "Accepted User"
+    )
+    private let failure: AcceptedHydrationFailureMode
+    private(set) var verifyCodeCalls = 0
+    private(set) var completeProfileCalls = 0
+    private(set) var loadCurrentUserCalls = 0
+
+    init(failure: AcceptedHydrationFailureMode) {
+        self.failure = failure
+    }
+
+    func sendCode(email: String, mode: AuthMode) async throws -> Duration {
+        .seconds(300)
+    }
+
+    func verifyCode(
+        email: String,
+        code: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> VerificationResult {
+        verifyCodeCalls += 1
+        if case .malformedAcknowledgement = failure {
+            throw AuthRemoteError.malformedResponse
+        }
+        return VerificationResult(
+            isNewUser: false,
+            userID: profile.userID,
+            temporaryToken: nil,
+            tokenPair: TokenPair(
+                accessToken: "accepted-access",
+                refreshToken: "accepted-refresh"
+            )
+        )
+    }
+
+    func completeProfile(
+        temporaryToken: String,
+        username: String,
+        displayName: String,
+        deviceName: String,
+        deviceType: String
+    ) async throws -> ProfileCompletionResult {
+        completeProfileCalls += 1
+        if case .malformedAcknowledgement = failure {
+            throw AuthRemoteError.malformedResponse
+        }
+        return ProfileCompletionResult(
+            tokenPair: TokenPair(
+                accessToken: "accepted-access",
+                refreshToken: "accepted-refresh"
+            ),
+            userID: profile.userID
+        )
+    }
+
+    func loadCurrentUser() async throws -> UserProfile {
+        loadCurrentUserCalls += 1
+        switch failure {
+        case .malformed:
+            throw AuthRemoteError.malformedResponse
+        case .malformedAcknowledgement:
+            throw NexusError.invariantViolation("unused")
+        case .credentialRejected:
+            throw NexusError.forbidden
+        }
+    }
+
+    func logout() async throws {}
+}
+
 private actor RateLimitedHydrationAuthRemoteStub: AuthRemoteAPIProtocol {
     private(set) var verifyCodeCalls = 0
     private(set) var loadCurrentUserCalls = 0
@@ -3010,8 +4269,23 @@ private actor RecordingAuthHTTPClient: NexusHTTPClient {
     }
 }
 
+private func isRateLimited(_ message: AuthUserMessage?) -> Bool {
+    if case .rateLimited = message { return true }
+    return false
+}
+
 private func authJSON(_ status: Int, _ body: String) -> HTTPResponse {
     HTTPResponse(statusCode: status, headers: [:], body: Data(body.utf8))
+}
+
+private func authObjectResponse(
+    _ object: [String: Any]
+) throws -> HTTPResponse {
+    HTTPResponse(
+        statusCode: 200,
+        headers: [:],
+        body: try JSONSerialization.data(withJSONObject: object)
+    )
 }
 
 private func authObject(_ request: APIRequest) throws -> [String: Any] {

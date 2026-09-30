@@ -7,6 +7,7 @@ import NexusCore
 import NexusDesignSystem
 import NexusDomain
 import NexusE2EE
+import NexusLocalization
 import NexusMessaging
 import NexusNetworking
 import NexusPersistence
@@ -155,6 +156,89 @@ public enum NexusCompositionError: Error, Equatable, Sendable {
     case rolloutClosed
 }
 
+/// Platform-neutral result for an iOS background notification fetch. Keeping
+/// UIKit out of AppFeature makes the ownership/reconciliation policy directly
+/// testable and leaves the application delegate responsible only for mapping
+/// the result to `UIBackgroundFetchResult`.
+public enum NexusBackgroundNotificationResult: Equatable, Sendable {
+    case newData
+    case noData
+    case failed
+}
+
+/// Resolves an iOS background fetch before the operating-system budget is
+/// exhausted. The losing task is cancelled best-effort; a late operation can
+/// never resume the caller's continuation a second time.
+@MainActor
+public enum NexusBackgroundNotificationDeadline {
+    public static func resolve(
+        timeout: Duration = .seconds(25),
+        operation: @escaping @MainActor () async
+            -> NexusBackgroundNotificationResult
+    ) async -> NexusBackgroundNotificationResult {
+        let race = NexusBackgroundNotificationDeadlineRace(timeout: timeout)
+        return await race.run(operation: operation)
+    }
+}
+
+@MainActor
+private final class NexusBackgroundNotificationDeadlineRace {
+    private enum Winner {
+        case operation
+        case timeout
+    }
+
+    private let timeout: Duration
+    private var continuation:
+        CheckedContinuation<NexusBackgroundNotificationResult, Never>?
+    private var operationTask: Task<Void, Never>?
+    private var timeoutTask: Task<Void, Never>?
+
+    init(timeout: Duration) {
+        self.timeout = timeout
+    }
+
+    func run(
+        operation: @escaping @MainActor () async
+            -> NexusBackgroundNotificationResult
+    ) async -> NexusBackgroundNotificationResult {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            operationTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let result = await operation()
+                finish(result, winner: .operation)
+            }
+            timeoutTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await Task.sleep(for: timeout)
+                } catch {
+                    return
+                }
+                finish(.failed, winner: .timeout)
+            }
+        }
+    }
+
+    private func finish(
+        _ result: NexusBackgroundNotificationResult,
+        winner: Winner
+    ) {
+        guard let continuation else { return }
+        self.continuation = nil
+        switch winner {
+        case .operation:
+            timeoutTask?.cancel()
+        case .timeout:
+            operationTask?.cancel()
+        }
+        operationTask = nil
+        timeoutTask = nil
+        continuation.resume(returning: result)
+    }
+}
+
 public enum NexusOutgoingCallError: LocalizedError, Equatable, Sendable {
     case unavailable
     case unsupportedConversation
@@ -166,6 +250,18 @@ public enum NexusOutgoingCallError: LocalizedError, Equatable, Sendable {
         case .unsupportedConversation:
             "Звонок можно начать только с доступным личным собеседником."
         }
+    }
+}
+
+struct NexusOutgoingCallAdmissionPolicy {
+    static func isAllowed(
+        hasMandatoryUpdate: Bool,
+        isTerminatingSession: Bool,
+        isPrivacyCleanupBlocked: Bool
+    ) -> Bool {
+        !hasMandatoryUpdate
+            && !isTerminatingSession
+            && !isPrivacyCleanupBlocked
     }
 }
 
@@ -182,6 +278,45 @@ enum NexusStartupWarningSource: Equatable, Sendable {
     case mainRealtime
     case privacyCleanup
     case cleanupNotice
+}
+
+struct NexusStartupWarningPresentation: Equatable, Sendable {
+    let message: String
+    let source: NexusStartupWarningSource
+
+    var automaticallyDismisses: Bool {
+        source == .mainRealtime
+    }
+}
+
+enum NexusStartupWarningPresentationPolicy {
+    static func resolve(
+        message: String?,
+        source: NexusStartupWarningSource?,
+        authRoute: AuthRoute,
+        isPrivacyCleanupBlocked: Bool,
+        hasMandatoryUpdate: Bool
+    ) -> NexusStartupWarningPresentation? {
+        guard !isPrivacyCleanupBlocked,
+              !hasMandatoryUpdate,
+              let message,
+              let source
+        else { return nil }
+
+        if source == .credentialMigration {
+            switch authRoute {
+            case .sessionRecovery, .authenticated:
+                return nil
+            default:
+                break
+            }
+        }
+
+        return NexusStartupWarningPresentation(
+            message: message,
+            source: source
+        )
+    }
 }
 
 struct NexusStartupWarningState: Equatable, Sendable {
@@ -207,6 +342,13 @@ struct NexusStartupWarningState: Equatable, Sendable {
     mutating func dismiss() {
         message = nil
         source = nil
+    }
+
+    mutating func reconcile(authRoute: AuthRoute) {
+        guard source == .credentialMigration else { return }
+        if case .authenticated = authRoute {
+            dismiss()
+        }
     }
 }
 
@@ -251,6 +393,22 @@ struct NexusSessionSynchronizationState: Sendable {
         case .mainRealtime:
             mainRealtimeGeneration &+= 1
             generation = mainRealtimeGeneration
+        }
+        return NexusSessionSynchronizationAttempt(
+            channel: channel,
+            generation: generation,
+            route: route
+        )
+    }
+
+    func snapshot(
+        _ channel: NexusSessionSynchronizationChannel,
+        route: AuthRoute
+    ) -> NexusSessionSynchronizationAttempt {
+        let generation = switch channel {
+        case .notification: notificationGeneration
+        case .call: callGeneration
+        case .mainRealtime: mainRealtimeGeneration
         }
         return NexusSessionSynchronizationAttempt(
             channel: channel,
@@ -396,6 +554,164 @@ final class NexusSessionSynchronizationLane {
     }
 }
 
+enum NativeCredentialStartupPreparation {
+    static func run(vault: KeychainCredentialVault) async throws {
+        try await run(
+            repair: {
+                _ = try await vault.repairInvalidNativeAccountState()
+            },
+            migration: {
+                _ = try await vault.migrateLegacyFlutterValuesIfNeeded()
+            }
+        )
+    }
+
+    static func run(
+        repair: () async throws -> Void,
+        migration: () async throws -> Void
+    ) async throws {
+        // Repair must precede migration in the same launch. Otherwise a valid
+        // retained Flutter session can be deferred until the next process when
+        // an old invalid native row makes the migration preflight fail.
+        do {
+            try await repair()
+            try await migration()
+        } catch {
+            guard !(error is CancellationError) else { throw error }
+            try Task.checkCancellation()
+
+            // Repair and migration are both idempotent, journaled operations.
+            // Retry their complete ordering once so a transient repair or
+            // legacy preflight/write fault cannot defer a retained session
+            // until the next process launch. Migration remains gated behind a
+            // successful repair on every attempt.
+            try await repair()
+            try await migration()
+        }
+    }
+}
+
+#if DEBUG
+/// Deterministic fault points for account-exit transaction regressions. These
+/// are compiled only into debug/test builds and cannot alter release cleanup.
+enum AccountLogoutCleanupTestFault: Hashable, Sendable {
+    case quarantineInstall
+    case afterDatabasePurge
+    case credentialFailed
+    case credentialCancelled
+    case journalClear
+}
+
+struct AccountExitSynchronizationTestSnapshot: Equatable, Sendable {
+    let notificationGeneration: UInt64
+    let callGeneration: UInt64
+    let realtimeGeneration: UInt64
+    let teardownCount: Int
+}
+#endif
+
+struct ProfileCredentialCacheProjection: Equatable, Sendable {
+    let accountID: AccountID
+    let userID: UserID
+    let username: String
+    let displayName: String
+    let avatarURL: URL?
+    let email: String
+
+    init?(profile: UserProfile, accountID: AccountID) {
+        guard profile.userID.rawValue == accountID.rawValue else { return nil }
+        self.accountID = accountID
+        userID = profile.userID
+        username = profile.username
+        displayName = profile.displayName
+        avatarURL = profile.avatarURL
+        email = profile.email
+    }
+
+    func storedAccount(addedAt: Date) -> StoredAccount {
+        StoredAccount(
+            accountID: accountID,
+            userID: userID,
+            username: username,
+            displayName: displayName,
+            avatarURL: avatarURL,
+            email: email,
+            addedAt: addedAt
+        )
+    }
+}
+
+struct ProfileCredentialCachePersistenceTicket: Equatable, Sendable {
+    let accountID: AccountID
+    let id: UUID
+}
+
+/// Main-actor-owned admission state for the asynchronous Keychain lane. A
+/// pending duplicate belongs to one exact account activation: after A -> B -> A
+/// the new A generation must not join a task which is guaranteed to fail the
+/// coordinator's stale-generation check.
+struct ProfileCredentialCachePersistenceState {
+    private struct Pending: Equatable, Sendable {
+        let ticket: ProfileCredentialCachePersistenceTicket
+        let projection: ProfileCredentialCacheProjection
+        let localeGeneration: NexusLocaleAccountGeneration
+    }
+
+    private var pending: [AccountID: Pending] = [:]
+    private var persisted:
+        [AccountID: ProfileCredentialCacheProjection] = [:]
+
+    mutating func begin(
+        projection: ProfileCredentialCacheProjection,
+        localeGeneration: NexusLocaleAccountGeneration,
+        hasInFlightTask: Bool
+    ) -> ProfileCredentialCachePersistenceTicket? {
+        if let current = pending[projection.accountID],
+           current.projection == projection,
+           current.localeGeneration == localeGeneration
+        {
+            return nil
+        }
+        if !hasInFlightTask,
+           persisted[projection.accountID] == projection
+        {
+            return nil
+        }
+        let ticket = ProfileCredentialCachePersistenceTicket(
+            accountID: projection.accountID,
+            id: UUID()
+        )
+        pending[projection.accountID] = Pending(
+            ticket: ticket,
+            projection: projection,
+            localeGeneration: localeGeneration
+        )
+        return ticket
+    }
+
+    func isLatest(_ ticket: ProfileCredentialCachePersistenceTicket) -> Bool {
+        pending[ticket.accountID]?.ticket == ticket
+    }
+
+    mutating func finish(
+        _ ticket: ProfileCredentialCachePersistenceTicket,
+        didPersist: Bool
+    ) {
+        guard let current = pending[ticket.accountID],
+              current.ticket == ticket
+        else { return }
+        pending[ticket.accountID] = nil
+        if didPersist {
+            persisted[ticket.accountID] = current.projection
+        }
+    }
+
+    mutating func reset() {
+        pending.removeAll()
+        persisted.removeAll()
+    }
+}
+
 @MainActor
 @Observable
 public final class NexusAppCoordinator {
@@ -411,7 +727,20 @@ public final class NexusAppCoordinator {
     public private(set) var startupWarning: String?
     public private(set) var e2eeCoreStatus: NexusE2EECoreStatus = .checking
     public private(set) var profileAppearance: ProfileAppearance = .dark
-    public private(set) var profileLanguage: ProfileLanguage = .russian
+    public var profileLanguage: ProfileLanguage {
+        let language: NexusLanguage
+        if case let .authenticated(profile) = authStore.route,
+           localeSession.activeAccountID == profile.userID.rawValue
+        {
+            language = localeSession.language
+        } else {
+            language = localeSession.guestLanguage
+        }
+        return switch language {
+        case .russian: .russian
+        case .english: .english
+        }
+    }
     public private(set) var pendingAppRoute: PendingNexusAppRoute?
     public private(set) var mandatoryUpdateRequirement:
         MandatoryUpdateRequirement?
@@ -419,20 +748,35 @@ public final class NexusAppCoordinator {
     /// awaits push, realtime, call, or credential cleanup.
     public private(set) var isTerminatingSession = false
     private var sessionTerminationID: UUID?
+    private var sessionTerminationWaiters:
+        [CheckedContinuation<Void, Never>] = []
 
     private let vault: KeychainCredentialVault
     private let client: any NexusHTTPClient
+    private let appLockStartupPrefetch: AppLockStartupPrefetchRegistry
     private let environment: AppEnvironment
+    private let languagePreferences: NexusLanguagePreferences
+    private let localeSession: NexusLocaleSession
     private let specialMediaSnapshots:
         PersistentSpecialMediaSnapshotRepository
     private let mandatoryUpdateRelay: MandatoryUpdateRelay
     private let e2eeStateStore: E2EELocalStateStore
     private let accountDeletionCleanupJournal: AccountDeletionCleanupJournal
+    private let accountLogoutCleanupJournal: AccountLogoutCleanupJournal
     private let accountDeletionEndpoints: AccountDeletionEndpointConfiguration?
     private let pushRegistration: PushTokenRegistrationCoordinator
     private let outgoingCallTargetResolver: LiveOutgoingCallTargetResolver
     private let personalChatService: LivePersonalChatService
     private var routeReplayGuard = NexusRouteReplayGuard()
+    @ObservationIgnored
+    private let backgroundNotificationProcessor =
+        NexusBackgroundNotificationProcessor()
+    @ObservationIgnored
+    private let foregroundNotificationReconciliationQueue =
+        NexusForegroundNotificationReconciliationQueue()
+    @ObservationIgnored
+    let navigationRestorationPersistenceLane =
+        AppNavigationRestorationPersistenceLane()
     private var chatListStores: [AccountID: ChatListStore] = [:]
     private var messagingStores: [ConversationKey: MessagingStore] = [:]
     @ObservationIgnored
@@ -452,6 +796,8 @@ public final class NexusAppCoordinator {
     private var callHistoryStores: [AccountID: CallHistoryStore] = [:]
     private var communityStores: [CommunityStoreKey: NexusCommunitiesStore] = [:]
     private var profileStores: [AccountID: ProfileStore] = [:]
+    private var profileStoreLocaleGenerations:
+        [AccountID: NexusLocaleAccountGeneration] = [:]
     private var notificationSettingsStores:
         [AccountID: NotificationSettingsStore] = [:]
     private var storyStores: [AccountID: NexusStoriesStore] = [:]
@@ -465,9 +811,24 @@ public final class NexusAppCoordinator {
         [MainRealtimeRefreshKey: Task<Void, Never>] = [:]
     private var realtimeRefreshGenerations:
         [MainRealtimeRefreshKey: UUID] = [:]
+    private var accountPersistenceTasks: [UUID: Task<Void, Never>] = [:]
+    private var profileProjectionPersistenceTasks:
+        [AccountID: Task<Void, Never>] = [:]
+    private var profileProjectionPersistenceState =
+        ProfileCredentialCachePersistenceState()
+    private static let maximumRealtimeCheckpointCASRetries = 2
     private var replayResetRegistry = MainRealtimeReplayResetRegistry()
     private var startupTask: Task<Void, Never>?
     private var e2eeHealthTask: Task<Void, Never>?
+    #if DEBUG
+    @ObservationIgnored
+    private var accountLogoutCleanupTestFaults:
+        Set<AccountLogoutCleanupTestFault> = []
+    @ObservationIgnored
+    private var accountExitTeardownCountForTesting = 0
+    @ObservationIgnored
+    private var outgoingCallSideEffectAttemptsForTesting = 0
+    #endif
     @ObservationIgnored
     private var sessionSynchronizationState =
         NexusSessionSynchronizationState()
@@ -497,9 +858,13 @@ public final class NexusAppCoordinator {
         database: NexusDatabase,
         vault: KeychainCredentialVault,
         client: any NexusHTTPClient,
+        appLockStartupPrefetch: AppLockStartupPrefetchRegistry,
         environment: AppEnvironment,
+        languagePreferences: NexusLanguagePreferences,
+        localeSession: NexusLocaleSession,
         e2eeStateStore: E2EELocalStateStore,
         accountDeletionCleanupJournal: AccountDeletionCleanupJournal,
+        accountLogoutCleanupJournal: AccountLogoutCleanupJournal,
         accountDeletionEndpoints: AccountDeletionEndpointConfiguration?,
         sessionInvalidationRelay: AuthSessionInvalidationRelay,
         mandatoryUpdateRelay: MandatoryUpdateRelay,
@@ -509,13 +874,17 @@ public final class NexusAppCoordinator {
         self.database = database
         self.vault = vault
         self.client = client
+        self.appLockStartupPrefetch = appLockStartupPrefetch
         self.environment = environment
+        self.languagePreferences = languagePreferences
+        self.localeSession = localeSession
         specialMediaSnapshots = PersistentSpecialMediaSnapshotRepository(
             cache: database
         )
         self.mandatoryUpdateRelay = mandatoryUpdateRelay
         self.e2eeStateStore = e2eeStateStore
         self.accountDeletionCleanupJournal = accountDeletionCleanupJournal
+        self.accountLogoutCleanupJournal = accountLogoutCleanupJournal
         self.accountDeletionEndpoints = accountDeletionEndpoints
         self.rollout = rollout
         pushRegistration = PushTokenRegistrationCoordinator(
@@ -544,6 +913,9 @@ public final class NexusAppCoordinator {
                     return nil
                 }
             },
+            operationStatusResolver: LiveRealtimeOperationStatusResolver(
+                client: client
+            ),
             mandatoryUpdateRelay: mandatoryUpdateRelay
         )
         if rollout.nativeCalls {
@@ -552,6 +924,8 @@ public final class NexusAppCoordinator {
                     client: client,
                     vault: vault,
                     callSignalingURL: environment.callSignalingURL,
+                    voIPDeviceName: NexusPushInstallIdentity.deviceName(),
+                    sessionInvalidationRelay: sessionInvalidationRelay,
                     mandatoryUpdateRelay: mandatoryUpdateRelay
                 )
                 callRuntimeInitializationFailed = false
@@ -592,27 +966,37 @@ public final class NexusAppCoordinator {
         }
         #endif
         startupTask = Task { [weak self, vault, authStore] in
+            var nativeCredentialStateIsPrepared = false
             do {
-                _ = try await vault.migrateLegacyFlutterValuesIfNeeded()
+                try await NativeCredentialStartupPreparation.run(vault: vault)
+                nativeCredentialStateIsPrepared = true
             } catch {
                 // A migration failure must not destroy legacy credentials.
-                // Authentication can still continue as a clean native login.
+                // Bootstrap repeats repair and fails closed as profile recovery
+                // if native state is still unreadable; never infer sign-out.
                 self?.presentStartupWarning(
                     "Не удалось импортировать прежнюю сессию. Войдите снова.",
                     source: .credentialMigration
                 )
             }
             guard !Task.isCancelled else { return }
-            let resumedConfirmedDeletion = await self?
+            var resumedPrivacyCleanup = await self?
                 .resumePendingDeletionCleanup() ?? false
+            if !resumedPrivacyCleanup {
+                resumedPrivacyCleanup = await self?
+                    .resumePendingLogoutCleanup() ?? false
+            }
             guard !Task.isCancelled else { return }
             guard self?.isPrivacyCleanupBlocked != true else {
                 self?.startupTask = nil
                 return
             }
             self?.isPrepared = true
-            if !resumedConfirmedDeletion {
-                authStore.start()
+            if !resumedPrivacyCleanup {
+                authStore.start(
+                    nativeCredentialStateIsPrepared:
+                        nativeCredentialStateIsPrepared
+                )
             }
             self?.verifyNativeE2EECore()
             #if os(iOS)
@@ -632,13 +1016,17 @@ public final class NexusAppCoordinator {
         }
         startupTask?.cancel()
         startupTask = nil
-        isPrivacyCleanupBlocked = false
+        // Keep the ingress/session gate latched while migration and journal
+        // replay suspend. The replay transaction is the only authority which
+        // may reopen the app after its marker is cleared and quarantine ends.
         dismissStartupWarning()
         start()
     }
 
     public func cancel() {
         sessionSynchronizationState.invalidateAll()
+        appLockStartupPrefetch.cancelAll()
+        cancelForegroundNotificationReconciliation()
         let notificationCancellation =
             beginSessionSynchronization(.notification)
         startupTask?.cancel()
@@ -657,6 +1045,9 @@ public final class NexusAppCoordinator {
         for task in realtimeRefreshTasks.values { task.cancel() }
         realtimeRefreshTasks.removeAll()
         realtimeRefreshGenerations.removeAll()
+        for task in accountPersistenceTasks.values { task.cancel() }
+        accountPersistenceTasks.removeAll()
+        resetProfileProjectionPersistenceState()
         replayResetRegistry.removeAll()
         let pushRegistration = pushRegistration
         Task {
@@ -680,8 +1071,29 @@ public final class NexusAppCoordinator {
         startupWarning = startupWarningState.message
     }
 
-    var startupWarningIsRealtimeRecovery: Bool {
-        startupWarningState.source == .mainRealtime
+    var startupWarningPresentation: NexusStartupWarningPresentation? {
+        NexusStartupWarningPresentationPolicy.resolve(
+            message: startupWarning,
+            source: startupWarningState.source,
+            authRoute: authStore.route,
+            isPrivacyCleanupBlocked: isPrivacyCleanupBlocked,
+            hasMandatoryUpdate: mandatoryUpdateRequirement != nil
+        )
+    }
+
+    func reconcileStartupWarning(for authRoute: AuthRoute) {
+        startupWarningState.reconcile(authRoute: authRoute)
+        startupWarning = startupWarningState.message
+        switch authRoute {
+        case let .authenticated(profile):
+            appLockStartupPrefetch.retainOnly(
+                AccountID(profile.userID.rawValue)
+            )
+        case .bootstrapping:
+            break
+        case .email, .code, .profileSetup, .sessionRecovery:
+            appLockStartupPrefetch.cancelAll()
+        }
     }
 
     private func presentStartupWarning(
@@ -715,6 +1127,7 @@ public final class NexusAppCoordinator {
     ) -> Bool {
         mandatoryUpdateRequirement == nil
             && !isTerminatingSession
+            && !isPrivacyCleanupBlocked
             && sessionSynchronizationState.isCurrent(
                 attempt,
                 route: authStore.route
@@ -743,6 +1156,45 @@ public final class NexusAppCoordinator {
                 avatarURL: nil
             )
         )
+    }
+
+    func setAccountLogoutCleanupTestFaults(
+        _ faults: Set<AccountLogoutCleanupTestFault>
+    ) {
+        accountLogoutCleanupTestFaults = faults
+    }
+
+    func waitUntilStartupCompletesForTesting() async {
+        let task = startupTask
+        await task?.value
+    }
+
+    func accountExitSynchronizationSnapshotForTesting()
+        -> AccountExitSynchronizationTestSnapshot
+    {
+        AccountExitSynchronizationTestSnapshot(
+            notificationGeneration: sessionSynchronizationState.snapshot(
+                .notification,
+                route: authStore.route
+            ).generation,
+            callGeneration: sessionSynchronizationState.snapshot(
+                .call,
+                route: authStore.route
+            ).generation,
+            realtimeGeneration: sessionSynchronizationState.snapshot(
+                .mainRealtime,
+                route: authStore.route
+            ).generation,
+            teardownCount: accountExitTeardownCountForTesting
+        )
+    }
+
+    func pushActiveAccountForTesting() async -> AccountID? {
+        await pushRegistration.activeAccountForTesting()
+    }
+
+    func outgoingCallSideEffectAttemptCountForTesting() -> Int {
+        outgoingCallSideEffectAttemptsForTesting
     }
     #endif
 
@@ -983,7 +1435,7 @@ public final class NexusAppCoordinator {
            !specialMediaConversation.allowsPlainSpecialMedia
         {
             let database = database
-            Task {
+            scheduleAccountPersistenceTask {
                 try? await database.invalidateSpecialMediaContext(
                     accountID: accountID,
                     chatID: chatID
@@ -1059,7 +1511,7 @@ public final class NexusAppCoordinator {
         messagingStoreContexts.removeValue(forKey: key)
         messagingStoreAccess.removeValue(forKey: key)
         let database = database
-        Task {
+        scheduleAccountPersistenceTask {
             try? await database.invalidateSpecialMediaContext(
                 accountID: accountID,
                 chatID: chatID
@@ -1201,7 +1653,31 @@ public final class NexusAppCoordinator {
 
     public func profileStore(for userID: UserID) -> ProfileStore {
         let accountID = AccountID(userID.rawValue)
-        if let existing = profileStores[accountID] { return existing }
+        let localeGeneration: NexusLocaleAccountGeneration?
+        let initialProfile: UserProfile?
+        if case let .authenticated(profile) = authStore.route,
+           profile.userID == userID
+        {
+            initialProfile = profile
+            localeGeneration = localeSession.activate(
+                accountID: userID.rawValue
+            )
+        } else {
+            initialProfile = nil
+            // A caller may prepare an off-screen store, but doing so grants no
+            // presentation authority and must not synchronously relocalize the
+            // currently authenticated account's shell.
+            localeGeneration = nil
+        }
+        if let existing = profileStores[accountID],
+           profileStoreLocaleGenerations[accountID] == localeGeneration
+        {
+            return existing
+        }
+        if let stale = profileStores.removeValue(forKey: accountID) {
+            stale.cancel()
+        }
+        profileStoreLocaleGenerations[accountID] = localeGeneration
         let scopedClient = AccountScopedHTTPClient(
             base: client,
             accountID: accountID
@@ -1221,17 +1697,72 @@ public final class NexusAppCoordinator {
         #endif
         let store = ProfileStore(
             api: api,
-            preferences: UserDefaultsProfilePreferences(),
+            preferences: UserDefaultsProfilePreferences(
+                suiteName: languagePreferences.suiteName
+            ),
             dataManager: ProfileDataOwnershipManager(database: database),
             currentDeviceName: deviceName,
             accountID: userID,
+            initialProfile: initialProfile,
+            onProfileChanged: { [weak self] profile in
+                guard let self,
+                      let localeGeneration,
+                      self.isCurrentProfilePreferenceCallback(
+                        accountID: accountID,
+                        generation: localeGeneration
+                      )
+                else { return }
+                self.persistCurrentProfileProjection(
+                    profile,
+                    accountID: accountID,
+                    localeGeneration: localeGeneration
+                )
+            },
             onAppearanceChanged: { [weak self] appearance in
-                self?.profileAppearance = appearance
+                guard let self,
+                      let localeGeneration,
+                      self.isCurrentProfilePreferenceCallback(
+                        accountID: accountID,
+                        generation: localeGeneration
+                      )
+                else { return }
+                self.profileAppearance = appearance
             },
             onLanguageChanged: { [weak self] language in
-                self?.profileLanguage = language
+                guard let self,
+                      let localeGeneration,
+                      self.isCurrentProfilePreferenceCallback(
+                        accountID: accountID,
+                        generation: localeGeneration
+                      ),
+                      let language = NexusLanguage(
+                          rawValue: language.rawValue
+                      )
+                else { return }
+                self.localeSession.applyAccountLanguage(
+                    language,
+                    accountID: userID.rawValue,
+                    generation: localeGeneration
+                )
             }
         )
+        if let lookup = appLockStartupPrefetch.take(for: accountID) {
+            _ = store.installAppLockStartupLookup(lookup)
+        }
+        if let initialProfile {
+            // Account-local preferences must not depend on another successful
+            // profile request during an offline or slow launch.
+            store.loadPreferences()
+            // A successful OTP can establish an exact user ID before the
+            // canonical profile body becomes available. Do not leave that
+            // deliberately minimal projection on screen until Settings is
+            // opened; hydrate it in the background without delaying entry.
+            if initialProfile.username.isEmpty
+                || initialProfile.displayName.isEmpty
+            {
+                store.refreshProfile()
+            }
+        }
         #if DEBUG
         if isDevelopmentPreview {
             store.activateDevelopmentPreview(
@@ -1250,6 +1781,104 @@ public final class NexusAppCoordinator {
         profileStores[accountID] = store
         resumePendingRealtimeReconciliation(accountID: accountID)
         return store
+    }
+
+    /// Profile preference work can finish after an A -> B account switch or
+    /// after a fresh generation for the same account has been installed. UI
+    /// presentation must accept only the exact currently authenticated
+    /// account/generation pair; retaining an old `ProfileStore` is not
+    /// authority to mutate the active shell.
+    private func isCurrentProfilePreferenceCallback(
+        accountID: AccountID,
+        generation: NexusLocaleAccountGeneration
+    ) -> Bool {
+        guard profileStoreLocaleGenerations[accountID] == generation,
+              localeSession.activeAccountID == accountID.rawValue,
+              case let .authenticated(profile) = authStore.route
+        else { return false }
+        return profile.userID.rawValue == accountID.rawValue
+    }
+
+    /// Keeps the offline account projection in sync with the canonical
+    /// `/users/me` result without making profile presentation wait for a
+    /// Keychain write. The exact active account and locale generation are
+    /// checked on both sides of the asynchronous read.
+    private func persistCurrentProfileProjection(
+        _ profile: UserProfile,
+        accountID: AccountID,
+        localeGeneration: NexusLocaleAccountGeneration
+    ) {
+        #if DEBUG
+        guard !isDevelopmentPreview else { return }
+        #endif
+        guard let projection = ProfileCredentialCacheProjection(
+            profile: profile,
+            accountID: accountID
+        ) else { return }
+        // Every newer task waits for its predecessor. An older write may
+        // finish, but it can never become the final durable value; intermediate
+        // publications are coalesced by the exact latest ID below.
+        let previousTask = profileProjectionPersistenceTasks[accountID]
+        guard let ticket = profileProjectionPersistenceState.begin(
+            projection: projection,
+            localeGeneration: localeGeneration,
+            hasInFlightTask: previousTask != nil
+        ) else { return }
+        let vault = vault
+        let task = Task { @MainActor [weak self] in
+            await previousTask?.value
+            var didPersist = false
+            defer {
+                self?.finishProfileProjectionPersistence(
+                    ticket: ticket,
+                    didPersist: didPersist
+                )
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.profileProjectionPersistenceState.isLatest(ticket),
+                  self.isCurrentProfilePreferenceCallback(
+                    accountID: accountID,
+                    generation: localeGeneration
+                  )
+            else { return }
+            do {
+                let accounts = try await vault.accounts()
+                guard !Task.isCancelled,
+                      self.profileProjectionPersistenceState.isLatest(ticket),
+                      self.isCurrentProfilePreferenceCallback(
+                        accountID: accountID,
+                        generation: localeGeneration
+                      )
+                else { return }
+                let addedAt = accounts.first {
+                    $0.accountID == accountID
+                }?.addedAt ?? Date()
+                try await vault.save(projection.storedAccount(addedAt: addedAt))
+                didPersist = true
+            } catch {
+                // The live profile remains usable; the next authoritative
+                // refresh or bootstrap can retry this optional offline cache.
+            }
+        }
+        profileProjectionPersistenceTasks[accountID] = task
+        accountPersistenceTasks[ticket.id] = task
+    }
+
+    private func finishProfileProjectionPersistence(
+        ticket: ProfileCredentialCachePersistenceTicket,
+        didPersist: Bool
+    ) {
+        accountPersistenceTasks[ticket.id] = nil
+        guard profileProjectionPersistenceState.isLatest(ticket)
+        else { return }
+        profileProjectionPersistenceTasks[ticket.accountID] = nil
+        profileProjectionPersistenceState.finish(ticket, didPersist: didPersist)
+    }
+
+    private func resetProfileProjectionPersistenceState() {
+        profileProjectionPersistenceTasks.removeAll()
+        profileProjectionPersistenceState.reset()
     }
 
     public func notificationSettingsStore(
@@ -1333,6 +1962,34 @@ public final class NexusAppCoordinator {
     }
     public var settingsEnabled: Bool { rollout.nativeSettings }
 
+    func navigationRestorationPersistencePermit(
+        for userID: UserID
+    ) -> AppNavigationRestorationPersistencePermit? {
+        guard !isTerminatingSession,
+              !isPrivacyCleanupBlocked,
+              case let .authenticated(profile) = authStore.route,
+              profile.userID == userID
+        else { return nil }
+        return navigationRestorationPersistenceLane.permit(
+            for: AccountID(userID.rawValue)
+        )
+    }
+
+    private func requireOutgoingCallAdmission() throws {
+        guard NexusOutgoingCallAdmissionPolicy.isAllowed(
+            hasMandatoryUpdate: mandatoryUpdateRequirement != nil,
+            isTerminatingSession: isTerminatingSession,
+            isPrivacyCleanupBlocked: isPrivacyCleanupBlocked
+        ) else { throw NexusOutgoingCallError.unavailable }
+    }
+
+    private func recordOutgoingCallSideEffectAttemptForTesting() {
+        #if DEBUG
+        // Called immediately before the first resolver/runtime side effect.
+        outgoingCallSideEffectAttemptsForTesting += 1
+        #endif
+    }
+
     #if os(iOS)
     public var activeCallPresentation: NexusCallPresentationModel? {
         callRuntime?.presentation
@@ -1352,27 +2009,31 @@ public final class NexusAppCoordinator {
         currentUserID: UserID,
         video: Bool
     ) async throws {
+        try requireOutgoingCallAdmission()
         #if os(iOS)
         guard rollout.nativeCalls, let callRuntime else {
             throw NexusOutgoingCallError.unavailable
         }
+        recordOutgoingCallSideEffectAttemptForTesting()
+        let target: OutgoingCallTarget
         do {
-            let target = try await outgoingCallTargetResolver.resolve(
+            target = try await outgoingCallTargetResolver.resolve(
                 chatID: chat.chatID.rawValue,
                 currentUserID: currentUserID.rawValue,
                 accountID: AccountID(currentUserID.rawValue)
             )
-            _ = try await callRuntime.startOutgoing(
-                peerID: target.peerID,
-                peerLabel: target.displayName,
-                chatID: target.chatID,
-                video: video
-            )
-        } catch let error as NexusCallRuntimeError {
-            throw error
         } catch {
             throw NexusOutgoingCallError.unsupportedConversation
         }
+        // The authoritative resolver suspends. Re-prove admission before it
+        // can turn a now-terminating/privacy-blocked account into CallKit work.
+        try requireOutgoingCallAdmission()
+        _ = try await callRuntime.startOutgoing(
+            peerID: target.peerID,
+            peerLabel: target.displayName,
+            chatID: target.chatID,
+            video: video
+        )
         #else
         _ = chat
         _ = currentUserID
@@ -1402,10 +2063,12 @@ public final class NexusAppCoordinator {
         _ record: CallHistoryRecord,
         video: Bool
     ) async throws {
+        try requireOutgoingCallAdmission()
         #if os(iOS)
         guard rollout.nativeCalls, let callRuntime else {
             throw NexusOutgoingCallError.unavailable
         }
+        recordOutgoingCallSideEffectAttemptForTesting()
         _ = try await callRuntime.startOutgoing(
             peerID: record.peerID,
             peerLabel: record.peerName,
@@ -1426,10 +2089,12 @@ public final class NexusAppCoordinator {
         peerLabel: String? = nil,
         video: Bool
     ) async throws {
+        try requireOutgoingCallAdmission()
         #if os(iOS)
         guard rollout.nativeCalls, let callRuntime else {
             throw NexusOutgoingCallError.unavailable
         }
+        recordOutgoingCallSideEffectAttemptForTesting()
         _ = try await callRuntime.startOutgoing(
             peerID: peerID,
             peerLabel: peerLabel,
@@ -1470,9 +2135,11 @@ public final class NexusAppCoordinator {
         // Logout owns notification teardown until its exact continuation
         // completes. Route-driven synchronizers must neither consume a newer
         // push sequence nor reopen authentication while that boundary is set.
-        guard !isTerminatingSession else { return }
+        guard mandatoryUpdateRequirement == nil,
+              !isTerminatingSession,
+              !isPrivacyCleanupBlocked
+        else { return }
         let attempt = beginSessionSynchronization(.notification)
-        guard mandatoryUpdateRequirement == nil else { return }
         guard isCurrentSessionSynchronization(attempt) else { return }
         switch attempt.route {
         case let .authenticated(profile):
@@ -1500,7 +2167,9 @@ public final class NexusAppCoordinator {
     }
 
     public func receiveFCMRegistrationToken(_ token: String?) {
-        guard mandatoryUpdateRequirement == nil,
+        guard NexusApplicationReleasePolicy
+                  .productionMessagePushEnrollmentEnabled,
+              mandatoryUpdateRequirement == nil,
               !isTerminatingSession,
               !isPrivacyCleanupBlocked
         else { return }
@@ -1509,28 +2178,349 @@ public final class NexusAppCoordinator {
         }
     }
 
+    /// Resolves foreground presentation from local account/session state only.
+    /// The Keychain read is actor-isolated but contains no network work. Any
+    /// eligible REST reconciliation is scheduled separately and never delays
+    /// UNUserNotificationCenter's presentation completion.
+    public func receiveForegroundRemoteNotification(
+        _ userInfo: [AnyHashable: Any]
+    ) async -> NexusForegroundNotificationPresentation {
+        guard !Task.isCancelled,
+              mandatoryUpdateRequirement == nil,
+              !isTerminatingSession,
+              !isPrivacyCleanupBlocked
+        else { return .none }
+
+        let payload = NexusPushPayloadParser.parse(userInfo)
+        guard let claimedAccountID = NexusNotificationAccountPolicy
+            .claimedAccountID(payload: payload),
+              let expectedSession = backgroundNotificationSessionSnapshot,
+              expectedSession.accountID == claimedAccountID
+        else { return .none }
+
+        guard !Task.isCancelled,
+              let credential = try? await vault.activeCredential(),
+              !Task.isCancelled,
+              credential.accountID == claimedAccountID,
+              backgroundNotificationSessionSnapshot == expectedSession,
+              NexusNotificationAccountPolicy.authorizedAccountID(
+                  payload: payload,
+                  authenticatedAccountID: backgroundNotificationAccountID,
+                  credentialAccountID: credential.accountID
+              ) == claimedAccountID
+        else { return .none }
+
+        let chat = authoritativeForegroundNotificationChat(
+            payload: payload,
+            accountID: claimedAccountID
+        )
+        let presentation = NexusForegroundNotificationPolicy.presentation(
+            payload: payload,
+            authenticatedAccountID: claimedAccountID,
+            credentialAccountID: credential.accountID,
+            visibleChatID: visibleForegroundNotificationChatID(
+                payload: payload,
+                accountID: claimedAccountID
+            ),
+            authoritativeChatIsMuted: chat?.isMuted,
+            authoritativeCategoryIsEnabled:
+                authoritativeForegroundNotificationCategoryEnabled(
+                    payload: payload,
+                    accountID: claimedAccountID,
+                    chat: chat
+                )
+        )
+
+        if !Task.isCancelled,
+           let request = NexusBackgroundNotificationRequest(payload: payload)
+        {
+            scheduleForegroundNotificationReconciliation(
+                request,
+                expectedSession: expectedSession,
+                expectedCredential: NexusBackgroundNotificationCredentialContext(
+                    accountID: credential.accountID,
+                    refreshToken: credential.tokenPair.refreshToken
+                )
+            )
+        }
+        return presentation
+    }
+
     public func receiveRemoteNotification(
         _ userInfo: [AnyHashable: Any],
         openedBySystemTap: Bool
     ) {
         guard mandatoryUpdateRequirement == nil else { return }
         let payload = NexusPushPayloadParser.parse(userInfo)
+        guard let claimedAccountID = NexusNotificationAccountPolicy
+            .claimedAccountID(payload: payload)
+        else { return }
         guard let route = NexusNotificationRouteParser.route(
             for: payload,
             openedBySystemTap: openedBySystemTap
         ) else { return }
+        guard let expectedSession = backgroundNotificationSessionSnapshot,
+              expectedSession.accountID == claimedAccountID
+        else { return }
         Task { [weak self, vault] in
-            guard let accountID = try? await vault.activeAccountID() else {
+            guard let credential = try? await vault.activeCredential(),
+                  credential.accountID == claimedAccountID
+            else {
                 return
             }
             await MainActor.run {
-                self?.enqueue(
+                guard let self,
+                      self.backgroundNotificationSessionSnapshot
+                          == expectedSession,
+                      NexusNotificationAccountPolicy.authorizedAccountID(
+                          payload: payload,
+                          authenticatedAccountID:
+                              self.backgroundNotificationAccountID,
+                          credentialAccountID: credential.accountID
+                      ) == claimedAccountID
+                else { return }
+                self.enqueue(
                     route,
                     source: .notificationTap,
-                    accountID: accountID
+                    accountID: claimedAccountID
                 )
             }
         }
+    }
+
+    /// Handles a silent/background APNs delivery without creating a
+    /// navigation intent. The push is only an invalidation signal: data is
+    /// accepted after the existing authenticated REST stores report an
+    /// authoritative completion for the exact current account.
+    public func receiveBackgroundRemoteNotification(
+        _ userInfo: [AnyHashable: Any]
+    ) async -> NexusBackgroundNotificationResult {
+        guard mandatoryUpdateRequirement == nil,
+              !isTerminatingSession,
+              !isPrivacyCleanupBlocked,
+              let request = NexusBackgroundNotificationRequest(
+                  payload: NexusPushPayloadParser.parse(userInfo)
+              )
+        else { return .noData }
+
+        return await backgroundNotificationProcessor.process(
+            request: request,
+            authenticatedSession: { [weak self] in
+                self?.backgroundNotificationSessionSnapshot
+            },
+            credentialContext: { [vault] in
+                guard let credential = try await vault.activeCredential()
+                else { return nil }
+                return NexusBackgroundNotificationCredentialContext(
+                    accountID: credential.accountID,
+                    refreshToken: credential.tokenPair.refreshToken
+                )
+            },
+            reconcile: { [weak self] in
+                guard let self else { return false }
+                return await self.reconcileBackgroundNotification(request)
+            }
+        )
+    }
+
+    private var backgroundNotificationAccountID: AccountID? {
+        guard mandatoryUpdateRequirement == nil,
+              !isTerminatingSession,
+              !isPrivacyCleanupBlocked,
+              case let .authenticated(profile) = authStore.route
+        else { return nil }
+        return AccountID(profile.userID.rawValue)
+    }
+
+    private var backgroundNotificationSessionSnapshot:
+        NexusSessionSynchronizationAttempt?
+    {
+        guard backgroundNotificationAccountID != nil else { return nil }
+        return sessionSynchronizationState.snapshot(
+            .notification,
+            route: authStore.route
+        )
+    }
+
+    private func visibleForegroundNotificationChatID(
+        payload: NexusPushPayload,
+        accountID: AccountID
+    ) -> String? {
+        guard payload.isMessageNotification,
+              let chatID = NexusNotificationAccountPolicy.boundedIdentifier(
+                  payload.chatID
+              ),
+              messagingStores[ConversationKey(
+                  accountID: accountID,
+                  chatID: ChatID(chatID)
+              )]?.isPresentationActive == true
+        else { return nil }
+        return chatID
+    }
+
+    /// Per-chat mute is used only after a successful authoritative chat-list
+    /// read and outside the optimistic mutation window. A cached/default or
+    /// in-flight value can render offline UI but cannot silently suppress a
+    /// foreground notification.
+    private func authoritativeForegroundNotificationChat(
+        payload: NexusPushPayload,
+        accountID: AccountID
+    ) -> ChatSummary? {
+        guard payload.isMessageNotification,
+              let chatID = NexusNotificationAccountPolicy.boundedIdentifier(
+                  payload.chatID
+              ),
+              let store = chatListStores[accountID],
+              store.dataOrigin == .remote,
+              let chat = store.chats.first(where: {
+                  $0.accountID == accountID
+                      && $0.chatID == ChatID(chatID)
+              }),
+              store.mutationAvailability(.mute, for: chat) != .inProgress
+        else { return nil }
+        return chat
+    }
+
+    private func authoritativeForegroundNotificationCategoryEnabled(
+        payload: NexusPushPayload,
+        accountID: AccountID,
+        chat: ChatSummary?
+    ) -> Bool? {
+        let category: NotificationCategory?
+        if payload.isCallNotification {
+            category = .calls
+        } else if payload.isMessageNotification {
+            if payload.notificationReason == "direct_mention"
+                || payload.notificationReason == "reply_mention"
+                || payload.event == "reply_mention"
+            {
+                category = .mentions
+            } else {
+                category = switch chat?.kind {
+                case .channel: .channels
+                case .personal, .secret, .group, .saved: .messages
+                case .unknown, nil: nil
+                }
+            }
+        } else {
+            category = nil
+        }
+
+        guard let category,
+              let store = notificationSettingsStores[accountID],
+              store.phase == .loaded,
+              store.source == .remote,
+              !store.isSaving,
+              store.warningMessage == nil,
+              store.errorMessage == nil
+        else { return nil }
+        return store.settings.isEnabled(category)
+    }
+
+    private func scheduleForegroundNotificationReconciliation(
+        _ request: NexusBackgroundNotificationRequest,
+        expectedSession: NexusSessionSynchronizationAttempt,
+        expectedCredential: NexusBackgroundNotificationCredentialContext
+    ) {
+        let broadRequest = request.broadeningChatScope
+        foregroundNotificationReconciliationQueue.enqueue(
+            stableKey: request.retainsCompletedReplay
+                ? request.replayKey : nil,
+            operation: { [weak self] in
+                await self?.performForegroundNotificationReconciliation(
+                    request,
+                    expectedSession: expectedSession,
+                    expectedCredential: expectedCredential
+                )
+            },
+            overflowOperation: { [weak self] in
+                await self?.performForegroundNotificationReconciliation(
+                    broadRequest,
+                    expectedSession: expectedSession,
+                    expectedCredential: expectedCredential
+                )
+            }
+        )
+    }
+
+    private func performForegroundNotificationReconciliation(
+        _ request: NexusBackgroundNotificationRequest,
+        expectedSession: NexusSessionSynchronizationAttempt,
+        expectedCredential: NexusBackgroundNotificationCredentialContext
+    ) async {
+        guard !Task.isCancelled,
+              backgroundNotificationSessionSnapshot == expectedSession,
+              let credential = try? await vault.activeCredential(),
+              NexusBackgroundNotificationCredentialContext(
+                  accountID: credential.accountID,
+                  refreshToken: credential.tokenPair.refreshToken
+              ) == expectedCredential,
+              !Task.isCancelled,
+              backgroundNotificationSessionSnapshot == expectedSession
+        else { return }
+
+        _ = await reconcileBackgroundNotification(request)
+
+        // A session/account switch cancels its stores, while this final
+        // boundary prevents late work from being retained as current.
+        guard !Task.isCancelled,
+              backgroundNotificationSessionSnapshot == expectedSession,
+              let current = try? await vault.activeCredential(),
+              NexusBackgroundNotificationCredentialContext(
+                  accountID: current.accountID,
+                  refreshToken: current.tokenPair.refreshToken
+              ) == expectedCredential
+        else { return }
+    }
+
+    private func cancelForegroundNotificationReconciliation() {
+        foregroundNotificationReconciliationQueue.cancelAll()
+    }
+
+    private func reconcileBackgroundNotification(
+        _ request: NexusBackgroundNotificationRequest
+    ) async -> Bool {
+        guard backgroundNotificationAccountID == request.accountID,
+              case let .authenticated(profile) = authStore.route,
+              profile.userID.rawValue == request.accountID.rawValue
+        else { return false }
+
+        var attemptedAuthoritativeRead = false
+        var allAuthoritativeReadsSucceeded = true
+
+        if request.plan.refreshesChats {
+            attemptedAuthoritativeRead = true
+            let store = chatListStores[request.accountID]
+                ?? chatListStore(for: profile.userID)
+            if !(await store.reconcileAuthoritatively()) {
+                allAuthoritativeReadsSucceeded = false
+            }
+            guard backgroundNotificationAccountID == request.accountID else {
+                return false
+            }
+        }
+
+        if request.plan.refreshesMessages {
+            let requestedChatID = request.chatID.map { ChatID($0) }
+            let stores: [MessagingStore] = messagingStores.compactMap {
+                key, store -> MessagingStore? in
+                guard key.accountID == request.accountID,
+                      requestedChatID == nil || key.chatID == requestedChatID,
+                      store.isPresentationActive
+                else { return nil }
+                return store
+            }
+            for store in stores {
+                attemptedAuthoritativeRead = true
+                if !(await store.reconcileAuthoritatively()) {
+                    allAuthoritativeReadsSucceeded = false
+                }
+                guard backgroundNotificationAccountID == request.accountID
+                else { return false }
+            }
+        }
+
+        return attemptedAuthoritativeRead && allAuthoritativeReadsSucceeded
     }
 
     public func receiveDeepLink(_ url: URL) {
@@ -1575,8 +2565,11 @@ public final class NexusAppCoordinator {
     }
 
     public func synchronizeCallSession() async {
+        guard mandatoryUpdateRequirement == nil,
+              !isTerminatingSession,
+              !isPrivacyCleanupBlocked
+        else { return }
         let attempt = beginSessionSynchronization(.call)
-        guard mandatoryUpdateRequirement == nil else { return }
         #if DEBUG
         guard !isDevelopmentPreview else { return }
         #endif
@@ -1673,8 +2666,11 @@ public final class NexusAppCoordinator {
     /// constructible; call terminal events are forwarded when that runtime is
     /// available.
     public func synchronizeRealtimeSession() async {
+        guard mandatoryUpdateRequirement == nil,
+              !isTerminatingSession,
+              !isPrivacyCleanupBlocked
+        else { return }
         let attempt = beginSessionSynchronization(.mainRealtime)
-        guard mandatoryUpdateRequirement == nil else { return }
         #if DEBUG
         guard !isDevelopmentPreview else { return }
         #endif
@@ -1874,6 +2870,7 @@ public final class NexusAppCoordinator {
     ) -> Bool {
         mandatoryUpdateRequirement == nil
             && !isTerminatingSession
+            && !isPrivacyCleanupBlocked
             && mainRealtimeAccountID == accountID
             && sessionSynchronizationState.authorizes(
                 attempt,
@@ -1909,9 +2906,10 @@ public final class NexusAppCoordinator {
     }
 
     /// Turns a durable WS event into a persistent REST-reconciliation marker
-    /// and cursor in one SQLite transaction. Unknown payload/event schemas are
-    /// deliberately not ACKed: handoff 0035 does not publish a complete
-    /// inbound event catalog, and silently advancing would make loss durable.
+    /// and cursor in one SQLite transaction. A bounded future event is ACKed
+    /// only after conservative invalidations and payload-free quarantine
+    /// evidence commit with that cursor. Malformed or account-mismatched known
+    /// envelopes still fail closed.
     private func commitMainRealtimeEvent(
         _ event: RealtimeDurableEvent,
         accountID: AccountID,
@@ -1920,29 +2918,28 @@ public final class NexusAppCoordinator {
         guard isAuthorizedMainRealtimeCallback(
             synchronizationAttempt,
             accountID: accountID
-        ),
-              let hint = MainRealtimeContentHintParser.parse(
-                  frame: event.payload,
-                  sessionID: accountID.rawValue
-              ).first
-        else { throw RealtimeProtocolError.invalidEvent }
-
-        let plan = MainRealtimeReconciliationPlan(hint: hint)
-        var scopes = plan.pendingScopeNames
-        if plan.invalidatesSession { scopes.insert("sessions") }
-        guard !scopes.isEmpty else {
-            throw RealtimeProtocolError.invalidEvent
-        }
+        ) else { throw CancellationError() }
+        let commitPlan = try MainRealtimeDurableCommitPlan(
+            event: event,
+            accountID: accountID
+        )
         let applied = try await database.commitRealtimeEvent(
             accountID: accountID,
             eventID: EventID(event.metadata.eventID),
             cursor: event.metadata.cursor,
-            pendingReconciliationScopes: scopes
+            pendingReconciliationScopes: commitPlan.scopes,
+            quarantineEvidence: commitPlan.quarantineEvidence
         )
         guard isAuthorizedMainRealtimeCallback(
             synchronizationAttempt,
             accountID: accountID
         ) else { throw CancellationError() }
+        if applied, commitPlan.quarantineEvidence != nil {
+            schedulePendingRealtimeReconciliation(
+                scopes: commitPlan.scopes,
+                accountID: accountID
+            )
+        }
         return applied ? .applied : .duplicate
     }
 
@@ -1956,11 +2953,13 @@ public final class NexusAppCoordinator {
             accountID: accountID
         ) else { return }
 
-        let resetScopes: Set<String>?
+        let resetScopes: Set<DurableRealtimeReconciliationScope>?
         let reconciledCursor: Int64?
         switch control {
         case let .replayResetRequired(reset):
-            resetScopes = Set(reset.scopes.map(\.rawValue))
+            resetScopes = Set(reset.scopes.map {
+                DurableRealtimeReconciliationScope($0.rawValue)
+            })
                 .union(["replay_reset"])
             reconciledCursor = reset.latestCursor
         case let .replayComplete(page) where page.resetRequired:
@@ -2008,10 +3007,48 @@ public final class NexusAppCoordinator {
     }
     #endif
 
+    private func establishAccountLogoutWriteQuarantine(
+        _ accountID: AccountID
+    ) -> Bool {
+        #if DEBUG
+        guard !accountLogoutCleanupTestFaults.contains(.quarantineInstall)
+        else { return false }
+        #endif
+        return database.quarantineAccountWritesForLogout(accountID)
+    }
+
+    private func clearAccountLogoutCleanupJournal() throws {
+        #if DEBUG
+        guard !accountLogoutCleanupTestFaults.contains(.journalClear) else {
+            throw NexusError.invariantViolation(
+                "Injected account logout journal finalization failure"
+            )
+        }
+        #endif
+        try accountLogoutCleanupJournal.clear()
+    }
+
     public func logout() {
         guard !isTerminatingSession,
-              case .authenticated = authStore.route
+              !isPrivacyCleanupBlocked,
+              case let .authenticated(profile) = authStore.route
         else { return }
+        let accountID = AccountID(profile.userID.rawValue)
+        let userID = profile.userID.rawValue
+        do {
+            try accountLogoutCleanupJournal.record(
+                try AccountLogoutCleanupMarker(
+                    userID: userID,
+                    requestedAt: Date()
+                )
+            )
+        } catch {
+            presentStartupWarning(
+                "Защищённый журнал выхода недоступен. Выход не начат; освободите место и повторите.",
+                source: .cleanupNotice
+            )
+            return
+        }
         isTerminatingSession = true
         let terminationID = UUID()
         sessionTerminationID = terminationID
@@ -2019,16 +3056,31 @@ public final class NexusAppCoordinator {
         let notificationTeardown =
             beginSessionSynchronization(.notification)
         pendingAppRoute = nil
-        let notificationAccountID: AccountID? = if case let .authenticated(
-            profile
-        ) = authStore.route {
-            AccountID(profile.userID.rawValue)
-        } else {
-            nil
-        }
         recoverStartupWarning(from: .mainRealtime)
         recoverStartupWarning(from: .callSession)
-        stopAndDiscardSessionStores()
+        guard establishAccountLogoutWriteQuarantine(accountID) else {
+            do {
+                // No account-local purge has started, so this is the only
+                // reversible abort point. Remove the intent before returning
+                // to the authenticated UI; otherwise a later launch would
+                // unexpectedly replay an exit which the UI reported aborted.
+                try clearAccountLogoutCleanupJournal()
+                presentStartupWarning(
+                    "Не удалось установить безопасную границу выхода. Локальные данные не изменены.",
+                    source: .cleanupNotice
+                )
+            } catch {
+                // The durable intent may still exist. Do not present this as
+                // an ordinary cancelled logout or allow a new session to race
+                // its eventual replay.
+                blockPrivacyCleanup(
+                    "Безопасную границу выхода установить не удалось, а журнал выхода нельзя отменить. Вход заблокирован до повторной проверки."
+                )
+            }
+            finishSessionTermination(id: terminationID)
+            return
+        }
+        let sessionBarrier = beginStopAndDiscardSessionStoresBarrier()
         #if os(iOS)
         let runtime = callRuntime
         let realtime = mainRealtime
@@ -2036,63 +3088,194 @@ public final class NexusAppCoordinator {
         let realtimeLane = mainRealtimeSynchronizationLane
         let callLane = callSessionSynchronizationLane
         Task { @MainActor [weak self] in
-            if let notificationAccountID {
-                await pushRegistration.unregister(
-                    accountID: notificationAccountID,
-                    synchronizationSequence:
-                        notificationTeardown.generation
-                )
-            } else {
-                await pushRegistration.cancel(
-                    synchronizationSequence:
-                        notificationTeardown.generation
-                )
-            }
+            guard let self, self.sessionTerminationID == terminationID
+            else { return }
+            await sessionBarrier.value
+            await pushRegistration.unregister(
+                accountID: accountID,
+                synchronizationSequence: notificationTeardown.generation
+            )
             await realtimeLane.run {
                 await realtime.stop()
             }
-            self?.mainRealtimeAccountID = nil
+            self.mainRealtimeAccountID = nil
             await callLane.run {
                 await runtime?.stopAuthenticatedSession(
                     unregisterToken: true
                 )
             }
-            self?.callRuntimeAccountID = nil
-            self?.callRuntimeTargetAccountID = nil
-            self?.authStore.logout { [weak self] _ in
-                self?.finishSessionTermination(id: terminationID)
-            }
+            self.callRuntimeAccountID = nil
+            self.callRuntimeTargetAccountID = nil
+            guard await self.purgeLoggedOutAccountState(
+                accountID: accountID,
+                userID: userID,
+                terminationID: terminationID
+            ) else { return }
+            self.beginLogoutCredentialTransition(
+                accountID: accountID,
+                terminationID: terminationID
+            )
         }
         #else
         let pushRegistration = pushRegistration
         Task { @MainActor [weak self] in
-            if let notificationAccountID {
-                await pushRegistration.unregister(
-                    accountID: notificationAccountID,
-                    synchronizationSequence:
-                        notificationTeardown.generation
-                )
-            } else {
-                await pushRegistration.cancel(
-                    synchronizationSequence:
-                        notificationTeardown.generation
-                )
-            }
-            self?.authStore.logout { [weak self] _ in
-                self?.finishSessionTermination(id: terminationID)
-            }
+            guard let self, self.sessionTerminationID == terminationID
+            else { return }
+            await sessionBarrier.value
+            await pushRegistration.unregister(
+                accountID: accountID,
+                synchronizationSequence: notificationTeardown.generation
+            )
+            guard await self.purgeLoggedOutAccountState(
+                accountID: accountID,
+                userID: userID,
+                terminationID: terminationID
+            ) else { return }
+            self.beginLogoutCredentialTransition(
+                accountID: accountID,
+                terminationID: terminationID
+            )
         }
         #endif
+    }
+
+    private func purgeLoggedOutAccountState(
+        accountID: AccountID,
+        userID: String,
+        terminationID: UUID
+    ) async -> Bool {
+        do {
+            try await performLoggedOutAccountLocalPurge(
+                accountID: accountID,
+                userID: userID
+            )
+            return true
+        } catch {
+            guard sessionTerminationID == terminationID else { return false }
+            // The database transaction may already have committed before a
+            // later preference/file cleanup failed. Keep both the durable
+            // intent and write quarantine: returning to an authenticated,
+            // writable generation here could resurrect a partially purged
+            // account and would make the next-launch replay surprising.
+            blockPrivacyCleanup(
+                "Локальная очистка выхода завершилась не полностью. Вход заблокирован, очистка будет повторена."
+            )
+            finishSessionTermination(id: terminationID)
+            return false
+        }
+    }
+
+    private func performLoggedOutAccountLocalPurge(
+        accountID: AccountID,
+        userID: String
+    ) async throws {
+        guard try await database.purgeLoggedOutAccount(accountID) else {
+            throw NexusError.invariantViolation(
+                "Logout purge requires an active account quarantine"
+            )
+        }
+        #if DEBUG
+        if accountLogoutCleanupTestFaults.contains(.afterDatabasePurge) {
+            throw NexusError.invariantViolation(
+                "Injected post-database account logout cleanup failure"
+            )
+        }
+        #endif
+        try NativeAccountPreferencePurger.purgeAccount(userID: userID)
+        try await NexusChatBackgroundImageStore.shared.remove(
+            accountID: userID
+        )
+    }
+
+    private func beginLogoutCredentialTransition(
+        accountID: AccountID,
+        terminationID: UUID
+    ) {
+        #if DEBUG
+        if accountLogoutCleanupTestFaults.contains(.credentialCancelled) {
+            finishLogoutCredentialTransition(
+                outcome: .cancelled,
+                accountID: accountID,
+                terminationID: terminationID
+            )
+            return
+        }
+        if accountLogoutCleanupTestFaults.contains(.credentialFailed) {
+            finishLogoutCredentialTransition(
+                outcome: .failed,
+                accountID: accountID,
+                terminationID: terminationID
+            )
+            return
+        }
+        #endif
+        authStore.logout { [weak self] outcome in
+            self?.finishLogoutCredentialTransition(
+                outcome: outcome,
+                accountID: accountID,
+                terminationID: terminationID
+            )
+        }
+    }
+
+    private func finishLogoutCredentialTransition(
+        outcome: AuthLogoutOutcome,
+        accountID: AccountID,
+        terminationID: UUID
+    ) {
+        guard sessionTerminationID == terminationID else { return }
+        guard outcome == .succeeded else {
+            // AuthRepository can fail before credential removal, or its task
+            // can be cancelled after removal. Neither outcome proves which
+            // side of that boundary committed, so retain the marker and gate
+            // until startup replay can idempotently converge both states.
+            blockPrivacyCleanup(
+                outcome == .cancelled
+                    ? "Завершение выхода было прервано. Вход заблокирован, безопасная очистка будет повторена."
+                    : "Защищённое хранилище не подтвердило завершение выхода. Вход заблокирован, очистка будет повторена."
+            )
+            finishSessionTermination(id: terminationID)
+            return
+        }
+
+        do {
+            try clearAccountLogoutCleanupJournal()
+        } catch {
+            // Credential removal may already be durable. Keep the account
+            // non-writable until the still-present intent is replayed and
+            // successfully finalized.
+            blockPrivacyCleanup(
+                "Выход завершён, но защищённую транзакцию очистки не удалось закрыть. Вход остаётся заблокированным."
+            )
+            finishSessionTermination(id: terminationID)
+            return
+        }
+
+        // This is the sole success release point: purge, credential removal,
+        // and journal finalization have all completed.
+        database.releaseAccountWriteQuarantineAfterLogout(accountID)
+        finishSessionTermination(id: terminationID)
     }
 
     private func finishSessionTermination(id: UUID) {
         guard sessionTerminationID == id else { return }
         sessionTerminationID = nil
         isTerminatingSession = false
+        let waiters = sessionTerminationWaiters
+        sessionTerminationWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters { waiter.resume() }
+        guard !isPrivacyCleanupBlocked else { return }
         Task { @MainActor [weak self] in
             await self?.synchronizeNotificationSession()
             await self?.synchronizeRealtimeSession()
             await self?.synchronizeCallSession()
+        }
+    }
+
+    func waitUntilSessionTerminationCompletes() async {
+        guard isTerminatingSession else { return }
+        await withCheckedContinuation { continuation in
+            sessionTerminationWaiters.append(continuation)
         }
     }
 
@@ -2162,22 +3345,45 @@ public final class NexusAppCoordinator {
         await finishSessionInvalidation(accountID: accountID)
     }
 
-    private func finishSessionInvalidation(accountID: AccountID) async {
-        guard authStore.applySessionInvalidation(for: accountID) else { return }
-        sessionSynchronizationState.invalidateAll()
-        stopAndDiscardSessionStores()
-        // Route-scoped synchronizers serialize behind any already-started
-        // operation and re-read the now-current route. If a new account wins
-        // during these awaits, its newer attempt supersedes this teardown.
-        await synchronizeNotificationSession()
-        await synchronizeRealtimeSession()
-        await synchronizeCallSession()
+    func finishSessionInvalidation(accountID: AccountID) async {
+        // An explicit logout already owns the same durable cleanup intent.
+        // Never race its credential transition or release its quarantine.
+        guard !isTerminatingSession, !isPrivacyCleanupBlocked,
+              case let .authenticated(profile) = authStore.route,
+              profile.userID.rawValue == accountID.rawValue
+        else { return }
+        do {
+            try accountLogoutCleanupJournal.record(
+                try AccountLogoutCleanupMarker(
+                    userID: accountID.rawValue,
+                    requestedAt: Date()
+                )
+            )
+        } catch {
+            _ = authStore.applySessionInvalidation(for: accountID)
+            blockPrivacyCleanup(
+                "Сессия отозвана, но защищённый журнал локальной очистки недоступен. Вход заблокирован."
+            )
+            return
+        }
+        guard authStore.applySessionInvalidation(for: accountID) else {
+            try? clearAccountLogoutCleanupJournal()
+            return
+        }
+        pendingAppRoute = nil
+        _ = await resumePendingLogoutCleanup()
     }
 
     private func stopAndDiscardSessionStores() {
+        localeSession.deactivateAccount()
+        appLockStartupPrefetch.cancelAll()
+        cancelForegroundNotificationReconciliation()
         for task in realtimeRefreshTasks.values { task.cancel() }
         realtimeRefreshTasks.removeAll()
         realtimeRefreshGenerations.removeAll()
+        for task in accountPersistenceTasks.values { task.cancel() }
+        accountPersistenceTasks.removeAll()
+        resetProfileProjectionPersistenceState()
         replayResetRegistry.removeAll()
         #if os(iOS)
         mainRealtimeSynchronizationAttempt = nil
@@ -2197,9 +3403,84 @@ public final class NexusAppCoordinator {
         communityStores.removeAll()
         for store in profileStores.values { store.cancel() }
         profileStores.removeAll()
+        profileStoreLocaleGenerations.removeAll()
         for store in notificationSettingsStores.values { store.cancel() }
         notificationSettingsStores.removeAll()
         storyStores.removeAll()
+    }
+
+    /// Strong account-exit boundary. Every cancellation happens before the
+    /// first suspension; returned producer handles are then joined while the
+    /// database write quarantine remains installed by the caller.
+    private func beginStopAndDiscardSessionStoresBarrier()
+        -> Task<Void, Never>
+    {
+        localeSession.deactivateAccount()
+        let appLockStartupPrefetchBarrier =
+            appLockStartupPrefetch.beginCancellationBarrier()
+        #if DEBUG
+        accountExitTeardownCountForTesting += 1
+        #endif
+        let foregroundBarrier =
+            foregroundNotificationReconciliationQueue
+                .beginCancellationBarrier()
+        let navigationRestorationBarrier =
+            navigationRestorationPersistenceLane
+                .beginCancellationBarrier()
+        let realtimeTasks = Array(realtimeRefreshTasks.values)
+        for task in realtimeTasks { task.cancel() }
+        realtimeRefreshTasks.removeAll()
+        realtimeRefreshGenerations.removeAll()
+        let persistenceTasks = Array(accountPersistenceTasks.values)
+        for task in persistenceTasks { task.cancel() }
+        accountPersistenceTasks.removeAll()
+        resetProfileProjectionPersistenceState()
+        replayResetRegistry.removeAll()
+        #if os(iOS)
+        mainRealtimeSynchronizationAttempt = nil
+        #endif
+
+        let barriers = chatListStores.values.map {
+            $0.beginCancellationBarrier()
+        } + messagingStores.values.map {
+            $0.beginRevocationBarrier()
+        } + accountDeletionStores.values.map {
+            $0.beginCancellationBarrier()
+        } + callHistoryStores.values.map {
+            $0.beginCancellationBarrier()
+        } + communityStores.values.map {
+            $0.beginCancellationBarrier()
+        } + profileStores.values.map {
+            $0.beginCancellationBarrier()
+        } + notificationSettingsStores.values.map {
+            $0.beginCancellationBarrier()
+        }
+
+        chatListStores.removeAll()
+        messagingStores.removeAll()
+        messagingStoreContexts.removeAll()
+        messagingStoreAccess.removeAll()
+        attachmentUploadLimitProviders.removeAll()
+        accountDeletionStores.removeAll()
+        callHistoryStores.removeAll()
+        communityStores.removeAll()
+        profileStores.removeAll()
+        profileStoreLocaleGenerations.removeAll()
+        notificationSettingsStores.removeAll()
+        // Story operations own no native persistence. Realtime/background
+        // callers which can advance the checkpoint are joined below.
+        storyStores.removeAll()
+
+        let backgroundNotificationProcessor = backgroundNotificationProcessor
+        return Task { @MainActor in
+            await appLockStartupPrefetchBarrier.value
+            await navigationRestorationBarrier.value
+            for task in realtimeTasks { await task.value }
+            for task in persistenceTasks { await task.value }
+            for barrier in barriers { await barrier.value }
+            await foregroundBarrier.value
+            await backgroundNotificationProcessor.waitUntilIdle()
+        }
     }
 
     /// A main-WebSocket frame is only an invalidation signal. The actual chat
@@ -2232,29 +3513,34 @@ public final class NexusAppCoordinator {
     }
 
     private func schedulePendingRealtimeReconciliation(
-        scopes: Set<String>,
-        accountID: AccountID
+        scopes: Set<DurableRealtimeReconciliationScope>,
+        accountID: AccountID,
+        checkpointCASRetryAttempt: Int = 0
     ) {
-        let plan = MainRealtimeReconciliationPlan(
-            pendingScopeNames: scopes
-        )
-        guard plan.hasRefreshWork
-                || (plan.requiresReplayResetCompletion
-                    && replayResetRegistry.contains(accountID: accountID))
-        else { return }
-        scheduleRealtimeReconciliation(
-            plan: plan,
-            accountID: accountID,
-            chatID: nil,
-            sessionID: accountID.rawValue
-        )
+        for request in MainRealtimeReconciliationScopePlanner
+            .pendingRequests(scopes: scopes)
+        {
+            let plan = request.plan
+            guard plan.hasRefreshWork
+                    || (plan.requiresReplayResetCompletion
+                        && replayResetRegistry.contains(accountID: accountID))
+            else { continue }
+            scheduleRealtimeReconciliation(
+                plan: plan,
+                accountID: accountID,
+                chatID: request.chatID?.rawValue,
+                sessionID: accountID.rawValue,
+                checkpointCASRetryAttempt: checkpointCASRetryAttempt
+            )
+        }
     }
 
     private func scheduleRealtimeReconciliation(
         plan: MainRealtimeReconciliationPlan,
         accountID: AccountID,
         chatID: String?,
-        sessionID: String
+        sessionID: String,
+        checkpointCASRetryAttempt: Int = 0
     ) {
         let key = MainRealtimeRefreshKey(
             accountID: accountID,
@@ -2298,11 +3584,16 @@ public final class NexusAppCoordinator {
             ) else { return }
 
             let expectedCursor = checkpoint.appliedCursor
-            let durableRequestedScopes = plan.requestedScopeNames
-                .intersection(checkpoint.pendingReconciliationScopes)
+            var expectedCausalRevision = checkpoint.causalRevision
+            let durableRequestedScopes = MainRealtimeReconciliationScopePlanner
+                .requestedScopes(
+                    from: checkpoint.pendingReconciliationScopes,
+                    names: plan.requestedScopeNames,
+                    chatID: chatID.map { ChatID($0) }
+                )
             let isReplayReset = checkpoint.pendingReconciliationScopes
                 .contains("replay_reset")
-            var reconciledScopes = Set<String>()
+            var reconciledScopes = Set<DurableRealtimeReconciliationScope>()
 
             var chatSynchronizationSucceeded = !plan.refreshesChats
             if plan.refreshesChats {
@@ -2347,28 +3638,7 @@ public final class NexusAppCoordinator {
             }
 
             if plan.refreshesMessages {
-                var durableProjectionWasInvalidated = false
-                if isReplayReset,
-                   durableRequestedScopes.contains("messages")
-                {
-                    do {
-                        try await self.database
-                            .invalidateAuthoritativeMessageProjection(
-                                accountID: accountID
-                            )
-                        durableProjectionWasInvalidated = true
-                    } catch {
-                        durableProjectionWasInvalidated = false
-                    }
-                    guard self.authorizesRealtimeReconciliation(
-                        accountID: accountID,
-                        sessionID: sessionID,
-                        key: key,
-                        requestID: requestID
-                    ) else { return }
-                }
-
-                let stores: [MessagingStore]
+                let stores: [(chatID: ChatID, store: MessagingStore)]
                 if let chatID {
                     let value = ChatID(chatID)
                     stores = self.messagingStores.compactMap {
@@ -2377,7 +3647,7 @@ public final class NexusAppCoordinator {
                               storeKey.chatID == value,
                               store.isPresentationActive
                         else { return nil }
-                        return store
+                        return (storeKey.chatID, store)
                     }
                 } else {
                     stores = self.messagingStores.compactMap {
@@ -2385,11 +3655,11 @@ public final class NexusAppCoordinator {
                         guard storeKey.accountID == accountID,
                               store.isPresentationActive
                         else { return nil }
-                        return store
+                        return (storeKey.chatID, store)
                     }
                 }
                 var remoteSynchronizationSucceeded = true
-                for store in stores {
+                for (_, store) in stores {
                     if !(await store.reconcileAuthoritatively()) {
                         remoteSynchronizationSucceeded = false
                     }
@@ -2400,16 +3670,62 @@ public final class NexusAppCoordinator {
                         requestID: requestID
                     ) else { return }
                 }
-                let messageSynchronizationSucceeded = if isReplayReset {
-                    durableProjectionWasInvalidated
-                        && remoteSynchronizationSucceeded
-                } else {
-                    !stores.isEmpty && remoteSynchronizationSucceeded
+
+                let durableMessageScopes = durableRequestedScopes.filter {
+                    $0.projection == "messages"
                 }
-                if messageSynchronizationSucceeded {
-                    reconciledScopes.formUnion(
-                        durableRequestedScopes.intersection(["messages"])
-                    )
+                let exactMessageScopes = durableMessageScopes.filter {
+                    !$0.isBroad
+                }
+                if !exactMessageScopes.isEmpty,
+                   !stores.isEmpty,
+                   remoteSynchronizationSucceeded
+                {
+                    reconciledScopes.formUnion(exactMessageScopes)
+                }
+
+                let broadMessages = DurableRealtimeReconciliationScope(
+                    "messages"
+                )
+                if durableMessageScopes.contains(broadMessages),
+                   remoteSynchronizationSucceeded
+                {
+                    do {
+                        let result = try await self.database
+                            .markBroadRealtimeMessagesReconciled(
+                                accountID: accountID,
+                                refreshedChatIDs: Set(stores.map(\.chatID)),
+                                ifAppliedCursorEquals: expectedCursor,
+                                ifCausalRevisionEquals:
+                                    expectedCausalRevision
+                            )
+                        switch result {
+                        case let .applied(causalRevision),
+                             let .alreadyReconciled(causalRevision),
+                             let .retainedDueToScopeLimit(causalRevision):
+                            expectedCausalRevision = causalRevision
+                        case .checkpointConflict:
+                            await self
+                                .retryRealtimeReconciliationAfterCASConflict(
+                                    accountID: accountID,
+                                    sessionID: sessionID,
+                                    key: key,
+                                    requestID: requestID,
+                                    attempt: checkpointCASRetryAttempt
+                                )
+                            return
+                        }
+                    } catch {
+                        // Keep the broad marker durable. Every later chat open
+                        // re-enters this path; cached history and outbox rows
+                        // remain visible throughout recovery.
+                    }
+                    guard self.authorizesRealtimeReconciliation(
+                        accountID: accountID,
+                        sessionID: sessionID,
+                        key: key,
+                        requestID: requestID
+                    ) else { return }
                 }
             }
 
@@ -2573,19 +3889,30 @@ public final class NexusAppCoordinator {
 
             reconciledScopes.remove("replay_reset")
             if !reconciledScopes.isEmpty {
-                let cursorStayedCurrent: Bool
+                let nextRevision: Int64?
                 do {
-                    cursorStayedCurrent = try await self.database
+                    nextRevision = try await self.database
                         .markRealtimeReconciled(
                             accountID: accountID,
                             scopes: reconciledScopes,
-                            ifAppliedCursorEquals: expectedCursor
+                            ifAppliedCursorEquals: expectedCursor,
+                            ifCausalRevisionEquals: expectedCausalRevision
                         )
                 } catch {
                     return
                 }
-                guard cursorStayedCurrent,
-                      self.authorizesRealtimeReconciliation(
+                guard let nextRevision else {
+                    await self.retryRealtimeReconciliationAfterCASConflict(
+                        accountID: accountID,
+                        sessionID: sessionID,
+                        key: key,
+                        requestID: requestID,
+                        attempt: checkpointCASRetryAttempt
+                    )
+                    return
+                }
+                expectedCausalRevision = nextRevision
+                guard self.authorizesRealtimeReconciliation(
                           accountID: accountID,
                           sessionID: sessionID,
                           key: key,
@@ -2596,13 +3923,64 @@ public final class NexusAppCoordinator {
 
             guard isReplayReset else { return }
             #if os(iOS)
-            await self.completeReplayResetIfPossible(
+            let replayResetCompleted = await self
+                .completeReplayResetIfPossible(
                 accountID: accountID,
                 sessionID: sessionID,
-                expectedCursor: expectedCursor
+                expectedCursor: expectedCursor,
+                expectedCausalRevision: expectedCausalRevision
             )
+            if !replayResetCompleted {
+                await self.retryRealtimeReconciliationAfterCASConflict(
+                    accountID: accountID,
+                    sessionID: sessionID,
+                    key: key,
+                    requestID: requestID,
+                    attempt: checkpointCASRetryAttempt
+                )
+            }
             #endif
         }
+    }
+
+    /// A competing chat/event may legitimately win the global checkpoint CAS.
+    /// Re-read once per bounded attempt and rebuild work from durable scopes so
+    /// disjoint requests cannot strand one another until the next socket event.
+    private func retryRealtimeReconciliationAfterCASConflict(
+        accountID: AccountID,
+        sessionID: String,
+        key: MainRealtimeRefreshKey,
+        requestID: UUID,
+        attempt: Int
+    ) async {
+        guard attempt < Self.maximumRealtimeCheckpointCASRetries,
+              authorizesRealtimeReconciliation(
+                  accountID: accountID,
+                  sessionID: sessionID,
+                  key: key,
+                  requestID: requestID
+              )
+        else { return }
+        let checkpoint: RealtimeCheckpoint
+        do {
+            checkpoint = try await database.realtimeCheckpoint(
+                accountID: accountID
+            )
+        } catch {
+            return
+        }
+        guard authorizesRealtimeReconciliation(
+            accountID: accountID,
+            sessionID: sessionID,
+            key: key,
+            requestID: requestID
+        ), !checkpoint.pendingReconciliationScopes.isEmpty
+        else { return }
+        schedulePendingRealtimeReconciliation(
+            scopes: checkpoint.pendingReconciliationScopes,
+            accountID: accountID,
+            checkpointCASRetryAttempt: attempt + 1
+        )
     }
 
     private func authorizesRealtimeReconciliation(
@@ -2614,6 +3992,7 @@ public final class NexusAppCoordinator {
         guard !Task.isCancelled,
               mandatoryUpdateRequirement == nil,
               !isTerminatingSession,
+              !isPrivacyCleanupBlocked,
               accountID.rawValue == sessionID,
               realtimeRefreshGenerations[key] == requestID,
               case let .authenticated(current) = authStore.route,
@@ -2630,23 +4009,25 @@ public final class NexusAppCoordinator {
     private func completeReplayResetIfPossible(
         accountID: AccountID,
         sessionID: String,
-        expectedCursor: Int64?
-    ) async {
+        expectedCursor: Int64?,
+        expectedCausalRevision: Int64
+    ) async -> Bool {
         guard let boundary = activeReplayResetBoundary(
             accountID: accountID,
             sessionID: sessionID
-        ) else { return }
+        ) else { return false }
         let completed: Bool
         do {
             completed = try await database.completeRealtimeReplayReset(
                 accountID: accountID,
                 reconciledCursor: boundary.cursor,
-                ifAppliedCursorEquals: expectedCursor
+                ifAppliedCursorEquals: expectedCursor,
+                ifCausalRevisionEquals: expectedCausalRevision
             )
         } catch {
-            return
+            return false
         }
-        guard completed else { return }
+        guard completed else { return false }
         // SQLite now owns the reset cursor and no longer has a retry marker.
         // From this point onward presentation-task cancellation is irrelevant:
         // either this exact reset generation completes the transport handoff,
@@ -2680,6 +4061,7 @@ public final class NexusAppCoordinator {
                 self.presentMainRealtimeRecoveryNotice()
             }
         }
+        return true
     }
 
     private func activeReplayResetBoundary(
@@ -2704,6 +4086,7 @@ public final class NexusAppCoordinator {
     ) -> Bool {
         guard mandatoryUpdateRequirement == nil,
               !isTerminatingSession,
+              !isPrivacyCleanupBlocked,
               mainRealtimeAccountID == accountID,
               accountID.rawValue == sessionID,
               let attempt = mainRealtimeSynchronizationAttempt,
@@ -2771,7 +4154,7 @@ public final class NexusAppCoordinator {
     private func resumePendingRealtimeReconciliation(
         accountID: AccountID
     ) {
-        Task { @MainActor [weak self] in
+        scheduleAccountPersistenceTask { @MainActor [weak self] in
             guard let self, self.mandatoryUpdateRequirement == nil,
                   case let .authenticated(profile) = self.authStore.route,
                   profile.userID.rawValue == accountID.rawValue
@@ -2780,6 +4163,12 @@ public final class NexusAppCoordinator {
                 let checkpoint = try await self.database.realtimeCheckpoint(
                     accountID: accountID
                 )
+                guard !Task.isCancelled,
+                      !self.isTerminatingSession,
+                      !self.isPrivacyCleanupBlocked,
+                      case let .authenticated(current) = self.authStore.route,
+                      current.userID.rawValue == accountID.rawValue
+                else { return }
                 let pending = checkpoint.pendingReconciliationScopes
                 guard !pending.isEmpty else { return }
                 self.schedulePendingRealtimeReconciliation(
@@ -2790,6 +4179,16 @@ public final class NexusAppCoordinator {
                 // The durable marker is unchanged and session startup or the
                 // next event will retry it.
             }
+        }
+    }
+
+    private func scheduleAccountPersistenceTask(
+        _ operation: @escaping @MainActor @Sendable () async -> Void
+    ) {
+        let id = UUID()
+        accountPersistenceTasks[id] = Task { @MainActor [weak self] in
+            await operation()
+            self?.accountPersistenceTasks[id] = nil
         }
     }
 
@@ -2868,39 +4267,104 @@ public final class NexusAppCoordinator {
         }
     }
 
+    /// Replays an explicit logout which may have been interrupted after an
+    /// independent session invalidation removed the credential. This marker
+    /// authorizes only reversible account cache cleanup; E2EE state is never
+    /// touched here.
+    private func resumePendingLogoutCleanup() async -> Bool {
+        let marker: AccountLogoutCleanupMarker
+        do {
+            guard let pending = try accountLogoutCleanupJournal.pendingMarker()
+            else { return false }
+            marker = pending
+        } catch {
+            blockPrivacyCleanup(
+                "Журнал незавершённого выхода повреждён. Вход заблокирован до безопасной проверки локальных данных."
+            )
+            return true
+        }
+
+        beginPrivacyCleanup()
+        let accountID = AccountID(marker.userID)
+        guard establishAccountLogoutWriteQuarantine(accountID) else {
+            blockPrivacyCleanup(
+                "Не удалось восстановить безопасную границу незавершённого выхода."
+            )
+            return true
+        }
+        let notificationTeardown =
+            beginSessionSynchronization(.notification)
+        let sessionBarrier = beginStopAndDiscardSessionStoresBarrier()
+        await sessionBarrier.value
+        await pushRegistration.unregister(
+            accountID: accountID,
+            synchronizationSequence: notificationTeardown.generation
+        )
+
+        #if os(iOS)
+        let realtime = mainRealtime
+        await mainRealtimeSynchronizationLane.run {
+            await realtime.stop()
+        }
+        mainRealtimeAccountID = nil
+        let runtime = callRuntime
+        await callSessionSynchronizationLane.run {
+            await runtime?.stopAuthenticatedSession(unregisterToken: true)
+        }
+        callRuntimeAccountID = nil
+        callRuntimeTargetAccountID = nil
+        #endif
+
+        do {
+            try await performLoggedOutAccountLocalPurge(
+                accountID: accountID,
+                userID: marker.userID
+            )
+            try await vault.savePendingChallenge(nil)
+            try await vault.savePendingProfileCredential(nil)
+            try await vault.removeAccount(accountID)
+            try clearAccountLogoutCleanupJournal()
+        } catch {
+            blockPrivacyCleanup(
+                "Незавершённый выход обнаружен. Локальная очистка будет повторена до безопасного завершения."
+            )
+            return true
+        }
+
+        database.releaseAccountWriteQuarantineAfterLogout(accountID)
+        authStore.finishConfirmedAccountDeletion()
+        isPrivacyCleanupBlocked = false
+        isPrepared = true
+        presentStartupWarning(
+            "Незавершённый выход безопасно завершён.",
+            source: .cleanupNotice
+        )
+        return true
+    }
+
     @discardableResult
     private func completeEmergencyDeletionCleanup() async -> Bool {
         beginPrivacyCleanup()
-        for task in realtimeRefreshTasks.values { task.cancel() }
-        realtimeRefreshTasks.removeAll()
-        realtimeRefreshGenerations.removeAll()
-        replayResetRegistry.removeAll()
-        #if os(iOS)
-        mainRealtimeSynchronizationAttempt = nil
-        #endif
-        for store in chatListStores.values { store.cancel() }
-        for store in messagingStores.values { store.revoke() }
-        for store in accountDeletionStores.values { store.cancel() }
-        for store in callHistoryStores.values { store.cancel() }
-        for store in communityStores.values { store.cancel() }
-        for store in profileStores.values { store.cancel() }
-        for store in notificationSettingsStores.values { store.cancel() }
-        chatListStores.removeAll()
-        messagingStores.removeAll()
-        messagingStoreContexts.removeAll()
-        messagingStoreAccess.removeAll()
-        attachmentUploadLimitProviders.removeAll()
-        accountDeletionStores.removeAll()
-        callHistoryStores.removeAll()
-        communityStores.removeAll()
-        profileStores.removeAll()
-        notificationSettingsStores.removeAll()
-        storyStores.removeAll()
+        let notificationTeardown =
+            beginSessionSynchronization(.notification)
+        let sessionBarrier = beginStopAndDiscardSessionStoresBarrier()
+        await sessionBarrier.value
+        await pushRegistration.cancelAndWait(
+            synchronizationSequence: notificationTeardown.generation
+        )
 
         #if os(iOS)
-        await mainRealtime.stop()
+        let realtime = mainRealtime
+        await mainRealtimeSynchronizationLane.run {
+            await realtime.stop()
+        }
         mainRealtimeAccountID = nil
-        await callRuntime?.stopAuthenticatedSession(unregisterToken: true)
+        let runtime = callRuntime
+        await callSessionSynchronizationLane.run {
+            await runtime?.stopAuthenticatedSession(unregisterToken: true)
+        }
+        callRuntimeAccountID = nil
+        callRuntimeTargetAccountID = nil
         #endif
 
         var cleanupFailed = false
@@ -2967,35 +4431,27 @@ public final class NexusAppCoordinator {
     ) async {
         beginPrivacyCleanup()
         let accountID = AccountID(userID)
-
-        for task in realtimeRefreshTasks.values { task.cancel() }
-        realtimeRefreshTasks.removeAll()
-        realtimeRefreshGenerations.removeAll()
-        replayResetRegistry.removeAll()
-        #if os(iOS)
-        mainRealtimeSynchronizationAttempt = nil
-        #endif
-        for store in chatListStores.values { store.cancel() }
-        for store in messagingStores.values { store.revoke() }
-        chatListStores.removeAll()
-        messagingStores.removeAll()
-        messagingStoreContexts.removeAll()
-        messagingStoreAccess.removeAll()
-        attachmentUploadLimitProviders.removeAll()
-        for store in callHistoryStores.values { store.cancel() }
-        for store in communityStores.values { store.cancel() }
-        for store in profileStores.values { store.cancel() }
-        for store in notificationSettingsStores.values { store.cancel() }
-        callHistoryStores.removeAll()
-        communityStores.removeAll()
-        profileStores.removeAll()
-        notificationSettingsStores.removeAll()
-        storyStores.removeAll()
+        let notificationTeardown =
+            beginSessionSynchronization(.notification)
+        let sessionBarrier = beginStopAndDiscardSessionStoresBarrier()
+        await sessionBarrier.value
+        await pushRegistration.unregister(
+            accountID: accountID,
+            synchronizationSequence: notificationTeardown.generation
+        )
 
         #if os(iOS)
-        await mainRealtime.stop()
+        let realtime = mainRealtime
+        await mainRealtimeSynchronizationLane.run {
+            await realtime.stop()
+        }
         mainRealtimeAccountID = nil
-        await callRuntime?.stopAuthenticatedSession(unregisterToken: true)
+        let runtime = callRuntime
+        await callSessionSynchronizationLane.run {
+            await runtime?.stopAuthenticatedSession(unregisterToken: true)
+        }
+        callRuntimeAccountID = nil
+        callRuntimeTargetAccountID = nil
         #endif
 
         var cleanupFailed = false
@@ -3068,14 +4524,7 @@ public final class NexusAppCoordinator {
         isPrivacyCleanupBlocked = true
         isPrepared = false
         sessionSynchronizationState.invalidateAll()
-        let notificationCancellation =
-            beginSessionSynchronization(.notification)
-        let pushRegistration = pushRegistration
-        Task {
-            await pushRegistration.cancel(
-                synchronizationSequence: notificationCancellation.generation
-            )
-        }
+        cancelForegroundNotificationReconciliation()
     }
 
     private func blockPrivacyCleanup(_ message: String) {
@@ -3118,6 +4567,195 @@ public final class NexusAppCoordinator {
 private struct ConversationKey: Hashable {
     let accountID: AccountID
     let chatID: ChatID
+}
+
+struct MainRealtimeDurableCommitPlan: Equatable, Sendable {
+    private struct PayloadClaims {
+        let chatID: String?
+    }
+
+    static let conservativeUnknownScopes:
+        Set<DurableRealtimeReconciliationScope> = [
+        "profile", "chats", "messages", "unread", "sessions", "settings",
+        "stories", "stickers", "gifs",
+    ]
+
+    let scopes: Set<DurableRealtimeReconciliationScope>
+    let quarantineEvidence: RealtimeQuarantineEvidence?
+
+    init(event: RealtimeDurableEvent, accountID: AccountID) throws {
+        guard let claims = Self.validatedPayloadClaims(
+            event.payload,
+            accountID: accountID
+        ) else { throw RealtimeProtocolError.invalidEvent }
+
+        if let hint = MainRealtimeContentHintParser.parse(
+            frame: event.payload,
+            sessionID: accountID.rawValue
+        ).first {
+            guard hint.chatID == claims.chatID else {
+                throw RealtimeProtocolError.invalidEvent
+            }
+            let plan = MainRealtimeReconciliationPlan(hint: hint)
+            var scopes = MainRealtimeReconciliationScopePlanner.durableScopes(
+                names: plan.pendingScopeNames,
+                chatID: hint.chatID.map { ChatID($0) }
+            )
+            if plan.invalidatesSession { scopes.insert("sessions") }
+            guard !scopes.isEmpty else {
+                throw RealtimeProtocolError.invalidEvent
+            }
+            self.scopes = scopes
+            quarantineEvidence = nil
+            return
+        }
+
+        // A known name that failed its schema parser is malformed, not a
+        // forward-compatible event. Only an opaque ASCII token is retained;
+        // the payload body is never written to disk.
+        guard !MainRealtimeContentHintParser.recognizesEventName(event.event),
+              Self.isQuarantinableEventToken(event.event)
+        else { throw RealtimeProtocolError.invalidEvent }
+        scopes = Self.conservativeUnknownScopes
+        quarantineEvidence = RealtimeQuarantineEvidence(
+            eventName: event.event
+        )
+    }
+
+    private static func validatedPayloadClaims(
+        _ payload: Data,
+        accountID: AccountID
+    ) -> PayloadClaims? {
+        guard let object = try? JSONSerialization.jsonObject(with: payload)
+            as? [String: Any]
+        else { return nil }
+        var accountContainers = [object]
+        if let data = object["data"] as? [String: Any] {
+            accountContainers.append(data)
+        }
+        for container in accountContainers {
+            for key in ["account_id", "accountId"]
+                where container.keys.contains(key)
+            {
+                guard let claim = container[key] as? String,
+                      isBoundedIdentifier(claim),
+                      claim == accountID.rawValue
+                else { return nil }
+            }
+        }
+
+        var chatContainers = accountContainers
+        if let message = object["message"] as? [String: Any] {
+            chatContainers.append(message)
+        }
+        if let data = object["data"] as? [String: Any],
+           let message = data["message"] as? [String: Any]
+        {
+            chatContainers.append(message)
+        }
+        var chatIDs = Set<String>()
+        for container in chatContainers {
+            for key in ["chat_id", "chatId"]
+                where container.keys.contains(key)
+            {
+                guard let claim = container[key] as? String,
+                      isBoundedIdentifier(claim)
+                else { return nil }
+                chatIDs.insert(claim)
+            }
+        }
+        guard chatIDs.count <= 1 else { return nil }
+        return PayloadClaims(chatID: chatIDs.first)
+    }
+
+    private static func isBoundedIdentifier(_ value: String) -> Bool {
+        !value.isEmpty
+            && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
+            && value.utf8.count <= 256
+            && !value.unicodeScalars.contains(where: {
+                CharacterSet.controlCharacters.contains($0)
+            })
+    }
+
+    private static func isQuarantinableEventToken(_ value: String) -> Bool {
+        !value.isEmpty
+            && value == value.lowercased()
+            && value.utf8.count <= 64
+            && value.unicodeScalars.allSatisfy { scalar in
+                CharacterSet(
+                    charactersIn:
+                        "abcdefghijklmnopqrstuvwxyz0123456789_.:-"
+                ).contains(scalar)
+            }
+    }
+}
+
+struct MainRealtimePendingReconciliation: Hashable, Sendable {
+    let plan: MainRealtimeReconciliationPlan
+    let chatID: ChatID?
+}
+
+enum MainRealtimeReconciliationScopePlanner {
+    static func durableScopes(
+        names: Set<String>,
+        chatID: ChatID?
+    ) -> Set<DurableRealtimeReconciliationScope> {
+        var result = Set(names.map {
+            DurableRealtimeReconciliationScope($0)
+        })
+        if names.contains("messages"), let chatID {
+            result.remove("messages")
+            result.insert(.messages(chatID: chatID))
+        }
+        return result
+    }
+
+    static func requestedScopes(
+        from pending: Set<DurableRealtimeReconciliationScope>,
+        names: Set<String>,
+        chatID: ChatID?
+    ) -> Set<DurableRealtimeReconciliationScope> {
+        Set(pending.filter { scope in
+            guard names.contains(scope.projection) else { return false }
+            if scope.projection == "messages" {
+                if let chatID { return scope.chatID == chatID }
+                return scope.isBroad
+            }
+            return scope.isBroad
+        })
+    }
+
+    static func pendingRequests(
+        scopes: Set<DurableRealtimeReconciliationScope>
+    ) -> [MainRealtimePendingReconciliation] {
+        let broadProjections = Set(scopes.compactMap {
+            $0.isBroad ? $0.projection : nil
+        })
+        var result: [MainRealtimePendingReconciliation] = []
+        if !broadProjections.isEmpty {
+            result.append(MainRealtimePendingReconciliation(
+                plan: MainRealtimeReconciliationPlan(
+                    pendingScopeNames: broadProjections
+                ),
+                chatID: nil
+            ))
+        }
+        let exactChatIDs = Set(scopes.compactMap { scope -> ChatID? in
+            guard scope.projection == "messages",
+                  !broadProjections.contains(scope.projection)
+            else { return nil }
+            return scope.chatID
+        }).sorted { $0.rawValue < $1.rawValue }
+        result.append(contentsOf: exactChatIDs.map { chatID in
+            MainRealtimePendingReconciliation(
+                plan: MainRealtimeReconciliationPlan(
+                    pendingScopeNames: ["messages"]
+                ),
+                chatID: chatID
+            )
+        })
+        return result
+    }
 }
 
 private struct MainRealtimeRefreshKey: Hashable {
@@ -3172,6 +4810,9 @@ struct MainRealtimeReconciliationPlan: Hashable, Sendable {
                 refreshesChats = true
                 refreshesMessages = true
                 refreshesCommunities = true
+            }
+            if hint.syncScopes.contains(.messages) {
+                refreshesMessages = true
             }
             if hint.syncScopes.contains(.unread) {
                 refreshesChats = true
@@ -3239,6 +4880,316 @@ struct MainRealtimeReconciliationPlan: Hashable, Sendable {
     }
 }
 
+enum NexusNotificationAccountPolicy {
+    static func claimedAccountID(payload: NexusPushPayload) -> AccountID? {
+        boundedIdentifier(payload.accountID).map { AccountID($0) }
+    }
+
+    static func authorizedAccountID(
+        payload: NexusPushPayload,
+        authenticatedAccountID: AccountID?,
+        credentialAccountID: AccountID?
+    ) -> AccountID? {
+        guard let claimed = claimedAccountID(payload: payload),
+              claimed == authenticatedAccountID,
+              claimed == credentialAccountID
+        else { return nil }
+        return claimed
+    }
+
+    static func boundedIdentifier(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean == value, !clean.isEmpty, clean.utf8.count <= 256,
+              !clean.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              })
+        else { return nil }
+        return clean
+    }
+}
+
+/// A bounded, account-owned invalidation distilled from an untrusted push.
+/// Call and unknown events intentionally do not become background REST work.
+struct NexusBackgroundNotificationRequest: Hashable, Sendable {
+    let accountID: AccountID
+    let plan: MainRealtimeReconciliationPlan
+    let chatID: String?
+    let replayKey: String
+    let retainsCompletedReplay: Bool
+
+    init?(payload: NexusPushPayload) {
+        guard let accountID = NexusNotificationAccountPolicy
+            .claimedAccountID(payload: payload)
+        else { return nil }
+
+        let sourceEvent: String
+        if let event = NexusNotificationAccountPolicy.boundedIdentifier(
+            payload.event
+        ) {
+            sourceEvent = event
+        } else if payload.isMessageNotification {
+            sourceEvent = MainRealtimeContentEvent.message.rawValue
+        } else {
+            return nil
+        }
+
+        let chatID = NexusNotificationAccountPolicy.boundedIdentifier(
+            payload.chatID
+        )
+        var object: [String: Any] = ["event": sourceEvent]
+        if let chatID { object["chat_id"] = chatID }
+        guard JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object)
+        else { return nil }
+        let hints = MainRealtimeContentHintParser.parse(
+            frame: data,
+            sessionID: accountID.rawValue
+        )
+        guard hints.count == 1, let hint = hints.first,
+              hint.event != .sessionRevoked
+        else { return nil }
+
+        let plan = MainRealtimeReconciliationPlan(hint: hint)
+        guard plan.refreshesChats || plan.refreshesMessages else { return nil }
+
+        let eventID = NexusNotificationAccountPolicy.boundedIdentifier(
+            payload.eventID
+        )
+        let messageID = NexusNotificationAccountPolicy.boundedIdentifier(
+            payload.messageID
+        )
+        let threadID = NexusNotificationAccountPolicy.boundedIdentifier(
+            payload.threadRootMessageID
+        )
+        let replayTuple = [
+            accountID.rawValue,
+            sourceEvent,
+            eventID ?? "",
+            chatID ?? "",
+            messageID ?? "",
+            threadID ?? "",
+        ]
+        guard let replayData = try? JSONSerialization.data(
+            withJSONObject: replayTuple
+        ) else { return nil }
+
+        self.accountID = accountID
+        self.plan = plan
+        self.chatID = chatID
+        replayKey = replayData.base64EncodedString()
+        retainsCompletedReplay = eventID != nil || messageID != nil
+    }
+
+    var broadeningChatScope: Self {
+        guard chatID != nil else { return self }
+        return Self(
+            accountID: accountID,
+            plan: plan,
+            chatID: nil,
+            replayKey: replayKey,
+            retainsCompletedReplay: retainsCompletedReplay
+        )
+    }
+
+    private init(
+        accountID: AccountID,
+        plan: MainRealtimeReconciliationPlan,
+        chatID: String?,
+        replayKey: String,
+        retainsCompletedReplay: Bool
+    ) {
+        self.accountID = accountID
+        self.plan = plan
+        self.chatID = chatID
+        self.replayKey = replayKey
+        self.retainsCompletedReplay = retainsCompletedReplay
+    }
+}
+
+/// Exact credential generation captured around a background reconciliation.
+/// The refresh token is intentionally retained only in memory for equality;
+/// this type is never serialized, logged, or exposed to observation.
+struct NexusBackgroundNotificationCredentialContext: Equatable, Sendable {
+    let accountID: AccountID
+    let refreshToken: String
+}
+
+@MainActor
+final class NexusBackgroundNotificationProcessor {
+    private var replayGuard: NexusBackgroundNotificationReplayGuard
+    private let now: () -> Date
+    private var inFlightCount = 0
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(
+        replayWindow: TimeInterval = 60,
+        maximumReplayEntries: Int = 128,
+        now: @escaping () -> Date = Date.init
+    ) {
+        replayGuard = NexusBackgroundNotificationReplayGuard(
+            window: replayWindow,
+            maximumEntries: maximumReplayEntries
+        )
+        self.now = now
+    }
+
+    func process(
+        request: NexusBackgroundNotificationRequest,
+        authenticatedSession: () -> NexusSessionSynchronizationAttempt?,
+        credentialContext: () async throws
+            -> NexusBackgroundNotificationCredentialContext?,
+        reconcile: () async throws -> Bool
+    ) async -> NexusBackgroundNotificationResult {
+        inFlightCount += 1
+        defer { finishOperation() }
+        guard let expectedSession = authenticatedSession(),
+              expectedSession.accountID == request.accountID
+        else {
+            replayGuard.prepare(for: nil, at: now())
+            return .noData
+        }
+
+        let expectedCredential: NexusBackgroundNotificationCredentialContext?
+        do {
+            expectedCredential = try await credentialContext()
+        } catch {
+            return .failed
+        }
+        guard expectedCredential?.accountID == request.accountID,
+              authenticatedSession() == expectedSession
+        else { return .noData }
+
+        let claimedAt = now()
+        guard replayGuard.claim(
+            request.replayKey,
+            session: expectedSession,
+            at: claimedAt
+        ) else { return .noData }
+
+        let reconciled: Bool
+        do {
+            reconciled = try await reconcile()
+        } catch {
+            replayGuard.finish(
+                request.replayKey,
+                succeeded: false,
+                at: now()
+            )
+            return .failed
+        }
+
+        guard authenticatedSession() == expectedSession else {
+            replayGuard.finish(
+                request.replayKey,
+                succeeded: false,
+                at: now()
+            )
+            return .noData
+        }
+
+        let currentCredential: NexusBackgroundNotificationCredentialContext?
+        do {
+            currentCredential = try await credentialContext()
+        } catch {
+            replayGuard.finish(
+                request.replayKey,
+                succeeded: false,
+                at: now()
+            )
+            return .failed
+        }
+        guard currentCredential == expectedCredential else {
+            replayGuard.finish(
+                request.replayKey,
+                succeeded: false,
+                at: now()
+            )
+            return .noData
+        }
+
+        replayGuard.finish(
+            request.replayKey,
+            succeeded: reconciled,
+            retainCompleted: request.retainsCompletedReplay,
+            at: now()
+        )
+        return reconciled ? .newData : .failed
+    }
+
+    func waitUntilIdle() async {
+        guard inFlightCount > 0 else { return }
+        await withCheckedContinuation { continuation in
+            idleWaiters.append(continuation)
+        }
+    }
+
+    private func finishOperation() {
+        precondition(inFlightCount > 0)
+        inFlightCount -= 1
+        guard inFlightCount == 0 else { return }
+        let waiters = idleWaiters
+        idleWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters { waiter.resume() }
+    }
+}
+
+private struct NexusBackgroundNotificationReplayGuard {
+    let window: TimeInterval
+    let maximumEntries: Int
+    private var session: NexusSessionSynchronizationAttempt?
+    private var completed: [String: Date] = [:]
+    private var inFlight = Set<String>()
+
+    init(window: TimeInterval, maximumEntries: Int) {
+        self.window = max(0, window)
+        self.maximumEntries = max(1, maximumEntries)
+    }
+
+    mutating func prepare(
+        for session: NexusSessionSynchronizationAttempt?,
+        at now: Date
+    ) {
+        guard self.session == session else {
+            self.session = session
+            completed.removeAll(keepingCapacity: false)
+            inFlight.removeAll(keepingCapacity: false)
+            return
+        }
+        completed = completed.filter {
+            now.timeIntervalSince($0.value) < window
+        }
+    }
+
+    mutating func claim(
+        _ key: String,
+        session: NexusSessionSynchronizationAttempt,
+        at now: Date
+    ) -> Bool {
+        prepare(for: session, at: now)
+        guard completed[key] == nil, !inFlight.contains(key) else {
+            return false
+        }
+        if completed.count + inFlight.count >= maximumEntries {
+            guard let oldest = completed.min(by: { $0.value < $1.value })?.key
+            else { return false }
+            completed[oldest] = nil
+        }
+        inFlight.insert(key)
+        return true
+    }
+
+    mutating func finish(
+        _ key: String,
+        succeeded: Bool,
+        retainCompleted: Bool = false,
+        at now: Date
+    ) {
+        inFlight.remove(key)
+        if succeeded && retainCompleted { completed[key] = now }
+    }
+}
+
 enum MainRealtimeSessionPolicy {
     static func isEnabled(for rollout: NexusNativeRollout) -> Bool {
         rollout.nativeChatList
@@ -3265,7 +5216,9 @@ public enum NexusAppComposition {
         keychainAccessGroup: String? = nil,
         accountDeletionEndpoints: AccountDeletionEndpointConfiguration? = .production,
         environment: AppEnvironment = .production,
-        rollout: NexusNativeRollout = .bundledProduction
+        rollout: NexusNativeRollout = .bundledProduction,
+        languagePreferenceSuiteName: String? = nil,
+        systemPreferredLanguages: [String] = Locale.preferredLanguages
     ) throws -> NexusAppCoordinator {
         try requireOpenRollout(rollout)
         let resolvedDatabaseURL = try databaseURL
@@ -3288,10 +5241,15 @@ public enum NexusAppComposition {
         )
         return assembleProduction(
             prepared: prepared,
+            vault: KeychainCredentialVault(
+                accessGroup: keychainAccessGroup
+            ),
             keychainAccessGroup: keychainAccessGroup,
             accountDeletionEndpoints: accountDeletionEndpoints,
             environment: environment,
-            rollout: rollout
+            rollout: rollout,
+            languagePreferenceSuiteName: languagePreferenceSuiteName,
+            systemPreferredLanguages: systemPreferredLanguages
         )
     }
 
@@ -3304,13 +5262,75 @@ public enum NexusAppComposition {
         keychainAccessGroup: String? = nil,
         accountDeletionEndpoints: AccountDeletionEndpointConfiguration? = .production,
         environment: AppEnvironment = .production,
-        rollout: NexusNativeRollout = .bundledProduction
+        rollout: NexusNativeRollout = .bundledProduction,
+        languagePreferenceSuiteName: String? = nil,
+        systemPreferredLanguages: [String] = Locale.preferredLanguages
     ) async throws -> NexusAppCoordinator {
         try requireOpenRollout(rollout)
+        let prepared = try await prepareProductionStorage(
+            databaseURL: databaseURL
+        )
+        return assembleProduction(
+            prepared: prepared,
+            vault: KeychainCredentialVault(
+                accessGroup: keychainAccessGroup
+            ),
+            keychainAccessGroup: keychainAccessGroup,
+            accountDeletionEndpoints: accountDeletionEndpoints,
+            environment: environment,
+            rollout: rollout,
+            languagePreferenceSuiteName: languagePreferenceSuiteName,
+            systemPreferredLanguages: systemPreferredLanguages
+        )
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// Runs the production signed-out bootstrap against run-scoped local
+    /// storage. This entry point is absent from Release and does not bypass
+    /// AuthStore/AuthRepository state transitions.
+    public static func signedOutSimulatorUITestAsync(
+        runID: UUID,
+        languagePreferenceSuiteName: String?,
+        systemPreferredLanguages: [String]
+    ) async throws -> NexusAppCoordinator {
+        let rollout = NexusNativeRollout.bundledProduction
+        try requireOpenRollout(rollout)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "NexusUIAuth-" + runID.uuidString.lowercased(),
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: true
+        )
+        let prepared = try await prepareProductionStorage(
+            databaseURL: root.appendingPathComponent(
+                "nexus.sqlite",
+                isDirectory: false
+            )
+        )
+        let vault = try await KeychainCredentialVault
+            .isolatedSignedOutUITest(runID: runID)
+        return assembleProduction(
+            prepared: prepared,
+            vault: vault,
+            keychainAccessGroup: nil,
+            accountDeletionEndpoints: .production,
+            environment: .production,
+            rollout: rollout,
+            languagePreferenceSuiteName: languagePreferenceSuiteName,
+            systemPreferredLanguages: systemPreferredLanguages
+        )
+    }
+    #endif
+
+    private static func prepareProductionStorage(
+        databaseURL: URL?
+    ) async throws -> NexusPreparedProductionStorage {
         let applicationBuild = Bundle.main.object(
             forInfoDictionaryKey: "CFBundleVersion"
         ) as? String ?? ""
-        let prepared = try await Task.detached(priority: .userInitiated) {
+        return try await Task.detached(priority: .userInitiated) {
             let resolvedDatabaseURL = try databaseURL
                 ?? NexusDatabase.applicationDatabaseURL()
             let mandatoryUpdateRelay = MandatoryUpdateRelay(
@@ -3328,13 +5348,6 @@ public enum NexusAppComposition {
                 mandatoryUpdateRelay: mandatoryUpdateRelay
             )
         }.value
-        return assembleProduction(
-            prepared: prepared,
-            keychainAccessGroup: keychainAccessGroup,
-            accountDeletionEndpoints: accountDeletionEndpoints,
-            environment: environment,
-            rollout: rollout
-        )
     }
 
     private static func requireOpenRollout(
@@ -3353,13 +5366,15 @@ public enum NexusAppComposition {
 
     private static func assembleProduction(
         prepared: NexusPreparedProductionStorage,
+        vault: KeychainCredentialVault,
         keychainAccessGroup: String?,
         accountDeletionEndpoints: AccountDeletionEndpointConfiguration?,
         environment: AppEnvironment,
-        rollout: NexusNativeRollout
+        rollout: NexusNativeRollout,
+        languagePreferenceSuiteName: String?,
+        systemPreferredLanguages: [String]
     ) -> NexusAppCoordinator {
         let resolvedDatabaseURL = prepared.databaseURL
-        let vault = KeychainCredentialVault(accessGroup: keychainAccessGroup)
         let sessionInvalidationRelay = AuthSessionInvalidationRelay()
         let client = LiveAPIClient(
             environment: environment,
@@ -3368,8 +5383,24 @@ public enum NexusAppComposition {
             mandatoryUpdateRelay: prepared.mandatoryUpdateRelay
         )
         let remote = LiveAuthRemoteAPI(client: client)
-        let repository = AuthRepository(remote: remote, vault: vault)
+        let appLockStartupPrefetch = AppLockStartupPrefetchRegistry(
+            client: client
+        )
+        let repository = AuthRepository(
+            remote: remote,
+            vault: vault,
+            onBootstrapCredentialRestored: { accountID in
+                await appLockStartupPrefetch.begin(for: accountID)
+            }
+        )
         let authStore = AuthStore(repository: repository)
+        let languagePreferences = NexusLanguagePreferences(
+            suiteName: languagePreferenceSuiteName
+        )
+        let localeSession = NexusLocaleSession(
+            preferences: languagePreferences,
+            systemPreferredLanguages: systemPreferredLanguages
+        )
         let e2eeStateStore = E2EELocalStateStore(
             root: resolvedDatabaseURL.deletingLastPathComponent()
                 .appendingPathComponent("E2EEState", isDirectory: true),
@@ -3380,14 +5411,21 @@ public enum NexusAppComposition {
         let accountDeletionCleanupJournal = AccountDeletionCleanupJournal(
             root: resolvedDatabaseURL.deletingLastPathComponent()
         )
+        let accountLogoutCleanupJournal = AccountLogoutCleanupJournal(
+            root: resolvedDatabaseURL.deletingLastPathComponent()
+        )
         return NexusAppCoordinator(
             authStore: authStore,
             database: prepared.database,
             vault: vault,
             client: client,
+            appLockStartupPrefetch: appLockStartupPrefetch,
             environment: environment,
+            languagePreferences: languagePreferences,
+            localeSession: localeSession,
             e2eeStateStore: e2eeStateStore,
             accountDeletionCleanupJournal: accountDeletionCleanupJournal,
+            accountLogoutCleanupJournal: accountLogoutCleanupJournal,
             accountDeletionEndpoints: accountDeletionEndpoints,
             sessionInvalidationRelay: sessionInvalidationRelay,
             mandatoryUpdateRelay: prepared.mandatoryUpdateRelay,

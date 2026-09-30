@@ -120,6 +120,14 @@ public final class NotificationSettingsStore {
         if phase == .loading { phase = .idle }
     }
 
+    public func beginCancellationBarrier() -> Task<Void, Never> {
+        let tasks = [loadTask, saveTask].compactMap { $0 }
+        cancel()
+        return Task {
+            for task in tasks { await task.value }
+        }
+    }
+
     public func waitForCurrentOperation() async {
         let load = loadTask
         let save = saveTask
@@ -168,8 +176,19 @@ public final class NotificationSettingsStore {
     }
 
     private static func message(for error: Error) -> String {
-        (error as? LocalizedError)?.errorDescription
-            ?? "Не удалось сохранить настройки уведомлений"
+        let unknownCode: NexusUserFacingErrorCode
+        switch error {
+        case NotificationSettingsRemoteError.malformedResponse:
+            unknownCode = .invalidResponse
+        case NotificationSettingsRemoteError.responseTooLarge:
+            unknownCode = .payloadTooLarge
+        default:
+            unknownCode = .generic
+        }
+        return NexusUserFacingError.message(
+            for: error,
+            unknownCode: unknownCode
+        ) ?? "Не удалось сохранить настройки уведомлений"
     }
 
     private static func isCancellation(_ error: Error) -> Bool {

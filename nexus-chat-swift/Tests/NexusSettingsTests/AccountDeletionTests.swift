@@ -279,6 +279,24 @@ struct AccountDeletionTests {
         #expect(store.isWorking == false)
     }
 
+    @Test("Deletion flow never presents arbitrary localized diagnostics")
+    @MainActor
+    func localizedDiagnosticsAreRedacted() async {
+        let store = AccountDeletionStore(api: LeakyAccountDeletionAPI())
+        store.confirmationPhrase = "DELETE"
+
+        store.requestCode()
+        await store.waitForCurrentOperation()
+
+        #expect(
+            store.errorMessage
+                == "Не удалось выполнить действие. Попробуйте ещё раз."
+        )
+        #expect(store.errorMessage?.contains("access_token") == false)
+        #expect(store.errorMessage?.contains("internal.example") == false)
+        #expect(store.step == .confirmation)
+    }
+
     @Test("Live transport uses exact production paths, challenge and fields")
     func productionLiveTransport() async throws {
         let now = Date(timeIntervalSince1970: 80_000)
@@ -287,10 +305,14 @@ struct AccountDeletionTests {
                 statusCode: 200,
                 headers: [:],
                 body: Data(
-                    #"{"challenge_id":"challenge-1234567890","expires_in":300,"resend_after":60,"max_attempts":5}"#.utf8
+                    #"{"status":"code_sent","challenge_id":"challenge-1234567890","expires_in_seconds":300,"resend_after_seconds":60,"max_attempts":5}"#.utf8
                 )
             ),
-            HTTPResponse(statusCode: 200, headers: [:], body: Data()),
+            HTTPResponse(
+                statusCode: 200,
+                headers: [:],
+                body: Data(#"{"status":"deleted"}"#.utf8)
+            ),
         ])
         let api = LiveAccountDeletionAPI(
             client: client,
@@ -410,14 +432,14 @@ struct AccountDeletionTests {
         }
     }
 
-    @Test("Structured FastAPI detail preserves invalid-code attempts")
+    @Test("Canonical nested error preserves invalid-code attempts")
     func structuredDeletionError() async throws {
         let client = RecordingDeletionHTTPClient(responses: [
             HTTPResponse(
                 statusCode: 400,
                 headers: [:],
                 body: Data(
-                    #"{"detail":{"code":"deletion_code_invalid","attempts_remaining":3,"message":"Invalid code"}}"#.utf8
+                    #"{"error":{"code":"account_deletion_code_invalid","message":"Invalid code","details":{"remaining_attempts":3}}}"#.utf8
                 )
             ),
         ])
@@ -439,11 +461,80 @@ struct AccountDeletionTests {
         }
     }
 
+    @Test("Canonical deletion error catalog maps without server prose")
+    func canonicalDeletionErrorAliases() async throws {
+        let fixtures: [(String, AccountDeletionRemoteError)] = [
+            (
+                "account_deletion_code_expired",
+                .codeExpired
+            ),
+            (
+                "account_deletion_challenge_invalid",
+                .codeExpired
+            ),
+            (
+                "account_deletion_attempts_exceeded",
+                .attemptsExhausted
+            ),
+        ]
+        for (code, expected) in fixtures {
+            let body = try JSONSerialization.data(withJSONObject: [
+                "error": ["code": code, "message": "must not drive mapping"],
+            ])
+            let client = RecordingDeletionHTTPClient(responses: [
+                HTTPResponse(statusCode: 400, headers: [:], body: body),
+            ])
+            let api = LiveAccountDeletionAPI(
+                client: client,
+                endpoints: .production
+            )
+
+            await #expect(throws: expected) {
+                _ = try await api.confirmDeletion(
+                    challengeID: "challenge-1234567890",
+                    confirmationPhrase: "DELETE",
+                    code: "123456"
+                )
+            }
+        }
+    }
+
+    @Test("Malformed deletion confirmation success fails closed")
+    func malformedConfirmationSuccess() async throws {
+        let malformedBodies = [
+            Data(),
+            Data(#"{}"#.utf8),
+            Data(#"{"status":"deleting"}"#.utf8),
+            Data(#"{"status":true}"#.utf8),
+            Data("not-json".utf8),
+        ]
+        for body in malformedBodies {
+            let client = RecordingDeletionHTTPClient(responses: [
+                HTTPResponse(statusCode: 200, headers: [:], body: body),
+            ])
+            let api = LiveAccountDeletionAPI(
+                client: client,
+                endpoints: .production
+            )
+            await #expect(
+                throws: AccountDeletionRemoteError.malformedResponse
+            ) {
+                _ = try await api.confirmDeletion(
+                    challengeID: "challenge-1234567890",
+                    confirmationPhrase: "DELETE",
+                    code: "123456"
+                )
+            }
+        }
+    }
+
     @Test("Request response without a bounded challenge id fails closed")
     func malformedChallengeResponse() async throws {
         for body in [
-            #"{"expires_in":300}"#,
-            #"{"challenge_id":"short","expires_in":300}"#,
+            #"{"challenge_id":"challenge-1234567890","expires_in_seconds":300}"#,
+            #"{"status":"pending","challenge_id":"challenge-1234567890","expires_in_seconds":300}"#,
+            #"{"status":"code_sent","expires_in_seconds":300}"#,
+            #"{"status":"code_sent","challenge_id":"short","expires_in_seconds":300}"#,
         ] {
             let client = RecordingDeletionHTTPClient(responses: [
                 HTTPResponse(
@@ -464,6 +555,32 @@ struct AccountDeletionTests {
                 )
             }
         }
+    }
+}
+
+private struct LeakyAccountDeletionAPI: AccountDeletionAPI, Sendable {
+    func requestDeletionCode(
+        confirmationPhrase: String
+    ) async throws -> AccountDeletionChallenge {
+        _ = confirmationPhrase
+        throw LeakyAccountDeletionError()
+    }
+
+    func confirmDeletion(
+        challengeID: String,
+        confirmationPhrase: String,
+        code: String
+    ) async throws -> AccountDeletionReceipt {
+        _ = challengeID
+        _ = confirmationPhrase
+        _ = code
+        throw LeakyAccountDeletionError()
+    }
+}
+
+private struct LeakyAccountDeletionError: LocalizedError, Sendable {
+    var errorDescription: String? {
+        "https://internal.example/delete?access_token=top-secret"
     }
 }
 

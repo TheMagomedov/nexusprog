@@ -35,10 +35,13 @@ struct ProfileUserDTO: Decodable, Sendable {
     }
 
     func domain(mediaBaseURL: URL?) throws -> UserProfile {
-        let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanID.isEmpty else { throw ProfileRemoteError.malformedResponse }
+        // Account identifiers are opaque security principals. Never normalize
+        // an untrusted wire value into another account's local namespace.
+        guard NexusAccountIdentifierPolicy.isValid(id) else {
+            throw ProfileRemoteError.invalidIdentifier
+        }
         return UserProfile(
-            userID: UserID(cleanID),
+            userID: UserID(id),
             email: email,
             username: username,
             displayName: displayName.isEmpty ? username : displayName,
@@ -204,8 +207,10 @@ struct ProfileQRCodeDTO: Decodable, Sendable {
         }
     }
 
-    func domain(mediaBaseURL: URL?) throws -> ProfileQRCode {
-        guard Self.isConfirmedProfileLink(value) else {
+    func domain(mediaBaseURL: URL?, userID: UserID) throws -> ProfileQRCode {
+        guard NexusAccountIdentifierPolicy.isValid(userID.rawValue),
+              Self.profileIdentifier(from: value) == userID.rawValue
+        else {
             throw ProfileRemoteError.malformedResponse
         }
         return ProfileQRCode(
@@ -215,11 +220,21 @@ struct ProfileQRCodeDTO: Decodable, Sendable {
         )
     }
 
+    static func canonicalValue(for userID: UserID) throws -> String {
+        guard NexusAccountIdentifierPolicy.isValid(userID.rawValue),
+              let encoded = userID.rawValue.addingPercentEncoding(
+                  withAllowedCharacters: Self.profilePathCharacters
+              ),
+              !encoded.isEmpty
+        else { throw ProfileRemoteError.invalidIdentifier }
+        return "nexus://user/\(encoded)"
+    }
+
     /// Keep this grammar aligned with the confirmed app deep-link allowlist.
     /// Signature/nonce rules are intentionally not guessed here: when the
     /// backend publishes such a contract it must be added as a separate,
     /// versioned validation step.
-    private static func isConfirmedProfileLink(_ rawValue: String) -> Bool {
+    private static func profileIdentifier(from rawValue: String) -> String? {
         let clean = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.utf8.count <= 2_048,
               clean.unicodeScalars.allSatisfy({
@@ -231,43 +246,44 @@ struct ProfileQRCodeDTO: Decodable, Sendable {
               components.port == nil,
               components.query == nil,
               components.fragment == nil
-        else { return false }
+        else { return nil }
 
         let scheme = components.scheme?.lowercased()
         let host = components.host?.lowercased()
-        let segments = components.path.split(
+        let segments = components.percentEncodedPath.split(
             separator: "/",
             omittingEmptySubsequences: true
         ).map(String.init)
 
         if scheme == "nexus" {
-            guard segments.count == 1, isSafeIdentifier(segments[0]) else {
-                return false
+            guard segments.count == 1,
+                  host == "user" || host == "profile"
+            else {
+                return nil
             }
-            return host == "user" || host == "profile"
+            return decodedIdentifier(segments[0])
         }
         guard scheme == "https", host == "app.nexus-corp.ru" else {
-            return false
+            return nil
         }
         // HTTPS profile links have the route kind in the first path segment.
         guard segments.count == 2,
               ["user", "profile"].contains(segments[0].lowercased())
-        else { return false }
-        return isSafeIdentifier(segments[1])
+        else { return nil }
+        return decodedIdentifier(segments[1])
     }
 
-    private static func isSafeIdentifier(_ rawValue: String) -> Bool {
-        let decoded = rawValue.removingPercentEncoding ?? rawValue
-        let clean = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !clean.isEmpty
-            && clean.utf8.count <= 512
-            && clean != "."
-            && clean != ".."
-            && !clean.contains("/")
-            && clean.unicodeScalars.allSatisfy {
-                !CharacterSet.controlCharacters.contains($0)
-            }
+    private static func decodedIdentifier(_ encoded: String) -> String? {
+        guard let decoded = encoded.removingPercentEncoding,
+              NexusAccountIdentifierPolicy.isValid(decoded)
+        else { return nil }
+        return decoded
     }
+
+    private static let profilePathCharacters = CharacterSet(
+        charactersIn:
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+    )
 }
 
 struct ProfileEntitlementsDTO: Decodable, Sendable {
@@ -393,10 +409,17 @@ struct ProfileBillingProductDTO: Decodable, Sendable {
         details = values.firstNonemptyString([
             "description", "subtitle", "details",
         ])
-        priceText = values.firstNonemptyString([
+        let explicitPrice = values.firstNonemptyString([
             "formatted_price", "formattedPrice", "price_text", "priceText",
             "price_label", "priceLabel",
         ])
+        let amountPrice = values.decodeIfPresent(
+            ProfileBillingAmountDTO.self,
+            key: "amount"
+        )?.priceText
+        let rubPrice = values.firstInt64(["price_rub", "priceRub"])
+            .flatMap(Self.rubPriceText)
+        priceText = explicitPrice ?? amountPrice ?? rubPrice
         billingPeriod = values.firstNonemptyString([
             "billing_period", "billingPeriod", "period_label", "periodLabel",
             "interval",
@@ -418,6 +441,59 @@ struct ProfileBillingProductDTO: Decodable, Sendable {
             priceText: priceText,
             billingPeriod: billingPeriod
         )
+    }
+
+    private static func rubPriceText(_ value: Int64) -> String? {
+        guard value > 0 else { return nil }
+        return "\(value) ₽"
+    }
+}
+
+private struct ProfileBillingAmountDTO: Decodable, Sendable {
+    let value: String
+    let currency: String
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: ProfileCodingKey.self)
+        value = values.firstNonemptyString(["value"]) ?? ""
+        currency = values.firstNonemptyString(["currency"])?.uppercased() ?? ""
+    }
+
+    var priceText: String? {
+        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = raw.utf8
+        guard !bytes.isEmpty, bytes.count <= 32,
+              currency.utf8.count == 3,
+              currency.utf8.allSatisfy({ (0x41...0x5A).contains($0) })
+        else { return nil }
+
+        var decimalSeparators = 0
+        var digitCount = 0
+        for byte in bytes {
+            if (0x30...0x39).contains(byte) {
+                digitCount += 1
+            } else if byte == 0x2E {
+                decimalSeparators += 1
+            } else {
+                return nil
+            }
+        }
+        guard digitCount > 0, decimalSeparators <= 1,
+              bytes.first != 0x2E, bytes.last != 0x2E,
+              raw.contains(where: { $0 != "0" && $0 != "." })
+        else { return nil }
+
+        let displayed: String
+        if let separator = raw.firstIndex(of: "."),
+           raw[raw.index(after: separator)...].allSatisfy({ $0 == "0" })
+        {
+            displayed = String(raw[..<separator])
+        } else {
+            displayed = raw
+        }
+        return currency == "RUB"
+            ? "\(displayed) ₽"
+            : "\(displayed) \(currency)"
     }
 }
 

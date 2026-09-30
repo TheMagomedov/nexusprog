@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 
 public enum CommunitiesSection: String, CaseIterable, Hashable, Identifiable,
   Sendable
@@ -1033,6 +1034,25 @@ extension CommunityContractError: LocalizedError {
       "Назначение администратора недоступно: сервер не передал схему прав"
     case .actionNotAllowed: "Недостаточно прав для этого действия"
     case .malformedResponse: "Сервер вернул неподдерживаемый формат данных"
+    }
+  }
+}
+
+extension CommunityContractError: NexusUserPresentableError {
+  public var nexusUserFacingErrorCode: NexusUserFacingErrorCode {
+    switch self {
+    case .actionNotAllowed:
+      .permissionDenied
+    case .malformedResponse:
+      .invalidResponse
+    case .communityPolicyContractUnavailable,
+      .adminPermissionContractUnavailable:
+      .serviceUnavailable
+    case .invalidIdentifier, .invalidQuery, .invalidTitle,
+      .invalidDescription, .invalidParticipants, .invalidAvatarURL,
+      .invalidLocalName, .invalidReportReason, .invalidInviteCode,
+      .invalidInviteParameters:
+      .invalidInput
     }
   }
 }

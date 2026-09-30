@@ -13,6 +13,9 @@
 **/.swiftpm/
 **/xcuserdata/
 **/*.xcuserstate
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
 
 # Local credentials and service configuration
 **/.env

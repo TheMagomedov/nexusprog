@@ -56,6 +56,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
     public func publishCurrentBundle(
         _ bundle: E2EEDeviceBundleUpload
     ) async throws -> E2EEDeviceDirectoryEntry {
+        try E2EEReleaseGate.requireActivationAuthorized()
         struct Response: Decodable { let device: E2EEDeviceDirectoryEntry }
         let response = try await sendJSON(
             method: .put,
@@ -66,6 +67,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
     }
 
     public func currentDevice() async throws -> E2EEDeviceDirectoryEntry {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let response = try await client.send(APIRequest(
             method: .get,
             path: "/prekeys/devices/current"
@@ -74,6 +76,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
     }
 
     public func resetCurrentDevice() async throws {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let response = try await client.send(APIRequest(
             method: .delete,
             path: "/prekeys/devices/current",
@@ -86,6 +89,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
     public func devices(chatID: String) async throws
         -> [E2EEDeviceDirectoryEntry]
     {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let response = try await client.send(APIRequest(
             method: .get,
             path: "/prekeys/chats/\(try segment(chatID))/devices"
@@ -96,6 +100,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
     public func historicalDevice(chatID: String, deviceID: String) async throws
         -> E2EEDeviceDirectoryEntry
     {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let response = try await client.send(APIRequest(
             method: .get,
             path: "/prekeys/chats/\(try segment(chatID))/devices/"
@@ -107,6 +112,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
     public func claimBundles(chatID: String) async throws
         -> [E2EEDeviceDirectoryEntry]
     {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let response = try await client.send(APIRequest(
             method: .post,
             path: "/prekeys/chats/\(try segment(chatID))/bundles/claim",
@@ -122,6 +128,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
         localUserID: String,
         currentDeviceID: String
     ) async throws -> E2EEServerEnvelope {
+        try E2EEReleaseGate.requireActivationAuthorized()
         try E2EEBackendAdapter.validateExactFanout(
             request,
             expectedDeviceIDs: expectedDeviceIDs
@@ -149,6 +156,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
         limit: Int = 100,
         before: String? = nil
     ) async throws -> [E2EEServerEnvelope] {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let bounded = max(1, min(limit, 100))
         var query = [URLQueryItem(name: "chat_id", value: chatID),
                      URLQueryItem(name: "limit", value: String(bounded))]
@@ -164,6 +172,7 @@ public struct LiveE2EEBackendAPI: E2EEBackendAPI, Sendable {
     }
 
     public func fetchEnvelope(id: String) async throws -> E2EEServerEnvelope {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let response = try await client.send(APIRequest(
             method: .get,
             path: "/e2ee/messages/\(try segment(id))"

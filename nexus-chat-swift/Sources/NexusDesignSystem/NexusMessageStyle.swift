@@ -9,6 +9,8 @@ import SwiftUI
 public struct NexusMessagePalette: Sendable {
     public let incomingBubble: Color
     public let outgoingBubble: Color
+    public let incomingReplyBackground: Color
+    public let outgoingReplyBackground: Color
     public let incomingText: Color
     public let outgoingText: Color
     public let secondaryText: Color
@@ -22,6 +24,8 @@ public struct NexusMessagePalette: Sendable {
     public init(
         incomingBubble: Color,
         outgoingBubble: Color,
+        incomingReplyBackground: Color,
+        outgoingReplyBackground: Color,
         incomingText: Color,
         outgoingText: Color,
         secondaryText: Color,
@@ -34,6 +38,8 @@ public struct NexusMessagePalette: Sendable {
     ) {
         self.incomingBubble = incomingBubble
         self.outgoingBubble = outgoingBubble
+        self.incomingReplyBackground = incomingReplyBackground
+        self.outgoingReplyBackground = outgoingReplyBackground
         self.incomingText = incomingText
         self.outgoingText = outgoingText
         self.secondaryText = secondaryText
@@ -73,12 +79,29 @@ public struct NexusMessagePalette: Sendable {
         direction == .outgoing ? outgoingText : incomingText
     }
 
+    public func replyBackground(
+        for direction: NexusMessageBubbleDirection
+    ) -> Color {
+        direction == .outgoing
+            ? outgoingReplyBackground : incomingReplyBackground
+    }
+
     private static let light = Self(
         incomingBubble: Color(red: 1, green: 1, blue: 1),
         outgoingBubble: Color(
-            red: 239 / 255,
-            green: 254 / 255,
-            blue: 221 / 255
+            red: 217 / 255,
+            green: 253 / 255,
+            blue: 211 / 255
+        ),
+        incomingReplyBackground: Color(
+            red: 242 / 255,
+            green: 243 / 255,
+            blue: 244 / 255
+        ),
+        outgoingReplyBackground: Color(
+            red: 199 / 255,
+            green: 237 / 255,
+            blue: 190 / 255
         ),
         incomingText: Color(
             red: 19 / 255,
@@ -126,6 +149,16 @@ public struct NexusMessagePalette: Sendable {
             green: 244 / 255,
             blue: 206 / 255
         ),
+        incomingReplyBackground: Color(
+            red: 230 / 255,
+            green: 232 / 255,
+            blue: 234 / 255
+        ),
+        outgoingReplyBackground: Color(
+            red: 187 / 255,
+            green: 227 / 255,
+            blue: 177 / 255
+        ),
         incomingText: Color.black,
         outgoingText: Color.black,
         secondaryText: Color(
@@ -163,13 +196,23 @@ public struct NexusMessagePalette: Sendable {
 
     private static let dark = Self(
         incomingBubble: Color(
-            red: 40 / 255,
+            red: 35 / 255,
             green: 36 / 255,
-            blue: 46 / 255
+            blue: 38 / 255
         ),
         outgoingBubble: Color(
-            red: 26 / 255,
-            green: 68 / 255,
+            red: 23 / 255,
+            green: 91 / 255,
+            blue: 69 / 255
+        ),
+        incomingReplyBackground: Color(
+            red: 28 / 255,
+            green: 29 / 255,
+            blue: 31 / 255
+        ),
+        outgoingReplyBackground: Color(
+            red: 16 / 255,
+            green: 75 / 255,
             blue: 56 / 255
         ),
         incomingText: Color(
@@ -182,29 +225,29 @@ public struct NexusMessagePalette: Sendable {
             green: 250 / 255,
             blue: 248 / 255
         ),
-        secondaryText: Color.white.opacity(0.68),
-        metadataText: Color.white.opacity(0.62),
+        secondaryText: Color.white.opacity(0.58),
+        metadataText: Color.white.opacity(0.58),
         accent: Color(
-            red: 84 / 255,
-            green: 182 / 255,
-            blue: 1
+            red: 88 / 255,
+            green: 200 / 255,
+            blue: 244 / 255
         ),
         replyAccent: Color(
-            red: 103 / 255,
-            green: 199 / 255,
+            red: 88 / 255,
+            green: 200 / 255,
             blue: 244 / 255
         ),
         reactionBackground: Color(
-            red: 58 / 255,
-            green: 53 / 255,
-            blue: 65 / 255
+            red: 44 / 255,
+            green: 45 / 255,
+            blue: 47 / 255
         ),
         reactionSelectedBackground: Color(
-            red: 30 / 255,
-            green: 91 / 255,
-            blue: 130 / 255
+            red: 52 / 255,
+            green: 54 / 255,
+            blue: 56 / 255
         ),
-        separatorBackground: Color.white.opacity(0.16)
+        separatorBackground: Color.white.opacity(0.10)
     )
 
     private static let darkIncreasedContrast = Self(
@@ -217,6 +260,16 @@ public struct NexusMessagePalette: Sendable {
             red: 28 / 255,
             green: 88 / 255,
             blue: 70 / 255
+        ),
+        incomingReplyBackground: Color(
+            red: 20 / 255,
+            green: 21 / 255,
+            blue: 23 / 255
+        ),
+        outgoingReplyBackground: Color(
+            red: 12 / 255,
+            green: 67 / 255,
+            blue: 49 / 255
         ),
         incomingText: Color.white,
         outgoingText: Color.white,
@@ -248,9 +301,9 @@ public struct NexusMessagePalette: Sendable {
 
 /// Compact geometry shared by every message content renderer.
 public enum NexusMessageMetrics {
-    public static let maximumWidthFraction: CGFloat = 0.78
-    public static let maximumBubbleWidth: CGFloat = 302
-    public static let screenEdgeInset: CGFloat = 12
+    public static let maximumWidthFraction: CGFloat = 0.82
+    public static let maximumBubbleWidth: CGFloat = 320
+    public static let screenEdgeInset: CGFloat = 9
     public static let avatarDiameter: CGFloat = 36
     public static let avatarBubbleSpacing: CGFloat = 6
 
@@ -264,17 +317,17 @@ public enum NexusMessageMetrics {
     public static let tailHeight: CGFloat = 10
 
     public static let sameGroupSpacing: CGFloat = 2
-    public static let differentGroupSpacing: CGFloat = 8
+    public static let differentGroupSpacing: CGFloat = 9
 
     public static let replyBarWidth: CGFloat = 3
-    public static let replyThumbnailSize: CGFloat = 34
-    public static let reactionHeight: CGFloat = 28
+    public static let replyThumbnailSize: CGFloat = 40
+    public static let reactionHeight: CGFloat = 26
     public static let reactionSpacing: CGFloat = 4
     public static let voiceControlSize: CGFloat = 40
     public static let waveformHeight: CGFloat = 30
 
-    /// Caps wide bubbles while preserving the 76–80% width relationship on
-    /// compact phones. For a 390 pt container the result is 302 pt.
+    /// Caps wide bubbles while preserving the 82% width relationship on
+    /// compact phones. For a 390 pt container the result is 319.8 pt.
     public static func maximumBubbleWidth(
         in containerWidth: CGFloat
     ) -> CGFloat {

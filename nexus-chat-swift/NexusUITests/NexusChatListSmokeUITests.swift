@@ -10,10 +10,10 @@ final class NexusChatListSmokeUITests: XCTestCase {
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let chatsTab = app.tabBars.buttons["Чаты"]
+        let chatsTitle = app.staticTexts["chat-list-title"]
         XCTAssertTrue(
-            chatsTab.waitForExistence(timeout: 10),
-            "Deterministic preview must open the Chats tab"
+            chatsTitle.waitForExistence(timeout: 10),
+            "Deterministic preview must open the Chats screen"
         )
 
         let alexandra = row(id: "preview-alexandra", in: app)
@@ -738,7 +738,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let compose = app.buttons["Написать сообщение"]
+        let compose = app.buttons["plus"]
         XCTAssertTrue(compose.waitForExistence(timeout: 10))
         XCTAssertTrue(compose.isHittable)
         compose.tap()
@@ -1298,7 +1298,10 @@ final class NexusChatListSmokeUITests: XCTestCase {
         prefersLight: Bool = true
     ) -> XCUIApplication {
         let app = XCUIApplication()
-        var previewArguments = ["--nexus-ui-preview"]
+        var previewArguments = [
+            "--nexus-ui-preview",
+            "--nexus-ui-auth-signed-out",
+        ]
         if prefersLight {
             previewArguments.append("--nexus-ui-preview-light")
         }
@@ -1307,6 +1310,8 @@ final class NexusChatListSmokeUITests: XCTestCase {
             "-AppleLocale", "ru_RU",
         ] + additionalArguments
         app.launchEnvironment["NEXUS_UI_TEST_PREVIEW"] = "1"
+        app.launchEnvironment["NEXUS_UI_TEST_AUTH_MODE"] = "signed-out"
+        app.launchEnvironment["NEXUS_UI_TEST_AUTH_RUN_ID"] = UUID().uuidString
         return app
     }
 

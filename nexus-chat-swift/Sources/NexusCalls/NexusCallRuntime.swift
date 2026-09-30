@@ -27,6 +27,7 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
     private let provider: CXProvider
     private let callController: CXCallController
     private let coordinator: CallCoordinator
+    private let rest: AccountBoundCallRESTRouter
     private let signaling: CallSignalingSession
     private let relay: CallRuntimeRelay
     private let index: CallRuntimeIndex
@@ -49,6 +50,8 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
         client: any NexusHTTPClient,
         vault: any CredentialVault,
         callSignalingURL: URL,
+        voIPDeviceName: String,
+        sessionInvalidationRelay: AuthSessionInvalidationRelay,
         mandatoryUpdateRelay: MandatoryUpdateRelay = .processWide
     ) throws {
         let configuration = CXProviderConfiguration()
@@ -72,23 +75,29 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
             index: index,
             presentation: presentation
         )
+        let revocationCoordinator =
+            CallSignalingSessionRevocationCoordinator(
+                vault: vault,
+                relay: sessionInvalidationRelay
+            )
         let transport = URLSessionCallSignalingTransport(
-            accessTokenProvider: { sessionID in
+            credentialProvider: { sessionID in
                 do {
                     guard let credential = try await vault.activeCredential(),
                           credential.accountID.rawValue == sessionID
                     else { return nil }
-                    return try CallSensitiveString(
-                        credential.tokenPair.accessToken
+                    return try CallSignalingConnectionCredential(
+                        activeCredential: credential
                     )
                 } catch {
                     return nil
                 }
             },
+            sessionRevocationCoordinator: revocationCoordinator,
             mandatoryUpdateRelay: mandatoryUpdateRelay,
             inboundHandler: { event in await relay.receive(event) },
-            disconnectHandler: { shouldReconnect in
-                await relay.disconnected(shouldReconnect: shouldReconnect)
+            disconnectHandler: { reason in
+                await relay.disconnected(reason: reason)
             }
         )
         let signaling = CallSignalingSession(transport: transport)
@@ -101,7 +110,7 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
             },
             videoBridge: videoTracks
         )
-        let rest = LiveCallRESTService(client: client)
+        let rest = AccountBoundCallRESTRouter(client: client)
         let reporter = NexusCallKitReporter(
             provider: provider,
             onEnded: { callID, uuid, disposition in
@@ -133,12 +142,16 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
         self.relay = relay
         self.signaling = signaling
         self.coordinator = coordinator
+        self.rest = rest
         self.vault = vault
         self.callSignalingURL = callSignalingURL
         self.audioSessionController = audioSessionController
         self.presentation = presentation
         self.videoTracks = videoTracks
-        tokenRegistrar = LiveVoIPTokenRegistrar(client: client)
+        tokenRegistrar = LiveVoIPTokenRegistrar(
+            client: client,
+            deviceName: voIPDeviceName
+        )
         super.init()
         provider.setDelegate(self, queue: .main)
         readyTask = Task {
@@ -150,7 +163,10 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
     /// VoIP push owner while account sessions can change underneath it.
     @MainActor
     public func startPushKit() {
-        guard registry == nil else { return }
+        guard NexusBackendReleasePolicy
+            .productionVoIPPushEnrollmentEnabled,
+            registry == nil
+        else { return }
         let value = PKPushRegistry(queue: .main)
         value.delegate = self
         value.desiredPushTypes = [.voIP]
@@ -256,12 +272,22 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
 
     public func startAuthenticatedSession() async throws {
         let transition = await sessionGate.beginStart()
-        try await lifecycle.run { [self] in
-            let accountID = try await performStartAuthenticatedSession()
-            _ = await sessionGate.activate(
-                accountID: accountID,
-                ifCurrent: transition
-            )
+        do {
+            try await lifecycle.run { [self] in
+                let accountID = try await performStartAuthenticatedSession()
+                let activated = await sessionGate.activate(
+                    accountID: accountID,
+                    ifCurrent: transition
+                )
+                if !activated {
+                    await rest.deactivate()
+                }
+            }
+        } catch {
+            // A failed or superseded start must not leave an account-bound REST
+            // adapter reachable while the signaling/session gate is inactive.
+            await rest.deactivate()
+            throw error
         }
     }
 
@@ -270,6 +296,7 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
         guard let credential = try await vault.activeCredential() else {
             throw NexusCallRuntimeError.noAuthenticatedSession
         }
+        await rest.activate(accountID: credential.accountID)
         let metadata = ClientMetadata.current()
         let configuration = try CallSignalingConfiguration(
             endpointURL: callSignalingURL,
@@ -291,7 +318,9 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
             // returns instead of requiring an app restart.
             await relay.disconnected()
         }
-        if let token = await tokenState.current() {
+        if NexusBackendReleasePolicy.productionVoIPPushEnrollmentEnabled,
+           let token = await tokenState.current()
+        {
             await tokenRegistrar.ensureRegistered(
                 token: token,
                 accountID: credential.accountID
@@ -315,6 +344,7 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
         // the gate after teardown: its transition token is now stale. Repeat
         // the inactive state after the serialized stop as defense in depth.
         await sessionGate.finishStop()
+        await rest.deactivate()
     }
 
     private func performStopAuthenticatedSession(
@@ -396,7 +426,10 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
         didUpdate pushCredentials: PKPushCredentials,
         for type: PKPushType
     ) {
-        guard type == .voIP else { return }
+        guard type == .voIP,
+              NexusBackendReleasePolicy
+                  .productionVoIPPushEnrollmentEnabled
+        else { return }
         let token = pushCredentials.token.map {
             String(format: "%02x", $0)
         }.joined()
@@ -418,7 +451,10 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
         _ registry: PKPushRegistry,
         didInvalidatePushTokenFor type: PKPushType
     ) {
-        guard type == .voIP else { return }
+        guard type == .voIP,
+              NexusBackendReleasePolicy
+                  .productionVoIPPushEnrollmentEnabled
+        else { return }
         Task { [tokenState, tokenRegistrar, lifecycle] in
             await tokenState.replace(nil)
             try? await lifecycle.run {
@@ -434,6 +470,12 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
         completion: @escaping () -> Void
     ) {
         let completion = RuntimeCompletion(completion)
+        guard NexusBackendReleasePolicy
+            .productionVoIPPushEnrollmentEnabled
+        else {
+            completion.call()
+            return
+        }
         guard type == .voIP,
               JSONSerialization.isValidJSONObject(payload.dictionaryPayload),
               let data = try? JSONSerialization.data(
@@ -835,7 +877,10 @@ public final class NexusCallRuntime: NSObject, CXProviderDelegate,
                 guard await sessionGate.isValid(permit) else { return }
                 _ = await coordinator.acknowledgeDelivery(
                     callID: incoming.callID,
-                    authorization: authorization
+                    authorization: authorization,
+                    sessionIsValid: {
+                        await sessionGate.isValid(permit)
+                    }
                 )
             }
         case .expired:
@@ -977,10 +1022,12 @@ private actor CallRuntimeRelay {
         )
     }
 
-    func disconnected(shouldReconnect: Bool = true) async {
+    func disconnected(
+        reason: CallSignalingDisconnectReason = .transient
+    ) async {
         guard reconnectionEnabled, let signaling else { return }
         await signaling.markDisconnected()
-        guard shouldReconnect else {
+        guard reason.shouldReconnect else {
             stopReconnecting()
             return
         }
@@ -1206,19 +1253,31 @@ private actor LiveVoIPTokenRegistrar {
 
     private struct Body: Encodable, Sendable {
         let token: String
-        let deviceName = "iPhone"
+        let deviceName: String
         let deviceType = "ios"
     }
 
     private let client: any NexusHTTPClient
+    private let deviceName: String
     private var registration: Registration?
     private var pendingRegistration: Registration?
     private var retryTask: Task<Void, Never>?
 
-    init(client: any NexusHTTPClient) { self.client = client }
+    init(client: any NexusHTTPClient, deviceName: String) {
+        self.client = client
+        let clean = deviceName.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        self.deviceName = clean.isEmpty ? "ios-device" : String(
+            clean.prefix(128)
+        )
+    }
 
     func ensureRegistered(token: String, accountID: AccountID) {
-        guard VoIPPushTokenContract.accepts(token) else {
+        guard NexusBackendReleasePolicy
+            .productionVoIPPushEnrollmentEnabled,
+            VoIPPushTokenContract.accepts(token)
+        else {
             return
         }
         let next = Registration(accountID: accountID, token: token)
@@ -1261,7 +1320,7 @@ private actor LiveVoIPTokenRegistrar {
             .json(
                 method: .post,
                 path: "/users/me/voip-token",
-                body: Body(token: next.token),
+                body: Body(token: next.token, deviceName: deviceName),
                 allowsAuthenticationRetry: true,
                 expectedAccountID: next.accountID,
                 timeout: .seconds(20)

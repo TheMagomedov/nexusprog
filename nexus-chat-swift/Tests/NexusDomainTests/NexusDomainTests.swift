@@ -4,6 +4,30 @@ import Testing
 
 @Suite("Domain model invariants")
 struct NexusDomainTests {
+    @Test("Account identifiers share an exact 160-byte security boundary")
+    func accountIdentifierPolicy() {
+        let asciiBoundary = String(repeating: "a", count: 160)
+        #expect(NexusAccountIdentifierPolicy.isValid(asciiBoundary))
+        #expect(!NexusAccountIdentifierPolicy.isValid(""))
+        #expect(!NexusAccountIdentifierPolicy.isValid(" padded "))
+        #expect(!NexusAccountIdentifierPolicy.isValid("bad\naccount"))
+        #expect(
+            !NexusAccountIdentifierPolicy.isValid(
+                String(repeating: "a", count: 161)
+            )
+        )
+        #expect(
+            NexusAccountIdentifierPolicy.isValid(
+                String(repeating: "😀", count: 40)
+            )
+        )
+        #expect(
+            !NexusAccountIdentifierPolicy.isValid(
+                String(repeating: "😀", count: 41)
+            )
+        )
+    }
+
     @Test("Chat counters and versions never become negative")
     func chatClampsServerCounters() {
         let chat = ChatSummary(

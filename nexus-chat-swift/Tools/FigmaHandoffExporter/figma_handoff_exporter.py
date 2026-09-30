@@ -51,8 +51,20 @@ except ImportError:
 
 
 API_ROOT = "https://api.figma.com/v1"
+API_HOST = "api.figma.com"
 DEFAULT_BATCH_SIZE = 28
+DEFAULT_MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
+MAX_DOWNLOAD_REDIRECTS = 5
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
+REDIRECT_STATUS = {301, 302, 303, 307, 308}
+SUPPORTED_DOWNLOAD_CONTENT_TYPES = {
+    "image/gif",
+    "image/jpeg",
+    "image/png",
+    "image/svg+xml",
+    "image/webp",
+    "application/pdf",
+}
 SCREEN_NAME_HINTS = (
     "screen", "chat", "chats", "profile", "settings", "story", "stories",
     "contacts", "calls", "channel", "group", "search", "browser", "document",
@@ -84,6 +96,152 @@ class FigmaAPIError(RuntimeError):
     pass
 
 
+def _redacted_url(value: str) -> str:
+    """Return an origin-only diagnostic that never exposes signed URL data."""
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        host = (parsed.hostname or "invalid-host").lower()
+        port = parsed.port
+    except (TypeError, ValueError):
+        return "<redacted-url>"
+    suffix = f":{port}" if port not in (None, 443) else ""
+    return f"{parsed.scheme.lower()}://{host}{suffix}/<redacted>"
+
+
+def _validated_api_url(path: str) -> str:
+    if path.startswith("/"):
+        value = f"{API_ROOT}{path}"
+    else:
+        value = path
+
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except (TypeError, ValueError):
+        raise FigmaAPIError("Refused malformed Figma API URL") from None
+
+    if (
+        parsed.scheme.lower() != "https"
+        or (parsed.hostname or "").lower() != API_HOST
+        or port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or not (parsed.path == "/v1" or parsed.path.startswith("/v1/"))
+    ):
+        raise FigmaAPIError(
+            "Refused Figma API request outside exact https://api.figma.com/v1"
+        )
+    return urllib.parse.urlunsplit(parsed)
+
+
+def _is_allowed_asset_host(host: str) -> bool:
+    normalized = host.lower().rstrip(".")
+    if normalized == "figma.com" or normalized.endswith(".figma.com"):
+        return True
+    if (
+        normalized == "figmausercontent.com"
+        or normalized.endswith(".figmausercontent.com")
+    ):
+        return True
+    # Figma's rendered-image endpoint also uses this dedicated AWS bucket.
+    return bool(
+        re.fullmatch(
+            r"figma-alpha-api\.s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com",
+            normalized,
+        )
+    )
+
+
+def _validated_asset_url(value: str) -> str:
+    try:
+        parsed = urllib.parse.urlsplit(value)
+        port = parsed.port
+    except (TypeError, ValueError):
+        raise FigmaAPIError("Refused malformed Figma asset URL") from None
+
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if (
+        parsed.scheme.lower() != "https"
+        or not host
+        or port not in (None, 443)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or not _is_allowed_asset_host(host)
+    ):
+        raise FigmaAPIError(
+            "Refused asset URL outside the approved HTTPS Figma delivery hosts"
+        )
+    return urllib.parse.urlunsplit(parsed)
+
+
+def _normalized_content_type(value: str | None) -> str:
+    return (value or "").split(";", 1)[0].strip().lower()
+
+
+def _allowed_content_types_for(destination: Path) -> set[str]:
+    suffix = destination.suffix.lower()
+    expected = {
+        ".gif": {"image/gif"},
+        ".jpg": {"image/jpeg"},
+        ".jpeg": {"image/jpeg"},
+        ".png": {"image/png"},
+        ".svg": {"image/svg+xml"},
+        ".webp": {"image/webp"},
+        ".pdf": {"application/pdf"},
+        ".bin": SUPPORTED_DOWNLOAD_CONTENT_TYPES,
+    }
+    return expected.get(suffix, set())
+
+
+def _content_has_expected_signature(
+    prefix: bytes,
+    content_type: str,
+) -> bool:
+    if content_type == "image/png":
+        return prefix.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/jpeg":
+        return prefix.startswith(b"\xff\xd8\xff")
+    if content_type == "image/gif":
+        return prefix.startswith((b"GIF87a", b"GIF89a"))
+    if content_type == "image/webp":
+        return (
+            len(prefix) >= 12
+            and prefix.startswith(b"RIFF")
+            and prefix[8:12] == b"WEBP"
+        )
+    if content_type == "application/pdf":
+        return prefix.startswith(b"%PDF-")
+    if content_type == "image/svg+xml":
+        normalized = prefix.lstrip(b"\xef\xbb\xbf\x00\t\r\n ").lower()
+        return b"<svg" in normalized[:1024]
+    return False
+
+
+class _NoAmbientAuthentication(requests.auth.AuthBase):
+    """Disable requests' implicit netrc authentication for an isolated session."""
+
+    def __call__(
+        self,
+        request: requests.PreparedRequest,
+    ) -> requests.PreparedRequest:
+        return request
+
+
+class _StripAuthentication(requests.auth.AuthBase):
+    """Make the asset session credential-free even if callers mutate headers."""
+
+    def __call__(
+        self,
+        request: requests.PreparedRequest,
+    ) -> requests.PreparedRequest:
+        request.headers.pop("Authorization", None)
+        request.headers.pop("X-Figma-Token", None)
+        request.headers.pop("Cookie", None)
+        return request
+
+
 class FigmaClient:
     def __init__(
         self,
@@ -91,22 +249,35 @@ class FigmaClient:
         auth_mode: str = "pat",
         timeout: int = 90,
         max_retries: int = 7,
+        max_download_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES,
     ) -> None:
-        self.session = requests.Session()
+        self.api_session = requests.Session()
+        self.download_session = requests.Session()
         self.timeout = timeout
         self.max_retries = max_retries
+        self.max_download_bytes = max(1, max_download_bytes)
 
         if auth_mode == "oauth":
-            self.session.headers.update({"Authorization": f"Bearer {token}"})
+            self._api_auth_headers = {"Authorization": f"Bearer {token}"}
         else:
-            self.session.headers.update({"X-Figma-Token": token})
+            self._api_auth_headers = {"X-Figma-Token": token}
 
-        self.session.headers.update(
+        self.api_session.headers.update(
             {
                 "User-Agent": "Nexus-Figma-Handoff-Exporter/1.0",
                 "Accept": "application/json",
             }
         )
+        self.download_session.headers.update(
+            {
+                "User-Agent": "Nexus-Figma-Handoff-Exporter/1.0",
+            }
+        )
+        # Truthy explicit auth objects keep requests from consulting ~/.netrc.
+        # The API token is still supplied only by request_json after exact-origin
+        # validation; the download auth object strips any accidental credential.
+        self.api_session.auth = _NoAmbientAuthentication()
+        self.download_session.auth = _StripAuthentication()
 
     def request_json(
         self,
@@ -115,38 +286,62 @@ class FigmaClient:
         *,
         params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        url = path if path.startswith("http") else f"{API_ROOT}{path}"
+        url = _validated_api_url(path)
+        diagnostic_url = _redacted_url(url)
         backoff = 1.0
 
         for attempt in range(1, self.max_retries + 1):
             try:
-                response = self.session.request(
+                self.api_session.cookies.clear()
+                response = self.api_session.request(
                     method,
                     url,
                     params=params,
                     timeout=self.timeout,
+                    headers=self._api_auth_headers,
+                    allow_redirects=False,
                 )
             except requests.RequestException as exc:
                 if attempt < self.max_retries:
                     print(
                         f"[retry {attempt}/{self.max_retries}] "
-                        f"{type(exc).__name__} {url}; sleeping {backoff:.1f}s",
+                        f"{type(exc).__name__} {diagnostic_url}; "
+                        f"sleeping {backoff:.1f}s",
                         file=sys.stderr,
                     )
                     time.sleep(backoff)
                     backoff = min(backoff * 2, 45)
                     continue
                 raise FigmaAPIError(
-                    f"Figma request timed out after {self.max_retries} attempts for {url}"
-                ) from exc
+                    "Figma request timed out after "
+                    f"{self.max_retries} attempts for {diagnostic_url}"
+                ) from None
+            finally:
+                self.api_session.cookies.clear()
+
+            if response.status_code in REDIRECT_STATUS:
+                raise FigmaAPIError(
+                    "Figma API redirect refused so authentication cannot cross origins"
+                )
 
             if response.status_code < 400:
+                content_type = _normalized_content_type(
+                    response.headers.get("content-type")
+                )
+                if not (
+                    content_type == "application/json"
+                    or content_type.endswith("+json")
+                ):
+                    raise FigmaAPIError(
+                        "Expected JSON from Figma API; received an unsupported "
+                        f"content type for {diagnostic_url}"
+                    )
                 try:
                     return response.json()
-                except ValueError as exc:
+                except ValueError:
                     raise FigmaAPIError(
-                        f"Expected JSON from {url}, got {response.headers.get('content-type')}"
-                    ) from exc
+                        f"Figma API returned malformed JSON for {diagnostic_url}"
+                    ) from None
 
             if response.status_code in RETRYABLE_STATUS and attempt < self.max_retries:
                 retry_after = response.headers.get("Retry-After")
@@ -161,52 +356,157 @@ class FigmaClient:
                 if response.status_code == 429 and requested_retry_after > 45:
                     raise FigmaAPIError(
                         "Figma rate limit window is not suitable for an inline retry; "
-                        f"Retry-After={requested_retry_after:.0f}s for {url}"
+                        f"Retry-After={requested_retry_after:.0f}s for {diagnostic_url}"
                     )
 
                 sleep_for = min(45, max(backoff, requested_retry_after))
 
                 print(
                     f"[retry {attempt}/{self.max_retries}] "
-                    f"{response.status_code} {url}; sleeping {sleep_for:.1f}s",
+                    f"{response.status_code} {diagnostic_url}; "
+                    f"sleeping {sleep_for:.1f}s",
                     file=sys.stderr,
                 )
                 time.sleep(sleep_for)
                 backoff = min(backoff * 2, 45)
                 continue
 
-            detail = response.text[:2000]
+            is_render_timeout = "render timeout" in response.text[:2048].lower()
+            reason = " (Render timeout reported by Figma)" if is_render_timeout else ""
             raise FigmaAPIError(
-                f"Figma API error {response.status_code} for {url}\n{detail}"
+                f"Figma API error {response.status_code} for {diagnostic_url}{reason}"
             )
 
-        raise FigmaAPIError(f"Request failed after retries: {url}")
+        raise FigmaAPIError(f"Request failed after retries: {diagnostic_url}")
 
     def download(self, url: str, destination: Path) -> None:
+        current_url = _validated_asset_url(url)
         destination.parent.mkdir(parents=True, exist_ok=True)
         temp = destination.with_suffix(destination.suffix + ".part")
         backoff = 1.0
+        diagnostic_url = _redacted_url(current_url)
 
         for attempt in range(1, self.max_retries + 1):
-            with self.session.get(url, stream=True, timeout=self.timeout) as response:
-                if response.status_code < 400:
-                    with temp.open("wb") as output:
-                        for chunk in response.iter_content(chunk_size=1024 * 1024):
-                            if chunk:
-                                output.write(chunk)
-                    temp.replace(destination)
-                    return
+            redirected_url = current_url
+            retry_request = False
+            try:
+                for redirect_index in range(MAX_DOWNLOAD_REDIRECTS + 1):
+                    redirected_url = _validated_asset_url(redirected_url)
+                    self.download_session.cookies.clear()
+                    with self.download_session.get(
+                        redirected_url,
+                        stream=True,
+                        timeout=self.timeout,
+                        allow_redirects=False,
+                        headers={"Accept": ", ".join(
+                            sorted(_allowed_content_types_for(destination))
+                        )},
+                    ) as response:
+                        self.download_session.cookies.clear()
+                        if response.status_code in REDIRECT_STATUS:
+                            location = response.headers.get("Location")
+                            if not location:
+                                raise FigmaAPIError(
+                                    "Figma asset redirect omitted its destination"
+                                )
+                            if redirect_index >= MAX_DOWNLOAD_REDIRECTS:
+                                raise FigmaAPIError(
+                                    "Figma asset exceeded the redirect limit"
+                                )
+                            redirected_url = urllib.parse.urljoin(
+                                redirected_url,
+                                location,
+                            )
+                            _validated_asset_url(redirected_url)
+                            continue
 
-                if response.status_code in RETRYABLE_STATUS and attempt < self.max_retries:
+                        if (
+                            response.status_code in RETRYABLE_STATUS
+                            and attempt < self.max_retries
+                        ):
+                            retry_request = True
+                            break
+
+                        if response.status_code >= 400:
+                            raise FigmaAPIError(
+                                f"Download error {response.status_code} for "
+                                f"{diagnostic_url}"
+                            )
+
+                        content_type = _normalized_content_type(
+                            response.headers.get("content-type")
+                        )
+                        allowed_types = _allowed_content_types_for(destination)
+                        if content_type not in allowed_types:
+                            raise FigmaAPIError(
+                                "Figma asset returned an unsupported content type"
+                            )
+
+                        content_length = response.headers.get("content-length")
+                        if content_length:
+                            try:
+                                declared_size = int(content_length)
+                            except ValueError:
+                                declared_size = -1
+                            if declared_size > self.max_download_bytes:
+                                raise FigmaAPIError(
+                                    "Figma asset exceeds the configured size limit"
+                                )
+
+                        received = 0
+                        prefix = bytearray()
+                        with temp.open("wb") as output:
+                            for chunk in response.iter_content(
+                                chunk_size=1024 * 1024
+                            ):
+                                if not chunk:
+                                    continue
+                                received += len(chunk)
+                                if received > self.max_download_bytes:
+                                    raise FigmaAPIError(
+                                        "Figma asset exceeds the configured size limit"
+                                    )
+                                if len(prefix) < 1024:
+                                    prefix.extend(chunk[: 1024 - len(prefix)])
+                                output.write(chunk)
+
+                        if not _content_has_expected_signature(
+                            bytes(prefix),
+                            content_type,
+                        ):
+                            raise FigmaAPIError(
+                                "Figma asset content does not match its declared type"
+                            )
+                        temp.replace(destination)
+                        return
+
+                if retry_request:
                     time.sleep(backoff)
                     backoff = min(backoff * 2, 45)
                     continue
-
+            except requests.RequestException as exc:
+                if attempt < self.max_retries:
+                    print(
+                        f"[retry {attempt}/{self.max_retries}] "
+                        f"{type(exc).__name__} {diagnostic_url}; "
+                        f"sleeping {backoff:.1f}s",
+                        file=sys.stderr,
+                    )
+                    time.sleep(backoff)
+                    backoff = min(backoff * 2, 45)
+                    continue
                 raise FigmaAPIError(
-                    f"Download error {response.status_code} for {url}"
-                )
+                    "Figma asset request failed after "
+                    f"{self.max_retries} attempts for {diagnostic_url}"
+                ) from None
+            finally:
+                self.download_session.cookies.clear()
+                if temp.exists():
+                    temp.unlink()
 
-        raise FigmaAPIError(f"Download failed after retries: {url}")
+        raise FigmaAPIError(
+            f"Download failed after retries: {diagnostic_url}"
+        )
 
 
 def parse_file_key(value: str) -> str:

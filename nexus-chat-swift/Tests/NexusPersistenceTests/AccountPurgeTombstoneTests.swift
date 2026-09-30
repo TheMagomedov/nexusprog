@@ -26,6 +26,15 @@ struct AccountPurgeTombstoneTests {
             chatID: retainedChat,
             clientID: "retained-client"
         )
+        let lateAttachmentSource = FileManager.default.temporaryDirectory
+            .appending(
+                path: "late-tombstoned-attachment-\(UUID().uuidString).bin"
+            )
+        try Data([1, 2, 3]).write(
+            to: lateAttachmentSource,
+            options: .atomic
+        )
+        defer { try? FileManager.default.removeItem(at: lateAttachmentSource) }
         let deletedSnapshot = snapshot(
             accountID: deleted,
             chatID: deletedChat
@@ -64,7 +73,7 @@ struct AccountPurgeTombstoneTests {
             accountID: retained,
             chatID: ChatID("retained-late-chat")
         )
-        let producer = Task { () throws -> Bool in
+        let producer = Task { () throws -> (Bool, Bool) in
             await gate.suspend()
             // Reopening the same path proves the tombstone is process-wide,
             // not merely state on the actor that executed purge.
@@ -102,18 +111,37 @@ struct AccountPurgeTombstoneTests {
                 accountID: deleted,
                 scopes: ["messages"]
             )
-            return try await reopened.commitRealtimeEvent(
+            let attachmentRejected: Bool
+            do {
+                _ = try await reopened.stageOrdinaryAttachment(
+                    sourceFileURL: lateAttachmentSource,
+                    expectedByteCount: 3,
+                    message: attachmentMessage(
+                        accountID: deleted,
+                        chatID: deletedChat,
+                        clientID: "late-attachment"
+                    ),
+                    payload: Data([0x7B, 0x7D])
+                )
+                attachmentRejected = false
+            } catch {
+                attachmentRejected = true
+            }
+            let realtimeCommitted = try await reopened.commitRealtimeEvent(
                 accountID: deleted,
                 eventID: EventID("late-realtime-event"),
                 cursor: 11,
                 pendingReconciliationScopes: ["messages"]
             )
+            return (realtimeCommitted, attachmentRejected)
         }
         await gate.waitUntilSuspended()
 
         try await database.purgeAccount(deleted)
         await gate.resume()
-        #expect(!(try await producer.value))
+        let producerResult = try await producer.value
+        #expect(!producerResult.0)
+        #expect(producerResult.1)
 
         let verifier = try NexusDatabase(path: path)
         #expect(try accountRowCount(path: path, accountID: deleted) == 0)
@@ -152,6 +180,108 @@ struct AccountPurgeTombstoneTests {
             limit: 20
         ) == [retainedMessage])
         #expect(try accountRowCount(path: path, accountID: retained) > 0)
+    }
+
+    @Test(
+        "Logout quarantine blocks every projection until reusable purge finishes"
+    )
+    func logoutQuarantineIsReversibleOnlyAfterPurge() async throws {
+        let path = temporaryPath("logout")
+        defer { removeDatabase(at: path) }
+        let source = FileManager.default.temporaryDirectory.appending(
+            path: "logout-attachment-\(UUID().uuidString).bin"
+        )
+        try Data([4, 5, 6]).write(to: source, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: source) }
+
+        let accountID = AccountID("logout-account")
+        let chatID = ChatID("logout-chat")
+        let database = try NexusDatabase(path: path)
+        try await database.upsert([chat(accountID: accountID, chatID: chatID)])
+        try await database.saveDraft(
+            "before logout",
+            accountID: accountID,
+            chatID: chatID
+        )
+        _ = try await database.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("before-logout"),
+            cursor: 1,
+            pendingReconciliationScopes: ["messages"]
+        )
+        let staged = try await database.stageOrdinaryAttachment(
+            sourceFileURL: source,
+            expectedByteCount: 3,
+            message: attachmentMessage(
+                accountID: accountID,
+                chatID: chatID,
+                clientID: "before-logout-attachment"
+            ),
+            payload: Data([0x7B, 0x7D])
+        )
+        #expect(FileManager.default.fileExists(atPath: staged.fileURL.path))
+
+        #expect(database.quarantineAccountWritesForLogout(accountID))
+        let reopened = try NexusDatabase(path: path)
+        try await reopened.saveDraft(
+            "blocked draft",
+            accountID: accountID,
+            chatID: chatID
+        )
+        #expect(!(try await reopened.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("blocked-realtime"),
+            cursor: 2,
+            pendingReconciliationScopes: ["messages"]
+        )))
+        await #expect(throws: (any Error).self) {
+            _ = try await reopened.stageOrdinaryAttachment(
+                sourceFileURL: source,
+                expectedByteCount: 3,
+                message: attachmentMessage(
+                    accountID: accountID,
+                    chatID: chatID,
+                    clientID: "blocked-attachment"
+                ),
+                payload: Data([0x7B, 0x7D])
+            )
+        }
+        #expect(try await reopened.draft(
+            accountID: accountID,
+            chatID: chatID
+        ) == "before logout")
+
+        #expect(try await database.purgeLoggedOutAccount(accountID))
+        #expect(!FileManager.default.fileExists(atPath: staged.fileURL.path))
+        #expect(try accountRowCount(path: path, accountID: accountID) == 0)
+
+        try await reopened.saveDraft(
+            "late blocked draft",
+            accountID: accountID,
+            chatID: chatID
+        )
+        #expect(!(try await reopened.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("late-blocked-realtime"),
+            cursor: 3,
+            pendingReconciliationScopes: ["messages"]
+        )))
+        #expect(try accountRowCount(path: path, accountID: accountID) == 0)
+
+        database.releaseAccountWriteQuarantineAfterLogout(accountID)
+        try await reopened.upsert([chat(accountID: accountID, chatID: chatID)])
+        try await reopened.saveDraft(
+            "new authenticated generation",
+            accountID: accountID,
+            chatID: chatID
+        )
+        #expect(try await reopened.commitRealtimeEvent(
+            accountID: accountID,
+            eventID: EventID("new-generation"),
+            cursor: 1,
+            pendingReconciliationScopes: ["messages"]
+        ))
+        #expect(try accountRowCount(path: path, accountID: accountID) > 0)
     }
 
     @Test("Emergency purge blocks every later account write on that DB path")
@@ -229,6 +359,31 @@ struct AccountPurgeTombstoneTests {
         )
     }
 
+    private func attachmentMessage(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientID: String
+    ) -> Message {
+        Message(
+            accountID: accountID,
+            chatID: chatID,
+            clientMessageID: ClientMessageID(clientID),
+            senderID: UserID("sender"),
+            content: .media(caption: nil, attachments: [
+                MediaAttachment(
+                    assetID: AssetID("asset-\(clientID)"),
+                    kind: .document,
+                    fileName: "attachment.bin",
+                    mimeType: "application/octet-stream",
+                    byteCount: 3
+                ),
+            ]),
+            createdAt: Date(timeIntervalSince1970: 101),
+            deliveryState: .queued,
+            isOutgoing: true
+        )
+    }
+
     private func snapshot(
         accountID: AccountID,
         chatID: ChatID
@@ -290,6 +445,8 @@ struct AccountPurgeTombstoneTests {
             "realtime_state",
             "special_media_contexts",
             "special_media_snapshots",
+            "ordinary_attachment_accounts",
+            "ordinary_attachment_outbox",
         ]
         func rowCount(in table: String) throws -> Int64 {
             var statement: OpaquePointer?

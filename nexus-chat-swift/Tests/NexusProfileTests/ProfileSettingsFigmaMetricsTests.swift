@@ -12,6 +12,9 @@ struct ProfileSettingsFigmaMetricsTests {
     #expect(ProfileSettingsFigmaMetrics.expandedHeroHeight == 464)
     #expect(ProfileSettingsFigmaMetrics.compactHeaderHeight == 116)
     #expect(ProfileSettingsFigmaMetrics.compactToolbarHeight == 54)
+    #expect((-12 ... -8).contains(
+      ProfileSettingsFigmaMetrics.compactToolbarVerticalOffset
+    ))
     #expect(ProfileSettingsFigmaMetrics.headerOrbSize >= 44)
     #expect(ProfileSettingsFigmaMetrics.headerEditMinimumWidth >= 44)
     #expect(
@@ -20,6 +23,54 @@ struct ProfileSettingsFigmaMetricsTests {
     #expect(
       ProfileSettingsFigmaMetrics.compactThreshold(heroHeight: 464) == 348
     )
+  }
+
+  @Test("Compact profile chrome fades in smoothly without duplicate identity")
+  func compactHeaderAndIdentityStaging() {
+    let heroHeight = ProfileSettingsFigmaMetrics.regularHeroHeight
+    let threshold = ProfileSettingsFigmaMetrics.compactThreshold(
+      heroHeight: heroHeight
+    )
+
+    #expect(ProfileSettingsFigmaMetrics.compactHeaderProgress(
+      scrollOffset: threshold - 39,
+      heroHeight: heroHeight,
+      reduceMotion: false
+    ) == 0)
+    let midpoint = ProfileSettingsFigmaMetrics.compactHeaderProgress(
+      scrollOffset: threshold - 19,
+      heroHeight: heroHeight,
+      reduceMotion: false
+    )
+    #expect(midpoint > 0.45 && midpoint < 0.55)
+    #expect(ProfileSettingsFigmaMetrics.compactHeaderProgress(
+      scrollOffset: threshold,
+      heroHeight: heroHeight,
+      reduceMotion: false
+    ) == 1)
+    #expect(ProfileSettingsFigmaMetrics.compactHeaderProgress(
+      scrollOffset: threshold - 1,
+      heroHeight: heroHeight,
+      reduceMotion: true
+    ) == 0)
+    #expect(ProfileSettingsFigmaMetrics.compactHeaderProgress(
+      scrollOffset: threshold,
+      heroHeight: heroHeight,
+      reduceMotion: true
+    ) == 1)
+
+    #expect(ProfileSettingsFigmaMetrics.collapsedHeroContentOpacity(
+      expansionProgress: 0
+    ) == 1)
+    #expect(ProfileSettingsFigmaMetrics.collapsedHeroContentOpacity(
+      expansionProgress: 0.5
+    ) == 0)
+    #expect(ProfileSettingsFigmaMetrics.expandedHeroIdentityOpacity(
+      expansionProgress: 0.5
+    ) == 0)
+    #expect(ProfileSettingsFigmaMetrics.expandedHeroIdentityOpacity(
+      expansionProgress: 1
+    ) == 1)
   }
 
   @Test("Grouped settings cards match all eight exported sections")

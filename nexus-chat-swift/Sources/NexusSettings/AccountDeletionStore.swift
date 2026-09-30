@@ -187,6 +187,12 @@ public final class AccountDeletionStore {
         isWorking = false
     }
 
+    public func beginCancellationBarrier() -> Task<Void, Never> {
+        let task = operation
+        cancel()
+        return Task { await task?.value }
+    }
+
     public func clearError() {
         errorMessage = nil
     }
@@ -323,8 +329,44 @@ public final class AccountDeletionStore {
     }
 
     private func show(_ error: Error) {
-        errorMessage = (error as? LocalizedError)?.errorDescription
-            ?? "Не удалось выполнить защищённое удаление. Попробуйте ещё раз."
+        errorMessage = Self.message(for: error)
+    }
+
+    private static func message(for error: Error) -> String {
+        switch error {
+        case AccountDeletionValidationError.invalidConfirmationPhrase:
+            return "Введите DELETE без пробелов и изменений"
+        case AccountDeletionValidationError.invalidCode:
+            return "Введите шестизначный код из письма"
+        case AccountDeletionValidationError.noActiveChallenge:
+            return "Сначала запросите код удаления"
+        case AccountDeletionValidationError.codeExpired,
+             AccountDeletionRemoteError.codeExpired:
+            return "Срок действия кода истёк. Запросите новый код."
+        case AccountDeletionValidationError.resendCooldown:
+            return "Повторную отправку можно запросить через минуту"
+        case AccountDeletionValidationError.attemptsExhausted,
+             AccountDeletionRemoteError.attemptsExhausted:
+            return "Попытки исчерпаны. Запросите новый код."
+        case AccountDeletionValidationError.malformedChallenge,
+             AccountDeletionRemoteError.malformedResponse:
+            return NexusUserFacingError.message(
+                for: error,
+                unknownCode: .invalidResponse
+            ) ?? "Не удалось обработать ответ сервера."
+        case let AccountDeletionRemoteError.invalidCode(attemptsRemaining):
+            if let attemptsRemaining {
+                return "Неверный код. Осталось попыток: \(max(0, attemptsRemaining))."
+            }
+            return "Неверный код"
+        case AccountDeletionRemoteError.alreadyCompleted:
+            return "Удаление уже обработано сервером"
+        case is AccountDeletionContractUnavailableError:
+            return "Безопасное удаление пока недоступно в этой версии Nexus."
+        default:
+            return NexusUserFacingError.message(for: error)
+                ?? "Не удалось выполнить защищённое удаление. Попробуйте ещё раз."
+        }
     }
 
     private static func isCancellation(_ error: Error) -> Bool {

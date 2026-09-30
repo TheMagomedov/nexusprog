@@ -13,6 +13,8 @@ let package = Package(
     products: [
         .library(name: "NexusCore", targets: ["NexusCore"]),
         .library(name: "NexusDomain", targets: ["NexusDomain"]),
+        .library(name: "NexusLocalization", targets: ["NexusLocalization"]),
+        .library(name: "NexusRollout", targets: ["NexusRollout"]),
         .library(name: "NexusNetworking", targets: ["NexusNetworking"]),
         .library(name: "NexusSecurity", targets: ["NexusSecurity"]),
         .library(name: "NexusPersistence", targets: ["NexusPersistence"]),
@@ -33,6 +35,15 @@ let package = Package(
         .target(name: "NexusCore"),
         .target(
             name: "NexusDomain",
+            dependencies: ["NexusCore"]
+        ),
+        .target(
+            name: "NexusLocalization",
+            dependencies: ["NexusDomain"],
+            resources: [.process("Resources")]
+        ),
+        .target(
+            name: "NexusRollout",
             dependencies: ["NexusCore"]
         ),
         .target(
@@ -63,7 +74,7 @@ let package = Package(
             name: "NexusAuth",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusSecurity", "NexusDesignSystem",
+                "NexusSecurity", "NexusDesignSystem", "NexusLocalization",
             ]
         ),
         .target(
@@ -144,21 +155,32 @@ let package = Package(
                 "NexusAuth", "NexusChatList", "NexusMessaging",
                 "NexusE2EE", "NexusSettings", "NexusCalls",
                 "NexusCommunities", "NexusProfile", "NexusStories",
+                "NexusLocalization",
             ]
         ),
         .testTarget(name: "NexusCoreTests", dependencies: ["NexusCore"]),
         .testTarget(name: "NexusDomainTests", dependencies: ["NexusDomain"]),
         .testTarget(
+            name: "NexusLocalizationTests",
+            dependencies: ["NexusLocalization"]
+        ),
+        .testTarget(
+            name: "NexusRolloutTests",
+            dependencies: ["NexusRollout", "NexusCore"]
+        ),
+        .testTarget(
             name: "NexusNetworkingTests",
-            dependencies: ["NexusNetworking", "NexusSecurity"]
+            dependencies: [
+                "NexusNetworking", "NexusSecurity", "NexusCore", "NexusDomain",
+            ]
         ),
         .testTarget(
             name: "NexusSecurityTests",
-            dependencies: ["NexusSecurity"]
+            dependencies: ["NexusSecurity", "NexusDomain"]
         ),
         .testTarget(
             name: "NexusPersistenceTests",
-            dependencies: ["NexusPersistence", "NexusDomain"]
+            dependencies: ["NexusPersistence", "NexusDomain", "NexusCore"]
         ),
         .testTarget(
             name: "NexusDesignSystemTests",
@@ -172,21 +194,21 @@ let package = Package(
             name: "NexusAuthTests",
             dependencies: [
                 "NexusAuth", "NexusNetworking", "NexusSecurity",
-                "NexusDomain",
+                "NexusDomain", "NexusCore", "NexusLocalization",
             ]
         ),
         .testTarget(
             name: "NexusChatListTests",
             dependencies: [
                 "NexusChatList", "NexusDomain", "NexusNetworking",
-                "NexusPersistence",
+                "NexusPersistence", "NexusCore",
             ]
         ),
         .testTarget(
             name: "NexusMessagingTests",
             dependencies: [
                 "NexusMessaging", "NexusDomain", "NexusNetworking",
-                "NexusPersistence",
+                "NexusPersistence", "NexusCore",
             ]
         ),
         .testTarget(
@@ -200,11 +222,12 @@ let package = Package(
             name: "NexusCallsTests",
             dependencies: [
                 "NexusCalls", "NexusDomain", "NexusNetworking",
+                "NexusSecurity",
             ]
         ),
         .testTarget(
             name: "NexusE2EETests",
-            dependencies: ["NexusE2EE"]
+            dependencies: ["NexusE2EE", "NexusNetworking"]
         ),
         .testTarget(
             name: "NexusCommunitiesTests",
@@ -227,7 +250,10 @@ let package = Package(
             name: "NexusAppFeatureTests",
             dependencies: [
                 "NexusAppFeature", "NexusDomain", "NexusNetworking",
-                "NexusSecurity",
+                "NexusSecurity", "NexusAuth", "NexusCalls", "NexusChatList",
+                "NexusCommunities", "NexusCore", "NexusLocalization",
+                "NexusMessaging", "NexusPersistence", "NexusProfile",
+                "NexusStories",
             ]
         ),
     ],

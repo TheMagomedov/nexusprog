@@ -216,6 +216,30 @@ struct NexusRemoteImageRepositoryTests {
         )
         #expect(
             NexusRemoteImageDecodeSizing.maximumPixelDimension(
+                targetSize: CGSize(width: 290, height: 320),
+                displayScale: 3
+            ) == 1_024
+        )
+        #expect(
+            NexusRemoteImageDecodeSizing.maximumPixelDimension(
+                targetSize: CGSize(width: 184, height: 184),
+                displayScale: 3
+            ) == 640
+        )
+        #expect(
+            NexusRemoteImageDecodeSizing.maximumPixelDimension(
+                targetSize: CGSize(width: 147, height: 136),
+                displayScale: 3
+            ) == 448
+        )
+        #expect(
+            NexusRemoteImageDecodeSizing.maximumPixelDimension(
+                targetSize: CGSize(width: 290, height: 210),
+                displayScale: 3
+            ) == 896
+        )
+        #expect(
+            NexusRemoteImageDecodeSizing.maximumPixelDimension(
                 targetSize: CGSize(
                     width: CGFloat.greatestFiniteMagnitude,
                     height: 1
@@ -232,6 +256,42 @@ struct NexusRemoteImageRepositoryTests {
         #expect(max(decoded.image.width, decoded.image.height) == 128)
         #expect(decoded.image.width == 128)
         #expect(decoded.image.height == 64)
+    }
+
+    @Test("Load identity changes with URL, decode bucket and display scale")
+    func loadIdentityTracksRenderedResource() throws {
+        let url = try #require(URL(
+            string: "https://cdn.nexus-corp.ru/static/media/photo.jpg"
+        ))
+        let otherURL = try #require(URL(
+            string: "https://cdn.nexus-corp.ru/static/media/other.jpg"
+        ))
+        let identity = NexusRemoteImageLoadIdentity(
+            url: url,
+            maximumPixelDimension: 1_024,
+            displayScale: 3
+        )
+
+        #expect(identity == NexusRemoteImageLoadIdentity(
+            url: url,
+            maximumPixelDimension: 1_024,
+            displayScale: 3
+        ))
+        #expect(identity != NexusRemoteImageLoadIdentity(
+            url: otherURL,
+            maximumPixelDimension: 1_024,
+            displayScale: 3
+        ))
+        #expect(identity != NexusRemoteImageLoadIdentity(
+            url: url,
+            maximumPixelDimension: 896,
+            displayScale: 3
+        ))
+        #expect(identity != NexusRemoteImageLoadIdentity(
+            url: url,
+            maximumPixelDimension: 1_024,
+            displayScale: 2
+        ))
     }
 
     @Test("Decoded requests coalesce, cache by size and purge deterministically")

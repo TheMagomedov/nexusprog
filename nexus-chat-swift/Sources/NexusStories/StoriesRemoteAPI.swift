@@ -11,6 +11,26 @@ public protocol NexusStoriesAPI: Sendable {
     func deleteReaction(storyID: String) async throws -> StoryItem
     func reply(storyID: String, text: String) async throws
     func deleteStory(storyID: String) async throws
+    func fetchArchivedStories(days: Int, limit: Int) async throws -> [StoryItem]
+    func fetchViewers(storyID: String, limit: Int) async throws
+        -> [StoryOwnerSummary]
+}
+
+public extension NexusStoriesAPI {
+    func fetchArchivedStories(days: Int, limit: Int) async throws -> [StoryItem] {
+        _ = days
+        _ = limit
+        throw StoriesContractError.unavailable
+    }
+
+    func fetchViewers(
+        storyID: String,
+        limit: Int
+    ) async throws -> [StoryOwnerSummary] {
+        _ = storyID
+        _ = limit
+        throw StoriesContractError.unavailable
+    }
 }
 
 public actor LiveNexusStoriesAPI: NexusStoriesAPI {
@@ -104,38 +124,27 @@ public actor LiveNexusStoriesAPI: NexusStoriesAPI {
                 maxBytes: Self.maximumUploadBytes
             )
         }
-        let file: Data
-        do {
-            file = try Data(
-                contentsOf: fileURL,
-                options: [.mappedIfSafe, .uncached]
-            )
-        } catch {
-            throw StoriesContractError.unsupportedMedia
-        }
-        guard !file.isEmpty else { throw StoriesContractError.unsupportedMedia }
-        guard file.count <= Self.maximumUploadBytes else {
-            throw StoriesContractError.fileTooLarge(
-                maxBytes: Self.maximumUploadBytes
-            )
-        }
-
         let boundary = "NexusBoundary-\(UUID().uuidString)"
-        let body = Self.multipart(
-            file: file,
+        let multipart = try StoryMultipartFileBody.make(
+            source: fileURL,
             filename: fileURL.lastPathComponent,
             mimeType: mime,
-            boundary: boundary
+            boundary: boundary,
+            maximumSourceBytes: Self.maximumUploadBytes
         )
+        defer { multipart.removeTemporaryFile() }
+        guard let fileBody = multipart.requestBody else {
+            throw StoriesContractError.unsupportedMedia
+        }
         let response = try await client.send(
             APIRequest(
                 method: .post,
                 path: "/files/upload",
                 headers: [
                     "Content-Type": "multipart/form-data; boundary=\(boundary)",
-                    "Content-Length": String(body.count),
+                    "Content-Length": String(multipart.byteCount),
                 ],
-                body: body,
+                fileBody: fileBody,
                 allowsAuthenticationRetry: true,
                 timeout: .seconds(120)
             )
@@ -236,6 +245,55 @@ public actor LiveNexusStoriesAPI: NexusStoriesAPI {
         }
     }
 
+    public func fetchArchivedStories(
+        days: Int = 30,
+        limit: Int = 100
+    ) async throws -> [StoryItem] {
+        guard (1...365).contains(days) else {
+            throw StoriesContractError.invalidDraft("days")
+        }
+        guard (1...300).contains(limit) else {
+            throw StoriesContractError.invalidDraft("limit")
+        }
+        let response = try await client.send(
+            APIRequest(
+                method: .get,
+                path: "/stories/me/archive",
+                query: [
+                    URLQueryItem(name: "days", value: String(days)),
+                    URLQueryItem(name: "limit", value: String(limit)),
+                ]
+            )
+        )
+        try response.requireSuccess()
+        guard response.statusCode == 200 else {
+            throw StoriesContractError.unexpectedStatus(response.statusCode)
+        }
+        return try decoder.decodeStoryList(response.body)
+    }
+
+    public func fetchViewers(
+        storyID: String,
+        limit: Int = 200
+    ) async throws -> [StoryOwnerSummary] {
+        guard (1...500).contains(limit) else {
+            throw StoriesContractError.invalidDraft("limit")
+        }
+        let id = try Self.pathComponent(storyID)
+        let response = try await client.send(
+            APIRequest(
+                method: .get,
+                path: "/stories/\(id)/views",
+                query: [URLQueryItem(name: "limit", value: String(limit))]
+            )
+        )
+        try response.requireSuccess()
+        guard response.statusCode == 200 else {
+            throw StoriesContractError.unexpectedStatus(response.statusCode)
+        }
+        return try decoder.decodeOwners(response.body)
+    }
+
     private static func pathComponent(_ value: String) throws -> String {
         let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, clean.utf8.count <= 512,
@@ -264,27 +322,6 @@ public actor LiveNexusStoriesAPI: NexusStoriesAPI {
         return clean
     }
 
-    private static func multipart(
-        file: Data,
-        filename: String,
-        mimeType: String,
-        boundary: String
-    ) -> Data {
-        let safeName = filename
-            .replacingOccurrences(of: "\r", with: "")
-            .replacingOccurrences(of: "\n", with: "")
-            .replacingOccurrences(of: "\"", with: "_")
-        var result = Data()
-        result.append("--\(boundary)\r\n".data(using: .utf8)!)
-        result.append(
-            "Content-Disposition: form-data; name=\"file\"; filename=\"\(safeName)\"\r\n"
-                .data(using: .utf8)!
-        )
-        result.append("Content-Type: \(mimeType)\r\n\r\n".data(using: .utf8)!)
-        result.append(file)
-        result.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        return result
-    }
 }
 
 private struct StoryCreatePayload: Encodable, Sendable {

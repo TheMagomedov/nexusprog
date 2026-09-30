@@ -6,6 +6,11 @@ import NexusSecurity
 // MARK: - Untrusted notification/deep-link parsing
 
 public struct NexusPushPayload: Equatable, Sendable {
+    /// Account that the backend bound the notification to. Push input is
+    /// untrusted, so navigation/background work must still compare this value
+    /// with both the authenticated route and the active credential.
+    public let accountID: String?
+    public let eventID: String?
     public let event: String?
     public let notificationReason: String?
     public let chatID: String?
@@ -15,6 +20,8 @@ public struct NexusPushPayload: Equatable, Sendable {
     public let callID: String?
 
     public init(
+        accountID: String?,
+        eventID: String?,
         event: String?,
         notificationReason: String?,
         chatID: String?,
@@ -23,6 +30,8 @@ public struct NexusPushPayload: Equatable, Sendable {
         replyToMessageID: String?,
         callID: String?
     ) {
+        self.accountID = accountID
+        self.eventID = eventID
         self.event = event
         self.notificationReason = notificationReason
         self.chatID = chatID
@@ -35,6 +44,10 @@ public struct NexusPushPayload: Equatable, Sendable {
     public var isMessageNotification: Bool {
         Self.messageEvents.contains(event ?? "")
             || Self.messageReasons.contains(notificationReason ?? "")
+    }
+
+    public var isCallNotification: Bool {
+        Self.callEvents.contains(event ?? "")
     }
 
     public var stableMessageRouteKey: String? {
@@ -51,11 +64,15 @@ public struct NexusPushPayload: Equatable, Sendable {
     private static let messageReasons: Set<String> = [
         "direct_mention", "reply_mention", "thread_followed",
     ]
+    private static let callEvents: Set<String> = [
+        "incoming_call", "call_handled_elsewhere", "call_timeout", "hangup",
+        "reject",
+    ]
 }
 
-/// Mirrors the bounded production Flutter parser. APNs/FCM payloads are
-/// untrusted: only scalar routing values survive and malformed wrappers are
-/// ignored without throwing.
+/// Bounded native APNs/FCM parser for the verified routing aliases retained by
+/// the migration contract. Push payloads are untrusted: only scalar routing
+/// values survive and malformed wrappers are ignored without throwing.
 public enum NexusPushPayloadParser {
     private static let maximumWrapperDepth = 5
     private static let maximumVisitedEntries = 256
@@ -88,8 +105,12 @@ public enum NexusPushPayloadParser {
 
         merge(raw, depth: 0)
         return NexusPushPayload(
+            accountID: optional(flattened, keys: ["account_id"]),
+            eventID: optional(flattened, keys: [
+                "event_id", "google.message_id",
+            ]),
             event: normalizedToken(optional(flattened, keys: [
-                "event", "type", "action",
+                "event", "event_type", "type", "action",
             ])),
             notificationReason: normalizedToken(optional(
                 flattened,
@@ -164,6 +185,8 @@ public enum NexusPushPayloadParser {
         case "replyToMessageId": "reply_to_message_id"
         case "notificationReason": "notification_reason"
         case "notificationTap": "notification_tap"
+        case "accountId": "account_id"
+        case "eventId", "gcm.message_id": "event_id"
         default: key
         }
     }
@@ -225,11 +248,6 @@ public enum NexusAppRoute: Equatable, Hashable, Sendable {
 }
 
 public enum NexusNotificationRouteParser {
-    private static let callEvents: Set<String> = [
-        "incoming_call", "call_handled_elsewhere", "call_timeout", "hangup",
-        "reject",
-    ]
-
     /// `openedBySystemTap` is trusted lifecycle context supplied by
     /// UNUserNotificationCenter. A payload-controlled `notification_tap` value
     /// can never create navigation by itself.
@@ -249,12 +267,286 @@ public enum NexusNotificationRouteParser {
                 )
             ))
         }
-        if callEvents.contains(payload.event ?? ""),
+        if payload.isCallNotification,
            let callID = cleanIdentifier(payload.callID)
         {
             return .callHistory(callID: callID)
         }
         return nil
+    }
+}
+
+// MARK: - Foreground presentation
+
+/// UIKit-independent foreground delivery decision. `.badgeOnly` deliberately
+/// keeps the app icon/unread signal while avoiding a duplicate banner, list
+/// row, or sound for content that is already visible or authoritatively muted.
+public enum NexusForegroundNotificationPresentation: Equatable, Sendable {
+    case none
+    case badgeOnly
+    case alert
+}
+
+/// Pure policy over local, immutable snapshots. Untrusted notification input
+/// can affect foreground UI only when its account owner matches both the
+/// authenticated route and the active credential. Optional mute/settings
+/// values mean "not authoritative" and therefore never suppress delivery.
+enum NexusForegroundNotificationPolicy {
+    static func presentation(
+        payload: NexusPushPayload,
+        authenticatedAccountID: AccountID?,
+        credentialAccountID: AccountID?,
+        visibleChatID: String?,
+        authoritativeChatIsMuted: Bool?,
+        authoritativeCategoryIsEnabled: Bool?
+    ) -> NexusForegroundNotificationPresentation {
+        guard NexusNotificationAccountPolicy.authorizedAccountID(
+            payload: payload,
+            authenticatedAccountID: authenticatedAccountID,
+            credentialAccountID: credentialAccountID
+        ) != nil else { return .none }
+
+        if authoritativeCategoryIsEnabled == false {
+            return .badgeOnly
+        }
+
+        if payload.isMessageNotification,
+           authoritativeChatIsMuted == true
+        {
+            return .badgeOnly
+        }
+
+        if payload.isMessageNotification,
+           let payloadChatID = NexusNotificationAccountPolicy
+            .boundedIdentifier(payload.chatID),
+           payloadChatID == visibleChatID
+        {
+            return .badgeOnly
+        }
+
+        // Calls and future/security-critical events retain the existing
+        // foreground presentation unless a verified setting above applies.
+        return .alert
+    }
+}
+
+/// Bounds the only asynchronous foreground-policy input (an actor-isolated
+/// Keychain snapshot). REST reconciliation is intentionally scheduled after
+/// policy authorization and never awaited by this deadline.
+@MainActor
+public enum NexusForegroundNotificationDeadline {
+    public static func resolve(
+        timeout: Duration = .seconds(1),
+        operation: @escaping @MainActor () async
+            -> NexusForegroundNotificationPresentation
+    ) async -> NexusForegroundNotificationPresentation {
+        let race = NexusForegroundNotificationDeadlineRace(timeout: timeout)
+        return await race.run(operation: operation)
+    }
+}
+
+@MainActor
+private final class NexusForegroundNotificationDeadlineRace {
+    private enum Winner {
+        case operation
+        case timeout
+    }
+
+    private let timeout: Duration
+    private var continuation: CheckedContinuation<
+        NexusForegroundNotificationPresentation,
+        Never
+    >?
+    private var operationTask: Task<Void, Never>?
+    private var timeoutTask: Task<Void, Never>?
+
+    init(timeout: Duration) {
+        self.timeout = timeout
+    }
+
+    func run(
+        operation: @escaping @MainActor () async
+            -> NexusForegroundNotificationPresentation
+    ) async -> NexusForegroundNotificationPresentation {
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            operationTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let result = await operation()
+                finish(result, winner: .operation)
+            }
+            timeoutTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    try await Task.sleep(for: timeout)
+                } catch {
+                    return
+                }
+                finish(.none, winner: .timeout)
+            }
+        }
+    }
+
+    private func finish(
+        _ result: NexusForegroundNotificationPresentation,
+        winner: Winner
+    ) {
+        guard let continuation else { return }
+        self.continuation = nil
+        switch winner {
+        case .operation:
+            timeoutTask?.cancel()
+        case .timeout:
+            operationTask?.cancel()
+        }
+        operationTask = nil
+        timeoutTask = nil
+        continuation.resume(returning: result)
+    }
+}
+
+/// A bounded, serial foreground invalidation lane. Stable duplicates are
+/// coalesced only while pending/in flight; no completed key is retained, so a
+/// foreground delivery can never consume a later background invalidation.
+/// When the exact queue is saturated, callers provide one broad authoritative
+/// refresh which safely covers all subsequently coalesced foreground hints.
+@MainActor
+final class NexusForegroundNotificationReconciliationQueue {
+    typealias Operation = @MainActor () async -> Void
+
+    private struct Work {
+        let stableKey: String?
+        let operation: Operation
+    }
+
+    private let maximumPendingCount: Int
+    private var pending: [Work] = []
+    private var pendingStableKeys = Set<String>()
+    private var inFlightStableKey: String?
+    private var overflowWork: Work?
+    private var generation = UUID()
+    private var drainID: UUID?
+    private var drainTask: Task<Void, Never>?
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(maximumPendingCount: Int = 32) {
+        self.maximumPendingCount = max(1, maximumPendingCount)
+    }
+
+    func enqueue(
+        stableKey: String?,
+        operation: @escaping Operation,
+        overflowOperation: @escaping Operation
+    ) {
+        if let stableKey,
+           pendingStableKeys.contains(stableKey)
+            || inFlightStableKey == stableKey
+        {
+            return
+        }
+
+        if overflowWork != nil {
+            // Keep the latest immutable account/session snapshot. The broad
+            // operation already covers this and every earlier overflow hint.
+            overflowWork = Work(
+                stableKey: nil,
+                operation: overflowOperation
+            )
+        } else if pending.count < maximumPendingCount {
+            pending.append(Work(
+                stableKey: stableKey,
+                operation: operation
+            ))
+            if let stableKey { pendingStableKeys.insert(stableKey) }
+        } else {
+            overflowWork = Work(
+                stableKey: nil,
+                operation: overflowOperation
+            )
+        }
+        startDrainIfNeeded()
+    }
+
+    func cancelAll() {
+        generation = UUID()
+        pending.removeAll(keepingCapacity: false)
+        pendingStableKeys.removeAll(keepingCapacity: false)
+        overflowWork = nil
+        drainTask?.cancel()
+        if drainTask == nil {
+            inFlightStableKey = nil
+            resumeIdleWaiters()
+        }
+    }
+
+    /// Cancels pending work synchronously, while the returned task joins the
+    /// exact in-flight operation even when its transport ignores cancellation.
+    func beginCancellationBarrier() -> Task<Void, Never> {
+        let task = drainTask
+        cancelAll()
+        return Task { await task?.value }
+    }
+
+    func waitUntilIdle() async {
+        guard drainTask != nil || !pending.isEmpty || overflowWork != nil
+        else { return }
+        await withCheckedContinuation { continuation in
+            idleWaiters.append(continuation)
+        }
+    }
+
+    private func startDrainIfNeeded() {
+        guard drainTask == nil,
+              !pending.isEmpty || overflowWork != nil
+        else { return }
+        let id = UUID()
+        let expectedGeneration = generation
+        drainID = id
+        drainTask = Task { @MainActor [weak self] in
+            await self?.drain(id: id, generation: expectedGeneration)
+        }
+    }
+
+    private func drain(id: UUID, generation expectedGeneration: UUID) async {
+        while !Task.isCancelled, generation == expectedGeneration {
+            let work: Work
+            if !pending.isEmpty {
+                work = pending.removeFirst()
+                if let stableKey = work.stableKey {
+                    pendingStableKeys.remove(stableKey)
+                }
+            } else if let overflowWork {
+                work = overflowWork
+                self.overflowWork = nil
+            } else {
+                break
+            }
+
+            inFlightStableKey = work.stableKey
+            await work.operation()
+            if generation == expectedGeneration {
+                inFlightStableKey = nil
+            }
+        }
+        finishDrain(id: id)
+    }
+
+    private func finishDrain(id: UUID) {
+        guard drainID == id else { return }
+        drainID = nil
+        drainTask = nil
+        inFlightStableKey = nil
+        if pending.isEmpty, overflowWork == nil {
+            resumeIdleWaiters()
+        } else {
+            startDrainIfNeeded()
+        }
+    }
+
+    private func resumeIdleWaiters() {
+        let waiters = idleWaiters
+        idleWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters { waiter.resume() }
     }
 }
 
@@ -363,6 +655,7 @@ public struct PendingNexusAppRoute: Equatable, Identifiable, Sendable {
 public enum PushTokenContractError: Error, Equatable, Sendable {
     case invalidToken
     case accountChanged
+    case releaseDisabled
 }
 
 public protocol PushTokenRemoteAPI: Sendable {
@@ -388,10 +681,28 @@ public actor LivePushTokenRemoteAPI: PushTokenRemoteAPI {
         deviceName: String,
         accountID: AccountID
     ) async throws {
+        guard NexusBackendReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { throw PushTokenContractError.releaseDisabled }
+        try await registerAfterReleaseAuthorization(
+            token: token,
+            deviceName: deviceName,
+            accountID: accountID
+        )
+    }
+
+    /// Qualification-only wire path. Production callers must enter through
+    /// `register`, which enforces the immutable release policy above.
+    func registerAfterReleaseAuthorization(
+        token: String,
+        deviceName: String,
+        accountID: AccountID
+    ) async throws {
         struct Body: Encodable, Sendable {
             let token: String
             let deviceName: String
             let deviceType: String
+            let capabilities: [String]
         }
         guard try await vault.activeAccountID() == accountID else {
             throw PushTokenContractError.accountChanged
@@ -402,7 +713,8 @@ public actor LivePushTokenRemoteAPI: PushTokenRemoteAPI {
             body: Body(
                 token: token,
                 deviceName: deviceName,
-                deviceType: "ios"
+                deviceType: "ios",
+                capabilities: []
             ),
             expectedAccountID: accountID,
             timeout: .seconds(15)
@@ -428,6 +740,14 @@ public actor LivePushTokenRemoteAPI: PushTokenRemoteAPI {
         guard try await vault.activeAccountID() == accountID else {
             throw PushTokenContractError.accountChanged
         }
+    }
+}
+
+/// Public facade used by the application target, which intentionally links
+/// only `NexusAppFeature` rather than the lower-level networking product.
+public enum NexusApplicationReleasePolicy {
+    public static var productionMessagePushEnrollmentEnabled: Bool {
+        NexusBackendReleasePolicy.productionMessagePushEnrollmentEnabled
     }
 }
 
@@ -511,6 +831,10 @@ public actor PushTokenRegistrationCoordinator {
         self.retryPolicy = retryPolicy
         self.sleeper = sleeper
     }
+
+    #if DEBUG
+    func activeAccountForTesting() -> AccountID? { accountID }
+    #endif
 
     deinit { retryTask?.cancel() }
 
@@ -646,6 +970,19 @@ public actor PushTokenRegistrationCoordinator {
         applyCancellation()
     }
 
+    /// Privacy teardown joins already-issued POST/DELETE work instead of
+    /// treating cooperative cancellation as remote completion.
+    func cancelAndWait(synchronizationSequence: UInt64) async {
+        guard claimAccountSynchronization(synchronizationSequence) else {
+            return
+        }
+        let registrationTask = retryTask
+        let unregistrationTask = unregistration?.task
+        applyCancellation()
+        await registrationTask?.value
+        await unregistrationTask?.value
+    }
+
     private func applyCancellation() {
         retryTask?.cancel()
         retryTask = nil
@@ -732,6 +1069,11 @@ public actor PushTokenRegistrationCoordinator {
                       accountID == desired.accountID,
                       registrationToken == desired.token
                 else { return }
+                retryTask = nil
+                activeRegistration = nil
+                return
+            } catch PushTokenContractError.releaseDisabled {
+                guard generation == expectedGeneration else { return }
                 retryTask = nil
                 activeRegistration = nil
                 return

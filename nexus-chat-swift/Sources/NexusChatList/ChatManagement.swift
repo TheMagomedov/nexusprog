@@ -570,6 +570,18 @@ public final class ChatManagementStore {
         hiddenPhase = hiddenChats.isEmpty ? .idle : .content
     }
 
+    /// Cancels every owned request synchronously and returns a join handle for
+    /// account teardown. Keeping the task handles outside the store prevents
+    /// non-cooperative transports from outliving a logout purge unnoticed.
+    public func beginCancellationBarrier() -> Task<Void, Never> {
+        let tasks = [hiddenLoadTask].compactMap { $0 }
+            + Array(operationTasks.values)
+        cancel()
+        return Task {
+            for task in tasks { await task.value }
+        }
+    }
+
     private static func successCopy(
         action: ChatManagementAction,
         chat: ChatSummary
@@ -601,12 +613,7 @@ public final class ChatManagementStore {
     }
 
     private static func copy(_ error: Error) -> String {
-        if let localized = error as? LocalizedError,
-           let description = localized.errorDescription,
-           !description.isEmpty
-        {
-            return description
-        }
-        return "Не удалось изменить чат. Повторите попытку."
+        NexusUserFacingError.message(for: error)
+            ?? "Не удалось выполнить действие. Попробуйте ещё раз."
     }
 }

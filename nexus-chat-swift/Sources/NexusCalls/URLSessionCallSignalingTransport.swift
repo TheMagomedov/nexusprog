@@ -1,12 +1,117 @@
 import Foundation
+import NexusDomain
 import NexusNetworking
+import NexusSecurity
 
 public typealias CallSignalingInboundHandler =
     @Sendable (CallSignalingInboundEvent) async -> Void
 public typealias CallSignalingDisconnectHandler =
-    @Sendable (_ shouldReconnect: Bool) async -> Void
+    @Sendable (_ reason: CallSignalingDisconnectReason) async -> Void
 public typealias CallSignalingAccessTokenProvider =
     @Sendable (_ sessionID: String) async -> CallSensitiveString?
+public typealias CallSignalingCredentialProvider =
+    @Sendable (_ sessionID: String) async -> CallSignalingConnectionCredential?
+
+/// A typed terminal/transient outcome for the dedicated call-signaling socket.
+/// Only a transport failure may reconnect automatically. Canonical server
+/// close codes are deliberately terminal for this socket generation.
+public enum CallSignalingDisconnectReason: Equatable, Sendable {
+    case transient
+    case sessionRevoked
+    case superseded
+    case updateRequired
+
+    public var shouldReconnect: Bool { self == .transient }
+
+    static func resolve(closeCode: Int) -> Self {
+        switch closeCode {
+        case 4_001: .sessionRevoked
+        case 4_002: .superseded
+        case 4_006: .updateRequired
+        default: .transient
+        }
+    }
+}
+
+/// Secret-safe credential snapshot used to bind a call WebSocket to the exact
+/// credential generation which opened it. The access token is used only for
+/// the WebSocket subprotocol; the refresh token is retained only for an atomic
+/// `invalidateActiveCredentialIfCurrent` comparison after close 4001.
+public struct CallSignalingConnectionCredential: Sendable,
+    CustomDebugStringConvertible, CustomReflectable
+{
+    public let accountID: AccountID
+    let accessToken: CallSensitiveString
+    let expectedRefreshToken: CallSensitiveString
+
+    public init(activeCredential: ActiveCredential) throws {
+        accountID = activeCredential.accountID
+        accessToken = try CallSensitiveString(
+            activeCredential.tokenPair.accessToken
+        )
+        expectedRefreshToken = try CallSensitiveString(
+            activeCredential.tokenPair.refreshToken
+        )
+    }
+
+    public var debugDescription: String {
+        "CallSignalingConnectionCredential(accountID: \(accountID.rawValue), tokens: <redacted>)"
+    }
+
+    public var customMirror: Mirror { Mirror(reflecting: debugDescription) }
+}
+
+struct CallSignalingCredentialGeneration: Sendable {
+    let accountID: AccountID
+    let expectedRefreshToken: CallSensitiveString
+}
+
+/// Atomically translates a close-4001 signal into the same application-level
+/// invalidation channel used by REST authentication failures. A token rotation
+/// or account switch makes the old socket's comparison a no-op.
+public actor CallSignalingSessionRevocationCoordinator {
+    private let vault: any CredentialVault
+    private let relay: AuthSessionInvalidationRelay
+
+    public init(
+        vault: any CredentialVault,
+        relay: AuthSessionInvalidationRelay
+    ) {
+        self.vault = vault
+        self.relay = relay
+    }
+
+    func invalidateIfCurrent(
+        _ generation: CallSignalingCredentialGeneration
+    ) async {
+        let invalidated: Bool
+        do {
+            invalidated = try await vault.invalidateActiveCredentialIfCurrent(
+                accountID: generation.accountID,
+                expectedRefreshToken: generation.expectedRefreshToken
+                    .withUnsafeValue { $0 }
+            )
+        } catch {
+            // The vault contract permits throwing only after proving this
+            // exact generation current. Keep presentation fail-closed.
+            await emit(generation)
+            return
+        }
+        guard invalidated else { return }
+        await emit(generation)
+    }
+
+    private func emit(
+        _ generation: CallSignalingCredentialGeneration
+    ) async {
+        await relay.emit(
+            AuthSessionInvalidation(
+                accountID: generation.accountID,
+                reason: .callSignalingSessionRevoked
+            )
+        )
+    }
+}
 
 protocol CallSignalingWebSocket: AnyObject, Sendable {
     var platformTask: URLSessionWebSocketTask? { get }
@@ -94,6 +199,9 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
     private let webSocketFactory: WebSocketFactory
     private let openObserver: WebSocketOpenObserver?
     private let accessTokenProvider: CallSignalingAccessTokenProvider?
+    private let credentialProvider: CallSignalingCredentialProvider?
+    private let sessionRevocationCoordinator:
+        CallSignalingSessionRevocationCoordinator?
     private let inboundHandler: CallSignalingInboundHandler
     private let disconnectHandler: CallSignalingDisconnectHandler
     private let mandatoryUpdateRelay: MandatoryUpdateRelay
@@ -102,11 +210,16 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
     private var sessionID: String?
     private var connectingIdentity: ConnectionIdentity?
     private var activeIdentity: ConnectionIdentity?
+    private var activeCredentialGeneration:
+        CallSignalingCredentialGeneration?
     private var lifecycleGeneration: UInt64 = 0
 
     public init(
         session: URLSession? = nil,
         accessTokenProvider: CallSignalingAccessTokenProvider? = nil,
+        credentialProvider: CallSignalingCredentialProvider? = nil,
+        sessionRevocationCoordinator:
+            CallSignalingSessionRevocationCoordinator? = nil,
         mandatoryUpdateRelay: MandatoryUpdateRelay = .processWide,
         inboundHandler: @escaping CallSignalingInboundHandler,
         disconnectHandler: @escaping CallSignalingDisconnectHandler = { _ in }
@@ -134,6 +247,8 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
             )
         }
         self.accessTokenProvider = accessTokenProvider
+        self.credentialProvider = credentialProvider
+        self.sessionRevocationCoordinator = sessionRevocationCoordinator
         self.mandatoryUpdateRelay = mandatoryUpdateRelay
         self.inboundHandler = inboundHandler
         self.disconnectHandler = disconnectHandler
@@ -145,6 +260,9 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
             _ protocols: [String]
         ) -> any CallSignalingWebSocket,
         accessTokenProvider: CallSignalingAccessTokenProvider? = nil,
+        credentialProvider: CallSignalingCredentialProvider? = nil,
+        sessionRevocationCoordinator:
+            CallSignalingSessionRevocationCoordinator? = nil,
         mandatoryUpdateRelay: MandatoryUpdateRelay = MandatoryUpdateRelay(),
         inboundHandler: @escaping CallSignalingInboundHandler,
         disconnectHandler: @escaping CallSignalingDisconnectHandler = { _ in }
@@ -152,6 +270,8 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
         self.webSocketFactory = webSocketFactory
         openObserver = nil
         self.accessTokenProvider = accessTokenProvider
+        self.credentialProvider = credentialProvider
+        self.sessionRevocationCoordinator = sessionRevocationCoordinator
         self.mandatoryUpdateRelay = mandatoryUpdateRelay
         self.inboundHandler = inboundHandler
         self.disconnectHandler = disconnectHandler
@@ -173,7 +293,26 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
 
         do {
             let subprotocols: [String]
-            if let accessTokenProvider {
+            let credentialGeneration:
+                CallSignalingCredentialGeneration?
+            if let credentialProvider {
+                guard let credential = await credentialProvider(
+                    configuration.sessionID
+                ), credential.accountID.rawValue == configuration.sessionID
+                else {
+                    throw CallSignalingSessionError.notStarted
+                }
+                try requireConnecting(identity)
+                try mandatoryUpdateRelay.requireCompatibleBuild()
+                subprotocols = [
+                    "nexus.auth",
+                    credential.accessToken.withUnsafeValue { $0 },
+                ]
+                credentialGeneration = CallSignalingCredentialGeneration(
+                    accountID: credential.accountID,
+                    expectedRefreshToken: credential.expectedRefreshToken
+                )
+            } else if let accessTokenProvider {
                 guard let token = await accessTokenProvider(
                     configuration.sessionID
                 ) else {
@@ -185,8 +324,10 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
                     "nexus.auth",
                     token.withUnsafeValue { $0 },
                 ]
+                credentialGeneration = nil
             } else {
                 subprotocols = configuration.subprotocols
+                credentialGeneration = nil
             }
 
             try requireConnecting(identity)
@@ -201,6 +342,7 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
             }
             connectingIdentity = nil
             activeIdentity = identity
+            activeCredentialGeneration = credentialGeneration
             task = webSocket
             webSocket.resume()
 
@@ -225,6 +367,7 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
                 if isActive(webSocket, identity: identity) {
                     task = nil
                     activeIdentity = nil
+                    activeCredentialGeneration = nil
                     sessionID = nil
                 }
                 throw error
@@ -290,6 +433,7 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
         _ = nextGeneration()
         connectingIdentity = nil
         activeIdentity = nil
+        activeCredentialGeneration = nil
         receiveTask?.cancel()
         receiveTask = nil
         if let task {
@@ -332,6 +476,15 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
                     continue
                 case .ignore:
                     continue
+                case let .disconnect(reason):
+                    webSocket.cancel(with: .goingAway, reason: nil)
+                    await finishUnexpectedDisconnect(
+                        webSocket,
+                        identity: identity,
+                        reason: reason,
+                        shouldNotify: !Task.isCancelled
+                    )
+                    return
                 case .forward:
                     break
                 }
@@ -348,27 +501,49 @@ public actor URLSessionCallSignalingTransport: CallSignalingTransport {
         } catch {
             guard isActive(webSocket, identity: identity) else { return }
             let closeCode = webSocket.closeCodeValue
-            CallWebSocketClosePolicy.latchMandatoryUpdateImmediatelyIfNeeded(
-                closeCode: closeCode,
-                relay: mandatoryUpdateRelay
+            await finishUnexpectedDisconnect(
+                webSocket,
+                identity: identity,
+                reason: .resolve(closeCode: closeCode),
+                shouldNotify: !Task.isCancelled
             )
-            let shouldNotify = !Task.isCancelled
-            let shouldReconnect = CallWebSocketClosePolicy.shouldReconnect(
-                closeCode: closeCode
-            )
-            _ = nextGeneration()
-            task = nil
-            activeIdentity = nil
-            receiveTask = nil
-            if shouldNotify { await disconnectHandler(shouldReconnect) }
             return
         }
         if isActive(webSocket, identity: identity) {
             _ = nextGeneration()
             task = nil
             activeIdentity = nil
+            activeCredentialGeneration = nil
             receiveTask = nil
         }
+    }
+
+    private func finishUnexpectedDisconnect(
+        _ webSocket: any CallSignalingWebSocket,
+        identity: ConnectionIdentity,
+        reason: CallSignalingDisconnectReason,
+        shouldNotify: Bool
+    ) async {
+        guard isActive(webSocket, identity: identity) else { return }
+        if reason == .updateRequired {
+            mandatoryUpdateRelay.latchWebSocketClose4006Immediately()
+        }
+        let credentialGeneration = activeCredentialGeneration
+        _ = nextGeneration()
+        task = nil
+        activeIdentity = nil
+        activeCredentialGeneration = nil
+        receiveTask = nil
+
+        if reason == .sessionRevoked,
+           let credentialGeneration,
+           let sessionRevocationCoordinator
+        {
+            await sessionRevocationCoordinator.invalidateIfCurrent(
+                credentialGeneration
+            )
+        }
+        if shouldNotify { await disconnectHandler(reason) }
     }
 
     private func nextGeneration() -> UInt64 {
@@ -489,6 +664,23 @@ final class WebSocketOpenObserver: NSObject,
 
     func fail(_ task: URLSessionWebSocketTask) {
         gate(for: task.taskIdentifier)?.fail()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        _ = session
+        _ = task
+        _ = response
+        _ = request
+        // Access tokens are carried as a WebSocket subprotocol. Never let
+        // Foundation replay that handshake to either a same-origin or a
+        // cross-origin redirect target.
+        completionHandler(nil)
     }
 
     func urlSession(

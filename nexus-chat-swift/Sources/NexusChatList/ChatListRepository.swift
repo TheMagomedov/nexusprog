@@ -17,10 +17,38 @@ public protocol ChatListRepository: Sendable {
         limit: Int
     ) async throws -> [ChatSummary]
 
+    /// Exact local-only lookup used by cold-launch navigation restoration.
+    /// Implementations must never issue a network request from this method.
+    func cachedChat(
+        accountID: AccountID,
+        chatID: ChatID
+    ) async throws -> ChatSummary?
+
     func apply(
         _ mutation: ChatListMutation,
         to chat: ChatSummary
     ) async throws -> ChatSummary
+}
+
+public extension ChatListRepository {
+    func cachedChat(
+        accountID: AccountID,
+        chatID: ChatID
+    ) async throws -> ChatSummary? {
+        for scope in [ChatListScope.inbox, .archive] {
+            let values = try await cachedChats(
+                accountID: accountID,
+                scope: scope,
+                limit: 1_000
+            )
+            if let match = values.first(where: {
+                $0.accountID == accountID && $0.chatID == chatID
+            }) {
+                return match
+            }
+        }
+        return nil
+    }
 }
 
 public protocol ChatListRemoteSource: Sendable {
@@ -97,6 +125,19 @@ public actor OfflineFirstChatListRepository: ChatListRepository {
             scope: scope,
             limit: limit
         )
+    }
+
+    public func cachedChat(
+        accountID: AccountID,
+        chatID: ChatID
+    ) async throws -> ChatSummary? {
+        guard !accountID.isEmpty, !chatID.isEmpty else { return nil }
+        guard let value = try await cache.chat(
+            accountID: accountID,
+            chatID: chatID
+        ), value.accountID == accountID, value.chatID == chatID
+        else { return nil }
+        return value
     }
 
     public func apply(
@@ -181,6 +222,9 @@ public actor HTTPChatListRemoteSource: ChatListRemoteSource {
                     method: .post,
                     path: "/chats/\(id)/read",
                     body: EmptyMutationBody(),
+                    headers: [
+                        "Idempotency-Key": UUID().uuidString.lowercased(),
+                    ],
                     expectedAccountID: chat.accountID
                 )
             } else {

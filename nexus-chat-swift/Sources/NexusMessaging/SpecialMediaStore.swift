@@ -762,6 +762,30 @@ public final class SpecialMediaStore {
         restrictAndCancel()
     }
 
+    /// Captures typed hydration/synchronization tasks before revocation clears
+    /// their handles. Account teardown awaits this join so late snapshot writes
+    /// cannot cross the logout cleanup boundary.
+    public func beginRevocationBarrier() -> Task<Void, Never> {
+        let tasks = [
+            gifTask, stickerTask, gifStartupSyncTask,
+            stickerStartupSyncTask,
+        ].compactMap { $0 } + Array(mediaPreviewTasks.values)
+        let gifHydration = gifLibraryHydrationTask
+        let stickerHydration = stickerLibraryHydrationTask
+        let gifSync = gifLibrarySyncTask
+        let stickerSync = stickerLibrarySyncTask
+        let gifReselection = gifReselectionTask
+        revoke()
+        return Task {
+            for task in tasks { await task.value }
+            _ = try? await gifHydration?.value
+            _ = try? await stickerHydration?.value
+            _ = try? await gifSync?.value
+            _ = try? await stickerSync?.value
+            _ = try? await gifReselection?.value
+        }
+    }
+
     private func hydrateGIFLibraryIfNeeded() async throws {
         guard !gifLibraryHydrated else { return }
         guard let snapshotRepository else {

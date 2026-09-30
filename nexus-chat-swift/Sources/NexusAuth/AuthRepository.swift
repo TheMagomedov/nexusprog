@@ -21,6 +21,10 @@ public enum AuthVerificationOutcome: Equatable, Sendable {
     /// the backend did not include `user_id` and `/users/me` is temporarily
     /// unavailable. The one-time code must not be shown or submitted again.
     case sessionRecovery
+    /// The server consumed the one-time code, but the resulting session cannot
+    /// safely be used. Presentation must leave code entry and require a fresh
+    /// sign-in instead of offering the consumed secret again.
+    case acceptedSessionUnavailable(AuthAcceptedSessionFailure)
 }
 
 public enum AuthProfileCompletionOutcome: Equatable, Sendable {
@@ -28,17 +32,23 @@ public enum AuthProfileCompletionOutcome: Equatable, Sendable {
     /// `/set-profile` committed successfully and issued a durable token pair,
     /// but only `/users/me` can currently resolve the new account ID.
     case sessionRecovery
+    /// `/set-profile` committed, but its resulting session cannot safely be
+    /// used. Presentation must leave profile setup because the temporary token
+    /// may already have been consumed by the server.
+    case acceptedSessionUnavailable(AuthAcceptedSessionFailure)
 }
 
-public enum AuthRepositoryError: Error, Equatable, Sendable {
-    /// `/verify-code` accepted and consumed the one-time code, but the issued
-    /// credential could not be committed to the protected credential vault.
-    /// The same OTP must never be submitted again from this state.
-    case acceptedCodeStorageFailed
+public enum AuthAcceptedSessionFailure: Equatable, Sendable {
+    case malformedAcknowledgement
+    case credentialStorageUnavailable
+    case credentialRejected
 }
 
 public actor AuthRepository {
-    public static let defaultBootstrapProfileDeadline: Duration = .seconds(7)
+    public static let defaultBootstrapProfileDeadline: Duration =
+        .milliseconds(1_200)
+    public static let defaultPostVerificationHydrationDeadline: Duration =
+        .seconds(3)
 
     private let remote: any AuthRemoteAPIProtocol
     private let vault: any CredentialVault
@@ -48,6 +58,11 @@ public actor AuthRepository {
     private let bootstrapSleep: @Sendable (Duration) async throws -> Void
     private let verificationRetrySleep:
         @Sendable (Duration) async throws -> Void
+    private let postVerificationHydrationDeadline: Duration
+    private let postVerificationDeadlineSleep:
+        @Sendable (Duration) async throws -> Void
+    private let onBootstrapCredentialRestored:
+        @Sendable (AccountID) async -> Void
 
     public init(
         remote: any AuthRemoteAPIProtocol,
@@ -62,7 +77,15 @@ public actor AuthRepository {
         verificationRetrySleep:
             @escaping @Sendable (Duration) async throws -> Void = {
                 try await Task.sleep(for: $0)
-        }
+            },
+        postVerificationHydrationDeadline: Duration =
+            AuthRepository.defaultPostVerificationHydrationDeadline,
+        postVerificationDeadlineSleep:
+            @escaping @Sendable (Duration) async throws -> Void = {
+                try await Task.sleep(for: $0)
+            },
+        onBootstrapCredentialRestored:
+            @escaping @Sendable (AccountID) async -> Void = { _ in }
     ) {
         self.remote = remote
         self.vault = vault
@@ -71,20 +94,56 @@ public actor AuthRepository {
         self.bootstrapProfileDeadline = bootstrapProfileDeadline
         self.bootstrapSleep = bootstrapSleep
         self.verificationRetrySleep = verificationRetrySleep
+        self.postVerificationHydrationDeadline =
+            postVerificationHydrationDeadline
+        self.postVerificationDeadlineSleep = postVerificationDeadlineSleep
+        self.onBootstrapCredentialRestored = onBootstrapCredentialRestored
     }
 
-    public func bootstrap() async -> AuthBootstrap {
-        if let credential = try? await vault.activeCredential() {
-            let accounts = try? await vault.accounts()
-            let cached = accounts?.first {
-                $0.accountID == credential.accountID
+    public func bootstrap(
+        nativeCredentialStateIsPrepared: Bool = false
+    ) async -> AuthBootstrap {
+        if !nativeCredentialStateIsPrepared {
+            do {
+                _ = try await vault.repairInvalidNativeAccountState()
+            } catch {
+                // Structurally ambiguous or temporarily unreadable native
+                // state must not be treated as a clean sign-out. Composition
+                // may skip this duplicate pass only after the same vault has
+                // completed its ordered repair + migration preparation.
+                return .profileUnavailable
             }
+        }
+        let activeCredential: ActiveCredential?
+        do {
+            activeCredential = try await vault.activeCredential()
+        } catch {
+            return .profileUnavailable
+        }
+        if let credential = activeCredential {
+            guard Self.isValid(credential.accountID) else {
+                return .profileUnavailable
+            }
+            // Composition can use this non-throwing hook to start app-lock
+            // prefetch as soon as a trustworthy credential owner is known,
+            // overlapping that request with `/users/me`. The default is a
+            // no-op and the callback cannot weaken bootstrap's fail-closed
+            // handling of vault/profile failures.
+            await onBootstrapCredentialRestored(credential.accountID)
+            let accounts: [StoredAccount]
+            do {
+                accounts = try await vault.accounts()
+            } catch {
+                return .profileUnavailable
+            }
+            let cached = accounts.first {
+                $0.accountID == credential.accountID
+            }.flatMap { Self.isUsableOfflineCache($0) ? $0 : nil }
             do {
                 let profile = try await loadCurrentUserForBootstrap()
                 try Task.checkCancellation()
                 try await persistProfile(
                     profile,
-                    tokenPair: credential.tokenPair,
                     oldID: credential.accountID
                 )
                 return .authenticated(profile)
@@ -95,7 +154,10 @@ public actor AuthRepository {
                         expectedRefreshToken:
                             credential.tokenPair.refreshToken
                     )
-                } else if let cached {
+                } else if let cached,
+                          await hasUsableActiveCredential(
+                            for: credential.accountID
+                          ) {
                     return .offline(cached)
                 } else {
                     return .profileUnavailable
@@ -103,8 +165,14 @@ public actor AuthRepository {
             }
         }
 
-        if let pending = try? await vault.pendingProfileCredential() {
-            if pending.isUsable {
+        let pendingProfile: PendingProfileCredential?
+        do {
+            pendingProfile = try await vault.pendingProfileCredential()
+        } catch {
+            return .profileUnavailable
+        }
+        if let pending = pendingProfile {
+            if pending.isUsable, Self.isValid(pending.userID) {
                 return .profileSetup(
                     userID: pending.userID,
                     email: pending.email
@@ -115,7 +183,13 @@ public actor AuthRepository {
             try? await vault.savePendingProfileCredential(nil)
         }
 
-        if let challenge = try? await vault.pendingChallenge() {
+        let pendingChallenge: PendingAuthChallenge?
+        do {
+            pendingChallenge = try await vault.pendingChallenge()
+        } catch {
+            return .profileUnavailable
+        }
+        if let challenge = pendingChallenge {
             if challenge.isExpired(at: clock.now) {
                 try? await vault.savePendingChallenge(nil)
             } else {
@@ -132,7 +206,6 @@ public actor AuthRepository {
     private func loadCurrentUserForBootstrap() async throws -> UserProfile {
         let remote = remote
         let sleep = bootstrapSleep
-        let deadline = bootstrapProfileDeadline
         let (events, continuation) = AsyncStream<BootstrapProfileEvent>
             .makeStream(bufferingPolicy: .bufferingOldest(1))
 
@@ -148,7 +221,7 @@ public actor AuthRepository {
         }
         let deadlineTask = Task {
             do {
-                try await sleep(deadline)
+                try await sleep(bootstrapProfileDeadline)
                 continuation.yield(.deadlineReached)
             } catch is CancellationError {
                 // The remote request won the race or bootstrap was cancelled.
@@ -219,15 +292,33 @@ public actor AuthRepository {
             throw AuthRemoteError.invalidOrExpiredCode
         }
         let normalizedCode = try AuthInputValidator.code(code)
-        let result = try await remote.verifyCode(
-            email: challenge.email,
-            code: normalizedCode,
-            deviceName: Self.normalizedDeviceName(await device.deviceName),
-            deviceType: Self.normalizedDeviceType(device.deviceType)
-        )
+        let result: VerificationResult
+        do {
+            result = try await remote.verifyCode(
+                email: challenge.email,
+                code: normalizedCode,
+                deviceName: Self.normalizedDeviceName(await device.deviceName),
+                deviceType: Self.normalizedDeviceType(device.deviceType)
+            )
+        } catch AuthRemoteError.malformedResponse {
+            // LiveAuthRemoteAPI emits this only after HTTP 200 could not be
+            // decoded into the acknowledged session shape. The OTP may already
+            // be consumed, so malformed success can never return to code entry.
+            try? await vault.savePendingChallenge(nil)
+            return .acceptedSessionUnavailable(.malformedAcknowledgement)
+        }
+        guard Self.isValid(result.userID) else {
+            try? await vault.savePendingChallenge(nil)
+            return .acceptedSessionUnavailable(.malformedAcknowledgement)
+        }
         if result.isNewUser {
-            guard let temporary = result.temporaryToken else {
-                throw AuthRemoteError.malformedResponse
+            guard let temporary = result.temporaryToken,
+                  !temporary.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                  ).isEmpty
+            else {
+                try? await vault.savePendingChallenge(nil)
+                return .acceptedSessionUnavailable(.malformedAcknowledgement)
             }
             let pending = PendingProfileCredential(
                 temporaryToken: temporary,
@@ -242,13 +333,16 @@ public actor AuthRepository {
                 try await vault.savePendingProfileCredential(pending)
             } catch {
                 try? await vault.savePendingChallenge(nil)
-                throw AuthRepositoryError.acceptedCodeStorageFailed
+                return .acceptedSessionUnavailable(
+                    .credentialStorageUnavailable
+                )
             }
             try? await vault.savePendingChallenge(nil)
             return .profileSetup(userID: result.userID)
         }
-        guard let pair = result.tokenPair else {
-            throw AuthRemoteError.malformedResponse
+        guard let pair = result.tokenPair, pair.isUsable else {
+            try? await vault.savePendingChallenge(nil)
+            return .acceptedSessionUnavailable(.malformedAcknowledgement)
         }
         // Some deployed existing-user responses omit `user_id`; the supplied
         // production client relies on `/users/me` for that identity and the
@@ -268,64 +362,50 @@ public actor AuthRepository {
             // recoverable authenticated session on the next launch.
             try? await vault.removeAccount(provisionalID)
             try? await vault.savePendingChallenge(nil)
-            throw AuthRepositoryError.acceptedCodeStorageFailed
+            return .acceptedSessionUnavailable(
+                .credentialStorageUnavailable
+            )
         }
         // These entries are optional recovery state. In particular, a stale
         // delete must not turn an accepted one-time code into a failed login
         // after the backend has already consumed it.
         try? await vault.savePendingChallenge(nil)
         try? await vault.savePendingProfileCredential(nil)
-        for attempt in 0..<Self.postVerificationHydrationAttemptCount {
-            do {
-                let profile = try await remote
-                    .loadCurrentUserAfterVerification()
-                try await persistProfile(
-                    profile,
-                    tokenPair: pair,
-                    oldID: provisionalID
+        do {
+            let profile = try await loadCurrentUserAfterVerificationWithinDeadline()
+            try await persistProfile(
+                profile,
+                oldID: provisionalID
+            )
+            return .authenticated(profile)
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            if error is PostVerificationHydrationDeadlineReached
+                || Self.isImmediatePostVerificationRace(error)
+            {
+                return await finishAcceptedVerificationWithoutProfile(
+                    result: result,
+                    challenge: challenge,
+                    provisionalID: provisionalID
                 )
-                return .authenticated(profile)
-            } catch {
-                if let delay = Self.profileHydrationRetryDelay(
-                    for: error,
-                    afterAttempt: attempt
-                )
-                {
-                    // The shipped production client documents a short Redis
-                    // consistency race: `/users/me` can briefly return 401
-                    // immediately after `/verify-code` issued fresh tokens.
-                    // Use a short bounded backoff without ever reusing or
-                    // resubmitting the one-time code.
-                    try await verificationRetrySleep(delay)
-                    continue
-                }
-                if Self.isImmediatePostVerificationRace(error) {
-                    return await finishAcceptedVerificationWithoutProfile(
-                        result: result,
-                        challenge: challenge,
-                        tokenPair: pair,
-                        provisionalID: provisionalID
-                    )
-                }
-                if Self.isCredentialRejection(error) {
-                    _ = try? await vault.invalidateActiveCredentialIfCurrent(
-                        accountID: provisionalID,
-                        expectedRefreshToken: pair.refreshToken
-                    )
-                    throw error
-                }
-                if Self.allowsAcceptedSessionRecovery(for: error) {
-                    return await finishAcceptedVerificationWithoutProfile(
-                        result: result,
-                        challenge: challenge,
-                        tokenPair: pair,
-                        provisionalID: provisionalID
-                    )
-                }
-                throw error
             }
+            if Self.isCredentialRejection(error) {
+                _ = try? await vault.invalidateActiveCredentialIfCurrent(
+                    accountID: provisionalID,
+                    expectedRefreshToken: pair.refreshToken
+                )
+                return .acceptedSessionUnavailable(.credentialRejected)
+            }
+            // The verify acknowledgement and committed credential are the
+            // irreversible boundary. A malformed/unsupported `/users/me`
+            // payload, Keychain metadata fault, or any other late failure must
+            // recover the accepted session instead of returning to code entry.
+            return await finishAcceptedVerificationWithoutProfile(
+                result: result,
+                challenge: challenge,
+                provisionalID: provisionalID
+            )
         }
-        return .sessionRecovery
     }
 
     public func completeProfile(
@@ -337,13 +417,29 @@ public actor AuthRepository {
         guard let pending = try await vault.pendingProfileCredential(),
               pending.isUsable
         else { throw AuthRemoteError.invalidOrExpiredCode }
-        let result = try await remote.completeProfile(
-            temporaryToken: pending.temporaryToken,
-            username: normalizedUsername,
-            displayName: normalizedName,
-            deviceName: Self.normalizedDeviceName(await device.deviceName),
-            deviceType: Self.normalizedDeviceType(device.deviceType)
-        )
+        guard Self.isValid(pending.userID) else {
+            try? await vault.savePendingProfileCredential(nil)
+            throw AuthRemoteError.malformedResponse
+        }
+        let result: ProfileCompletionResult
+        do {
+            result = try await remote.completeProfile(
+                temporaryToken: pending.temporaryToken,
+                username: normalizedUsername,
+                displayName: normalizedName,
+                deviceName: Self.normalizedDeviceName(await device.deviceName),
+                deviceType: Self.normalizedDeviceType(device.deviceType)
+            )
+        } catch AuthRemoteError.malformedResponse {
+            // A malformed HTTP-200 acknowledgement is still past the point at
+            // which `/set-profile` may have consumed its temporary credential.
+            try? await vault.savePendingProfileCredential(nil)
+            return .acceptedSessionUnavailable(.malformedAcknowledgement)
+        }
+        guard Self.isValid(result.userID), result.tokenPair.isUsable else {
+            try? await vault.savePendingProfileCredential(nil)
+            return .acceptedSessionUnavailable(.malformedAcknowledgement)
+        }
         let knownUserID = result.userID ?? pending.userID
         let provisionalID = knownUserID.map {
             AccountID($0.rawValue)
@@ -356,73 +452,66 @@ public actor AuthRepository {
                 displayName: normalizedName
             )
         }
-        if let completedProfile {
-            try await persistProfile(
-                completedProfile,
-                tokenPair: result.tokenPair,
-                oldID: provisionalID
-            )
-        } else {
-            // The deployed Flutter client does not require `user_id` in the
-            // `/set-profile` acknowledgement; it resolves identity from
-            // `/users/me`. Preserve the accepted token pair under an internal
-            // collision-safe slot until the same resolution succeeds here.
+        // `/set-profile` already consumed the temporary registration token.
+        // Clear it before any fallible session persistence so neither this UI
+        // nor a restart can submit the consumed value a second time.
+        try? await vault.savePendingProfileCredential(nil)
+        do {
+            // Every accepted `/set-profile` response establishes the issued
+            // pair as the active context before any profile write. This gives
+            // persistProfile one exact vault-owned credential to compare and
+            // prevents a captured response token from being restored later.
             try await persistCredentialOnly(
                 result.tokenPair,
                 accountID: provisionalID
             )
-        }
-        // `/set-profile` already consumed the temporary registration token.
-        // Optional cleanup failure must not make the UI submit it a second time.
-        try? await vault.savePendingProfileCredential(nil)
-        for attempt in 0..<Self.postVerificationHydrationAttemptCount {
-            do {
-                let profile = try await remote
-                    .loadCurrentUserAfterVerification()
+            if let completedProfile {
                 try await persistProfile(
-                    profile,
-                    tokenPair: result.tokenPair,
+                    completedProfile,
                     oldID: provisionalID
                 )
-                return .authenticated(profile)
-            } catch {
-                if let delay = Self.profileHydrationRetryDelay(
-                    for: error,
-                    afterAttempt: attempt
-                )
-                {
-                    try await verificationRetrySleep(delay)
-                    continue
-                }
-                if Self.isImmediatePostVerificationRace(error) {
-                    if let completedProfile {
-                        return .authenticated(completedProfile)
-                    }
-                    return .sessionRecovery
-                }
-                if Self.isCredentialRejection(error) {
-                    _ = try? await vault.invalidateActiveCredentialIfCurrent(
-                        accountID: provisionalID,
-                        expectedRefreshToken: result.tokenPair.refreshToken
-                    )
-                    throw error
-                }
-                // Unlike sign-in verification, profile completion is an
-                // authoritative server acknowledgement of these exact user
-                // inputs, so it is safe to use them while /users/me is offline.
+            }
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            return .acceptedSessionUnavailable(
+                .credentialStorageUnavailable
+            )
+        }
+        do {
+            let profile = try await loadCurrentUserAfterVerificationWithinDeadline()
+            try await persistProfile(
+                profile,
+                oldID: provisionalID
+            )
+            return .authenticated(profile)
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            if error is PostVerificationHydrationDeadlineReached
+                || Self.isImmediatePostVerificationRace(error)
+            {
                 if let completedProfile {
                     return .authenticated(completedProfile)
                 }
-                // No ID was present in either accepted server response. Keep
-                // the committed credential and recover identity separately;
-                // never invent a user/account identifier.
                 return .sessionRecovery
             }
+            if Self.isCredentialRejection(error) {
+                _ = try? await vault.invalidateActiveCredentialIfCurrent(
+                    accountID: provisionalID,
+                    expectedRefreshToken: result.tokenPair.refreshToken
+                )
+                return .acceptedSessionUnavailable(.credentialRejected)
+            }
+            // Unlike sign-in verification, profile completion is an
+            // authoritative server acknowledgement of these exact user
+            // inputs, so it is safe to use them while /users/me is offline.
+            if let completedProfile {
+                return .authenticated(completedProfile)
+            }
+            // No ID was present in either accepted server response. Keep the
+            // committed credential and recover identity separately; never
+            // invent a user/account identifier.
+            return .sessionRecovery
         }
-        if let completedProfile {
-            return .authenticated(completedProfile)
-        }
-        return .sessionRecovery
     }
 
     /// Abandons an unfinished registration without affecting any established
@@ -448,45 +537,46 @@ public actor AuthRepository {
 
     private func persistProfile(
         _ profile: UserProfile,
-        tokenPair: TokenPair,
         oldID: AccountID
     ) async throws {
-        let stableID = AccountID(profile.userID.rawValue)
-        // `loadCurrentUser` runs through LiveAPIClient and may rotate the pair
-        // atomically before returning the profile. Never overwrite that newer
-        // credential with the fallback captured before the request. When the
-        // server resolves a provisional account ID to its stable ID, transfer
-        // the pair that is current at the old ID instead of the captured pair.
-        if oldID != stableID,
-           let currentOldPair = try await vault.tokenPair(for: oldID)
-        {
-            // The refresh belongs to the active provisional identity, so it is
-            // authoritative over any stale residue already stored at stableID.
-            try await vault.save(currentOldPair, for: stableID)
-        } else if try await vault.tokenPair(for: stableID) == nil {
-            try await vault.save(tokenPair, for: stableID)
+        guard Self.isValid(profile.userID), Self.isValid(oldID) else {
+            throw AuthRemoteError.malformedResponse
         }
+        let stableID = AccountID(profile.userID.rawValue)
         let accounts = try await vault.accounts()
         let existing = accounts.first { $0.accountID == stableID }
-        try await vault.save(
-            StoredAccount(
-                accountID: stableID,
-                userID: profile.userID,
-                username: profile.username,
-                displayName: profile.displayName,
-                avatarURL: profile.avatarURL,
-                email: profile.email,
-                addedAt: existing?.addedAt ?? clock.now
-            )
+        // Snapshot the exact active credential after profile hydration. A
+        // concurrent invalidation, account switch, or later rotation makes the
+        // vault-side compare-and-commit return false without writing anything.
+        guard let active = try await vault.activeCredential(),
+              active.accountID == oldID
+        else { throw AuthProfilePersistenceContextChanged() }
+        let account = StoredAccount(
+            accountID: stableID,
+            userID: profile.userID,
+            username: profile.username,
+            displayName: profile.displayName,
+            avatarURL: profile.avatarURL,
+            email: profile.email,
+            addedAt: existing?.addedAt ?? clock.now
         )
-        try await vault.setActiveAccountID(stableID)
-        if oldID != stableID { try await vault.removeAccount(oldID) }
+        let committed = try await vault.commitProfileIfActive(
+            account,
+            replacing: oldID,
+            expectedRefreshToken: active.tokenPair.refreshToken
+        )
+        guard committed else {
+            throw AuthProfilePersistenceContextChanged()
+        }
     }
 
     private func persistCredentialOnly(
         _ tokenPair: TokenPair,
         accountID: AccountID
     ) async throws {
+        guard Self.isValid(accountID) else {
+            throw AuthRemoteError.malformedResponse
+        }
         try await vault.save(tokenPair, for: accountID)
         try await vault.setActiveAccountID(accountID)
     }
@@ -494,7 +584,6 @@ public actor AuthRepository {
     private func finishAcceptedVerificationWithoutProfile(
         result: VerificationResult,
         challenge: PendingAuthChallenge,
-        tokenPair: TokenPair,
         provisionalID: AccountID
     ) async -> AuthVerificationOutcome {
         guard let userID = result.userID else {
@@ -511,7 +600,6 @@ public actor AuthRepository {
         do {
             try await persistProfile(
                 provisionalProfile,
-                tokenPair: tokenPair,
                 oldID: provisionalID
             )
             return .authenticated(provisionalProfile)
@@ -519,6 +607,89 @@ public actor AuthRepository {
             // A failure to cache optional profile metadata must not turn a
             // server-accepted one-time code into an invalid-code UI state.
             return .sessionRecovery
+        }
+    }
+
+    /// Applies one wall-clock budget to the complete post-acceptance profile
+    /// hydration sequence: first request, the single documented 800 ms 401
+    /// backoff, and the retry. Only the profile value crosses the race boundary;
+    /// vault persistence remains actor-isolated in the caller, so an
+    /// uncooperative late response cannot mutate credential state.
+    private func loadCurrentUserAfterVerificationWithinDeadline() async throws
+        -> UserProfile
+    {
+        let remote = remote
+        let retrySleep = verificationRetrySleep
+        let deadlineSleep = postVerificationDeadlineSleep
+        let deadline = postVerificationHydrationDeadline
+        let (events, continuation) =
+            AsyncStream<PostVerificationHydrationEvent>.makeStream(
+                bufferingPolicy: .bufferingOldest(1)
+            )
+
+        let hydrationTask = Task {
+            for attempt in 0..<Self.postVerificationHydrationAttemptCount {
+                do {
+                    let profile = try await remote
+                        .loadCurrentUserAfterVerification()
+                    continuation.yield(.profile(profile))
+                    return
+                } catch is CancellationError {
+                    continuation.yield(.cancelled)
+                    return
+                } catch {
+                    guard let delay = Self.profileHydrationRetryDelay(
+                        for: error,
+                        afterAttempt: attempt
+                    ) else {
+                        continuation.yield(.failure(error))
+                        return
+                    }
+                    do {
+                        try await retrySleep(delay)
+                    } catch is CancellationError {
+                        continuation.yield(.cancelled)
+                        return
+                    } catch {
+                        continuation.yield(.failure(error))
+                        return
+                    }
+                }
+            }
+        }
+        let deadlineTask = Task {
+            do {
+                try await deadlineSleep(deadline)
+                continuation.yield(.deadlineReached)
+            } catch is CancellationError {
+                // Hydration won the race or the parent operation was cancelled.
+            } catch {
+                // An injected deadline source failing is conservatively the
+                // same as reaching the deadline.
+                continuation.yield(.deadlineReached)
+            }
+        }
+
+        let first = await withTaskCancellationHandler {
+            var iterator = events.makeAsyncIterator()
+            return await iterator.next() ?? .cancelled
+        } onCancel: {
+            continuation.yield(.cancelled)
+            continuation.finish()
+            hydrationTask.cancel()
+            deadlineTask.cancel()
+        }
+
+        continuation.finish()
+        hydrationTask.cancel()
+        deadlineTask.cancel()
+        try Task.checkCancellation()
+
+        switch first {
+        case let .profile(profile): return profile
+        case let .failure(error): throw error
+        case .deadlineReached: throw PostVerificationHydrationDeadlineReached()
+        case .cancelled: throw CancellationError()
         }
     }
 
@@ -541,35 +712,53 @@ public actor AuthRepository {
         return postVerificationHydrationRetryDelays[attempt]
     }
 
-    private static func allowsAcceptedSessionRecovery(
-        for error: Error
-    ) -> Bool {
-        guard let nexusError = error as? NexusError else { return false }
-        switch nexusError {
-        case .transport, .timeout, .rateLimited:
-            return true
-        case let .server(status, _, _):
-            return status == 408 || (500...599).contains(status)
-        case .decoding:
-            // The token acknowledgement and its user ID are authoritative.
-            // Optional/malformed profile metadata must not revive a consumed
-            // OTP; bootstrap can hydrate the profile again.
-            return true
-        case .invalidInput, .unauthenticated, .forbidden, .notFound,
-             .conflict, .cancelled, .storage, .invariantViolation:
-            return false
-        }
-    }
-
     private static func isImmediatePostVerificationRace(
         _ error: Error
     ) -> Bool {
         (error as? NexusError) == .unauthenticated
     }
 
+    private static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? NexusError) == .cancelled
+            || Task.isCancelled
+    }
+
     private static func isCredentialRejection(_ error: Error) -> Bool {
         guard let error = error as? NexusError else { return false }
         return error == .unauthenticated || error == .forbidden
+    }
+
+    private func hasUsableActiveCredential(
+        for accountID: AccountID
+    ) async -> Bool {
+        do {
+            return try await vault.activeCredential()?.accountID == accountID
+        } catch {
+            return false
+        }
+    }
+
+    private static func isValid(_ accountID: AccountID) -> Bool {
+        NexusAccountIdentifierPolicy.isValid(accountID.rawValue)
+    }
+
+    private static func isValid(_ userID: UserID?) -> Bool {
+        userID.map { NexusAccountIdentifierPolicy.isValid($0.rawValue) }
+            ?? true
+    }
+
+    private static func isValid(_ account: StoredAccount) -> Bool {
+        isValid(account.accountID) && isValid(account.userID)
+    }
+
+    /// AppFeature scopes every authenticated repository by the profile's user
+    /// identifier. A legacy row whose credential owner differs from that user
+    /// can still be repaired by an authoritative `/users/me`, but it must not
+    /// enter the offline shell where every request would be rejected as
+    /// cross-account and sensitive local state could be bound to the wrong ID.
+    private static func isUsableOfflineCache(_ account: StoredAccount) -> Bool {
+        isValid(account)
+            && account.accountID.rawValue == account.userID.rawValue
     }
 
     private static func normalizedDeviceName(_ input: String) -> String {
@@ -601,6 +790,17 @@ private enum BootstrapProfileEvent: Sendable {
 }
 
 private struct BootstrapProfileDeadlineReached: Error, Sendable {}
+
+private enum PostVerificationHydrationEvent: Sendable {
+    case profile(UserProfile)
+    case failure(any Error)
+    case deadlineReached
+    case cancelled
+}
+
+private struct PostVerificationHydrationDeadlineReached: Error, Sendable {}
+
+private struct AuthProfilePersistenceContextChanged: Error, Sendable {}
 
 private extension Duration {
     var timeInterval: TimeInterval {

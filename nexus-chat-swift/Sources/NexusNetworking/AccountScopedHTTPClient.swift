@@ -37,6 +37,7 @@ public struct AccountScopedHTTPClient: NexusHTTPClient, Sendable {
                 query: request.query,
                 headers: request.headers,
                 body: request.body,
+                fileBody: request.fileBody,
                 requiresAuthentication: request.requiresAuthentication,
                 allowsAuthenticationRetry: request.allowsAuthenticationRetry,
                 expectedAccountID: accountID,

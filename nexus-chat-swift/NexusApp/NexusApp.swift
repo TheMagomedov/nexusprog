@@ -16,6 +16,7 @@ struct NexusApp: App {
     @State private var coordinator: NexusAppCoordinator?
     @State private var bootstrapError: String?
     @State private var isBootstrapping = false
+    @State private var bootstrapAttemptID = UUID()
 
     var body: some Scene {
         WindowGroup {
@@ -24,23 +25,112 @@ struct NexusApp: App {
                     NexusAppRootView(coordinator: coordinator)
                         .transition(.opacity)
                 } else if let bootstrapError {
-                    BootstrapFailureView(message: bootstrapError)
+                    BootstrapFailureView(
+                        message: bootstrapError,
+                        retry: retryBootstrap
+                    )
                         .transition(.opacity)
                 } else {
                     BootstrapProgressView()
                         .transition(.opacity)
                 }
             }
-            .task {
+            .task(id: bootstrapAttemptID) {
                 guard coordinator == nil, bootstrapError == nil,
                       !isBootstrapping
                 else { return }
                 isBootstrapping = true
                 defer { isBootstrapping = false }
                 do {
-                    let value = try await NexusAppComposition.productionAsync(
-                        rollout: .bundledProduction
+                    var languagePreferenceSuiteName: String?
+                    var systemPreferredLanguages = Locale.preferredLanguages
+                    #if DEBUG && targetEnvironment(simulator)
+                    let localeTestProcess = ProcessInfo.processInfo
+                    let signedOutArgument = localeTestProcess.arguments
+                        .contains("--nexus-ui-auth-signed-out")
+                    let signedOutMode = localeTestProcess.environment[
+                        "NEXUS_UI_TEST_AUTH_MODE"
+                    ]
+                    let signedOutRunIDValue = localeTestProcess.environment[
+                        "NEXUS_UI_TEST_AUTH_RUN_ID"
+                    ]
+                    let hasSignedOutTestMarker = signedOutArgument
+                        || signedOutMode != nil
+                        || signedOutRunIDValue != nil
+                    let signedOutTestRunID: UUID?
+                    if hasSignedOutTestMarker {
+                        guard signedOutArgument,
+                              signedOutMode == "signed-out",
+                              let signedOutRunIDValue,
+                              let runID = UUID(uuidString: signedOutRunIDValue)
+                        else {
+                            throw NexusUITestBootstrapError
+                                .invalidSignedOutConfiguration
+                        }
+                        signedOutTestRunID = runID
+                    } else {
+                        signedOutTestRunID = nil
+                    }
+                    let argumentLanguage: String? = if localeTestProcess
+                        .arguments.contains("--nexus-ui-auth-language-en")
+                    {
+                        "en"
+                    } else if localeTestProcess.arguments.contains(
+                        "--nexus-ui-auth-language-ru"
+                    ) {
+                        "ru"
+                    } else {
+                        nil
+                    }
+                    let environmentLanguage = localeTestProcess.environment[
+                        "NEXUS_UI_TEST_AUTH_LANGUAGE"
+                    ]
+                    let uiAuthLanguage = argumentLanguage
+                        ?? environmentLanguage
+                    if let uiAuthLanguage,
+                       uiAuthLanguage == "ru" || uiAuthLanguage == "en"
+                    {
+                        // Signed-out localization tests must not inherit the
+                        // app-domain preference left by a preceding RU/EN run.
+                        // This isolated suite and explicit language exist only
+                        // in debug simulator builds; production persistence is
+                        // unchanged.
+                        let suiteName =
+                            "com.nexuscorp.chat.ui-auth-locale.\(uiAuthLanguage)"
+                        languagePreferenceSuiteName = suiteName
+                        systemPreferredLanguages = [uiAuthLanguage]
+                        UserDefaults(suiteName: suiteName)?.set(
+                            uiAuthLanguage,
+                            forKey: "language"
+                        )
+                    }
+                    #endif
+                    #if DEBUG && targetEnvironment(simulator)
+                    let value: NexusAppCoordinator
+                    if let signedOutTestRunID {
+                        value = try await NexusAppComposition
+                            .signedOutSimulatorUITestAsync(
+                                runID: signedOutTestRunID,
+                                languagePreferenceSuiteName:
+                                    languagePreferenceSuiteName,
+                                systemPreferredLanguages:
+                                    systemPreferredLanguages
+                            )
+                    } else {
+                        value = try await makeProductionCoordinator(
+                            languagePreferenceSuiteName:
+                                languagePreferenceSuiteName,
+                            systemPreferredLanguages:
+                                systemPreferredLanguages
+                        )
+                    }
+                    #else
+                    let value = try await makeProductionCoordinator(
+                        languagePreferenceSuiteName:
+                            languagePreferenceSuiteName,
+                        systemPreferredLanguages: systemPreferredLanguages
                     )
+                    #endif
                     try Task.checkCancellation()
                     #if DEBUG && targetEnvironment(simulator)
                     let process = ProcessInfo.processInfo
@@ -62,7 +152,8 @@ struct NexusApp: App {
                     withAnimation(
                         reduceMotion ? nil : .easeOut(duration: 0.22)
                     ) {
-                        bootstrapError = error.localizedDescription
+                        bootstrapError = NexusBootstrapFailurePresentation
+                            .message(for: error)
                     }
                 }
             }
@@ -75,13 +166,42 @@ struct NexusApp: App {
             }
         }
     }
+
+    private func retryBootstrap() {
+        guard coordinator == nil, !isBootstrapping else { return }
+        bootstrapError = nil
+        bootstrapAttemptID = UUID()
+    }
+
+    private func makeProductionCoordinator(
+        languagePreferenceSuiteName: String?,
+        systemPreferredLanguages: [String]
+    ) async throws -> NexusAppCoordinator {
+        try await NexusAppComposition.productionAsync(
+            rollout: .bundledProduction,
+            languagePreferenceSuiteName: languagePreferenceSuiteName,
+            systemPreferredLanguages: systemPreferredLanguages
+        )
+    }
 }
+
+#if DEBUG && targetEnvironment(simulator)
+private enum NexusUITestBootstrapError: Error {
+    case invalidSignedOutConfiguration
+}
+#endif
 
 @MainActor
 private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     @MainActor UNUserNotificationCenterDelegate
 {
     var notificationHandler: (([AnyHashable: Any], Bool) -> Void)?
+    var foregroundNotificationHandler:
+        (@MainActor ([AnyHashable: Any]) async
+            -> NexusForegroundNotificationPresentation)?
+    var backgroundNotificationHandler:
+        (@MainActor ([AnyHashable: Any]) async
+            -> NexusBackgroundNotificationResult)?
     var messagingTokenHandler: ((String?) -> Void)?
     var deepLinkHandler: ((URL) -> Void)?
 
@@ -98,6 +218,14 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
                 data,
                 openedBySystemTap: tap
             )
+        }
+        foregroundNotificationHandler = { [weak coordinator] data in
+            guard let coordinator else { return .none }
+            return await coordinator.receiveForegroundRemoteNotification(data)
+        }
+        backgroundNotificationHandler = { [weak coordinator] data in
+            guard let coordinator else { return .noData }
+            return await coordinator.receiveBackgroundRemoteNotification(data)
         }
         messagingTokenHandler = { [weak coordinator] token in
             coordinator?.receiveFCMRegistrationToken(token)
@@ -131,6 +259,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
         _ = launchOptions
         let center = UNUserNotificationCenter.current()
         center.delegate = self
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return true }
         configureFirebaseMessagingIfAvailable()
         inspectAuthorization(center: center, application: application)
         return true
@@ -140,6 +271,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
         _ application: UIApplication,
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         #if canImport(FirebaseCore) && canImport(FirebaseMessaging)
         guard FirebaseApp.app() != nil else { return }
         Messaging.messaging().apnsToken = deviceToken
@@ -156,6 +290,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     ) {
         _ = application
         _ = error
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         scheduleRetry()
     }
 
@@ -166,8 +303,19 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
             @escaping (UIBackgroundFetchResult) -> Void
     ) {
         _ = application
-        deliverNotification(userInfo, openedBySystemTap: false)
-        completionHandler(.noData)
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else {
+            completionHandler(.noData)
+            return
+        }
+        let handler = backgroundNotificationHandler
+        Task { @MainActor in
+            let result = await NexusBackgroundNotificationDeadline.resolve {
+                await handler?(userInfo) ?? .noData
+            }
+            completionHandler(uiBackgroundFetchResult(for: result))
+        }
     }
 
     func application(
@@ -216,11 +364,21 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
             @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         _ = center
-        deliverNotification(
-            notification.request.content.userInfo,
-            openedBySystemTap: false
-        )
-        completionHandler([.banner, .list, .badge, .sound])
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else {
+            completionHandler([])
+            return
+        }
+        let userInfo = notification.request.content.userInfo
+        let handler = foregroundNotificationHandler
+        Task { @MainActor in
+            let presentation = await NexusForegroundNotificationDeadline
+                .resolve {
+                    await handler?(userInfo) ?? .none
+                }
+            completionHandler(presentationOptions(for: presentation))
+        }
     }
 
     func userNotificationCenter(
@@ -229,11 +387,30 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         _ = center
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else {
+            completionHandler()
+            return
+        }
         deliverNotification(
             response.notification.request.content.userInfo,
             openedBySystemTap: true
         )
         completionHandler()
+    }
+
+    private func presentationOptions(
+        for presentation: NexusForegroundNotificationPresentation
+    ) -> UNNotificationPresentationOptions {
+        switch presentation {
+        case .none:
+            []
+        case .badgeOnly:
+            [.badge]
+        case .alert:
+            [.banner, .list, .badge, .sound]
+        }
     }
 
     private func deliverNotification(
@@ -256,6 +433,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
         center: UNUserNotificationCenter,
         application: UIApplication
     ) {
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         center.getNotificationSettings { [weak self] settings in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -283,6 +463,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
         center: UNUserNotificationCenter,
         application: UIApplication
     ) {
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         center.requestAuthorization(options: [.alert, .badge, .sound]) {
             [weak self] granted, error in
             Task { @MainActor [weak self] in
@@ -300,6 +483,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     }
 
     private func configureFirebaseMessagingIfAvailable() {
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         #if canImport(FirebaseCore) && canImport(FirebaseMessaging)
         if FirebaseApp.app() == nil,
            let path = Bundle.main.path(
@@ -316,6 +502,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     }
 
     private func requestMessagingToken() {
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         #if canImport(FirebaseCore) && canImport(FirebaseMessaging)
         guard FirebaseApp.app() != nil else { return }
         Messaging.messaging().token { [weak self] token, error in
@@ -340,6 +529,9 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     }
 
     private func deliverMessagingToken(_ token: String) {
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         if let messagingTokenHandler {
             messagingTokenHandler(token)
         } else {
@@ -348,7 +540,10 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     }
 
     private func scheduleRetry() {
-        guard !notificationsDenied, retryTask == nil else { return }
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled,
+            !notificationsDenied, retryTask == nil
+        else { return }
         let delays: [Duration] = [
             .seconds(2), .seconds(4), .seconds(8), .seconds(15),
             .seconds(30), .seconds(60), .seconds(120), .seconds(180),
@@ -370,6 +565,16 @@ private final class NexusApplicationDelegate: NSObject, UIApplicationDelegate,
     }
 }
 
+private func uiBackgroundFetchResult(
+    for result: NexusBackgroundNotificationResult
+) -> UIBackgroundFetchResult {
+    switch result {
+    case .newData: .newData
+    case .noData: .noData
+    case .failed: .failed
+    }
+}
+
 #if canImport(FirebaseCore) && canImport(FirebaseMessaging)
 extension NexusApplicationDelegate: @MainActor MessagingDelegate {
     func messaging(
@@ -377,6 +582,9 @@ extension NexusApplicationDelegate: @MainActor MessagingDelegate {
         didReceiveRegistrationToken fcmToken: String?
     ) {
         _ = messaging
+        guard NexusApplicationReleasePolicy
+            .productionMessagePushEnrollmentEnabled
+        else { return }
         let clean = fcmToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard clean?.isEmpty == false else {
             scheduleRetry()
@@ -400,23 +608,35 @@ private struct BootstrapProgressView: View {
 
 private struct BootstrapFailureView: View {
     let message: String
+    let retry: () -> Void
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color.black, Color(red: 0.03, green: 0.08, blue: 0.18)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            ContentUnavailableView(
-                "Nexus не запустился",
-                systemImage: "exclamationmark.shield.fill",
-                description: Text(message)
-            )
+            Color.black.ignoresSafeArea()
+            ContentUnavailableView {
+                Label(
+                    "Nexus не запустился",
+                    systemImage: "exclamationmark.shield.fill"
+                )
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Повторить", action: retry)
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("bootstrap-retry")
+            }
             .foregroundStyle(.white)
             .padding()
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+/// Startup can fail before feature stores exist, so this boundary deliberately
+/// owns a single context-specific message and never renders NSError domains,
+/// SQLite diagnostics, filesystem paths or `localizedDescription`.
+private enum NexusBootstrapFailurePresentation {
+    static func message(for _: any Error) -> String {
+        "Не удалось безопасно запустить Nexus. Повторите попытку."
     }
 }

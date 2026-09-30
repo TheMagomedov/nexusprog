@@ -28,6 +28,17 @@ struct NexusMessagingMetricsTests {
         #expect(NexusConversationMetric.writeBarMaximumVisibleLines == 4)
         #expect(NexusConversationMetric.writeBarLineStep > 0)
         #expect(
+            NexusConversationMetric.writeBarTextTopInset
+                < NexusConversationMetric.writeBarTextBottomInset
+        )
+        #expect(
+            NexusConversationMetric.writeBarTextTopInset
+                + NexusConversationMetric.writeBarTextBottomInset == 14
+        )
+        #expect((-6 ... -2).contains(
+            NexusConversationMetric.writeBarSendVerticalOffset
+        ))
+        #expect(
             NexusConversationMetric.writeBarAccessorySpacing
                 == 5
         )
@@ -53,6 +64,19 @@ struct NexusMessagingMetricsTests {
             - NexusConversationMetric.writeBarControlSize * 2
             - NexusConversationMetric.writeBarSpacing * 2
         #expect(availableFieldWidth >= 220)
+    }
+
+    @Test("Attachment picker is compact and presents one action grid")
+    func attachmentPickerGeometryIsCompact() {
+        #expect((340...380).contains(
+            NexusConversationMetric.attachmentInspectorHeight
+        ))
+        #expect((56...68).contains(
+            NexusConversationMetric.attachmentHeaderHeight
+        ))
+        #expect((88...104).contains(
+            NexusConversationMetric.attachmentActionHeight
+        ))
     }
 
     @Test("Conversation toolbar contains its Liquid Glass bloom")
@@ -87,7 +111,7 @@ struct NexusMessagingMetricsTests {
             + NexusConversationMetric.messageBubbleSpacing
 
         #expect(occupiedWidth <= NexusConversationMetric.referenceWidth)
-        #expect(NexusConversationMetric.messageHorizontalInset >= 12)
+        #expect(NexusConversationMetric.messageHorizontalInset >= 8)
         #expect(
             NexusConversationMetric.messageHorizontalInset
                 == NexusMessageMetrics.screenEdgeInset
@@ -104,7 +128,7 @@ struct NexusMessagingMetricsTests {
             NexusConversationMetric.messageMaximumWidth
             - NexusConversationMetric.messageContentHorizontalInset * 2
 
-        #expect((290...305).contains(
+        #expect((310...325).contains(
             NexusConversationMetric.messageMaximumWidth
         ))
         #expect(availableTextWidth >= 270)

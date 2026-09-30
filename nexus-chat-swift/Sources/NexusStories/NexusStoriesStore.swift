@@ -13,12 +13,18 @@ public final class NexusStoriesStore {
     public private(set) var isPublishing = false
     public private(set) var message: String?
     public private(set) var messageIsError = false
+    public private(set) var archivedStories: [StoryItem] = []
+    public private(set) var archivePhase: StoriesPhase = .idle
+    public private(set) var viewersByStoryID: [String: [StoryOwnerSummary]] = [:]
+    public private(set) var viewerPhaseByStoryID: [String: StoriesPhase] = [:]
 
     private let api: any NexusStoriesAPI
     private let now: () -> Date
     private var submittedViews: Set<String> = []
     @ObservationIgnored private var loadGeneration = UUID()
     @ObservationIgnored private var isLoadInFlight = false
+    @ObservationIgnored private var isArchiveLoadInFlight = false
+    @ObservationIgnored private var viewerLoadsInFlight: Set<String> = []
 
     public init(
         currentUserID: String,
@@ -248,6 +254,51 @@ public final class NexusStoriesStore {
         return groups.first(where: { group in
             group.stories.contains { $0.id == story.id }
         })?.canManageChannelStories == true
+    }
+
+    public func loadArchive(days: Int = 30, limit: Int = 100) async {
+        guard !isArchiveLoadInFlight else { return }
+        isArchiveLoadInFlight = true
+        if archivedStories.isEmpty { archivePhase = .loading }
+        defer { isArchiveLoadInFlight = false }
+        do {
+            let values = try await api.fetchArchivedStories(
+                days: days,
+                limit: limit
+            )
+            try Task.checkCancellation()
+            archivedStories = values.sorted { left, right in
+                if left.createdAt != right.createdAt {
+                    return left.createdAt > right.createdAt
+                }
+                return left.id < right.id
+            }
+            archivePhase = archivedStories.isEmpty ? .empty : .content
+        } catch is CancellationError {
+            if archivedStories.isEmpty { archivePhase = .idle }
+        } catch {
+            archivePhase = .failed(Self.errorMessage(error))
+        }
+    }
+
+    public func loadViewers(storyID: String, limit: Int = 200) async {
+        guard viewerLoadsInFlight.insert(storyID).inserted else { return }
+        viewerPhaseByStoryID[storyID] = .loading
+        defer { viewerLoadsInFlight.remove(storyID) }
+        do {
+            let values = try await api.fetchViewers(
+                storyID: storyID,
+                limit: limit
+            )
+            try Task.checkCancellation()
+            viewersByStoryID[storyID] = values
+            viewerPhaseByStoryID[storyID] = values.isEmpty ? .empty : .content
+        } catch is CancellationError {
+            viewerPhaseByStoryID[storyID] = .idle
+        } catch {
+            viewersByStoryID[storyID] = []
+            viewerPhaseByStoryID[storyID] = .failed(Self.errorMessage(error))
+        }
     }
 
     public func dismissMessage() {

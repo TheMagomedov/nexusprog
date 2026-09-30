@@ -7,6 +7,7 @@ on:
       - ".gitignore"
       - "PROJECT_MANIFEST.md"
       - "backend-contract-20260718/normalized/**"
+      - "backend-contract-20260812/normalized/**"
       - "nexus-chat-swift/**"
   # Required checks must report a terminal status for every PR and merge-queue
   # candidate. A paths filter here can leave a required check pending forever.

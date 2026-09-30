@@ -325,7 +325,7 @@ public struct ProfileAppIconView: View {
                         )
 
                     if isChanging {
-                        ProgressView()
+                        ProgressView().tint(NexusColor.loadingIndicator)
                             .controlSize(.small)
                             .tint(.white)
                             .frame(width: 24, height: 24)

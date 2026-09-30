@@ -7,6 +7,74 @@ import Testing
 
 @Suite("Profile wire compatibility and request contracts")
 struct ProfileWireAndRequestTests {
+    @Test("Two-factor setup uses the exact authenticated TOTP contract")
+    func twoFactorSetupContract() async throws {
+        let accountID = UserID("4f78cc27-a688-4d02-84dc-941616c87091")
+        let secret = "JBSWY3DPEHPK3PXP"
+        let uri = "otpauth://totp/Nexus:test?secret=\(secret)&issuer=Nexus"
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(
+                200,
+                #"{"secret":"\#(secret)","provisioning_uri":"\#(uri)"}"#
+            ),
+            jsonResponse(200, #"{"enabled":true}"#),
+        ])
+        let api = LiveProfileRemoteAPI(client: client)
+
+        let setup = try await api.generateTwoFactorSetup()
+        try await api.enableTwoFactor(
+            accountID: accountID,
+            setup: setup,
+            code: " 123456 "
+        )
+
+        #expect(setup.secret == secret)
+        #expect(setup.provisioningURL.absoluteString == uri)
+        let requests = await client.recordedRequests
+        #expect(requests.count == 2)
+        #expect(requests[0].method == .post)
+        #expect(requests[0].path == "/users/2fa/generate")
+        #expect(requests[0].body == nil)
+        #expect(!requests[0].allowsAuthenticationRetry)
+        #expect(requests[1].path == "/users/2fa/enable")
+        #expect(!requests[1].allowsAuthenticationRetry)
+        #expect(requests[1].expectedAccountID == AccountID(accountID.rawValue))
+        let payload = try object(requests[1])
+        #expect(payload["user_id"] as? String == accountID.rawValue)
+        #expect(payload["secret"] as? String == secret)
+        #expect(payload["code"] as? String == "123456")
+    }
+
+    @Test("Two-factor setup rejects mismatched secrets and invalid codes")
+    func twoFactorSetupFailsClosed() async throws {
+        let malformedClient = RecordingProfileHTTPClient(responses: [
+            jsonResponse(
+                200,
+                #"{"secret":"JBSWY3DPEHPK3PXP","provisioning_uri":"otpauth://totp/Nexus?secret=AAAAAAAAAAAAAAAA"}"#
+            ),
+        ])
+        await #expect(throws: ProfileRemoteError.malformedResponse) {
+            _ = try await LiveProfileRemoteAPI(client: malformedClient)
+                .generateTwoFactorSetup()
+        }
+
+        let setup = try ProfileTwoFactorSetup(
+            secret: "JBSWY3DPEHPK3PXP",
+            provisioningURL: URL(
+                string: "otpauth://totp/Nexus?secret=JBSWY3DPEHPK3PXP"
+            )!
+        )
+        let client = RecordingProfileHTTPClient(responses: [])
+        await #expect(throws: (any Error).self) {
+            try await LiveProfileRemoteAPI(client: client).enableTwoFactor(
+                accountID: UserID("4f78cc27-a688-4d02-84dc-941616c87091"),
+                setup: setup,
+                code: "12ab56"
+            )
+        }
+        #expect(await client.recordedRequests.isEmpty)
+    }
+
     @Test("GET users/me decodes Flutter aliases and relative media")
     func loadMeWireAliases() async throws {
         let client = RecordingProfileHTTPClient(responses: [
@@ -55,6 +123,473 @@ struct ProfileWireAndRequestTests {
         #expect(requests[0].path == "/users/me")
         #expect(requests[0].requiresAuthentication)
         #expect(requests[0].allowsAuthenticationRetry)
+        #expect(requests[0].timeout == LiveProfileRemoteAPI.currentUserTimeout)
+    }
+
+    @Test("Profile store presents the authenticated seed while refresh is offline")
+    @MainActor
+    func authenticatedSeedSurvivesOfflineRefresh() async {
+        let profile = UserProfile(
+            userID: UserID("user-1"),
+            email: "user@example.test",
+            username: "nexus_user",
+            displayName: "Nexus User",
+            bio: "Cached bio",
+            status: "Available"
+        )
+        let client = RecordingProfileHTTPClient(responses: [])
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: profile.userID,
+            initialProfile: profile
+        )
+
+        #expect(store.profile == profile)
+        #expect(store.profilePhase == .loaded)
+        #expect(store.usernameDraft == "nexus_user")
+        #expect(store.bioDraft == "Cached bio")
+
+        store.loadProfile()
+        await store.waitForProfileOperation()
+
+        #expect(store.profile == profile)
+        #expect(store.profilePhase == .loaded)
+        #expect(store.errorMessage?.contains("обновить профиль") == true)
+    }
+
+    @Test("Profile refresh is single-flight, TTL-bound, and publishes owned changes")
+    @MainActor
+    func profileRefreshCoalescesAndPublishes() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, userJSON(displayName: "Fresh One")),
+            jsonResponse(200, userJSON(displayName: "Fresh Two")),
+        ])
+        var publications: [UserProfile] = []
+        let seed = UserProfile(
+            userID: UserID("user-1"),
+            email: "seed@example.test",
+            username: "seed_user",
+            displayName: "Seed"
+        )
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: seed.userID,
+            initialProfile: seed,
+            onProfileChanged: { publications.append($0) }
+        )
+
+        // The seed is immediately visible but is not presented as a newly
+        // confirmed remote change.
+        #expect(store.profile?.displayName == "Seed")
+        #expect(publications.isEmpty)
+
+        store.loadProfile()
+        store.loadProfile()
+        #expect(store.profile?.displayName == "Seed")
+        #expect(store.profilePhase == .loaded)
+        await store.waitForProfileOperation()
+
+        #expect(store.profile?.displayName == "Fresh One")
+        #expect(publications.map(\.displayName) == ["Fresh One"])
+        #expect(await client.recordedRequests.count == 1)
+
+        // A normal Settings reappearance within the TTL does no network work.
+        store.loadProfile()
+        await store.waitForProfileOperation()
+        #expect(await client.recordedRequests.count == 1)
+
+        // Explicit refresh bypasses TTL, but still uses the same ownership gate.
+        store.refreshProfile()
+        await store.waitForProfileOperation()
+        #expect(store.profile?.displayName == "Fresh Two")
+        #expect(publications.map(\.displayName) == ["Fresh One", "Fresh Two"])
+        #expect(await client.recordedRequests.count == 2)
+    }
+
+    #if DEBUG
+    @Test("Development profile preview stays network-free on Settings appear")
+    @MainActor
+    func developmentPreviewIsFreshAndNetworkFree() async {
+        let client = RecordingProfileHTTPClient(responses: [])
+        let profile = UserProfile(
+            userID: UserID("preview-user"),
+            email: "preview@example.test",
+            username: "preview",
+            displayName: "Preview"
+        )
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: profile.userID
+        )
+
+        store.activateDevelopmentPreview(profile: profile)
+        store.loadProfile()
+        store.loadProfilePhotos()
+        store.loadSessions()
+        store.loadEntitlements()
+        await store.waitForProfileOperation()
+        await store.waitForPhotoOperation()
+        await store.waitForSessionOperation()
+        await store.waitForEntitlementsOperation()
+
+        #expect(await client.recordedRequests.isEmpty)
+        #expect(store.profile == profile)
+        #expect(store.errorMessage == nil)
+    }
+    #endif
+
+    @Test("A newer profile mutation cannot be rolled back by an older GET")
+    @MainActor
+    func profileMutationSupersedesOlderGET() async {
+        let client = DelayedFirstProfileGETHTTPClient(
+            mutationResponse: jsonResponse(
+                200,
+                userJSON(username: "new_name", displayName: "Mutation")
+            ),
+            subsequentGETResponses: [
+                jsonResponse(
+                    200,
+                    userJSON(username: "newest", displayName: "Newest")
+                ),
+            ]
+        )
+        let seed = UserProfile(
+            userID: UserID("user-1"),
+            email: "seed@example.test",
+            username: "seed_name",
+            displayName: "Seed"
+        )
+        var publications: [String] = []
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: seed.userID,
+            initialProfile: seed,
+            onProfileChanged: { publications.append($0.displayName) }
+        )
+
+        store.loadProfile()
+        await client.waitUntilFirstGETStarts()
+        store.usernameDraft = "new_name"
+        store.saveUsername()
+        await store.waitForMutation()
+
+        #expect(store.profile?.displayName == "Mutation")
+        await client.resolveFirstGET(
+            jsonResponse(
+                200,
+                userJSON(username: "stale", displayName: "Stale GET")
+            )
+        )
+        await store.waitForProfileOperation()
+
+        #expect(store.profile?.displayName == "Mutation")
+        #expect(publications == ["Mutation"])
+
+        // The superseded task must release its single-flight handle so a later
+        // explicit authoritative refresh can run normally.
+        store.refreshProfile()
+        await store.waitForProfileOperation()
+        #expect(store.profile?.displayName == "Newest")
+        #expect(publications == ["Mutation", "Newest"])
+        #expect(await client.recordedRequests.count == 3)
+    }
+
+    @Test("Background profile refresh preserves edits made after it starts")
+    @MainActor
+    func profileRefreshPreservesDirtyDrafts() async {
+        let client = DelayedFirstProfileGETHTTPClient(
+            mutationResponse: jsonResponse(500, #"{"detail":"unused"}"#)
+        )
+        let seed = UserProfile(
+            userID: UserID("user-1"),
+            email: "seed@example.test",
+            username: "seed_name",
+            displayName: "Seed",
+            bio: "Seed bio",
+            status: "Seed status"
+        )
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: seed.userID,
+            initialProfile: seed
+        )
+
+        store.loadProfile()
+        await client.waitUntilFirstGETStarts()
+        store.displayNameDraft = "My unsaved edit"
+        await client.resolveFirstGET(
+            jsonResponse(
+                200,
+                userJSON(
+                    username: "server_name",
+                    displayName: "Server Fresh",
+                    bio: "Server bio",
+                    status: "Server status"
+                )
+            )
+        )
+        await store.waitForProfileOperation()
+
+        #expect(store.profile?.displayName == "Server Fresh")
+        #expect(store.displayNameDraft == "My unsaved edit")
+        #expect(store.usernameDraft == "server_name")
+        #expect(store.bioDraft == "Server bio")
+        #expect(store.statusDraft == "Server status")
+    }
+
+    @Test("A failed initial profile attempt does not start a freshness TTL")
+    @MainActor
+    func failedProfileLoadCanRetryImmediately() async {
+        let client = RecordingProfileHTTPClient(responses: [])
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+
+        store.loadProfile()
+        await store.waitForProfileOperation()
+        if case .failed = store.profilePhase {
+            // Expected first transport failure.
+        } else {
+            Issue.record("Initial transport failure must be visible")
+        }
+
+        await client.enqueue(jsonResponse(200, userJSON(displayName: "Retry")))
+        store.loadProfile()
+        await store.waitForProfileOperation()
+
+        #expect(store.profile?.displayName == "Retry")
+        #expect(store.profilePhase == .loaded)
+        #expect(await client.recordedRequests.count == 2)
+    }
+
+    @Test("A partial avatar merge does not freshen the users/me projection")
+    @MainActor
+    func partialAvatarMergeDoesNotSuppressProfileGET() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            HTTPResponse(statusCode: 200, headers: [:], body: Data()),
+            jsonResponse(200, #"{"items":[]}"#),
+            jsonResponse(200, userJSON(displayName: "Canonical Fresh")),
+        ])
+        let seed = UserProfile(
+            userID: UserID("user-1"),
+            email: "seed@example.test",
+            username: "seed_name",
+            displayName: "Seed"
+        )
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: seed.userID,
+            initialProfile: seed
+        )
+        let photo = ProfilePhoto(
+            id: "photo-2",
+            avatarURL: try #require(URL(string: "https://cdn.nexus.test/two.jpg")),
+            isCurrent: false,
+            createdAt: nil
+        )
+
+        store.setCurrentPhoto(photo)
+        await store.waitForMutation()
+        store.loadProfile()
+        await store.waitForProfileOperation()
+
+        #expect(store.profile?.displayName == "Canonical Fresh")
+        #expect(await client.recordedRequests.map(\.path) == [
+            "/users/me/profile-photos/photo-2/current",
+            "/users/me/profile-photos",
+            "/users/me",
+        ])
+    }
+
+    @Test("Entitlements refresh is shared across root and Settings appearances")
+    @MainActor
+    func entitlementsRefreshCoalesces() async {
+        let payload = #"{"plan":"plus","hiddenChats":true}"#
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, payload),
+            jsonResponse(200, payload),
+        ])
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+
+        store.loadEntitlements()
+        store.loadEntitlements()
+        await store.waitForEntitlementsOperation()
+        #expect(await client.recordedRequests.count == 1)
+        #expect(store.entitlements?.plan == .plus)
+
+        store.loadEntitlements()
+        await store.waitForEntitlementsOperation()
+        #expect(await client.recordedRequests.count == 1)
+
+        store.refreshEntitlements()
+        await store.waitForEntitlementsOperation()
+        #expect(await client.recordedRequests.count == 2)
+    }
+
+    @Test("Photo and session summaries coalesce until explicitly refreshed")
+    @MainActor
+    func secondaryProfileLoadsCoalesce() async {
+        let photoClient = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"items":[]}"#),
+            jsonResponse(200, #"{"items":[]}"#),
+        ])
+        let photoStore = ProfileStore(
+            api: LiveProfileRemoteAPI(client: photoClient),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+
+        photoStore.loadProfilePhotos()
+        photoStore.loadProfilePhotos()
+        await photoStore.waitForPhotoOperation()
+        photoStore.loadProfilePhotos()
+        await photoStore.waitForPhotoOperation()
+        #expect(await photoClient.recordedRequests.count == 1)
+
+        photoStore.refreshProfilePhotos()
+        await photoStore.waitForPhotoOperation()
+        #expect(await photoClient.recordedRequests.count == 2)
+
+        let sessionClient = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"sessions":[]}"#),
+            jsonResponse(200, #"{"sessions":[]}"#),
+        ])
+        let sessionStore = ProfileStore(
+            api: LiveProfileRemoteAPI(client: sessionClient),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+
+        sessionStore.loadSessions()
+        sessionStore.loadSessions()
+        await sessionStore.waitForSessionOperation()
+        sessionStore.loadSessions()
+        await sessionStore.waitForSessionOperation()
+        #expect(await sessionClient.recordedRequests.count == 1)
+
+        sessionStore.refreshSessions()
+        await sessionStore.waitForSessionOperation()
+        #expect(await sessionClient.recordedRequests.count == 2)
+    }
+
+    @Test("Loaded empty profile collections survive a failed refresh")
+    @MainActor
+    func loadedEmptyCollectionsStayLoadedAfterRefreshFailure() async {
+        let photoClient = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"items":[]}"#),
+        ])
+        let photoStore = ProfileStore(
+            api: LiveProfileRemoteAPI(client: photoClient),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+        photoStore.loadProfilePhotos()
+        await photoStore.waitForPhotoOperation()
+        #expect(photoStore.photoPhase == .loaded)
+        #expect(photoStore.profilePhotos.isEmpty)
+
+        photoStore.refreshProfilePhotos()
+        await photoStore.waitForPhotoOperation()
+        #expect(photoStore.photoPhase == .loaded)
+        #expect(photoStore.profilePhotos.isEmpty)
+        #expect(await photoClient.recordedRequests.count == 2)
+
+        let sessionClient = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"sessions":[]}"#),
+        ])
+        let sessionStore = ProfileStore(
+            api: LiveProfileRemoteAPI(client: sessionClient),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+        sessionStore.loadSessions()
+        await sessionStore.waitForSessionOperation()
+        #expect(sessionStore.sessionsPhase == .loaded)
+        #expect(sessionStore.sessions.isEmpty)
+
+        sessionStore.refreshSessions()
+        await sessionStore.waitForSessionOperation()
+        #expect(sessionStore.sessionsPhase == .loaded)
+        #expect(sessionStore.sessions.isEmpty)
+        #expect(await sessionClient.recordedRequests.count == 2)
+    }
+
+    @Test("Profile store rejects a cross-account initial seed")
+    @MainActor
+    func crossAccountSeedFailsClosed() {
+        let foreign = UserProfile(
+            userID: UserID("account-a"),
+            email: "a@example.test",
+            username: "account_a",
+            displayName: "Account A"
+        )
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(
+                client: RecordingProfileHTTPClient(responses: [])
+            ),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("account-b"),
+            initialProfile: foreign
+        )
+
+        #expect(store.profile == nil)
+        #expect(store.profilePhase == .idle)
+        #expect(store.usernameDraft.isEmpty)
+    }
+
+    @Test("A live scoped cancellation cannot leave profile loading forever")
+    @MainActor
+    func scopedCancellationResolvesProfilePhase() async {
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: CancelledProfileHTTPClient()),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("account-a")
+        )
+
+        store.loadProfile()
+        await store.waitForProfileOperation()
+
+        if case .failed = store.profilePhase {
+            // Expected: a completed ownership cancellation is visible/retryable.
+        } else {
+            Issue.record("Scoped cancellation must resolve the loading phase")
+        }
+    }
+
+    @Test("Self-profile account IDs use the exact shared byte boundary")
+    func selfProfileIdentifierBoundary() async throws {
+        let invalidIDs = [
+            " padded-account ",
+            "account\ncontrol",
+            String(repeating: "a", count: 161),
+        ]
+        for invalidID in invalidIDs {
+            let client = RecordingProfileHTTPClient(responses: [
+                jsonResponse(200, userJSON(id: invalidID)),
+            ])
+            await #expect(throws: ProfileRemoteError.invalidIdentifier) {
+                _ = try await LiveProfileRemoteAPI(client: client).loadMe()
+            }
+        }
+
+        let boundary = String(repeating: "b", count: 160)
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, userJSON(id: boundary)),
+        ])
+        let profile = try await LiveProfileRemoteAPI(client: client).loadMe()
+        #expect(profile.userID == UserID(boundary))
     }
 
     @Test("Username PATCH decodes the authoritative UserResponse")
@@ -75,6 +610,25 @@ struct ProfileWireAndRequestTests {
         #expect(requests[0].allowsAuthenticationRetry == true)
         #expect(body.count == 1)
         #expect(body["username"] as? String == "my_name")
+    }
+
+    @Test("Username collisions map both current 400 and compatible 409")
+    func usernameCollisionStatuses() async {
+        let responses = [
+            jsonResponse(400, #"{"detail":"Username already taken"}"#),
+            jsonResponse(
+                409,
+                #"{"detail":{"code":"username_taken"}}"#
+            ),
+        ]
+
+        for response in responses {
+            let client = RecordingProfileHTTPClient(responses: [response])
+            await #expect(throws: ProfileRemoteError.usernameTaken) {
+                _ = try await LiveProfileRemoteAPI(client: client)
+                    .updateUsername("my_name")
+            }
+        }
     }
 
     @Test("Invalid username never reaches transport")
@@ -167,7 +721,7 @@ struct ProfileWireAndRequestTests {
             )
         )
 
-        let value = try await api.loadQRCode()
+        let value = try await api.loadQRCode(for: UserID("mira"))
         let request = try #require(await client.recordedRequests.first)
 
         #expect(value.value == "https://app.nexus-corp.ru/profile/mira")
@@ -176,6 +730,31 @@ struct ProfileWireAndRequestTests {
             "https://api.nexus.test/qr/mira.png")
         #expect(request.method == .get)
         #expect(request.path == "/users/me/qr")
+        #expect(request.expectedAccountID == AccountID("mira"))
+    }
+
+    @Test("Profile QR consumes the current raw PNG contract")
+    func profileQRRawPNGContract() async throws {
+        let png = Data([
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x01,
+        ])
+        let client = RecordingProfileHTTPClient(responses: [
+            HTTPResponse(
+                statusCode: 200,
+                headers: ["content-type": "image/png"],
+                body: png
+            ),
+        ])
+
+        let value = try await LiveProfileRemoteAPI(client: client)
+            .loadQRCode(for: UserID("user-42"))
+        let request = try #require(await client.recordedRequests.first)
+
+        #expect(value.value == "nexus://user/user-42")
+        #expect(value.pngData == png)
+        #expect(value.imageURL == nil)
+        #expect(request.expectedAccountID == AccountID("user-42"))
     }
 
     @Test("Profile QR rejects unconfirmed hosts, routes and oversized payloads")
@@ -196,7 +775,8 @@ struct ProfileWireAndRequestTests {
                 HTTPResponse(statusCode: 200, headers: [:], body: data),
             ])
             await #expect(throws: ProfileRemoteError.malformedResponse) {
-                _ = try await LiveProfileRemoteAPI(client: client).loadQRCode()
+                _ = try await LiveProfileRemoteAPI(client: client)
+                    .loadQRCode(for: UserID("mira"))
             }
         }
 
@@ -204,8 +784,28 @@ struct ProfileWireAndRequestTests {
             jsonResponse(200, #"{"deep_link":"nexus://profile/mira"}"#),
         ])
         let value = try? await LiveProfileRemoteAPI(client: validClient)
-            .loadQRCode()
+            .loadQRCode(for: UserID("mira"))
         #expect(value?.value == "nexus://profile/mira")
+
+        let crossAccountClient = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"deep_link":"nexus://user/other-user"}"#),
+        ])
+        await #expect(throws: ProfileRemoteError.malformedResponse) {
+            _ = try await LiveProfileRemoteAPI(client: crossAccountClient)
+                .loadQRCode(for: UserID("mira"))
+        }
+
+        let oversizedClient = RecordingProfileHTTPClient(responses: [
+            HTTPResponse(
+                statusCode: 200,
+                headers: ["Content-Type": "image/png"],
+                body: Data(repeating: 0, count: 3 * 1_024 * 1_024 + 1)
+            ),
+        ])
+        await #expect(throws: ProfileRemoteError.malformedResponse) {
+            _ = try await LiveProfileRemoteAPI(client: oversizedClient)
+                .loadQRCode(for: UserID("mira"))
+        }
     }
 
     @Test("Entitlements, billing products and HTTPS checkout stay server authoritative")
@@ -278,6 +878,39 @@ struct ProfileWireAndRequestTests {
         ])
         #expect(try object(requests[2])["product_id"] as? String ==
             "nexus.plus.monthly")
+    }
+
+    @Test("Billing catalog decodes backend priceRub and amount objects")
+    func billingBackendPriceShapes() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(
+                200,
+                """
+                {"products":[
+                  {
+                    "productId":"nexus.plus.monthly",
+                    "title":"Nexus Plus",
+                    "plan":"plus",
+                    "priceRub":299,
+                    "periodLabel":"1 месяц"
+                  },
+                  {
+                    "productId":"nexus.business.monthly",
+                    "title":"Business",
+                    "plan":"business_creator",
+                    "amount":{"value":"999.00","currency":"RUB"},
+                    "periodLabel":"1 месяц"
+                  }
+                ]}
+                """
+            ),
+        ])
+
+        let products = try await LiveProfileRemoteAPI(client: client)
+            .loadBillingProducts()
+
+        #expect(products.map(\.priceText) == ["299 ₽", "999 ₽"])
+        #expect(products.map(\.billingPeriod) == ["1 месяц", "1 месяц"])
     }
 
     @Test("Web checkout is disabled unless backend and legal gate is explicit")
@@ -427,6 +1060,29 @@ struct ProfileWireAndRequestTests {
         #expect(await rejectingClient.recordedRequests.isEmpty)
     }
 
+    @Test("Startup app-lock prefetch cannot refresh or invalidate auth")
+    func startupAppLockPrefetchIsNonInvalidating() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"enabled":false,"pin_length":4}"#),
+            jsonResponse(200, #"{"enabled":false,"pin_length":4}"#),
+        ])
+        let api = LiveProfileRemoteAPI(client: client)
+
+        _ = try await api.loadAppLockStateForStartupPrefetch()
+        _ = try await api.loadAppLockState()
+        let requests = await client.recordedRequests
+
+        #expect(requests.count == 2)
+        #expect(requests[0].requiresAuthentication)
+        #expect(!requests[0].allowsAuthenticationRetry)
+        #expect(
+            requests[0].timeout
+                == LiveProfileRemoteAPI.startupAppLockPrefetchTimeout
+        )
+        #expect(requests[1].allowsAuthenticationRetry)
+        #expect(requests[1].timeout == LiveProfileRemoteAPI.appLockTimeout)
+    }
+
     @Test("Profile store verifies app-lock PIN transiently and fails closed")
     @MainActor
     func appLockStoreVerificationFailsClosed() async throws {
@@ -439,7 +1095,8 @@ struct ProfileWireAndRequestTests {
         ])
         let store = ProfileStore(
             api: LiveProfileRemoteAPI(client: client),
-            currentDeviceName: "Test iPhone"
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
         )
 
         let rejected = await store.verifyAppLockPIN("1234")
@@ -463,6 +1120,129 @@ struct ProfileWireAndRequestTests {
         })
         #expect(try object(requests[0])["pin"] as? String == "1234")
         #expect(try object(requests[1])["pin"] as? String == "1234")
+    }
+
+    @Test("App-lock retry drops startup work and sends a fresh bounded GET")
+    @MainActor
+    func appLockRetryStartsFreshRequest() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"enabled":false,"pin_length":4}"#),
+        ])
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+        let startupLookup = ProfileAppLockStartupLookup(
+            accountID: UserID("user-1")
+        ) {
+            try await Task.sleep(for: .seconds(60))
+            return ProfileAppLockState(isEnabled: true, pinLength: 4)
+        }
+
+        #expect(store.installAppLockStartupLookup(startupLookup))
+        store.loadAppLockState()
+        store.refreshAppLockState()
+        await store.waitForAppLockOperation()
+        let requests = await client.recordedRequests
+
+        #expect(store.appLockState == ProfileAppLockState(
+            isEnabled: false,
+            pinLength: 4
+        ))
+        #expect(store.appLockPhase == .loaded)
+        #expect(requests.count == 1)
+        #expect(requests[0].path == "/users/me/app-lock")
+        #expect(requests[0].timeout == LiveProfileRemoteAPI.appLockTimeout)
+    }
+
+    @Test("Expired startup app-lock auth retries once after bootstrap rotation")
+    @MainActor
+    func appLockStartupAuthFailureRetriesWithCurrentCredential() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"enabled":false,"pin_length":4}"#),
+        ])
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+        let startupLookup = ProfileAppLockStartupLookup(
+            accountID: UserID("user-1")
+        ) {
+            throw NexusError.unauthenticated
+        }
+
+        #expect(store.installAppLockStartupLookup(startupLookup))
+        store.loadAppLockState()
+        await store.waitForAppLockOperation()
+        let requests = await client.recordedRequests
+
+        #expect(store.appLockState == ProfileAppLockState(
+            isEnabled: false,
+            pinLength: 4
+        ))
+        #expect(store.appLockPhase == .loaded)
+        #expect(requests.count == 1)
+        #expect(requests[0].path == "/users/me/app-lock")
+        #expect(requests[0].allowsAuthenticationRetry)
+        #expect(requests[0].timeout == LiveProfileRemoteAPI.appLockTimeout)
+    }
+
+    @Test("Startup app-lock transport failure stays bounded and fail closed")
+    @MainActor
+    func appLockStartupTransportFailureDoesNotAmplifyRequests() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, #"{"enabled":false,"pin_length":4}"#),
+        ])
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+        let startupLookup = ProfileAppLockStartupLookup(
+            accountID: UserID("user-1")
+        ) {
+            throw NexusError.transport
+        }
+
+        #expect(store.installAppLockStartupLookup(startupLookup))
+        store.loadAppLockState()
+        await store.waitForAppLockOperation()
+
+        #expect(store.appLockState == nil)
+        guard case .failed = store.appLockPhase else {
+            Issue.record("Transport failure must keep app-lock unavailable")
+            return
+        }
+        #expect(await client.recordedRequests.isEmpty)
+    }
+
+    @Test("A late app-lock GET cannot overwrite a newer PIN mutation")
+    @MainActor
+    func appLockMutationWinsAgainstLateGET() async throws {
+        let client = DelayedAppLockGETHTTPClient()
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
+        )
+
+        store.loadAppLockState()
+        await client.waitUntilGETStarts()
+        store.setAppLockPIN("1234")
+        await store.waitForAppLockMutation()
+        await client.resolveGET(
+            jsonResponse(200, #"{"enabled":false,"pin_length":4}"#)
+        )
+        await store.waitForAppLockOperation()
+
+        #expect(store.appLockState == ProfileAppLockState(
+            isEnabled: true,
+            pinLength: 4
+        ))
+        #expect(store.appLockPhase == .loaded)
+        #expect(await client.recordedRequests.map(\.method) == [.get, .put])
     }
 
     @Test("Profile mutation accepts only documented 200 and server limits")
@@ -509,7 +1289,8 @@ struct ProfileWireAndRequestTests {
         ])
         let store = ProfileStore(
             api: LiveProfileRemoteAPI(client: client),
-            currentDeviceName: "Test iPhone"
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("user-1")
         )
 
         store.loadProfile()
@@ -535,6 +1316,56 @@ struct ProfileWireAndRequestTests {
         #expect(try object(requests[2])["username"] as? String == "mira_new")
         #expect(try object(requests[3])["bio"] as? String == "Swift")
         #expect(try object(requests[4])["status"] as? String == "На связи")
+    }
+
+    @Test("A response cannot publish or retarget local data in a B store")
+    @MainActor
+    func crossAccountSelfProfileIsRejectedBeforeLocalEffects() async throws {
+        let client = RecordingProfileHTTPClient(responses: [
+            jsonResponse(200, userJSON(id: "account-a")),
+        ])
+        let preferences = RecordingProfilePreferences()
+        let dataManager = RecordingProfileDataManager()
+        var appearancePublications = 0
+        var languagePublications = 0
+        var profilePublications = 0
+        let store = ProfileStore(
+            api: LiveProfileRemoteAPI(client: client),
+            preferences: preferences,
+            dataManager: dataManager,
+            currentDeviceName: "Test iPhone",
+            accountID: UserID("account-b"),
+            onProfileChanged: { _ in profilePublications += 1 },
+            onAppearanceChanged: { _ in appearancePublications += 1 },
+            onLanguageChanged: { _ in languagePublications += 1 }
+        )
+
+        store.loadProfile()
+        await store.waitForProfileOperation()
+
+        #expect(store.profile == nil)
+        if case .failed = store.profilePhase {
+            // Expected: the mismatched principal was not published.
+        } else {
+            Issue.record("Cross-account profile response must fail closed")
+        }
+        store.loadPreferences()
+        store.setAppearance(.light)
+        store.setLanguage(.english)
+        store.loadDataSnapshot()
+        await store.waitForDataOperation()
+        store.clearData(.messageCache)
+        store.clearAllData()
+        let cancellationBarrier = store.beginCancellationBarrier()
+        await cancellationBarrier.value
+
+        #expect(await preferences.events.isEmpty)
+        #expect(await dataManager.events.isEmpty)
+        #expect(appearancePublications == 0)
+        #expect(languagePublications == 0)
+        #expect(profilePublications == 0)
+        #expect(store.dataSnapshot == nil)
+        #expect(store.noticeMessage == nil)
     }
 
     @Test("Avatar upload uses multipart file contract and nested URL alias")
@@ -577,22 +1408,25 @@ struct ProfileWireAndRequestTests {
 
     @Test("Animated-avatar entitlement error stays typed")
     func animatedAvatarEntitlement() async throws {
-        let client = RecordingProfileHTTPClient(responses: [
-            jsonResponse(
-                403,
-                #"{"code":"subscription_required","feature":"animated_avatar"}"#
-            ),
-        ])
-        let api = LiveProfileRemoteAPI(client: client)
         let upload = try AvatarUpload(
             data: Data([0x47, 0x49, 0x46]),
             fileName: "animated.gif"
         )
 
-        await #expect(
-            throws: ProfileRemoteError.animatedAvatarRequiresSubscription
-        ) {
-            _ = try await api.uploadAvatar(upload)
+        let payloads = [
+            #"{"detail":{"code":"subscription_required","feature":"animated_avatar","plan":"plus"}}"#,
+            #"{"code":"subscription_required","feature":"animated_avatar"}"#,
+        ]
+        for payload in payloads {
+            let client = RecordingProfileHTTPClient(responses: [
+                jsonResponse(403, payload),
+            ])
+            await #expect(
+                throws: ProfileRemoteError.animatedAvatarRequiresSubscription
+            ) {
+                _ = try await LiveProfileRemoteAPI(client: client)
+                    .uploadAvatar(upload)
+            }
         }
     }
 
@@ -904,6 +1738,48 @@ struct ProfileWireAndRequestTests {
         #expect(defaults.string(forKey: "language_account-7") == "ru")
     }
 
+    @Test("Local profile keys reject aliases and honor the 160-byte boundary")
+    func exactLocalProfilePreferenceIdentifiers() async throws {
+        let suite = "NexusProfileBoundaryTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "theme_dark")
+        defaults.set("en", forKey: "language")
+        let preferences = UserDefaultsProfilePreferences(suiteName: suite)
+        let victim = "victim-\(UUID().uuidString.lowercased())"
+        let invalidIDs = [
+            " \(victim) ",
+            "account\u{0000}control",
+            String(repeating: "x", count: 161),
+        ]
+
+        for invalidID in invalidIDs {
+            await #expect(throws: NexusError.self) {
+                _ = try await preferences.load(accountID: UserID(invalidID))
+            }
+            await #expect(throws: NexusError.self) {
+                try await preferences.saveAppearance(
+                    .light,
+                    accountID: UserID(invalidID)
+                )
+            }
+            await #expect(throws: NexusError.self) {
+                try await preferences.saveLanguage(
+                    .english,
+                    accountID: UserID(invalidID)
+                )
+            }
+        }
+        #expect(defaults.object(forKey: "theme_dark_\(victim)") == nil)
+        #expect(defaults.object(forKey: "language_\(victim)") == nil)
+
+        let boundary = String(repeating: "y", count: 160)
+        try await preferences.saveAppearance(.light, accountID: UserID(boundary))
+        try await preferences.saveLanguage(.english, accountID: UserID(boundary))
+        #expect(defaults.object(forKey: "theme_dark_\(boundary)") as? Bool == false)
+        #expect(defaults.string(forKey: "language_\(boundary)") == "en")
+    }
+
     @Test("Default data manager cannot delete unowned app storage")
     func dataManagerFailsClosed() async {
         let manager = UnavailableProfileDataManager()
@@ -930,6 +1806,58 @@ struct ProfileWireAndRequestTests {
         ProfileAppLockLocalPolicy.setBiometricsEnabled(false, for: first)
         #expect(!ProfileAppLockLocalPolicy.biometricsEnabled(for: first))
         #expect(!ProfileAppLockLocalPolicy.biometricsEnabled(for: "\n"))
+
+        let aliased = "alias-lock-\(UUID().uuidString.lowercased())"
+        ProfileAppLockLocalPolicy.setBiometricsEnabled(
+            true,
+            for: " \(aliased) "
+        )
+        #expect(!ProfileAppLockLocalPolicy.biometricsEnabled(for: aliased))
+        ProfileAppLockLocalPolicy.setBiometricsEnabled(
+            true,
+            for: String(repeating: "z", count: 161)
+        )
+        #expect(!ProfileAppLockLocalPolicy.biometricsEnabled(
+            for: String(repeating: "z", count: 161)
+        ))
+
+        let boundary = String(repeating: "q", count: 160)
+        ProfileAppLockLocalPolicy.setBiometricsEnabled(true, for: boundary)
+        #expect(ProfileAppLockLocalPolicy.biometricsEnabled(for: boundary))
+        ProfileAppLockLocalPolicy.setBiometricsEnabled(false, for: boundary)
+    }
+
+    @Test("Profile presentation redacts arbitrary diagnostics")
+    func profileErrorPresentationIsClosed() {
+        let arbitrary = ProfileStore.userFacingMessage(
+            for: LeakyProfileLocalizedError()
+        )
+        let cfNetwork = ProfileStore.userFacingMessage(
+            for: NSError(
+                domain: "kCFErrorDomainCFNetwork",
+                code: URLError.notConnectedToInternet.rawValue,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "internal.example access_token=top-secret",
+                ]
+            )
+        )
+
+        #expect(arbitrary == "Не удалось выполнить действие. Попробуйте ещё раз.")
+        #expect(!arbitrary.contains("access_token"))
+        #expect(cfNetwork == "Нет подключения. Проверьте интернет и повторите.")
+        #expect(!cfNetwork.contains("internal.example"))
+        #expect(
+            ProfileStore.userFacingMessage(
+                for: ProfileRemoteError.usernameTaken
+            ) == "Этот username уже занят"
+        )
+    }
+}
+
+private struct LeakyProfileLocalizedError: LocalizedError, Sendable {
+    var errorDescription: String? {
+        "https://internal.example/profile?access_token=top-secret"
     }
 }
 
@@ -941,10 +1869,145 @@ private actor RecordingProfileHTTPClient: NexusHTTPClient {
         self.responses = responses
     }
 
+    func enqueue(_ response: HTTPResponse) {
+        responses.append(response)
+    }
+
     func send(_ request: APIRequest) async throws -> HTTPResponse {
         recordedRequests.append(request)
         guard !responses.isEmpty else { throw NexusError.transport }
         return responses.removeFirst()
+    }
+}
+
+private actor DelayedFirstProfileGETHTTPClient: NexusHTTPClient {
+    private let mutationResponse: HTTPResponse
+    private var subsequentGETResponses: [HTTPResponse]
+    private var firstGETContinuation:
+        CheckedContinuation<HTTPResponse, Never>?
+    private var didStartFirstGET = false
+    private(set) var recordedRequests: [APIRequest] = []
+
+    init(
+        mutationResponse: HTTPResponse,
+        subsequentGETResponses: [HTTPResponse] = []
+    ) {
+        self.mutationResponse = mutationResponse
+        self.subsequentGETResponses = subsequentGETResponses
+    }
+
+    func send(_ request: APIRequest) async throws -> HTTPResponse {
+        recordedRequests.append(request)
+        guard request.method == .get, request.path == "/users/me" else {
+            return mutationResponse
+        }
+        if !didStartFirstGET {
+            didStartFirstGET = true
+            return await withCheckedContinuation { continuation in
+                firstGETContinuation = continuation
+            }
+        }
+        guard !subsequentGETResponses.isEmpty else {
+            throw NexusError.transport
+        }
+        return subsequentGETResponses.removeFirst()
+    }
+
+    func waitUntilFirstGETStarts() async {
+        while firstGETContinuation == nil {
+            await Task.yield()
+        }
+    }
+
+    func resolveFirstGET(_ response: HTTPResponse) {
+        let continuation = firstGETContinuation
+        firstGETContinuation = nil
+        continuation?.resume(returning: response)
+    }
+}
+
+private actor DelayedAppLockGETHTTPClient: NexusHTTPClient {
+    private var getContinuation: CheckedContinuation<HTTPResponse, Never>?
+    private(set) var recordedRequests: [APIRequest] = []
+
+    func send(_ request: APIRequest) async throws -> HTTPResponse {
+        recordedRequests.append(request)
+        if request.method == .get {
+            return await withCheckedContinuation { continuation in
+                getContinuation = continuation
+            }
+        }
+        return HTTPResponse(
+            statusCode: 200,
+            headers: ["Content-Type": "application/json"],
+            body: Data(#"{"enabled":true,"pin_length":4}"#.utf8)
+        )
+    }
+
+    func waitUntilGETStarts() async {
+        while getContinuation == nil { await Task.yield() }
+    }
+
+    func resolveGET(_ response: HTTPResponse) {
+        let continuation = getContinuation
+        getContinuation = nil
+        continuation?.resume(returning: response)
+    }
+}
+
+private struct CancelledProfileHTTPClient: NexusHTTPClient {
+    func send(_ request: APIRequest) async throws -> HTTPResponse {
+        _ = request
+        throw NexusError.cancelled
+    }
+}
+
+private actor RecordingProfilePreferences: ProfilePreferences {
+    private(set) var events: [String] = []
+
+    func load(accountID: UserID) -> ProfileLocalPreferences {
+        events.append("load:\(accountID.rawValue)")
+        return ProfileLocalPreferences()
+    }
+
+    func saveAppearance(
+        _ appearance: ProfileAppearance,
+        accountID: UserID
+    ) {
+        events.append("appearance:\(accountID.rawValue):\(appearance.rawValue)")
+    }
+
+    func saveLanguage(
+        _ language: ProfileLanguage,
+        accountID: UserID
+    ) {
+        events.append("language:\(accountID.rawValue):\(language.rawValue)")
+    }
+}
+
+private actor RecordingProfileDataManager: ProfileDataManaging {
+    private(set) var events: [String] = []
+
+    func snapshot(accountID: UserID) -> ProfileDataSnapshot {
+        events.append("snapshot:\(accountID.rawValue)")
+        return ProfileDataSnapshot(items: [
+            ProfileDataItem(
+                category: .messageCache,
+                byteCount: 1,
+                canClear: true
+            ),
+        ])
+    }
+
+    func clear(
+        _ category: ProfileDataCategory,
+        accountID: UserID
+    ) {
+        events.append("clear:\(accountID.rawValue):\(category.rawValue)")
+    }
+
+    func clearAll(accountID: UserID) {
+        events.append("clear-all:\(accountID.rawValue)")
     }
 }
 
@@ -964,13 +2027,14 @@ private func object(_ request: APIRequest) throws -> [String: Any] {
 }
 
 private func userJSON(
+    id: String = "user-1",
     username: String = "mira",
     displayName: String = "Mira",
     bio: String? = nil,
     status: String? = nil
 ) -> String {
     var value: [String: Any] = [
-        "id": "user-1",
+        "id": id,
         "email": "mira@nexus.test",
         "username": username,
         "display_name": displayName,

@@ -19,6 +19,9 @@ enum ProfileSettingsFigmaMetrics {
   static let expandedHeroHeight: CGFloat = 464
   static let compactHeaderHeight: CGFloat = 116
   static let compactToolbarHeight: CGFloat = 54
+  static let compactToolbarVerticalOffset: CGFloat = -10
+  static let compactHeaderFadeDistance: CGFloat = 38
+  static let avatarCollapseDistance: CGFloat = 132
   static let headerOrbSize: CGFloat = 48
   static let headerEditMinimumWidth: CGFloat = 68
   static let horizontalInset: CGFloat = 16
@@ -41,6 +44,41 @@ enum ProfileSettingsFigmaMetrics {
 
   static func compactThreshold(heroHeight: CGFloat) -> CGFloat {
     max(0, heroHeight - compactHeaderHeight)
+  }
+
+  static func compactHeaderProgress(
+    scrollOffset: CGFloat,
+    heroHeight: CGFloat,
+    reduceMotion: Bool
+  ) -> CGFloat {
+    let threshold = compactThreshold(heroHeight: heroHeight)
+    if reduceMotion { return scrollOffset >= threshold ? 1 : 0 }
+    return smoothRamp(
+      scrollOffset,
+      from: max(0, threshold - compactHeaderFadeDistance),
+      to: threshold
+    )
+  }
+
+  /// The two profile identities never cross-fade over one another. The
+  /// compact identity leaves first, then the full-photo identity enters once
+  /// the photograph has become the dominant surface.
+  static func collapsedHeroContentOpacity(
+    expansionProgress: CGFloat
+  ) -> CGFloat {
+    1 - smoothRamp(expansionProgress, from: 0.08, to: 0.42)
+  }
+
+  static func expandedHeroIdentityOpacity(
+    expansionProgress: CGFloat
+  ) -> CGFloat {
+    smoothRamp(expansionProgress, from: 0.58, to: 0.90)
+  }
+
+  static func scrollingIdentityOpacity(
+    avatarCollapseProgress: CGFloat
+  ) -> CGFloat {
+    1 - smoothRamp(avatarCollapseProgress, from: 0.28, to: 0.72)
   }
 
   static func heroExpansionProgress(
@@ -84,6 +122,23 @@ enum ProfileSettingsFigmaMetrics {
   ) -> CGFloat {
     guard expansionActive else { return 0 }
     return min(heroCollapseDistance, max(0, scrollOffset))
+  }
+
+  private static func smoothRamp(
+    _ value: CGFloat,
+    from lowerBound: CGFloat,
+    to upperBound: CGFloat
+  ) -> CGFloat {
+    guard value.isFinite,
+          lowerBound.isFinite,
+          upperBound.isFinite,
+          upperBound > lowerBound
+    else { return 0 }
+    let unit = min(
+      1,
+      max(0, (value - lowerBound) / (upperBound - lowerBound))
+    )
+    return unit * unit * (3 - 2 * unit)
   }
 }
 
@@ -149,11 +204,11 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         .coordinateSpace(name: "nexus-settings-scroll")
         .ignoresSafeArea(edges: .top)
         .scrollIndicators(.hidden)
+        .nexusSoftScrollEdges()
         .onPreferenceChange(SettingsScrollOffsetPreferenceKey.self) { minY in
-          let contentOffset = -minY
-          scrollOffset = max(0, contentOffset)
-          updateHeroExpansion(for: contentOffset)
+          recordScrollOffset(-minY)
         }
+        .nexusTrackScrollOffset(recordScrollOffset)
         .modifier(
           SettingsHeroScrollSettleModifier(
             enabled: !dynamicTypeSize.isAccessibilitySize,
@@ -163,9 +218,11 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
 
         if let profile = store.profile {
           compactHeader(profile, safeAreaTop: geometry.safeAreaInsets.top)
+            .offset(y: ProfileSettingsFigmaMetrics.compactToolbarVerticalOffset)
             .opacity(compactHeaderOpacity)
             .allowsHitTesting(compactHeaderOpacity > 0.92)
             .accessibilityHidden(compactHeaderOpacity <= 0.92)
+            .zIndex(4)
         }
       }
     }
@@ -199,6 +256,8 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         profile: profile,
         hasPlus: store.entitlements?.hasPlus == true,
         expansionProgress: resolvedHeroExpansionProgress,
+        avatarCollapseProgress: avatarIslandProgress,
+        compactHeaderProgress: compactHeaderProgress,
         safeAreaTop: safeAreaTop,
         edit: { showsEditor = true },
         expand: expandHero,
@@ -213,7 +272,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       SettingsProfileLoadingHero(
         phase: store.profilePhase,
         safeAreaTop: safeAreaTop,
-        retry: store.loadProfile
+        retry: store.refreshProfile
       )
       .frame(height: ProfileSettingsFigmaMetrics.regularHeroHeight)
       .transition(
@@ -224,7 +283,6 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
 
   private var settingsContent: some View {
     LazyVStack(spacing: ProfileSettingsFigmaMetrics.groupSpacing) {
-      messageNotice
       statusAndPhotoGroup
       ownProfileGroup
       accountToolsGroup
@@ -247,7 +305,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         FigmaSettingsRow(
           title: "Изменить фото профиля",
           systemImage: "camera",
-          tint: NexusColor.electricBlue,
+          tint: NexusColor.textPrimary,
           iconStyle: .plain,
           showsChevron: false,
           showsProgress: isBusy
@@ -333,6 +391,18 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       FigmaSettingsSeparator()
 
       NavigationLink {
+        ProfileTwoFactorSetupView(store: store)
+      } label: {
+        FigmaSettingsRow(
+          title: "Двухэтапная проверка",
+          systemImage: "checkmark.shield.fill",
+          tint: Color(red: 0.18, green: 0.72, blue: 0.45)
+        )
+      }
+      .settingsRowButtonStyle()
+      FigmaSettingsSeparator()
+
+      NavigationLink {
         ProfileDataSettingsView(store: store)
       } label: {
         FigmaSettingsRow(
@@ -387,70 +457,56 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
     }
   }
 
-  @ViewBuilder
-  private var messageNotice: some View {
-    if let error = store.errorMessage {
-      SettingsNoticeBar(
-        message: error,
-        tint: NexusColor.danger,
-        systemImage: "exclamationmark.triangle.fill",
-        dismiss: store.clearMessages
-      )
-      .nexusEntrance(offset: -8)
-    } else if let notice = store.noticeMessage {
-      SettingsNoticeBar(
-        message: notice,
-        tint: NexusColor.success,
-        systemImage: "checkmark.circle.fill",
-        dismiss: store.clearMessages
-      )
-      .nexusEntrance(offset: -8)
-    }
-  }
-
   private func compactHeader(
     _ profile: UserProfile,
     safeAreaTop: CGFloat
   ) -> some View {
     VStack(spacing: 0) {
       Color.clear.frame(height: safeAreaTop)
-      HStack(spacing: 12) {
-        NavigationLink {
-          ProfileQRCodeView(store: store)
-        } label: {
-          SettingsHeaderCircle(systemImage: "qrcode")
-        }
-        .buttonStyle(NexusLiquidPressStyle())
-        .frame(
-          width: ProfileSettingsFigmaMetrics.headerOrbSize,
-          height: ProfileSettingsFigmaMetrics.headerOrbSize
-        )
-        .contentShape(Circle())
-        .accessibilityLabel("QR-код профиля")
+      NexusLiquidContainer(spacing: 12) {
+        HStack(spacing: 12) {
+          NavigationLink {
+            ProfileQRCodeView(store: store)
+          } label: {
+            SettingsHeaderCircle(systemImage: "qrcode")
+          }
+          .buttonStyle(NexusLiquidPressStyle())
+          .frame(
+            width: ProfileSettingsFigmaMetrics.headerOrbSize,
+            height: ProfileSettingsFigmaMetrics.headerOrbSize
+          )
+          .contentShape(Circle())
+          .accessibilityLabel("QR-код профиля")
 
-        Spacer(minLength: 0)
-        SettingsProfileTitle(
-          name: profile.displayName,
-          hasPlus: store.entitlements?.hasPlus == true,
-          foregroundColor: .primary,
-          fontSize: 17
-        )
-        Spacer(minLength: 0)
+          Spacer(minLength: 0)
+          NexusLiquidCapsule {
+            SettingsProfileTitle(
+              name: profile.displayName,
+              hasPlus: store.entitlements?.hasPlus == true,
+              foregroundColor: .primary,
+              fontSize: 17
+            )
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+          }
+          .frame(maxWidth: 154)
+          Spacer(minLength: 0)
 
-        Button { showsEditor = true } label: {
-          SettingsHeaderCircle(text: "Изм.")
+          Button { showsEditor = true } label: {
+            SettingsHeaderCircle(text: "Изм.")
+          }
+          .buttonStyle(NexusLiquidPressStyle())
+          .disabled(store.isProfileMutationRunning)
         }
-        .buttonStyle(NexusLiquidPressStyle())
-        .disabled(store.isProfileMutationRunning)
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, 16)
       .frame(height: ProfileSettingsFigmaMetrics.compactToolbarHeight)
     }
     .frame(height: safeAreaTop + ProfileSettingsFigmaMetrics.compactToolbarHeight)
-    .background(.ultraThinMaterial)
-    .overlay(alignment: .bottom) {
-      Rectangle().fill(settingsSeparator).frame(height: 0.5)
-    }
+    // Each control owns its compact Liquid Glass surface. Leaving the canvas
+    // transparent lets the native soft scroll-edge effect dissolve rows under
+    // the header instead of turning the whole width into a solid dark bar.
+    .background(Color.clear.allowsHitTesting(false))
   }
 
   private var heroHeight: CGFloat {
@@ -476,13 +532,29 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
   }
 
   private var compactHeaderOpacity: Double {
-    let threshold = ProfileSettingsFigmaMetrics.compactThreshold(
-      heroHeight: heroHeight
+    Double(ProfileSettingsFigmaMetrics.compactHeaderProgress(
+      scrollOffset: scrollOffset,
+      heroHeight: heroHeight,
+      reduceMotion: reduceMotion
+    ))
+  }
+
+  private var compactHeaderProgress: CGFloat {
+    ProfileSettingsFigmaMetrics.compactHeaderProgress(
+      scrollOffset: scrollOffset,
+      heroHeight: heroHeight,
+      reduceMotion: reduceMotion
     )
-    if reduceMotion {
-      return scrollOffset >= threshold ? 1 : 0
-    }
-    return min(1, max(0, Double((scrollOffset - threshold + 20) / 20)))
+  }
+
+  private var avatarIslandProgress: CGFloat {
+    min(
+      1,
+      max(
+        0,
+        scrollOffset / ProfileSettingsFigmaMetrics.avatarCollapseDistance
+      )
+    )
   }
 
   private var sessionsValue: String? {
@@ -501,11 +573,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
   @MainActor
   private func refreshAll() async {
     store.loadProfile()
-    store.loadProfilePhotos()
     store.loadEntitlements()
     store.loadSessions()
     await store.waitForProfileOperation()
-    await store.waitForPhotoOperation()
     await store.waitForEntitlementsOperation()
     await store.waitForSessionOperation()
   }
@@ -550,6 +620,11 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
     heroExpansionProgress = progress
   }
 
+  private func recordScrollOffset(_ contentOffset: CGFloat) {
+    scrollOffset = max(0, contentOffset)
+    updateHeroExpansion(for: contentOffset)
+  }
+
   private func settleHeroExpansion() {
     guard !dynamicTypeSize.isAccessibilitySize, !showsExpandedHero else {
       return
@@ -571,6 +646,8 @@ private struct SettingsProfileHero: View {
   let profile: UserProfile
   let hasPlus: Bool
   let expansionProgress: CGFloat
+  let avatarCollapseProgress: CGFloat
+  let compactHeaderProgress: CGFloat
   let safeAreaTop: CGFloat
   let edit: () -> Void
   let expand: () -> Void
@@ -598,7 +675,7 @@ private struct SettingsProfileHero: View {
         .opacity(boundedExpansionProgress)
 
         collapsedContent
-          .opacity(1 - boundedExpansionProgress)
+          .opacity(collapsedHeroContentOpacity)
           .scaleEffect(
             reduceMotion ? 1 : 1 - 0.04 * boundedExpansionProgress,
             anchor: .bottom
@@ -618,7 +695,7 @@ private struct SettingsProfileHero: View {
             .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
             .padding(.bottom, 18)
         }
-        .opacity(boundedExpansionProgress)
+        .opacity(expandedHeroIdentityOpacity)
         .offset(
           y: reduceMotion ? 0 : 12 * (1 - boundedExpansionProgress)
         )
@@ -628,6 +705,9 @@ private struct SettingsProfileHero: View {
         headerControls
           .padding(.top, safeAreaTop)
           .frame(maxHeight: .infinity, alignment: .top)
+          .opacity(headerControlsOpacity)
+          .allowsHitTesting(headerControlsOpacity > 0.55)
+          .accessibilityHidden(headerControlsOpacity <= 0.55)
       }
       .clipped()
       .contentShape(Rectangle())
@@ -653,14 +733,17 @@ private struct SettingsProfileHero: View {
           size: 104
         )
         .overlay(Circle().stroke(.white.opacity(0.82), lineWidth: 2))
+        .nexusDynamicIslandAvatar(progress: avatarCollapseProgress)
       }
       .buttonStyle(.plain)
+      .accessibilityIdentifier("settings.profile.avatar")
       .accessibilityLabel("Развернуть фотографию профиля")
       .accessibilityHint("Показывает фотографию на весь заголовок")
       Spacer(minLength: 7)
       identity(foreground: .white, centered: true)
         .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
         .padding(.bottom, 12)
+        .opacity(identityCollapseOpacity)
     }
   }
 
@@ -738,6 +821,28 @@ private struct SettingsProfileHero: View {
     min(1, max(0, expansionProgress))
   }
 
+  private var headerControlsOpacity: Double {
+    Double(1 - min(1, max(0, compactHeaderProgress)))
+  }
+
+  private var identityCollapseOpacity: Double {
+    Double(ProfileSettingsFigmaMetrics.scrollingIdentityOpacity(
+      avatarCollapseProgress: avatarCollapseProgress
+    ))
+  }
+
+  private var collapsedHeroContentOpacity: Double {
+    Double(ProfileSettingsFigmaMetrics.collapsedHeroContentOpacity(
+      expansionProgress: boundedExpansionProgress
+    ))
+  }
+
+  private var expandedHeroIdentityOpacity: Double {
+    Double(ProfileSettingsFigmaMetrics.expandedHeroIdentityOpacity(
+      expansionProgress: boundedExpansionProgress
+    ))
+  }
+
   private var accountSummary: String {
     [profile.email, profile.username.isEmpty ? "" : "@\(profile.username)"]
       .filter { !$0.isEmpty }
@@ -811,31 +916,7 @@ private struct SettingsProfileLoadingHero: View {
 
 private struct SettingsNexusProfileBackdrop: View {
   var body: some View {
-    ZStack {
-      LinearGradient(
-        colors: [
-          Color(red: 0.19, green: 0.62, blue: 0.88),
-          Color(red: 0.30, green: 0.50, blue: 0.88),
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
-      VStack(spacing: 20) {
-        ForEach(0..<4, id: \.self) { row in
-          HStack(spacing: 34) {
-            ForEach(0..<6, id: \.self) { _ in
-              NexusLogoGlyph(
-                size: 22,
-                tint: .black.opacity(0.10)
-              )
-            }
-          }
-          .offset(x: row.isMultiple(of: 2) ? -12 : 18)
-        }
-      }
-      .rotationEffect(.degrees(-5))
-      .accessibilityHidden(true)
-    }
+    Color.black
   }
 }
 
@@ -884,7 +965,7 @@ private struct SettingsHeaderCircle: View {
       NexusLiquidOrb {
         Image(systemName: systemImage)
           .font(.system(size: 20, weight: .medium))
-          .foregroundStyle(lightForeground ? Color.white : Color.primary)
+          .foregroundStyle(Color.white)
           .frame(
             width: ProfileSettingsFigmaMetrics.headerOrbSize,
             height: ProfileSettingsFigmaMetrics.headerOrbSize
@@ -894,7 +975,7 @@ private struct SettingsHeaderCircle: View {
       NexusLiquidCapsule {
         Text(text)
           .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(lightForeground ? Color.white : Color.primary)
+          .foregroundStyle(Color.white)
           .lineLimit(1)
           .fixedSize(horizontal: true, vertical: false)
           .padding(.horizontal, 15)
@@ -961,7 +1042,9 @@ private struct FigmaSettingsRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
 
       if showsProgress {
-        ProgressView().controlSize(.small)
+        ProgressView().tint(NexusColor.loadingIndicator)
+          .controlSize(.small)
+          .tint(NexusColor.loadingIndicator)
       } else if let value {
         Text(value)
           .font(.system(size: 17, weight: .regular))
@@ -1032,49 +1115,6 @@ private struct FigmaSettingsSeparator: View {
   }
 }
 
-private struct SettingsNoticeBar: View {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-  let message: String
-  let tint: Color
-  let systemImage: String
-  let dismiss: () -> Void
-
-  var body: some View {
-    Button(action: dismiss) {
-      HStack(spacing: 10) {
-        Image(systemName: systemImage)
-          .foregroundStyle(tint)
-          .contentTransition(
-            reduceMotion ? .identity : .symbolEffect(.replace)
-          )
-        Text(message)
-          .font(.footnote)
-          .foregroundStyle(.primary)
-          .multilineTextAlignment(.leading)
-          .contentTransition(.interpolate)
-        Spacer(minLength: 0)
-        Image(systemName: "xmark")
-          .font(.caption.bold())
-          .foregroundStyle(.secondary)
-      }
-      .padding(12)
-      .background(settingsCardBackground, in: RoundedRectangle(cornerRadius: 18))
-      .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
-      .animation(
-        NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-        value: message
-      )
-      .animation(
-        NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-        value: systemImage
-      )
-    }
-    .buttonStyle(.plain)
-    .accessibilityHint("Закрыть уведомление")
-  }
-}
-
 private struct NexusOwnProfileDetailsView: View {
   @Bindable var store: ProfileStore
   let edit: () -> Void
@@ -1111,7 +1151,7 @@ private struct NexusOwnProfileDetailsView: View {
           if store.profilePhotos.isEmpty {
             switch store.photoPhase {
             case .idle, .loading:
-              HStack { ProgressView(); Text("Загружаем фотографии…") }
+              HStack { ProgressView().tint(NexusColor.loadingIndicator); Text("Загружаем фотографии…") }
             case .failed(let message):
               Text(message).foregroundStyle(.secondary)
             case .loaded:

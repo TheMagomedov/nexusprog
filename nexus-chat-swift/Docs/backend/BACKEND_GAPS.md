@@ -1,5 +1,10 @@
 # Backend gaps
 
+> Snapshot note (2026-08-15): this inventory predates handoff 0061. Use
+> [HANDOFF_0061_INTEGRATION.md](HANDOFF_0061_INTEGRATION.md) for current
+> source-contract compatibility and remaining deployment blockers. A route
+> present in 0061 is not considered deployed without environment evidence.
+
 Этот файл перечисляет только отсутствующие или неподтверждённые server capabilities; отсутствие Swift-экрана при существующем endpoint сюда не относится.
 
 | Gap | Evidence | Статус | Client policy |

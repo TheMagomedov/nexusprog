@@ -44,7 +44,7 @@ public struct NexusGlassButton<Label: View>: View {
             ZStack {
                 label.opacity(isLoading ? 0 : 1)
                 if isLoading {
-                    ProgressView()
+                    ProgressView().tint(NexusColor.loadingIndicator)
                         .controlSize(.small)
                         .accessibilityLabel("Загрузка")
                         .transition(

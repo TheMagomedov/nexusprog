@@ -19,8 +19,12 @@ public struct ClientMetadata: Equatable, Sendable {
             version: bundle.object(
                 forInfoDictionaryKey: "CFBundleShortVersionString"
             ) as? String ?? "0",
+            // The 0061 native-client contract requires a positive integer.
+            // Real application bundles always provide this value; `1` keeps
+            // preview/test bundles contract-valid without pretending to be a
+            // production build number.
             build: bundle.object(forInfoDictionaryKey: "CFBundleVersion")
-                as? String ?? "0"
+                as? String ?? "1"
         )
     }
 }
@@ -135,7 +139,10 @@ public actor LiveAPIClient: NexusHTTPClient {
             request,
             authorizationToken: refreshed.accessToken
         )
-        if retried.statusCode == 401 || retried.statusCode == 403 {
+        // A replayed 403 is an authorization/business-policy result (for
+        // example call privacy or a blocked peer), not proof that the freshly
+        // rotated credential is invalid. Only a second 401 is session-fatal.
+        if retried.statusCode == 401 {
             try await invalidateSessionIfCurrent(
                 context: RefreshContext(
                     accountID: credential.accountID,
@@ -195,7 +202,21 @@ public actor LiveAPIClient: NexusHTTPClient {
         let url = try makeURL(path: request.path, query: request.query)
         var value = URLRequest(url: url)
         value.httpMethod = request.method.rawValue
-        value.httpBody = request.body
+        let bodyFile: APIRequestFileBody?
+        if let fileBody = request.fileBody {
+            guard request.body == nil else {
+                throw Self.invalidFileBodyError
+            }
+            let validatedURL = try Self.validate(fileBody: fileBody)
+            guard let stream = InputStream(url: validatedURL) else {
+                throw Self.invalidFileBodyError
+            }
+            value.httpBodyStream = stream
+            bodyFile = fileBody
+        } else {
+            value.httpBody = request.body
+            bodyFile = nil
+        }
         value.timeoutInterval = request.timeout.timeInterval
         value.setValue(metadata.version, forHTTPHeaderField: "X-Nexus-App-Version")
         value.setValue(metadata.build, forHTTPHeaderField: "X-Nexus-App-Build")
@@ -207,6 +228,19 @@ public actor LiveAPIClient: NexusHTTPClient {
         value.setValue("application/json", forHTTPHeaderField: "Accept")
         for (key, headerValue) in request.headers {
             value.setValue(headerValue, forHTTPHeaderField: key)
+        }
+        // Contract negotiation is process-owned. A feature request cannot
+        // impersonate a different backend contract through arbitrary headers.
+        value.setValue(
+            NexusBackendContract.identifier,
+            forHTTPHeaderField: NexusBackendContract.headerName
+        )
+        if let fileBody = request.fileBody {
+            // A caller-provided value cannot desynchronize the stream length.
+            value.setValue(
+                String(fileBody.byteCount),
+                forHTTPHeaderField: "Content-Length"
+            )
         }
         // Apply the validated identifier after arbitrary request headers so a
         // conflicting or malformed dictionary entry can never replace it.
@@ -228,7 +262,8 @@ public actor LiveAPIClient: NexusHTTPClient {
             let (data, response) = try await BoundedHTTPResponseLoader.load(
                 request: value,
                 session: session,
-                maximumBytes: maximumResponseBytes
+                maximumBytes: maximumResponseBytes,
+                bodyFile: bodyFile
             )
             guard let http = response as? HTTPURLResponse else {
                 throw NexusError.transport
@@ -266,6 +301,34 @@ public actor LiveAPIClient: NexusHTTPClient {
             default: throw NexusError.transport
             }
         }
+    }
+
+    private static var invalidFileBodyError: NexusError {
+        .invalidInput(
+            field: "body",
+            message: "Не удалось прочитать файл запроса"
+        )
+    }
+
+    private static func validate(fileBody: APIRequestFileBody) throws -> URL {
+        let values: URLResourceValues
+        do {
+            values = try fileBody.fileURL.resourceValues(forKeys: [
+                .isRegularFileKey,
+                .isReadableKey,
+                .isSymbolicLinkKey,
+                .fileSizeKey,
+            ])
+        } catch {
+            throw invalidFileBodyError
+        }
+        guard values.isRegularFile == true,
+              values.isReadable != false,
+              values.isSymbolicLink != true,
+              let byteCount = values.fileSize,
+              Int64(byteCount) == fileBody.byteCount
+        else { throw invalidFileBodyError }
+        return fileBody.fileURL
     }
 
     private func refreshCredentials(
@@ -318,6 +381,10 @@ public actor LiveAPIClient: NexusHTTPClient {
             request.setValue(
                 metadata.platform,
                 forHTTPHeaderField: "X-Nexus-Client-Platform"
+            )
+            request.setValue(
+                NexusBackendContract.identifier,
+                forHTTPHeaderField: NexusBackendContract.headerName
             )
             request.setValue(
                 traceID.rawValue,
@@ -528,9 +595,10 @@ private enum BoundedHTTPResponseLoader {
     static func load(
         request: URLRequest,
         session: URLSession,
-        maximumBytes: Int
+        maximumBytes: Int,
+        bodyFile: APIRequestFileBody? = nil
     ) async throws -> (Data, URLResponse) {
-        let delegate = RequestDelegate()
+        let delegate = RequestDelegate(bodyFile: bodyFile)
         let (bytes, response) = try await session.bytes(
             for: request,
             delegate: delegate
@@ -573,6 +641,22 @@ private enum BoundedHTTPResponseLoader {
     private final class RequestDelegate:
         NSObject, URLSessionTaskDelegate, @unchecked Sendable
     {
+        private let bodyFile: APIRequestFileBody?
+
+        init(bodyFile: APIRequestFileBody?) {
+            self.bodyFile = bodyFile
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            needNewBodyStream completionHandler: @escaping (InputStream?) -> Void
+        ) {
+            _ = session
+            _ = task
+            completionHandler(Self.validatedStream(for: bodyFile))
+        }
+
         func urlSession(
             _ session: URLSession,
             task: URLSessionTask,
@@ -587,6 +671,28 @@ private enum BoundedHTTPResponseLoader {
             // API redirects are not part of the handoff contract. Refusing
             // them also guarantees bearer credentials never cross origins.
             completionHandler(nil)
+        }
+
+        /// URLSession may request a fresh stream for a transport-level replay
+        /// without returning through `LiveAPIClient.execute`. Revalidate the
+        /// owned file here as well so a replaced, resized or symlinked body is
+        /// never silently replayed under the original Content-Length.
+        private static func validatedStream(
+            for body: APIRequestFileBody?
+        ) -> InputStream? {
+            guard let body,
+                  let values = try? body.fileURL.resourceValues(forKeys: [
+                      .isRegularFileKey,
+                      .isReadableKey,
+                      .isSymbolicLinkKey,
+                      .fileSizeKey,
+                  ]),
+                  values.isRegularFile == true,
+                  values.isReadable != false,
+                  values.isSymbolicLink != true,
+                  Int64(values.fileSize ?? 0) == body.byteCount
+            else { return nil }
+            return InputStream(url: body.fileURL)
         }
     }
 }

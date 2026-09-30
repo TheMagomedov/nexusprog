@@ -1,10 +1,82 @@
 # Test report
 
-Snapshot: 2026-07-19.
+Historical snapshot: 2026-07-19. Index updated: 2026-08-31.
 
-## Final integrated core verification
+The first section below is the current final-tree evidence. Older dated
+sections are retained as historical evidence and must not be read as the
+current suite inventory.
 
-The final working tree completed the package-wide Swift test suite, integrated Debug and Release iOS Simulator builds, and the final chat-list XCUITest smoke after the active screen slices were merged.
+## Current final-tree verification — 2026-08-31
+
+| Verification | Result |
+|---|---|
+| Swift package | **PASS — 1,109 tests / 111 suites / 0 failures**; `swift test` |
+| Native release verifier | **PASS** — `bash scripts/verify_native_release.sh --scope swift --allow-untracked-inputs`; includes boundary/security gates, pinned artifacts, the same 1,109-test suite, Release iOS Simulator build, Flutter-runtime exclusion, privacy manifests and RU/EN catalogs |
+| Signed-out Auth XCUI, RU + EN | **PASS — 2/2, 0 failed, 0 skipped** on iPhone 17 Pro / iOS 26.5; final-tree result bundle `/private/tmp/nexus-perfect-ui-final.xcresult` |
+| Source whitespace validation | **PASS** — `git diff --check` |
+| Strict canonical-input verifier without exception | **BLOCKED before build/test**, not a product-test failure: 74 canonical-boundary files are untracked, including 9 mandatory release inputs |
+| Production health reachability from this development host | **NOT PROVEN** — TCP connected in about 0.246 s, but the TLS handshake hit the 3 s probe timeout and returned HTTP `000`; this is host/route evidence, not proof of a universal outage |
+
+The two Auth UI runs use a UUID-scoped Debug+iOS-Simulator Keychain service
+and SQLite root, then execute the ordinary AuthStore/AuthRepository signed-out
+bootstrap. They do not purge the installed user vault, bypass authentication,
+or contact the auth endpoint. The release verifier confirms that Debug UI-test
+markers are absent from the Release artifact.
+
+The nine mandatory untracked inputs are the Flutter-retirement readiness
+document, two release-gate libraries, two gate self-test scripts, and four
+normalized backend snapshot files (`openapi.json`, `README_RU.md`,
+`SOURCE_PACKAGE_MANIFEST.json`, `SOURCE_SNAPSHOT_SHA256SUMS.txt`). A release
+candidate must provenance-pin/commit all 74 canonical inputs and rerun the
+verifier without `--allow-untracked-inputs`.
+
+## Dated canonical verifier — 2026-08-11
+
+`bash scripts/verify_native_release.sh --scope all --allow-untracked-inputs`
+completed successfully on that dated integration tree:
+
+The table also cites separately executed focused localization and Figma
+exporter suites; their labels distinguish them from verifier-script gates.
+
+| Verification | Result |
+|---|---|
+| Swift package | **PASS — 1,004 tests / 102 suites / 0 failures** |
+| Generic iOS Simulator Release build | **PASS** — universal arm64/x86_64 executable |
+| Native/legacy boundary, pinned artifacts and Flutter-free Release | **PASS**; frozen Flutter source remains retained for Gate G7 |
+| RU/EN Release localization resources and Debug UI-marker exclusion | **PASS** — exactly 80 compiled English + 80 Russian entries |
+| Focused Auth/localization regressions (separate targeted runs) | **PASS** — Auth 58/58; Localization 12/12; locale-session integration 2/2 |
+| Privacy manifests | **PASS** — 16 bundled manifests linted |
+| Remote rollout isolation | **PASS** — 2 positive / 41 negative mutation cases; CB-003 remains open |
+| Rust fmt, Clippy and locked tests | **PASS** — 10/10 tests |
+| Rust advisory scan | **PASS** — 83 locked dependencies, 1,207 advisories loaded, no vulnerability failure |
+| Figma handoff exporter (separate Python suite) | **PASS — 7/7** |
+
+`--allow-untracked-inputs` was valid only for that reviewed local integration
+tree. A release candidate must provenance-pin/commit all canonical inputs and
+rerun without that exception. These results do not prove authenticated staging,
+signed-device behavior, full XCUI/snapshot/parity, production E2EE or backend
+contracts.
+
+## Targeted RU/EN Auth XCUI evidence — 2026-08-11
+
+These result bundles are separate from the canonical verifier above:
+
+| Locale / method | Result bundle | Result |
+|---|---|---|
+| EN — `testSignedOutEnglishAuthSurfaceValidatesLocallyWithoutAdvancing()` | `/private/tmp/nexus-wave8a-auth-en-lproj.xcresult` | **PASS — 1/1**, 0 failed, 0 skipped |
+| RU — `testSignedOutAuthSurfaceValidatesLocallyWithoutAdvancing()` | `/private/tmp/nexus-wave8a-auth-ru-post-policy.xcresult` | **PASS — 1/1**, 0 failed, 0 skipped |
+
+Both checks validate signed-out local copy without advancing the flow or
+issuing an auth request. The EN bundle predates the final P1 source freeze; a
+later post-freeze EN attempt did not complete and produced no result bundle,
+so it is not counted. This is targeted locale evidence, not a complete
+final-tree XCUI matrix.
+
+## Dated integrated core verification — 2026-07-19
+
+The working tree at that snapshot completed the package-wide Swift test suite,
+integrated Debug and Release iOS Simulator builds, and the dated chat-list
+XCUITest smoke after those screen slices were merged.
 
 | Verification | Command / destination | Result |
 |---|---|---|
@@ -48,4 +120,7 @@ Strict unmasked diffs exist for Contacts, Settings Expanded, personal chat, grou
 5. Physical-device call/push/media/security/migration matrix.
 6. Instruments performance run and accessibility audit.
 
-The package tests, Debug/Release Simulator builds and final chat-list/search UI smoke are green on the final working tree. Do not infer the outstanding device, staging, broader UI or acceptance results from those verified gates.
+The package tests, Debug/Release Simulator builds and chat-list/search UI smoke
+were green on the 2026-07-19 tree. Do not infer current-tree totals or the
+outstanding device, staging, broader UI or acceptance results from those dated
+gates.

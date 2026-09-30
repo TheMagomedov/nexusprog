@@ -141,7 +141,7 @@ struct ProfileAvatarPickerView: View {
         .accessibilityHidden(true)
 
         if store.isProfileMutationRunning {
-          ProgressView()
+          ProgressView().tint(NexusColor.loadingIndicator)
             .controlSize(.large)
             .tint(.white)
             .padding(18)
@@ -194,7 +194,7 @@ struct ProfileAvatarPickerView: View {
           Spacer(minLength: 8)
 
           if isSaving {
-            ProgressView()
+            ProgressView().tint(NexusColor.loadingIndicator)
           } else {
             Image(systemName: "chevron.right")
               .font(.footnote.weight(.semibold))
@@ -247,19 +247,12 @@ struct ProfileAvatarPickerView: View {
   #endif
 
   private func errorNotice(_ message: String) -> some View {
-    Label {
-      Text(message)
-        .font(.footnote)
-        .fixedSize(horizontal: false, vertical: true)
-    } icon: {
-      Image(systemName: "exclamationmark.triangle.fill")
-    }
-    .foregroundStyle(NexusColor.danger)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(14)
-    .background(
-      NexusColor.danger.opacity(0.10),
-      in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+    NexusStatusNotice(
+      message: message,
+      tone: .critical,
+      accessibilityIdentifier: "profile-avatar-error",
+      dismissAccessibilityLabel: "Закрыть сообщение",
+      dismiss: store.clearMessages
     )
   }
 
@@ -305,9 +298,6 @@ struct ProfileAvatarPickerView: View {
 
   @MainActor
   private func present(_ error: Error) {
-    store.presentLocalError(
-      (error as? LocalizedError)?.errorDescription
-        ?? "Не удалось прочитать выбранное изображение"
-    )
+    store.presentLocalError(ProfileStore.userFacingMessage(for: error))
   }
 }

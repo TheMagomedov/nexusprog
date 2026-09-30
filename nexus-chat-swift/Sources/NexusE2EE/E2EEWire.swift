@@ -1,13 +1,70 @@
 import CryptoKit
 import Foundation
 
+public enum E2EEReleaseBlocker: String, CaseIterable, Hashable, Sendable {
+    case messagingIntegration = "messaging_integration"
+    case authenticatedBackendContract = "authenticated_backend_contract"
+    case physicalCrossPlatformInterop = "physical_cross_platform_interop"
+    case independentCryptoReviewAndProvenance =
+        "independent_crypto_review_and_provenance"
+}
+
+public struct E2EEReleaseQualification: Equatable, Sendable {
+    public let blockers: [E2EEReleaseBlocker]
+
+    public var isApproved: Bool { blockers.isEmpty }
+
+    fileprivate init(blockers: [E2EEReleaseBlocker]) {
+        self.blockers = blockers
+    }
+
+    fileprivate static let currentlyBlocked = E2EEReleaseQualification(
+        blockers: E2EEReleaseBlocker.allCases
+    )
+}
+
+public enum E2EEActivationError: Error, Equatable, Sendable {
+    case releaseQualificationBlocked(blockers: [E2EEReleaseBlocker])
+}
+
 public enum E2EEProtocolPolicy {
     public static let protocolName = "nexus-e2ee-v1"
     public static let algorithm = "vodozemac_olm_v1"
     public static let apiVersion = 2
 
-    /// Must remain false until the signed Android ↔ iPhone matrix is complete.
+    /// This is a release-reviewed source constant, not a runtime feature flag.
     public static let clientBuildReady = false
+    public static let releaseQualification = E2EEReleaseQualification.currentlyBlocked
+
+    /// A matching core or an enabled server capability cannot independently
+    /// authorize activation or an availability claim.
+    public static var activationAuthorized: Bool {
+        clientBuildReady && releaseQualification.isApproved
+    }
+
+    /// Product/security approval is separate from technical activation.
+    public static let marketingClaimAuthorized = false
+}
+
+enum E2EEReleaseGate {
+    private static let canonicalVersionRequest = Data(
+        #"{"op":"version"}"#.utf8
+    )
+
+    static func requireActivationAuthorized() throws {
+        guard E2EEProtocolPolicy.activationAuthorized else {
+            throw E2EEActivationError.releaseQualificationBlocked(
+                blockers: E2EEProtocolPolicy.releaseQualification.blockers
+            )
+        }
+    }
+
+    static func requireCoreRequestAllowed(_ request: Data) throws {
+        guard request == canonicalVersionRequest else {
+            try requireActivationAuthorized()
+            return
+        }
+    }
 }
 
 public enum E2EEWireError: Error, Equatable, Sendable {
@@ -343,28 +400,34 @@ public enum E2EEBackendAdapter {
 }
 
 public struct E2EEAvailability: Equatable, Sendable {
-    public let clientBuildReady: Bool
     public let coreVersion: E2EECoreVersion?
     public let serverEnabled: Bool
 
     public init(
-        clientBuildReady: Bool,
         coreVersion: E2EECoreVersion?,
         serverEnabled: Bool
     ) {
-        self.clientBuildReady = clientBuildReady
         self.coreVersion = coreVersion
         self.serverEnabled = serverEnabled
     }
 
+    public var clientBuildReady: Bool {
+        E2EEProtocolPolicy.clientBuildReady
+    }
+
+    public var releaseQualification: E2EEReleaseQualification {
+        E2EEProtocolPolicy.releaseQualification
+    }
+
     public var isAvailable: Bool {
-        clientBuildReady
+        E2EEProtocolPolicy.activationAuthorized
             && coreVersion?.apiVersion == E2EEProtocolPolicy.apiVersion
             && coreVersion?.algorithm == E2EEProtocolPolicy.algorithm
             && serverEnabled
     }
 
     public func requireAvailable() throws {
+        try E2EEReleaseGate.requireActivationAuthorized()
         guard isAvailable else { throw E2EEWireError.unavailable }
     }
 }

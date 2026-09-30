@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 import NexusDesignSystem
 import Observation
 import SwiftUI
@@ -363,6 +364,20 @@ extension GiftServiceError: LocalizedError {
   }
 }
 
+extension GiftServiceError: NexusUserPresentableError {
+  public var nexusUserFacingErrorCode: NexusUserFacingErrorCode {
+    switch self {
+    case .unavailable: .serviceUnavailable
+    case .forbidden: .permissionDenied
+    case .notFound: .notFound
+    case .conflict: .conflict
+    case .invalidSelection: .invalidInput
+    case .rateLimited: .rateLimited
+    case .malformedResponse: .invalidResponse
+    }
+  }
+}
+
 public protocol GiftService: Sendable {
   func loadGallery(
     profileID: String,
@@ -458,6 +473,11 @@ public enum GiftLoadPhase: Equatable, Sendable {
   case failed(String)
 }
 
+public enum GiftNoticeKind: Equatable, Sendable {
+  case error
+  case success
+}
+
 // MARK: - State
 
 @MainActor
@@ -470,6 +490,7 @@ public final class NexusGiftsStore {
   public private(set) var craftSelection = GiftCraftSelection()
   public private(set) var isPerformingAction = false
   public private(set) var notice: String?
+  public private(set) var noticeKind: GiftNoticeKind?
 
   private let service: any GiftService
 
@@ -480,7 +501,7 @@ public final class NexusGiftsStore {
   public func load(profileID: String, ownership: GiftOwnership) async {
     guard phase != .loading else { return }
     phase = .loading
-    notice = nil
+    clearNotice()
     do {
       let result = try await service.loadGallery(
         profileID: profileID,
@@ -495,10 +516,22 @@ public final class NexusGiftsStore {
       phase = result.gifts.isEmpty ? .empty : .content
     } catch is CancellationError {
       phase = page == nil ? .idle : .content
-    } catch let GiftServiceError.unavailable(reason) {
-      phase = .unavailable(reason)
+    } catch let error as GiftServiceError {
+      guard let message = Self.userFacingMessage(for: error) else {
+        phase = page == nil ? .idle : .content
+        return
+      }
+      if case .unavailable = error {
+        phase = .unavailable(message)
+      } else {
+        phase = .failed(message)
+      }
     } catch {
-      phase = .failed(Self.message(error))
+      guard let message = Self.userFacingMessage(for: error) else {
+        phase = page == nil ? .idle : .content
+        return
+      }
+      phase = .failed(message)
     }
   }
 
@@ -510,7 +543,7 @@ public final class NexusGiftsStore {
     do {
       selectedGift = try await service.loadGift(id: id)
     } catch {
-      notice = Self.message(error)
+      showError(error)
     }
   }
 
@@ -552,10 +585,10 @@ public final class NexusGiftsStore {
         baseGiftID: base.id,
         selectedGiftIDs: craftSelection.giftIDs
       )
-      notice = nil
+      clearNotice()
     } catch {
       craftPlan = nil
-      notice = Self.message(error)
+      showError(error)
     }
   }
 
@@ -575,9 +608,9 @@ public final class NexusGiftsStore {
         idempotencyKey: UUID().uuidString
       )
       replace(result)
-      notice = Self.successMessage(action)
+      showSuccess(Self.successMessage(action))
     } catch {
-      notice = Self.message(error)
+      showError(error)
     }
   }
 
@@ -592,11 +625,13 @@ public final class NexusGiftsStore {
         idempotencyKey: UUID().uuidString
       )
       replace(result)
-      notice = result.isVisibleOnProfile
-        ? "Подарок показан в профиле"
-        : "Подарок скрыт из профиля"
+      showSuccess(
+        result.isVisibleOnProfile
+          ? "Подарок показан в профиле"
+          : "Подарок скрыт из профиля"
+      )
     } catch {
-      notice = Self.message(error)
+      showError(error)
     }
   }
 
@@ -620,13 +655,13 @@ public final class NexusGiftsStore {
       selectedGift = gift
       craftSelection = GiftCraftSelection()
       craftPlan = nil
-      notice = "Новый подарок создан"
+      showSuccess("Новый подарок создан")
     } catch {
-      notice = Self.message(error)
+      showError(error)
     }
   }
 
-  public func dismissNotice() { notice = nil }
+  public func dismissNotice() { clearNotice() }
 
   private func replace(_ gift: NexusGift) {
     if let current = page {
@@ -650,9 +685,24 @@ public final class NexusGiftsStore {
     }
   }
 
-  private static func message(_ error: Error) -> String {
-    (error as? LocalizedError)?.errorDescription
-      ?? "Не удалось выполнить действие"
+  static func userFacingMessage(for error: any Error) -> String? {
+    NexusUserFacingError.message(for: error)
+  }
+
+  private func showError(_ error: any Error) {
+    guard let message = Self.userFacingMessage(for: error) else { return }
+    notice = message
+    noticeKind = .error
+  }
+
+  private func showSuccess(_ message: String) {
+    notice = message
+    noticeKind = .success
+  }
+
+  private func clearNotice() {
+    notice = nil
+    noticeKind = nil
   }
 }
 
@@ -983,7 +1033,14 @@ public struct NexusGiftsView: View {
         .frame(width: proxy.size.width, alignment: .top)
 
         if let notice = store.notice {
-          GiftNoticeBanner(message: notice) { store.dismissNotice() }
+          NexusStatusNotice(
+            message: notice,
+            tone: store.noticeKind == .success ? .success : .critical,
+            accessibilityIdentifier: store.noticeKind == .success
+              ? "gifts-feedback-success" : "gifts-feedback-error",
+            dismissAccessibilityLabel: "Закрыть сообщение",
+            dismiss: store.dismissNotice
+          )
             .padding(.horizontal, 16)
             .padding(.top, max(proxy.safeAreaInsets.top, 8))
             .transition(.move(edge: .top).combined(with: .opacity))
@@ -2359,7 +2416,7 @@ private struct GiftPhaseView: View {
           .frame(maxWidth: 310)
       }
       if isLoading {
-        ProgressView().tint(NexusColor.electricBlue)
+        ProgressView().tint(NexusColor.loadingIndicator)
       } else if let retry {
         Button("Повторить", action: retry)
           .buttonStyle(.borderedProminent)
@@ -2371,34 +2428,6 @@ private struct GiftPhaseView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(24)
     .accessibilityElement(children: .contain)
-  }
-}
-
-private struct GiftNoticeBanner: View {
-  let message: String
-  let dismiss: () -> Void
-
-  var body: some View {
-    Button(action: dismiss) {
-      HStack(spacing: 10) {
-        Image(systemName: "info.circle.fill")
-          .foregroundStyle(NexusColor.electricBlue)
-        Text(message)
-          .font(.subheadline.weight(.medium))
-          .foregroundStyle(.primary)
-          .multilineTextAlignment(.leading)
-        Spacer(minLength: 0)
-        Image(systemName: "xmark")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.secondary)
-      }
-      .padding(.horizontal, 14)
-      .frame(minHeight: 50)
-      .background(.ultraThinMaterial, in: Capsule())
-      .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel("\(message). Закрыть")
   }
 }
 

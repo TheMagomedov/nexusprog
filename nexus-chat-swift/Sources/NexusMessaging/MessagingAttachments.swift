@@ -327,6 +327,7 @@ enum MessagingAttachmentGuard {
         do {
             resource = try fileURL.resourceValues(forKeys: [
                 .isRegularFileKey, .fileSizeKey, .isReadableKey,
+                .isSymbolicLinkKey,
             ])
         } catch {
             throw NexusError.invalidInput(
@@ -336,6 +337,7 @@ enum MessagingAttachmentGuard {
         }
         guard resource.isRegularFile == true,
               resource.isReadable != false,
+              resource.isSymbolicLink != true,
               let byteCount = resource.fileSize,
               byteCount > 0
         else {

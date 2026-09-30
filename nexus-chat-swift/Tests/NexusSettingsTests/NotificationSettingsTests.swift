@@ -226,7 +226,10 @@ struct NotificationSettingsTests {
         await store.waitForCurrentOperation()
 
         #expect(store.settings == initial)
-        #expect(store.errorMessage == "Нет подключения к серверу")
+        #expect(
+            store.errorMessage
+                == "Нет подключения. Проверьте интернет и повторите."
+        )
         #expect(store.noticeMessage == nil)
         #expect(await cache.value(for: accountID) == initial)
         #expect(await remote.updateInputs == [
@@ -278,6 +281,50 @@ struct NotificationSettingsTests {
         #expect(Set(categories.map(\.title)).count == categories.count)
         #expect(Set(categories.map(\.systemImage)).count == categories.count)
         #expect(categories.allSatisfy { !$0.subtitle.isEmpty })
+    }
+
+    @Test("Store never presents arbitrary localized transport diagnostics")
+    @MainActor
+    func localizedDiagnosticsAreRedacted() async {
+        let accountID = AccountID("redacted-owner")
+        let store = NotificationSettingsStore(
+            repository: NotificationSettingsRepository(
+                accountID: accountID,
+                remote: LeakyNotificationSettingsRemote(),
+                cache: MemoryNotificationSettingsCache()
+            )
+        )
+
+        store.load()
+        await store.waitForCurrentOperation()
+        store.set(.messages, enabled: false)
+        await store.waitForCurrentOperation()
+
+        #expect(
+            store.errorMessage
+                == "Не удалось выполнить действие. Попробуйте ещё раз."
+        )
+        #expect(store.errorMessage?.contains("access_token") == false)
+        #expect(store.errorMessage?.contains("internal.example") == false)
+    }
+}
+
+private actor LeakyNotificationSettingsRemote:
+    NotificationSettingsRemoteAPI
+{
+    func load() -> NotificationSettings { .allEnabled }
+
+    func update(
+        _ settings: NotificationSettings
+    ) throws -> NotificationSettings {
+        _ = settings
+        throw LeakyNotificationSettingsError()
+    }
+}
+
+private struct LeakyNotificationSettingsError: LocalizedError, Sendable {
+    var errorDescription: String? {
+        "https://internal.example/settings?access_token=top-secret"
     }
 }
 

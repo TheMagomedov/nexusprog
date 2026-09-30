@@ -1,3 +1,4 @@
+import Foundation
 import NexusDesignSystem
 import SwiftUI
 
@@ -55,6 +56,11 @@ public struct NexusBotWebApplicationView: View {
 
                 if descriptor.style == .browser {
                     browserToolbar
+                        // Preserve the Figma geometry even for a rejected
+                        // descriptor, but never expose its URL through Share
+                        // or an external-browser escape hatch.
+                        .allowsHitTesting(validationMessage == nil)
+                        .accessibilityHidden(validationMessage != nil)
                 }
             }
             .background(.white)
@@ -67,17 +73,21 @@ public struct NexusBotWebApplicationView: View {
                     style: .continuous
                 )
             )
-
-            if let blockedMessage {
-                NexusBotStatusBanner(
-                    message: blockedMessage,
-                    dismiss: { self.blockedMessage = nil }
-                )
-                .padding(.horizontal, 16)
-                .padding(.top, 76)
-            }
         }
         .interactiveDismissDisabled(false)
+        .alert(
+            copy("Действие заблокировано", "Action blocked"),
+            isPresented: Binding(
+                get: { blockedMessage != nil },
+                set: { if !$0 { blockedMessage = nil } }
+            )
+        ) {
+            Button(copy("Понятно", "OK"), role: .cancel) {
+                blockedMessage = nil
+            }
+        } message: {
+            Text(blockedMessage ?? "")
+        }
     }
 
     private var topBar: some View {
@@ -167,8 +177,9 @@ public struct NexusBotWebApplicationView: View {
             canGoForward: $canGoForward,
             loadingProgress: $loadingProgress,
             onBlockedNavigation: {
-                blockedMessage = BotExperienceError.blockedNavigation
-                    .localizedDescription
+                blockedMessage = BotExperienceStore.userFacingMessage(
+                    for: BotExperienceError.blockedNavigation
+                )
             }
         )
         #else
@@ -264,8 +275,7 @@ public struct NexusBotWebApplicationView: View {
             try BotWebSecurityPolicy.validate(descriptor)
             return nil
         } catch {
-            return (error as? LocalizedError)?.errorDescription
-                ?? BotExperienceError.invalidApplicationURL.localizedDescription
+            return BotExperienceStore.userFacingMessage(for: error)
         }
     }
 
@@ -324,8 +334,13 @@ private struct NexusSecureBotWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
+        // Cookies/cache remain process-ephemeral, not nonexistent: arbitrary
+        // JavaScript and subresources are still governed by WebKit. The
+        // production adapter therefore stays disabled until backend launch
+        // provenance and network-isolation requirements are implemented.
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.preferences.isFraudulentWebsiteWarningEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.applicationNameForUserAgent = "NexusBotWeb/1"
 
@@ -338,10 +353,12 @@ private struct NexusSecureBotWebView: UIViewRepresentable {
 
         var request = URLRequest(
             url: descriptor.launchURL,
-            cachePolicy: .reloadRevalidatingCacheData,
+            cachePolicy: .reloadIgnoringLocalCacheData,
             timeoutInterval: 30
         )
         request.httpShouldHandleCookies = false
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
         webView.load(request)
         return webView
     }
@@ -406,6 +423,55 @@ private struct NexusSecureBotWebView: UIViewRepresentable {
                 return .cancel
             }
             return .allow
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationResponse: WKNavigationResponse
+        ) async -> WKNavigationResponsePolicy {
+            // Resource loads do not pass through this main-document gate.
+            // If WebKit reports a non-main-frame navigation response, retain
+            // its existing behavior instead of treating it as a top-level URL.
+            guard navigationResponse.isForMainFrame else { return .allow }
+            guard let response = navigationResponse.response
+                    as? HTTPURLResponse,
+                  let url = response.url,
+                  BotWebSecurityPolicy.allowsTopLevelResponse(
+                      url: url,
+                      statusCode: response.statusCode,
+                      mimeType: response.mimeType,
+                      canShowMIMEType: navigationResponse.canShowMIMEType,
+                      contentDisposition: response.value(
+                          forHTTPHeaderField: "Content-Disposition"
+                      ),
+                      descriptor: descriptor
+                  )
+            else {
+                webView.stopLoading()
+                onBlockedNavigation()
+                return .cancel
+            }
+            return .allow
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didReceive challenge: URLAuthenticationChallenge,
+            completionHandler: @escaping (
+                URLSession.AuthChallengeDisposition,
+                URLCredential?
+            ) -> Void
+        ) {
+            _ = webView
+            if BotWebSecurityPolicy.allowsDefaultAuthenticationHandling(
+                method: challenge.protectionSpace.authenticationMethod
+            ) {
+                // Default server-trust handling performs ordinary platform TLS
+                // validation. No URLCredential is manufactured or retrieved.
+                completionHandler(.performDefaultHandling, nil)
+            } else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+            }
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation: WKNavigation!) {

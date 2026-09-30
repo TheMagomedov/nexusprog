@@ -32,7 +32,49 @@ final class ChatListStoreTests: XCTestCase {
         XCTAssertEqual(store.dataOrigin, .cache)
         XCTAssertTrue(store.isShowingCachedFallback)
         XCTAssertEqual(store.unreadTotal, 3)
-        XCTAssertNotNil(store.lastErrorMessage)
+        XCTAssertEqual(
+            store.lastErrorMessage,
+            "Показаны сохранённые чаты. "
+                + "Нет подключения. Проверьте интернет и повторите."
+        )
+        XCTAssertFalse(
+            store.lastErrorMessage?.contains("internal.nexus.test") ?? true,
+            "A LocalizedError diagnostic must not cross the UI boundary"
+        )
+    }
+
+    func testCachedFallbackNoticeRemainsVisibleDuringRetry() async {
+        let accountID = AccountID("account")
+        let cached = makeChat(
+            accountID: accountID,
+            id: "cached",
+            title: "Сохранённый чат"
+        )
+        let repository = StubChatListRepository(
+            cached: [.inbox: [cached]],
+            refreshed: [:],
+            refreshError: .offline,
+            refreshDelay: .milliseconds(80)
+        )
+        let store = ChatListStore(
+            accountID: accountID,
+            repository: repository
+        )
+
+        store.start()
+        await store.waitForCurrentLoad()
+        XCTAssertTrue(store.isShowingCachedFallback)
+
+        store.refresh()
+        for _ in 0..<100 {
+            if store.isRefreshing { break }
+            await Task.yield()
+        }
+
+        XCTAssertTrue(store.isRefreshing)
+        XCTAssertTrue(store.isShowingCachedFallback)
+        await store.waitForCurrentLoad()
+        XCTAssertTrue(store.isShowingCachedFallback)
     }
 
     func testAuthoritativeReconciliationRejectsCacheFallback() async {
@@ -400,14 +442,27 @@ private actor RecordingChatClient: NexusHTTPClient {
     }
 }
 
-private enum StubFailure: Error, Sendable {
+private enum StubFailure: CustomNSError, LocalizedError, Sendable {
     case offline
+
+    static var errorDomain: String { NSURLErrorDomain }
+
+    var errorCode: Int { URLError.notConnectedToInternet.rawValue }
+
+    var errorUserInfo: [String: Any] {
+        [NSLocalizedDescriptionKey: errorDescription ?? ""]
+    }
+
+    var errorDescription: String? {
+        "GET https://internal.nexus.test/chats?access_token=secret failed"
+    }
 }
 
 private actor StubChatListRepository: ChatListRepository {
     private let cachedValues: [ChatListScope: [ChatSummary]]
     private let refreshedValues: [ChatListScope: [ChatSummary]]
     private let refreshError: StubFailure?
+    private let refreshDelay: Duration?
     private let applyError: StubFailure?
     private var mutationCount = 0
     private var refreshScopes: [ChatListScope] = []
@@ -416,11 +471,13 @@ private actor StubChatListRepository: ChatListRepository {
         cached: [ChatListScope: [ChatSummary]],
         refreshed: [ChatListScope: [ChatSummary]],
         refreshError: StubFailure? = nil,
+        refreshDelay: Duration? = nil,
         applyError: StubFailure? = nil
     ) {
         cachedValues = cached
         refreshedValues = refreshed
         self.refreshError = refreshError
+        self.refreshDelay = refreshDelay
         self.applyError = applyError
     }
 
@@ -437,9 +494,12 @@ private actor StubChatListRepository: ChatListRepository {
         accountID: AccountID,
         scope: ChatListScope,
         limit: Int
-    ) throws -> [ChatSummary] {
+    ) async throws -> [ChatSummary] {
         _ = accountID
         refreshScopes.append(scope)
+        if let refreshDelay {
+            try await Task.sleep(for: refreshDelay)
+        }
         if let refreshError { throw refreshError }
         return Array((refreshedValues[scope] ?? []).prefix(limit))
     }

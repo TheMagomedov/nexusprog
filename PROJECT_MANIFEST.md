@@ -21,7 +21,7 @@ or release from this repository is:
 | iOS UI smoke tests | `nexus-chat-swift/NexusUITests/` |
 | Rust E2EE source and lockfile | `nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/` |
 | Reviewed binary dependencies | `nexus-chat-swift/Vendor/` |
-| Current backend contract | `backend-contract-20260718/normalized/` |
+| Current backend contract | `backend-contract-20260812/normalized/` |
 | Local verification entry point | `nexus-chat-swift/scripts/verify_native_release.sh` |
 | Required pull-request CI | `.github/workflows/native-swift-ci.yml` |
 
@@ -47,6 +47,10 @@ Do not build, publish, feature-develop, dependency-refresh, or copy secrets into
 these paths. Do not silently delete them. Changes require the exception process
 defined in
 [`nexus-chat-swift/Docs/LEGACY_FREEZE_POLICY.md`](nexus-chat-swift/Docs/LEGACY_FREEZE_POLICY.md).
+The content-addressed, point-in-time retirement decision is recorded in
+[`FLUTTER_RETIREMENT_READINESS_2026-08-10.md`](nexus-chat-swift/Docs/Migration/FLUTTER_RETIREMENT_READINESS_2026-08-10.md).
+It is currently **BLOCKED**: source must remain until migration, rollback,
+retention and post-GA Gate G7 evidence is approved.
 
 ## Verification contract
 
@@ -72,6 +76,10 @@ the pinned E2EE artifact hashes, runs the Swift package suite, compiles the
 Release iOS Simulator application from the locked Xcode package graph, and runs
 Rust format, Clippy, locked tests, and dependency audit. CI runs the same
 concerns in separate least-privilege jobs.
+
+The boundary also treats the retained Flutter tree as evidence-only: it may be
+present as an ordinary directory, but may not be a submodule/symlink, package or
+Xcode dependency, CI build input, or native release command target.
 
 Passing these automated checks is necessary but does not by itself approve
 signing, TestFlight, App Store release, backend rollout, E2EE enablement, or

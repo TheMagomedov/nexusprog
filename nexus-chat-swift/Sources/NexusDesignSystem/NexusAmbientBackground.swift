@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// A quiet, neutral launch/protection surface with no coloured light fields.
+/// Use this where the interface must stay visually still and fully dark.
+public struct NexusDarkBackground: View {
+    public init() {}
+
+    public var body: some View {
+        LinearGradient(
+            colors: [
+                Color(red: 0.035, green: 0.035, blue: 0.04),
+                .black,
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .ignoresSafeArea()
+    }
+}
+
 public struct NexusAmbientBackground: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme

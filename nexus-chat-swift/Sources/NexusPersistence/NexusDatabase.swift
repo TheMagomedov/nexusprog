@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import NexusCore
 import NexusDomain
 import SQLite3
@@ -23,6 +24,17 @@ public struct NexusAccountCacheUsage: Equatable, Sendable {
     }
 }
 
+struct SQLitePrivacyConfigurationSnapshot: Equatable, Sendable {
+    let foreignKeysEnabled: Bool
+    let secureDeleteEnabled: Bool
+    let trustedSchemaEnabled: Bool
+    let memoryMapSize: Int64?
+    let cellSizeCheckEnabled: Bool
+    let journalMode: String
+    let synchronousMode: Int64
+    let temporaryStoreMode: Int64
+}
+
 /// Coordinates every live `NexusDatabase` connected to the same file. The
 /// lock is deliberately held across permitted SQLite writes: either a write
 /// commits before purge (and is then deleted), or it observes the tombstone
@@ -30,6 +42,7 @@ public struct NexusAccountCacheUsage: Equatable, Sendable {
 private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var accountIDsByScope: [String: Set<AccountID>] = [:]
+    private var quarantinedAccountIDsByScope: [String: Set<AccountID>] = [:]
     private var fullyPurgedScopes: Set<String> = []
 
     func tombstone(_ accountID: AccountID, scope: String) {
@@ -43,6 +56,48 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
         defer { lock.unlock() }
         fullyPurgedScopes.insert(scope)
         accountIDsByScope.removeValue(forKey: scope)
+        quarantinedAccountIDsByScope.removeValue(forKey: scope)
+    }
+
+    /// Reversible process-wide gate used only by an explicit logout cleanup.
+    /// The same lock also surrounds every permitted write, so after this call
+    /// returns a write either committed before the gate or cannot begin until
+    /// the coordinator deliberately releases the quarantine.
+    @discardableResult
+    func quarantine(_ accountID: AccountID, scope: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !fullyPurgedScopes.contains(scope),
+              !(accountIDsByScope[scope]?.contains(accountID) ?? false)
+        else { return false }
+        quarantinedAccountIDsByScope[scope, default: []].insert(accountID)
+        return true
+    }
+
+    func releaseQuarantine(_ accountID: AccountID, scope: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        quarantinedAccountIDsByScope[scope]?.remove(accountID)
+        if quarantinedAccountIDsByScope[scope]?.isEmpty == true {
+            quarantinedAccountIDsByScope.removeValue(forKey: scope)
+        }
+    }
+
+    /// Executes the reusable logout purge while holding the same lock as all
+    /// account writes. Returning `nil` means the caller failed to establish
+    /// the required reversible boundary and must remain fail-closed.
+    func withLogoutQuarantine<Result>(
+        _ accountID: AccountID,
+        scope: String,
+        _ operation: () throws -> Result
+    ) rethrows -> Result? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !fullyPurgedScopes.contains(scope),
+              !(accountIDsByScope[scope]?.contains(accountID) ?? false),
+              quarantinedAccountIDsByScope[scope]?.contains(accountID) == true
+        else { return nil }
+        return try operation()
     }
 
     func withPermittedAccounts<Result>(
@@ -57,7 +112,9 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
             permitted = []
         } else {
             permitted = accountIDs.subtracting(
-                accountIDsByScope[scope] ?? []
+                (accountIDsByScope[scope] ?? []).union(
+                    quarantinedAccountIDsByScope[scope] ?? []
+                )
             )
         }
         return try operation(permitted)
@@ -65,21 +122,54 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
 }
 
 public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
-    DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache
+    DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
+    OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache
 {
+    private struct StoredRealtimeCheckpoint {
+        let appliedCursor: Int64?
+        let pendingScopesData: Data
+        let causalRevision: Int64
+    }
+
     private static let maximumSpecialMediaPayloadBytes = 8 * 1_024 * 1_024
+    private static let maximumOrdinaryAttachmentPayloadBytes = 512 * 1_024
+    private static let maximumOrdinaryAttachmentBytes: Int64 =
+        100 * 1_024 * 1_024
+    /// Offline safety budget: enough for a useful queue without allowing an
+    /// account to retain an unbounded number of 100 MiB files across restarts.
+    private static let maximumPendingOrdinaryAttachmentCount: Int64 = 16
+    private static let maximumPendingOrdinaryAttachmentBytes: Int64 =
+        512 * 1_024 * 1_024
+    private static let ordinaryAttachmentOrphanGrace: TimeInterval = 60 * 60
     private static let maximumSpecialMediaHashBytes = 128
     private static let maximumSpecialMediaETagBytes = 1_024
     private static let maximumSpecialMediaIdentifierBytes = 512
+    public static let maximumPendingRealtimeScopeCount = 64
+    public static let maximumRealtimeQuarantineCount = 64
+    public static let maximumRealtimeReceiptCount = 4_096
+    private static let maximumIncomingRealtimeScopeCount = 64
+    private static let maximumDecodedRealtimeScopeCount = 256
+    private static let maximumRealtimeScopeBlobBytes = 64 * 1_024
+    private static let maximumRealtimeEntityIdentifierBytes = 256
+    private static let appNavigationRestorationSchemaVersion: Int64 = 1
+    private static let maximumAppNavigationRestorationPayloadBytes = 2 * 1_024
+    private static let maximumAppNavigationRestorationTimestampMilliseconds:
+        Int64 = 253_402_300_799_999
     private static let accountWriteTombstones =
         NexusAccountWriteTombstoneRegistry()
 
     private let handle: SQLiteHandle
     private let path: String
-    private let tombstoneScope: String
+    private nonisolated let tombstoneScope: String
+    private let ordinaryAttachmentRoot: URL
+    private let removesOrdinaryAttachmentRootOnDeinit: Bool
 
     public init(path: String) throws {
         self.path = path
+        ordinaryAttachmentRoot = try Self.prepareOrdinaryAttachmentRoot(
+            databasePath: path
+        )
+        removesOrdinaryAttachmentRootOnDeinit = path == ":memory:"
         if path == ":memory:" {
             tombstoneScope = "memory:\(UUID().uuidString)"
         } else {
@@ -102,13 +192,23 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         let handle = SQLiteHandle(database)
         self.handle = handle
         do {
-            try Self.configure(database)
+            try Self.configure(database, usesPersistentFile: path != ":memory:")
             try Self.migrate(database)
+            try Self.rejectVirtualTables(database)
+            try Self.cleanupOrdinaryAttachmentOrphans(
+                database,
+                root: ordinaryAttachmentRoot
+            )
             try Self.applyFileProtectionIfNeeded(path: path)
         } catch {
             handle.close()
             throw error
         }
+    }
+
+    deinit {
+        guard removesOrdinaryAttachmentRootOnDeinit else { return }
+        Self.discardOwnedInMemoryAttachmentRoot(ordinaryAttachmentRoot)
     }
 
     public static func applicationDatabaseURL(
@@ -120,18 +220,124 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             appropriateFor: nil,
             create: true
         )
-        let directory = root.appending(path: "NexusNative", directoryHint: .isDirectory)
+        let directory = try prepareApplicationDatabaseDirectory(
+            applicationSupportRoot: root,
+            fileManager: fileManager
+        )
+        return directory.appending(path: "nexus.sqlite")
+    }
+
+    static func prepareApplicationDatabaseDirectory(
+        applicationSupportRoot root: URL,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let directory = root.appending(
+            path: "NexusNative",
+            directoryHint: .isDirectory
+        ).standardizedFileURL
         try fileManager.createDirectory(
             at: directory,
             withIntermediateDirectories: true
         )
+        let ownership = try directory.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey,
+        ])
+        guard ownership.isDirectory == true,
+              ownership.isSymbolicLink != true
+        else {
+            throw DatabaseError.open(
+                code: SQLITE_CANTOPEN,
+                message: "Unsafe application database directory"
+            )
+        }
+        var backupValues = URLResourceValues()
+        backupValues.isExcludedFromBackup = true
+        var mutableDirectory = directory
+        try mutableDirectory.setResourceValues(backupValues)
         #if os(iOS)
-        try fileManager.setAttributes(
-            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        let expectedProtection =
+            FileProtectionType.completeUntilFirstUserAuthentication
+        #if targetEnvironment(simulator)
+        // CoreSimulator accepts NSFileProtection attributes but does not
+        // expose them through attributesOfItem. Keep the write best-effort so
+        // visual tests exercise the real database without weakening the
+        // fail-closed physical-device path below.
+        try? fileManager.setAttributes(
+            [.protectionKey: expectedProtection],
             ofItemAtPath: directory.path
         )
+        #else
+        try fileManager.setAttributes(
+            [.protectionKey: expectedProtection],
+            ofItemAtPath: directory.path
+        )
+        let attributes = try fileManager.attributesOfItem(
+            atPath: directory.path
+        )
+        guard matchesFileProtection(
+            attributes[.protectionKey],
+            expected: expectedProtection
+        )
+        else {
+            throw DatabaseError.open(
+                code: SQLITE_CANTOPEN,
+                message: "Application database protection is unavailable"
+            )
+        }
         #endif
-        return directory.appending(path: "nexus.sqlite")
+        #endif
+        let protectedValues = try directory.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey, .isExcludedFromBackupKey,
+        ])
+        guard protectedValues.isDirectory == true,
+              protectedValues.isSymbolicLink != true,
+              protectedValues.isExcludedFromBackup == true
+        else {
+            throw DatabaseError.open(
+                code: SQLITE_CANTOPEN,
+                message: "Application database backup exclusion is unavailable"
+            )
+        }
+        return directory
+    }
+
+    /// Installs the reversible write boundary for a user-initiated logout.
+    /// Unlike `purgeAccount`, this does not make the account unusable for the
+    /// rest of the process. The coordinator owns the subsequent awaited
+    /// producer barrier and is the only layer allowed to release the gate.
+    @discardableResult
+    public nonisolated func quarantineAccountWritesForLogout(
+        _ accountID: AccountID
+    ) -> Bool {
+        guard !accountID.isEmpty else { return false }
+        return Self.accountWriteTombstones.quarantine(
+            accountID,
+            scope: tombstoneScope
+        )
+    }
+
+    /// Removes the same durable projections as confirmed deletion without
+    /// installing an irreversible tombstone. It succeeds only while the
+    /// reversible logout quarantine is already held process-wide.
+    @discardableResult
+    public func purgeLoggedOutAccount(_ accountID: AccountID) throws -> Bool {
+        guard !accountID.isEmpty else { return false }
+        return try Self.accountWriteTombstones.withLogoutQuarantine(
+            accountID,
+            scope: tombstoneScope
+        ) {
+            try purgeAccountProjections(accountID)
+            return true
+        } ?? false
+    }
+
+    public nonisolated func releaseAccountWriteQuarantineAfterLogout(
+        _ accountID: AccountID
+    ) {
+        Self.accountWriteTombstones.releaseQuarantine(
+            accountID,
+            scope: tombstoneScope
+        )
     }
 
     /// Irreversibly removes every account-scoped native projection after the
@@ -146,8 +352,30 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             accountID,
             scope: tombstoneScope
         )
+        try purgeAccountProjections(accountID)
+    }
+
+    private func purgeAccountProjections(_ accountID: AccountID) throws {
+        let attachmentDirectory = (try?
+            ordinaryAttachmentAccountDirectoryCandidate(accountID: accountID)
+        ) ?? nil
+        let stagedNames = (try? strings(
+            """
+            SELECT staged_name FROM ordinary_attachment_outbox
+            WHERE account_id = ?
+            """,
+            bindings: [.text(accountID.rawValue)]
+        )) ?? []
         try transaction {
             let binding: [DatabaseValue] = [.text(accountID.rawValue)]
+            try execute(
+                "DELETE FROM app_navigation_restoration WHERE account_id = ?",
+                bindings: binding
+            )
+            try execute(
+                "DELETE FROM ordinary_attachment_accounts WHERE account_id = ?",
+                bindings: binding
+            )
             try execute(
                 "DELETE FROM special_media_snapshots WHERE account_id = ?",
                 bindings: binding
@@ -172,6 +400,28 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 bindings: binding
             )
         }
+        if let attachmentDirectory {
+            Self.discardOwnedAttachmentDirectory(
+                attachmentDirectory,
+                root: ordinaryAttachmentRoot
+            )
+        }
+        if !stagedNames.isEmpty {
+            for directory in Self.ownedAttachmentAccountDirectories(
+                root: ordinaryAttachmentRoot
+            ) {
+                for name in stagedNames where
+                    Self.isGeneratedAttachmentName(name)
+                {
+                    Self.discardOwnedAttachmentFile(
+                        directory.appendingPathComponent(name),
+                        accountDirectory: directory,
+                        root: ordinaryAttachmentRoot
+                    )
+                }
+            }
+        }
+        try truncateWriteAheadLog()
     }
 
     /// Emergency local privacy boundary for an unreadable deletion journal,
@@ -179,7 +429,15 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
     /// `purgeAccount` and preserves other signed-in accounts.
     public func purgeAllAccounts() throws {
         Self.accountWriteTombstones.tombstoneAll(scope: tombstoneScope)
+        let attachmentDirectories = Set(
+            ((try? ordinaryAttachmentAccountDirectoryCandidates()) ?? [])
+                + Self.ownedAttachmentAccountDirectories(
+                    root: ordinaryAttachmentRoot
+                )
+        )
         try transaction {
+            try execute("DELETE FROM app_navigation_restoration")
+            try execute("DELETE FROM ordinary_attachment_accounts")
             try execute("DELETE FROM special_media_snapshots")
             try execute("DELETE FROM special_media_contexts")
             try execute("DELETE FROM drafts")
@@ -189,6 +447,19 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             try execute("DELETE FROM entity_versions")
             try execute("DELETE FROM realtime_state")
         }
+        for directory in attachmentDirectories {
+            Self.discardOwnedAttachmentDirectory(
+                directory,
+                root: ordinaryAttachmentRoot
+            )
+        }
+        try truncateWriteAheadLog()
+    }
+
+    func sqlitePrivacyConfigurationSnapshot() throws
+        -> SQLitePrivacyConfigurationSnapshot
+    {
+        try Self.privacyConfigurationSnapshot(try database())
     }
 
     private func withAccountWritePermit<Result>(
@@ -218,6 +489,154 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         )
     }
 
+    public func appNavigationRestoration(
+        accountID: AccountID
+    ) throws -> DurableAppNavigationRestorationRecord? {
+        guard Self.isValidAppNavigationRestorationAccount(accountID) else {
+            throw DatabaseError.decode
+        }
+        return try withAccountWritePermit(accountID, denied: nil) {
+            do {
+                return try appNavigationRestorationRow(accountID: accountID)
+            } catch DatabaseError.decode {
+                // Structural corruption is quarantined atomically under the
+                // same exact-account permit as the read. A logout/deletion
+                // gate returns before this block, so cleanup cannot bypass it.
+                try execute(
+                    "DELETE FROM app_navigation_restoration WHERE account_id = ?",
+                    bindings: [.text(accountID.rawValue)]
+                )
+                return nil
+            }
+        }
+    }
+
+    @discardableResult
+    public func replaceAppNavigationRestoration(
+        _ record: DurableAppNavigationRestorationRecord
+    ) throws -> Bool {
+        guard Self.isValidAppNavigationRestorationAccount(record.accountID),
+              record.schemaVersion
+                == Self.appNavigationRestorationSchemaVersion,
+              (1...Self.maximumAppNavigationRestorationTimestampMilliseconds)
+                .contains(record.savedAtMilliseconds),
+              (1...Self.maximumAppNavigationRestorationPayloadBytes)
+                .contains(record.payload.count)
+        else { throw DatabaseError.decode }
+
+        return try withAccountWritePermit(record.accountID, denied: false) {
+            try execute(
+                """
+                INSERT INTO app_navigation_restoration(
+                    account_id, schema_version, saved_at_ms, payload
+                ) VALUES(?, ?, ?, ?)
+                ON CONFLICT(account_id) DO UPDATE SET
+                    schema_version = excluded.schema_version,
+                    saved_at_ms = excluded.saved_at_ms,
+                    payload = excluded.payload
+                WHERE excluded.saved_at_ms
+                        > app_navigation_restoration.saved_at_ms
+                   OR (
+                        excluded.saved_at_ms
+                            = app_navigation_restoration.saved_at_ms
+                        AND excluded.payload
+                            = app_navigation_restoration.payload
+                   )
+                """,
+                bindings: [
+                    .text(record.accountID.rawValue),
+                    .integer(record.schemaVersion),
+                    .integer(record.savedAtMilliseconds),
+                    .blob(record.payload),
+                ]
+            )
+            return sqlite3_changes(try database()) > 0
+        }
+    }
+
+    @discardableResult
+    public func removeAppNavigationRestoration(
+        matching record: DurableAppNavigationRestorationRecord
+    ) throws -> Bool {
+        guard Self.isValidAppNavigationRestorationAccount(record.accountID),
+              record.schemaVersion
+                == Self.appNavigationRestorationSchemaVersion,
+              (1...Self.maximumAppNavigationRestorationTimestampMilliseconds)
+                .contains(record.savedAtMilliseconds),
+              (1...Self.maximumAppNavigationRestorationPayloadBytes)
+                .contains(record.payload.count)
+        else { throw DatabaseError.decode }
+        return try withAccountWritePermit(record.accountID, denied: false) {
+            try execute(
+                """
+                DELETE FROM app_navigation_restoration
+                WHERE account_id = ?
+                  AND schema_version = ?
+                  AND saved_at_ms = ?
+                  AND payload = ?
+                """,
+                bindings: [
+                    .text(record.accountID.rawValue),
+                    .integer(record.schemaVersion),
+                    .integer(record.savedAtMilliseconds),
+                    .blob(record.payload),
+                ]
+            )
+            return sqlite3_changes(try database()) > 0
+        }
+    }
+
+    private func appNavigationRestorationRow(
+        accountID: AccountID
+    ) throws -> DurableAppNavigationRestorationRecord? {
+        let db = try database()
+        let sql = """
+            SELECT schema_version, saved_at_ms, payload
+            FROM app_navigation_restoration
+            WHERE account_id = ?
+            LIMIT 1
+            """
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind([.text(accountID.rawValue)], to: statement)
+        let step = sqlite3_step(statement)
+        if step == SQLITE_DONE { return nil }
+        guard step == SQLITE_ROW,
+              sqlite3_column_type(statement, 0) == SQLITE_INTEGER,
+              sqlite3_column_type(statement, 1) == SQLITE_INTEGER,
+              sqlite3_column_type(statement, 2) == SQLITE_BLOB
+        else { throw DatabaseError.decode }
+        let schemaVersion = sqlite3_column_int64(statement, 0)
+        let savedAtMilliseconds = sqlite3_column_int64(statement, 1)
+        let payloadCount = Int(sqlite3_column_bytes(statement, 2))
+        guard schemaVersion == Self.appNavigationRestorationSchemaVersion,
+              (1...Self.maximumAppNavigationRestorationTimestampMilliseconds)
+                .contains(savedAtMilliseconds),
+              (1...Self.maximumAppNavigationRestorationPayloadBytes)
+                .contains(payloadCount),
+              let payloadBytes = sqlite3_column_blob(statement, 2)
+        else { throw DatabaseError.decode }
+        return DurableAppNavigationRestorationRecord(
+            accountID: accountID,
+            schemaVersion: schemaVersion,
+            savedAtMilliseconds: savedAtMilliseconds,
+            payload: Data(bytes: payloadBytes, count: payloadCount)
+        )
+    }
+
+    private static func isValidAppNavigationRestorationAccount(
+        _ accountID: AccountID
+    ) -> Bool {
+        NexusAccountIdentifierPolicy.isValid(accountID.rawValue)
+    }
+
     public func accountCacheUsage(
         _ accountID: AccountID
     ) throws -> NexusAccountCacheUsage {
@@ -237,28 +656,30 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
     }
 
     public func purgeMessageCache(_ accountID: AccountID) throws {
-        try transaction {
-            let binding: [DatabaseValue] = [.text(accountID.rawValue)]
-            try execute(
-                "DELETE FROM messages WHERE account_id = ?",
-                bindings: binding
-            )
-            try execute(
-                "DELETE FROM processed_events WHERE account_id = ?",
-                bindings: binding
-            )
-            try execute(
-                "DELETE FROM entity_versions WHERE account_id = ? AND entity_key LIKE 'message:%'",
-                bindings: binding
-            )
-            // Processed realtime receipts and their cumulative cursor form one
-            // consistency boundary. Keeping the cursor after deleting every
-            // receipt could make a replayed older event look corrupt instead
-            // of duplicate and permanently stall ACK progression.
-            try execute(
-                "DELETE FROM realtime_state WHERE account_id = ?",
-                bindings: binding
-            )
+        try withAccountWritePermit(accountID, denied: ()) {
+            try transaction {
+                let binding: [DatabaseValue] = [.text(accountID.rawValue)]
+                try execute(
+                    "DELETE FROM messages WHERE account_id = ?",
+                    bindings: binding
+                )
+                try execute(
+                    "DELETE FROM processed_events WHERE account_id = ?",
+                    bindings: binding
+                )
+                try execute(
+                    "DELETE FROM entity_versions WHERE account_id = ? AND entity_key LIKE 'message:%'",
+                    bindings: binding
+                )
+                // Processed realtime receipts and their cumulative cursor form
+                // one consistency boundary. Keeping the cursor after deleting
+                // every receipt could make a replayed older event look corrupt
+                // instead of duplicate and permanently stall ACK progression.
+                try execute(
+                    "DELETE FROM realtime_state WHERE account_id = ?",
+                    bindings: binding
+                )
+            }
         }
     }
 
@@ -298,20 +719,25 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
     }
 
     public func purgeChatCache(_ accountID: AccountID) throws {
-        let binding: [DatabaseValue] = [.text(accountID.rawValue)]
-        try transaction {
-            // The retained chat is an authorization/safety input to GIF sync,
-            // not merely presentation cache. Clearing chats invalidates it and
-            // every chat-bound conditional base.
-            try execute(
-                "DELETE FROM special_media_snapshots WHERE account_id = ?",
-                bindings: binding
-            )
-            try execute(
-                "DELETE FROM special_media_contexts WHERE account_id = ?",
-                bindings: binding
-            )
-            try execute("DELETE FROM chats WHERE account_id = ?", bindings: binding)
+        try withAccountWritePermit(accountID, denied: ()) {
+            let binding: [DatabaseValue] = [.text(accountID.rawValue)]
+            try transaction {
+                // The retained chat is an authorization/safety input to GIF
+                // sync, not merely presentation cache. Clearing chats
+                // invalidates it and every chat-bound conditional base.
+                try execute(
+                    "DELETE FROM special_media_snapshots WHERE account_id = ?",
+                    bindings: binding
+                )
+                try execute(
+                    "DELETE FROM special_media_contexts WHERE account_id = ?",
+                    bindings: binding
+                )
+                try execute(
+                    "DELETE FROM chats WHERE account_id = ?",
+                    bindings: binding
+                )
+            }
         }
     }
 
@@ -382,26 +808,28 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 message: "Некорректный идентификатор чата"
             )
         }
-        try transaction {
-            try execute(
-                "DELETE FROM chats WHERE account_id = ? AND chat_id = ?",
-                bindings: [
-                    .text(accountID.rawValue),
-                    .text(chatID.rawValue),
-                ]
-            )
-            // ON DELETE CASCADE removes both account-level library snapshots
-            // if this was the retained authorization context.
-            try execute(
-                """
-                DELETE FROM special_media_contexts
-                WHERE account_id = ? AND chat_id = ?
-                """,
-                bindings: [
-                    .text(accountID.rawValue),
-                    .text(chatID.rawValue),
-                ]
-            )
+        try withAccountWritePermit(accountID, denied: ()) {
+            try transaction {
+                try execute(
+                    "DELETE FROM chats WHERE account_id = ? AND chat_id = ?",
+                    bindings: [
+                        .text(accountID.rawValue),
+                        .text(chatID.rawValue),
+                    ]
+                )
+                // ON DELETE CASCADE removes both account-level library
+                // snapshots if this was the retained authorization context.
+                try execute(
+                    """
+                    DELETE FROM special_media_contexts
+                    WHERE account_id = ? AND chat_id = ?
+                    """,
+                    bindings: [
+                        .text(accountID.rawValue),
+                        .text(chatID.rawValue),
+                    ]
+                )
+            }
         }
     }
 
@@ -476,70 +904,63 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             }
             guard !permittedMessages.isEmpty else { return }
             try transaction {
-                for incoming in permittedMessages {
-                    var message = incoming
-                    let stableID = message.clientMessageID.rawValue
-                    let currentPayload = try blobs(
-                        """
-                        SELECT payload FROM messages
-                        WHERE account_id = ? AND chat_id = ? AND stable_id = ?
-                        LIMIT 1
-                        """,
-                        bindings: [
-                            .text(message.accountID.rawValue),
-                            .text(message.chatID.rawValue),
-                            .text(stableID),
-                        ]
-                    ).first
-                    if let currentPayload,
-                       let current = try? decode(
-                           Message.self,
-                           from: currentPayload
-                       ),
-                       message.version >= current.version
-                    {
-                        message = message.preservingNewerMediaDocuments(
-                            from: current
-                        )
-                    }
-                    let payload = try encode(message)
-                    try execute(
-                        """
-                        INSERT INTO messages(
-                            account_id, chat_id, stable_id, server_id, client_id,
-                            sequence, created_at, version, tombstone, payload
-                        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(account_id, chat_id, stable_id) DO UPDATE SET
-                            server_id = COALESCE(excluded.server_id, messages.server_id),
-                            sequence = COALESCE(excluded.sequence, messages.sequence),
-                            created_at = excluded.created_at,
-                            version = excluded.version,
-                            tombstone = excluded.tombstone,
-                            payload = excluded.payload
-                        WHERE excluded.version >= messages.version
-                        """,
-                        bindings: [
-                            .text(message.accountID.rawValue),
-                            .text(message.chatID.rawValue),
-                            .text(stableID),
-                            message.messageID.map {
-                                .text($0.rawValue)
-                            } ?? .null,
-                            .text(message.clientMessageID.rawValue),
-                            message.sequence.map(
-                                DatabaseValue.integer
-                            ) ?? .null,
-                            .double(message.createdAt.timeIntervalSince1970),
-                            .integer(message.version),
-                            .integer(
-                                message.deliveryState == .deleted ? 1 : 0
-                            ),
-                            .blob(payload),
-                        ]
-                    )
+                for message in permittedMessages {
+                    try upsertMessage(message)
                 }
             }
         }
+    }
+
+    private func upsertMessage(_ incoming: Message) throws {
+        var message = incoming
+        let stableID = message.clientMessageID.rawValue
+        let currentPayload = try blobs(
+            """
+            SELECT payload FROM messages
+            WHERE account_id = ? AND chat_id = ? AND stable_id = ?
+            LIMIT 1
+            """,
+            bindings: [
+                .text(message.accountID.rawValue),
+                .text(message.chatID.rawValue),
+                .text(stableID),
+            ]
+        ).first
+        if let currentPayload,
+           let current = try? decode(Message.self, from: currentPayload),
+           message.version >= current.version
+        {
+            message = message.preservingNewerMediaDocuments(from: current)
+        }
+        let payload = try encode(message)
+        try execute(
+            """
+            INSERT INTO messages(
+                account_id, chat_id, stable_id, server_id, client_id,
+                sequence, created_at, version, tombstone, payload
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(account_id, chat_id, stable_id) DO UPDATE SET
+                server_id = COALESCE(excluded.server_id, messages.server_id),
+                sequence = COALESCE(excluded.sequence, messages.sequence),
+                created_at = excluded.created_at,
+                version = excluded.version,
+                tombstone = excluded.tombstone,
+                payload = excluded.payload
+            WHERE excluded.version >= messages.version
+            """,
+            bindings: [
+                .text(message.accountID.rawValue),
+                .text(message.chatID.rawValue),
+                .text(stableID),
+                message.messageID.map { .text($0.rawValue) } ?? .null,
+                .text(message.clientMessageID.rawValue),
+                message.sequence.map(DatabaseValue.integer) ?? .null,
+                .double(message.createdAt.timeIntervalSince1970),
+                .integer(message.version),
+                .integer(message.deliveryState == .deleted ? 1 : 0),
+                .blob(payload),
+            ]
+        )
     }
 
     public func messages(
@@ -570,6 +991,315 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             bindings: bindings
         )
         return try rows.reversed().map { try decode(Message.self, from: $0) }
+    }
+
+    public func stageOrdinaryAttachment(
+        sourceFileURL: URL,
+        expectedByteCount: Int64,
+        message: Message,
+        payload: Data
+    ) throws -> OrdinaryAttachmentOutboxRecord {
+        guard !message.accountID.rawValue.isEmpty,
+              message.accountID.rawValue.utf8.count <= 512,
+              !message.chatID.rawValue.isEmpty,
+              message.chatID.rawValue.utf8.count <= 512,
+              !message.clientMessageID.rawValue.isEmpty,
+              message.clientMessageID.rawValue.utf8.count <= 512,
+              message.isOutgoing,
+              message.messageID == nil,
+              message.pendingSpecialMedia == nil,
+              case .media = message.content,
+              expectedByteCount > 0,
+              expectedByteCount <= Self.maximumOrdinaryAttachmentBytes,
+              !payload.isEmpty,
+              payload.count <= Self.maximumOrdinaryAttachmentPayloadBytes
+        else { throw DatabaseError.decode }
+
+        let staged = try withAccountWritePermit(
+            message.accountID,
+            denied: Optional<OrdinaryAttachmentOutboxRecord>.none
+        ) {
+            let quotaBindings: [DatabaseValue] = [
+                .text(message.accountID.rawValue),
+            ]
+            let pendingCount = try integer(
+                """
+                SELECT COUNT(*) FROM ordinary_attachment_outbox
+                WHERE account_id = ?
+                """,
+                bindings: quotaBindings
+            )
+            let pendingBytes = try integer(
+                """
+                SELECT COALESCE(SUM(byte_count), 0)
+                FROM ordinary_attachment_outbox WHERE account_id = ?
+                """,
+                bindings: quotaBindings
+            )
+            guard pendingCount < Self.maximumPendingOrdinaryAttachmentCount,
+                  pendingBytes
+                    <= Self.maximumPendingOrdinaryAttachmentBytes
+                        - expectedByteCount
+            else {
+                throw NexusError.invalidInput(
+                    field: "attachment",
+                    message: "Слишком много файлов ожидают отправки. Дождитесь завершения текущих загрузок"
+                )
+            }
+            let directory = try prepareOrdinaryAttachmentAccountDirectory(
+                accountID: message.accountID
+            )
+            let stagedName = "attachment-\(UUID().uuidString.lowercased())"
+            guard Self.isGeneratedAttachmentName(stagedName) else {
+                throw DatabaseError.decode
+            }
+            let destination = directory.appendingPathComponent(stagedName)
+                .standardizedFileURL
+            try Self.copyOrdinaryAttachment(
+                from: sourceFileURL,
+                to: destination,
+                expectedByteCount: expectedByteCount
+            )
+            do {
+                try transaction {
+                    try upsertMessage(message)
+                    try execute(
+                        """
+                        INSERT INTO ordinary_attachment_outbox(
+                            account_id, chat_id, client_id, staged_name,
+                            byte_count, payload, created_at
+                        ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        bindings: [
+                            .text(message.accountID.rawValue),
+                            .text(message.chatID.rawValue),
+                            .text(message.clientMessageID.rawValue),
+                            .text(stagedName),
+                            .integer(expectedByteCount),
+                            .blob(payload),
+                            .double(Date().timeIntervalSince1970),
+                        ]
+                    )
+                }
+            } catch {
+                Self.discardOwnedAttachmentFile(
+                    destination,
+                    accountDirectory: directory,
+                    root: ordinaryAttachmentRoot
+                )
+                throw error
+            }
+            return OrdinaryAttachmentOutboxRecord(
+                accountID: message.accountID,
+                chatID: message.chatID,
+                clientMessageID: message.clientMessageID,
+                fileURL: destination,
+                byteCount: expectedByteCount,
+                payload: payload,
+                persistedMessage: message
+            )
+        }
+        guard let staged else { throw NexusError.forbidden }
+        return staged
+    }
+
+    public func ordinaryAttachments(
+        accountID: AccountID,
+        chatID: ChatID
+    ) throws -> [OrdinaryAttachmentOutboxRecord] {
+        try ordinaryAttachmentRows(
+            accountID: accountID,
+            chatID: chatID,
+            requireExistingDirectory: false
+        )
+    }
+
+    public func finalizeOrdinaryAttachment(_ message: Message) throws {
+        let isAccepted: Bool
+        switch message.deliveryState {
+        case .accepted, .delivered, .read:
+            // Handoff 0061 commits an authoritative message id but does not
+            // expose a server sequence in message receipts. The optional
+            // sequence remains useful with legacy/newer servers, but it cannot
+            // be a prerequisite for releasing an accepted attachment outbox.
+            isAccepted = message.messageID != nil
+        case .failed, .deleted:
+            isAccepted = true
+        case .preparing, .queued, .submitting:
+            isAccepted = false
+        }
+        guard isAccepted,
+              !message.accountID.rawValue.isEmpty,
+              !message.chatID.rawValue.isEmpty,
+              !message.clientMessageID.rawValue.isEmpty,
+              message.isOutgoing,
+              message.pendingSpecialMedia == nil,
+              case .media = message.content
+        else { throw DatabaseError.decode }
+        let record = (try? ordinaryAttachmentRows(
+            accountID: message.accountID,
+            chatID: message.chatID,
+            clientMessageID: message.clientMessageID,
+            requireExistingDirectory: false
+        ))?.first
+        let finalized = try withAccountWritePermit(
+            message.accountID,
+            denied: false
+        ) {
+            try transaction {
+                try upsertMessage(message)
+                try execute(
+                    """
+                    DELETE FROM ordinary_attachment_outbox
+                    WHERE account_id = ? AND chat_id = ? AND client_id = ?
+                    """,
+                    bindings: [
+                        .text(message.accountID.rawValue),
+                        .text(message.chatID.rawValue),
+                        .text(message.clientMessageID.rawValue),
+                    ]
+                )
+            }
+            return true
+        }
+        guard finalized else { throw NexusError.forbidden }
+        if let record {
+            Self.discardOwnedAttachmentFile(
+                record.fileURL,
+                accountDirectory: record.fileURL.deletingLastPathComponent(),
+                root: ordinaryAttachmentRoot
+            )
+        }
+    }
+
+    public func discardOrdinaryAttachment(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientMessageID: ClientMessageID,
+        removeMessage: Bool
+    ) throws {
+        try withAccountWritePermit(accountID, denied: ()) {
+            let record = (try? ordinaryAttachmentRows(
+                accountID: accountID,
+                chatID: chatID,
+                clientMessageID: clientMessageID,
+                requireExistingDirectory: false
+            ))?.first
+            try transaction {
+                if removeMessage {
+                    try execute(
+                        """
+                        DELETE FROM messages
+                        WHERE account_id = ? AND chat_id = ? AND client_id = ?
+                              AND server_id IS NULL
+                        """,
+                        bindings: [
+                            .text(accountID.rawValue),
+                            .text(chatID.rawValue),
+                            .text(clientMessageID.rawValue),
+                        ]
+                    )
+                }
+                try execute(
+                    """
+                    DELETE FROM ordinary_attachment_outbox
+                    WHERE account_id = ? AND chat_id = ? AND client_id = ?
+                    """,
+                    bindings: [
+                        .text(accountID.rawValue),
+                        .text(chatID.rawValue),
+                        .text(clientMessageID.rawValue),
+                    ]
+                )
+            }
+            if let record {
+                Self.discardOwnedAttachmentFile(
+                    record.fileURL,
+                    accountDirectory:
+                        record.fileURL.deletingLastPathComponent(),
+                    root: ordinaryAttachmentRoot
+                )
+            }
+        }
+    }
+
+    public func purgeOrdinaryAttachments(
+        accountID: AccountID,
+        chatID: ChatID?
+    ) throws {
+        try withAccountWritePermit(accountID, denied: ()) {
+            let records = (try? ordinaryAttachmentRows(
+                accountID: accountID,
+                chatID: chatID,
+                requireExistingDirectory: false
+            )) ?? []
+            let accountDirectory = (try?
+                ordinaryAttachmentAccountDirectoryCandidate(
+                    accountID: accountID
+                )
+            ) ?? nil
+            try transaction {
+                if let chatID {
+                    let bindings: [DatabaseValue] = [
+                        .text(accountID.rawValue), .text(chatID.rawValue),
+                    ]
+                    try execute(
+                        """
+                        DELETE FROM messages
+                        WHERE account_id = ? AND chat_id = ?
+                          AND server_id IS NULL
+                          AND client_id IN (
+                            SELECT client_id FROM ordinary_attachment_outbox
+                            WHERE account_id = ? AND chat_id = ?
+                          )
+                        """,
+                        bindings: bindings + bindings
+                    )
+                    try execute(
+                        """
+                        DELETE FROM ordinary_attachment_outbox
+                        WHERE account_id = ? AND chat_id = ?
+                        """,
+                        bindings: bindings
+                    )
+                } else {
+                    let bindings: [DatabaseValue] = [
+                        .text(accountID.rawValue),
+                    ]
+                    try execute(
+                        """
+                        DELETE FROM messages
+                        WHERE account_id = ? AND server_id IS NULL
+                          AND client_id IN (
+                            SELECT client_id FROM ordinary_attachment_outbox
+                            WHERE account_id = ?
+                          )
+                        """,
+                        bindings: bindings + bindings
+                    )
+                    try execute(
+                        "DELETE FROM ordinary_attachment_accounts WHERE account_id = ?",
+                        bindings: bindings
+                    )
+                }
+            }
+            for record in records {
+                Self.discardOwnedAttachmentFile(
+                    record.fileURL,
+                    accountDirectory:
+                        record.fileURL.deletingLastPathComponent(),
+                    root: ordinaryAttachmentRoot
+                )
+            }
+            if chatID == nil,
+               let accountDirectory
+            {
+                Self.discardOwnedAttachmentDirectory(
+                    accountDirectory,
+                    root: ordinaryAttachmentRoot
+                )
+            }
+        }
     }
 
     public func replaceMediaDocument(
@@ -716,7 +1446,7 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         chatID: ChatID,
         clientMessageID: ClientMessageID,
         serverMessageID: MessageID,
-        sequence: Int64,
+        sequence: Int64?,
         version: Int64
     ) throws {
         try withAccountWritePermit(accountID, denied: ()) {
@@ -770,7 +1500,8 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                     """,
                     bindings: [
                         .text(serverMessageID.rawValue),
-                        .integer(sequence), .integer(version),
+                        sequence.map(DatabaseValue.integer) ?? .null,
+                        .integer(version),
                         .blob(try encode(message)),
                         .text(accountID.rawValue), .text(chatID.rawValue),
                         .text(clientMessageID.rawValue), .integer(version),
@@ -865,10 +1596,12 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         accountID: AccountID
     ) throws -> DurableSpecialMediaContext? {
         try Task.checkCancellation()
-        try invalidateSpecialMediaContextIfCachedChatChanged(
-            accountID: accountID
-        )
-        return try readSpecialMediaContext(accountID: accountID)
+        return try withAccountWritePermit(accountID, denied: nil) {
+            try invalidateSpecialMediaContextIfCachedChatChanged(
+                accountID: accountID
+            )
+            return try readSpecialMediaContext(accountID: accountID)
+        }
     }
 
     /// Invalidates only the retained chat-bound authorization context. The
@@ -884,13 +1617,15 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 message: "Некорректный идентификатор чата"
             )
         }
-        try execute(
-            "DELETE FROM special_media_contexts WHERE account_id = ? AND chat_id = ?",
-            bindings: [
-                .text(accountID.rawValue),
-                .text(chatID.rawValue),
-            ]
-        )
+        try withAccountWritePermit(accountID, denied: ()) {
+            try execute(
+                "DELETE FROM special_media_contexts WHERE account_id = ? AND chat_id = ?",
+                bindings: [
+                    .text(accountID.rawValue),
+                    .text(chatID.rawValue),
+                ]
+            )
+        }
     }
 
     public func rememberEligibleSpecialMediaContext(
@@ -1163,16 +1898,18 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         library: SpecialMediaPersistenceLibrary
     ) throws {
         try Task.checkCancellation()
-        try execute(
-            """
-            DELETE FROM special_media_snapshots
-            WHERE account_id = ? AND library = ?
-            """,
-            bindings: [
-                .text(accountID.rawValue),
-                .text(library.rawValue),
-            ]
-        )
+        try withAccountWritePermit(accountID, denied: ()) {
+            try execute(
+                """
+                DELETE FROM special_media_snapshots
+                WHERE account_id = ? AND library = ?
+                """,
+                bindings: [
+                    .text(accountID.rawValue),
+                    .text(library.rawValue),
+                ]
+            )
+        }
     }
 
     public func admit(
@@ -1254,33 +1991,60 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 message: "Некорректный идентификатор аккаунта"
             )
         }
-        let bindings: [DatabaseValue] = [.text(accountID.rawValue)]
-        let cursor = try optionalInteger(
-            "SELECT applied_cursor FROM realtime_state WHERE account_id = ?",
-            bindings: bindings
-        )
-        let scopeBlobs = try blobs(
-            "SELECT pending_scopes FROM realtime_state WHERE account_id = ?",
-            bindings: bindings
-        )
-        let scopes: Set<String>
-        if let data = scopeBlobs.first {
-            let values = try decode([String].self, from: data)
-            scopes = try Self.validatedRealtimeScopes(Set(values))
-        } else {
-            scopes = []
-        }
+        let stored = try storedRealtimeCheckpoint(accountID: accountID)
+        let scopes = try stored.map {
+            try decodeRealtimeScopes(from: $0.pendingScopesData)
+        } ?? []
         return RealtimeCheckpoint(
-            appliedCursor: cursor,
+            appliedCursor: stored?.appliedCursor,
+            causalRevision: stored?.causalRevision ?? 0,
             pendingReconciliationScopes: scopes
         )
+    }
+
+    private func storedRealtimeCheckpoint(
+        accountID: AccountID
+    ) throws -> StoredRealtimeCheckpoint? {
+        try scalar(
+            """
+            SELECT applied_cursor, pending_scopes, reconciliation_revision
+            FROM realtime_state WHERE account_id = ?
+            """,
+            bindings: [.text(accountID.rawValue)]
+        ) { statement in
+            let cursor = sqlite3_column_type(statement, 0) == SQLITE_NULL
+                ? nil : sqlite3_column_int64(statement, 0)
+            guard sqlite3_column_type(statement, 1) == SQLITE_BLOB,
+                  let bytes = sqlite3_column_blob(statement, 1)
+            else { throw DatabaseError.decode }
+            let count = Int(sqlite3_column_bytes(statement, 1))
+            let revision = sqlite3_column_int64(statement, 2)
+            guard count > 0, revision >= 0 else {
+                throw DatabaseError.decode
+            }
+            return StoredRealtimeCheckpoint(
+                appliedCursor: cursor,
+                pendingScopesData: Data(bytes: bytes, count: count),
+                causalRevision: revision
+            )
+        }
+    }
+
+    private static func nextRealtimeCausalRevision(_ current: Int64) throws
+        -> Int64
+    {
+        guard current >= 0, current < Int64.max else {
+            throw DatabaseError.decode
+        }
+        return current + 1
     }
 
     public func commitRealtimeEvent(
         accountID: AccountID,
         eventID: EventID,
         cursor: Int64,
-        pendingReconciliationScopes: Set<String>
+        pendingReconciliationScopes: Set<DurableRealtimeReconciliationScope>,
+        quarantineEvidence: RealtimeQuarantineEvidence?
     ) throws -> Bool {
         guard !accountID.isEmpty,
               !eventID.isEmpty,
@@ -1296,7 +2060,11 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             )
         }
         let incoming = try Self.validatedRealtimeScopes(
-            pendingReconciliationScopes
+            pendingReconciliationScopes,
+            maximumInputCount: Self.maximumIncomingRealtimeScopeCount
+        )
+        let quarantinedEventName = try Self.validatedQuarantinedEventName(
+            quarantineEvidence?.eventName
         )
         return try withAccountWritePermit(accountID, denied: false) {
             try transaction {
@@ -1327,36 +2095,32 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                     return false
                 }
 
-                let current = try optionalInteger(
-                    """
-                    SELECT applied_cursor FROM realtime_state
-                    WHERE account_id = ?
-                    """,
-                    bindings: [.text(accountID.rawValue)]
+                let currentCheckpoint = try storedRealtimeCheckpoint(
+                    accountID: accountID
                 )
+                let current = currentCheckpoint?.appliedCursor
                 // Cursor values may have gaps, but a new event cannot move the
                 // durable boundary backwards or reuse it.
                 guard current.map({ cursor > $0 }) ?? true else {
                     throw DatabaseError.decode
                 }
 
-                let existingData = try blobs(
-                    """
-                    SELECT pending_scopes FROM realtime_state
-                    WHERE account_id = ?
-                    """,
-                    bindings: [.text(accountID.rawValue)]
-                ).first
-                let existing: Set<String>
-                if let existingData {
-                    existing = try Self.validatedRealtimeScopes(
-                        Set(try decode([String].self, from: existingData))
+                let existing: Set<DurableRealtimeReconciliationScope>
+                if let currentCheckpoint {
+                    existing = try decodeRealtimeScopes(
+                        from: currentCheckpoint.pendingScopesData
                     )
                 } else {
                     existing = []
                 }
-                let pending = existing.union(incoming).sorted()
-                let pendingData = try encode(pending)
+                let pending = try Self.validatedRealtimeScopes(
+                    existing.union(incoming),
+                    maximumInputCount: Self.maximumDecodedRealtimeScopeCount
+                )
+                let pendingData = try encodeRealtimeScopes(pending)
+                let nextRevision = try Self.nextRealtimeCausalRevision(
+                    currentCheckpoint?.causalRevision ?? 0
+                )
 
                 try execute(
                     """
@@ -1369,20 +2133,33 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                         .double(Date().timeIntervalSince1970), .integer(cursor),
                     ]
                 )
+                if let quarantinedEventName {
+                    try recordRealtimeQuarantine(
+                        accountID: accountID,
+                        eventID: eventID,
+                        cursor: cursor,
+                        eventName: quarantinedEventName
+                    )
+                }
+                try pruneRealtimeReceipts(accountID: accountID)
                 try execute(
                     """
                     INSERT INTO realtime_state(
-                        account_id, applied_cursor, pending_scopes, updated_at
-                    ) VALUES(?, ?, ?, ?)
+                        account_id, applied_cursor, pending_scopes, updated_at,
+                        reconciliation_revision
+                    ) VALUES(?, ?, ?, ?, ?)
                     ON CONFLICT(account_id) DO UPDATE SET
                         applied_cursor = excluded.applied_cursor,
                         pending_scopes = excluded.pending_scopes,
-                        updated_at = excluded.updated_at
+                        updated_at = excluded.updated_at,
+                        reconciliation_revision =
+                            excluded.reconciliation_revision
                     """,
                     bindings: [
                         .text(accountID.rawValue), .integer(cursor),
                         .blob(pendingData),
                         .double(Date().timeIntervalSince1970),
+                        .integer(nextRevision),
                     ]
                 )
                 return true
@@ -1392,90 +2169,60 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
 
     public func markRealtimeReconciled(
         accountID: AccountID,
-        scopes: Set<String>
-    ) throws {
-        let completed = try Self.validatedRealtimeScopes(scopes)
-        guard !completed.isEmpty else { return }
-        try withAccountWritePermit(accountID, denied: ()) {
-            try transaction {
-                let bindings: [DatabaseValue] = [.text(accountID.rawValue)]
-                guard let data = try blobs(
-                    """
-                    SELECT pending_scopes FROM realtime_state
-                    WHERE account_id = ?
-                    """,
-                    bindings: bindings
-                ).first else { return }
-                let existing = try Self.validatedRealtimeScopes(
-                    Set(try decode([String].self, from: data))
-                )
-                let remaining = existing.subtracting(completed).sorted()
-                try execute(
-                    """
-                    UPDATE realtime_state
-                    SET pending_scopes = ?, updated_at = ?
-                    WHERE account_id = ?
-                    """,
-                    bindings: [
-                        .blob(try encode(remaining)),
-                        .double(Date().timeIntervalSince1970),
-                        .text(accountID.rawValue),
-                    ]
-                )
-            }
-        }
-    }
-
-    public func markRealtimeReconciled(
-        accountID: AccountID,
-        scopes: Set<String>,
-        ifAppliedCursorEquals expectedCursor: Int64?
-    ) throws -> Bool {
-        guard !accountID.isEmpty, expectedCursor.map({ $0 >= 0 }) ?? true
+        scopes: Set<DurableRealtimeReconciliationScope>,
+        ifAppliedCursorEquals expectedCursor: Int64?,
+        ifCausalRevisionEquals expectedRevision: Int64
+    ) throws -> Int64? {
+        guard !accountID.isEmpty,
+              expectedCursor.map({ $0 >= 0 }) ?? true,
+              expectedRevision >= 0
         else {
             throw NexusError.invalidInput(
                 field: "account_id",
                 message: "Некорректная realtime-граница"
             )
         }
-        let completed = try Self.validatedRealtimeScopes(scopes)
-        guard !completed.isEmpty else { return true }
-        return try withAccountWritePermit(accountID, denied: false) {
+        let completed = try Self.validatedRealtimeScopes(
+            scopes,
+            maximumInputCount: Self.maximumIncomingRealtimeScopeCount
+        )
+        return try withAccountWritePermit(accountID, denied: nil) {
             try transaction {
-                let bindings: [DatabaseValue] = [.text(accountID.rawValue)]
-                let currentCursor = try optionalInteger(
-                    """
-                    SELECT applied_cursor FROM realtime_state
-                    WHERE account_id = ?
-                    """,
-                    bindings: bindings
+                guard let checkpoint = try storedRealtimeCheckpoint(
+                    accountID: accountID
+                ),
+                      checkpoint.appliedCursor == expectedCursor,
+                      checkpoint.causalRevision == expectedRevision
+                else { return nil }
+                guard !completed.isEmpty else {
+                    return checkpoint.causalRevision
+                }
+                let existing = try decodeRealtimeScopes(
+                    from: checkpoint.pendingScopesData
                 )
-                guard currentCursor == expectedCursor,
-                      let data = try blobs(
-                          """
-                          SELECT pending_scopes FROM realtime_state
-                          WHERE account_id = ?
-                          """,
-                          bindings: bindings
-                      ).first
-                else { return false }
-                let existing = try Self.validatedRealtimeScopes(
-                    Set(try decode([String].self, from: data))
+                let remaining = existing.subtracting(completed)
+                guard remaining != existing else {
+                    return checkpoint.causalRevision
+                }
+                let nextRevision = try Self.nextRealtimeCausalRevision(
+                    checkpoint.causalRevision
                 )
-                let remaining = existing.subtracting(completed).sorted()
                 try execute(
                     """
                     UPDATE realtime_state
-                    SET pending_scopes = ?, updated_at = ?
-                    WHERE account_id = ?
+                    SET pending_scopes = ?, updated_at = ?,
+                        reconciliation_revision = ?
+                    WHERE account_id = ? AND reconciliation_revision = ?
                     """,
                     bindings: [
-                        .blob(try encode(remaining)),
+                        .blob(try encodeRealtimeScopes(remaining)),
                         .double(Date().timeIntervalSince1970),
+                        .integer(nextRevision),
                         .text(accountID.rawValue),
+                        .integer(checkpoint.causalRevision),
                     ]
                 )
-                return true
+                return nextRevision
             }
         }
     }
@@ -1483,10 +2230,12 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
     public func completeRealtimeReplayReset(
         accountID: AccountID,
         reconciledCursor: Int64,
-        ifAppliedCursorEquals expectedCursor: Int64?
+        ifAppliedCursorEquals expectedCursor: Int64?,
+        ifCausalRevisionEquals expectedRevision: Int64
     ) throws -> Bool {
         guard !accountID.isEmpty, reconciledCursor >= 0,
-              expectedCursor.map({ $0 >= 0 }) ?? true
+              expectedCursor.map({ $0 >= 0 }) ?? true,
+              expectedRevision >= 0
         else {
             throw NexusError.invalidInput(
                 field: "cursor",
@@ -1495,38 +2244,33 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         }
         return try withAccountWritePermit(accountID, denied: false) {
             try transaction {
-                let bindings: [DatabaseValue] = [.text(accountID.rawValue)]
-                let currentCursor = try optionalInteger(
-                    """
-                    SELECT applied_cursor FROM realtime_state
-                    WHERE account_id = ?
-                    """,
-                    bindings: bindings
-                )
-                guard currentCursor == expectedCursor,
-                      let data = try blobs(
-                          """
-                          SELECT pending_scopes FROM realtime_state
-                          WHERE account_id = ?
-                          """,
-                          bindings: bindings
-                      ).first
+                guard let checkpoint = try storedRealtimeCheckpoint(
+                    accountID: accountID
+                ),
+                      checkpoint.appliedCursor == expectedCursor,
+                      checkpoint.causalRevision == expectedRevision
                 else { return false }
-                let pending = try Self.validatedRealtimeScopes(
-                    Set(try decode([String].self, from: data))
+                let pending = try decodeRealtimeScopes(
+                    from: checkpoint.pendingScopesData
                 )
                 guard pending == ["replay_reset"] else { return false }
+                let nextRevision = try Self.nextRealtimeCausalRevision(
+                    checkpoint.causalRevision
+                )
                 try execute(
                     """
                     UPDATE realtime_state
-                    SET applied_cursor = ?, pending_scopes = ?, updated_at = ?
-                    WHERE account_id = ?
+                    SET applied_cursor = ?, pending_scopes = ?, updated_at = ?,
+                        reconciliation_revision = ?
+                    WHERE account_id = ? AND reconciliation_revision = ?
                     """,
                     bindings: [
                         .integer(reconciledCursor),
-                        .blob(try encode([String]())),
+                        .blob(try encodeRealtimeScopes([])),
                         .double(Date().timeIntervalSince1970),
+                        .integer(nextRevision),
                         .text(accountID.rawValue),
+                        .integer(checkpoint.causalRevision),
                     ]
                 )
                 return true
@@ -1536,7 +2280,7 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
 
     public func requireRealtimeReconciliation(
         accountID: AccountID,
-        scopes: Set<String>
+        scopes: Set<DurableRealtimeReconciliationScope>
     ) throws {
         guard !accountID.isEmpty else {
             throw NexusError.invalidInput(
@@ -1544,50 +2288,336 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 message: "Некорректный идентификатор аккаунта"
             )
         }
-        let incoming = try Self.validatedRealtimeScopes(scopes)
+        let incoming = try Self.validatedRealtimeScopes(
+            scopes,
+            maximumInputCount: Self.maximumIncomingRealtimeScopeCount
+        )
         guard !incoming.isEmpty else { return }
         try withAccountWritePermit(accountID, denied: ()) {
             try transaction {
-                let existingData = try blobs(
-                    """
-                    SELECT pending_scopes FROM realtime_state
-                    WHERE account_id = ?
-                    """,
-                    bindings: [.text(accountID.rawValue)]
-                ).first
-                let existing: Set<String>
-                if let existingData {
-                    existing = try Self.validatedRealtimeScopes(
-                        Set(try decode([String].self, from: existingData))
+                let checkpoint = try storedRealtimeCheckpoint(
+                    accountID: accountID
+                )
+                let existing: Set<DurableRealtimeReconciliationScope>
+                if let checkpoint {
+                    existing = try decodeRealtimeScopes(
+                        from: checkpoint.pendingScopesData
                     )
                 } else {
                     existing = []
                 }
-                let pending = existing.union(incoming).sorted()
+                let pending = try Self.validatedRealtimeScopes(
+                    existing.union(incoming),
+                    maximumInputCount: Self.maximumDecodedRealtimeScopeCount
+                )
+                // Advance even when the union is semantically unchanged: a
+                // second control invalidation is a newer causal requirement
+                // and must defeat an older in-flight REST completion.
+                let nextRevision = try Self.nextRealtimeCausalRevision(
+                    checkpoint?.causalRevision ?? 0
+                )
                 try execute(
                     """
                     INSERT INTO realtime_state(
-                        account_id, applied_cursor, pending_scopes, updated_at
-                    ) VALUES(?, NULL, ?, ?)
+                        account_id, applied_cursor, pending_scopes, updated_at,
+                        reconciliation_revision
+                    ) VALUES(?, NULL, ?, ?, ?)
                     ON CONFLICT(account_id) DO UPDATE SET
                         pending_scopes = excluded.pending_scopes,
-                        updated_at = excluded.updated_at
+                        updated_at = excluded.updated_at,
+                        reconciliation_revision =
+                            excluded.reconciliation_revision
                     """,
                     bindings: [
-                        .text(accountID.rawValue), .blob(try encode(pending)),
+                        .text(accountID.rawValue),
+                        .blob(try encodeRealtimeScopes(pending)),
                         .double(Date().timeIntervalSince1970),
+                        .integer(nextRevision),
                     ]
                 )
             }
         }
     }
 
+    /// Replaces an account-wide message invalidation with exact durable chat
+    /// markers after the currently presented chats have refreshed. No message,
+    /// draft or outbox row is removed. If the exact representation would
+    /// exceed the storage bound, the broad marker deliberately remains.
+    public func markBroadRealtimeMessagesReconciled(
+        accountID: AccountID,
+        refreshedChatIDs: Set<ChatID>,
+        ifAppliedCursorEquals expectedCursor: Int64?,
+        ifCausalRevisionEquals expectedRevision: Int64
+    ) throws -> BroadRealtimeMessagesReconciliationResult {
+        guard !accountID.isEmpty,
+              expectedCursor.map({ $0 >= 0 }) ?? true,
+              expectedRevision >= 0,
+              refreshedChatIDs.count <= Self.maximumPendingRealtimeScopeCount
+        else { throw DatabaseError.decode }
+        let refreshed = try Set(refreshedChatIDs.map { chatID in
+            try Self.validatedRealtimeChatID(chatID)
+        })
+        return try withAccountWritePermit(
+            accountID,
+            denied: .checkpointConflict
+        ) {
+            try transaction {
+                guard let checkpoint = try storedRealtimeCheckpoint(
+                    accountID: accountID
+                ),
+                      checkpoint.appliedCursor == expectedCursor,
+                      checkpoint.causalRevision == expectedRevision
+                else { return .checkpointConflict }
+                var pending = try decodeRealtimeScopes(
+                    from: checkpoint.pendingScopesData
+                )
+                let broad = DurableRealtimeReconciliationScope("messages")
+                guard pending.contains(broad) else {
+                    return .alreadyReconciled(
+                        causalRevision: checkpoint.causalRevision
+                    )
+                }
+
+                let cachedChatIDs = try strings(
+                    """
+                    SELECT chat_id FROM chats WHERE account_id = ?
+                    UNION
+                    SELECT chat_id FROM messages WHERE account_id = ?
+                    ORDER BY chat_id ASC
+                    LIMIT ?
+                    """,
+                    bindings: [
+                        .text(accountID.rawValue),
+                        .text(accountID.rawValue),
+                        .integer(Int64(
+                            Self.maximumPendingRealtimeScopeCount + 1
+                        )),
+                    ]
+                )
+                // LIMIT max+1 is a completeness probe, not a candidate page.
+                // Never subtract refreshed chats from a truncated result: a
+                // later row would otherwise lose its only stale marker.
+                guard cachedChatIDs.count
+                    <= Self.maximumPendingRealtimeScopeCount
+                else {
+                    return .retainedDueToScopeLimit(
+                        causalRevision: checkpoint.causalRevision
+                    )
+                }
+                let remainingChatIDs = try cachedChatIDs.compactMap {
+                    rawValue -> ChatID? in
+                    let chatID = try Self.validatedRealtimeChatID(
+                        ChatID(rawValue)
+                    )
+                    return refreshed.contains(chatID) ? nil : chatID
+                }
+                let otherScopes = pending.filter { $0 != broad }
+                guard otherScopes.count + remainingChatIDs.count
+                    <= Self.maximumPendingRealtimeScopeCount
+                else {
+                    return .retainedDueToScopeLimit(
+                        causalRevision: checkpoint.causalRevision
+                    )
+                }
+
+                pending.remove(broad)
+                pending.formUnion(remainingChatIDs.map {
+                    DurableRealtimeReconciliationScope.messages(chatID: $0)
+                })
+                pending = try Self.validatedRealtimeScopes(
+                    pending,
+                    maximumInputCount: Self.maximumDecodedRealtimeScopeCount
+                )
+                guard pending.count <= Self.maximumPendingRealtimeScopeCount,
+                      !pending.contains(broad)
+                else {
+                    return .retainedDueToScopeLimit(
+                        causalRevision: checkpoint.causalRevision
+                    )
+                }
+                let nextRevision = try Self.nextRealtimeCausalRevision(
+                    checkpoint.causalRevision
+                )
+                try execute(
+                    """
+                    UPDATE realtime_state
+                    SET pending_scopes = ?, updated_at = ?,
+                        reconciliation_revision = ?
+                    WHERE account_id = ? AND reconciliation_revision = ?
+                    """,
+                    bindings: [
+                        .blob(try encodeRealtimeScopes(pending)),
+                        .double(Date().timeIntervalSince1970),
+                        .integer(nextRevision),
+                        .text(accountID.rawValue),
+                        .integer(checkpoint.causalRevision),
+                    ]
+                )
+                return .applied(causalRevision: nextRevision)
+            }
+        }
+    }
+
+    public func realtimeQuarantinedEvents(
+        accountID: AccountID
+    ) throws -> [RealtimeQuarantinedEvent] {
+        guard !accountID.isEmpty else { throw DatabaseError.decode }
+        let db = try database()
+        var statement: OpaquePointer?
+        let sql = """
+            SELECT event_id, realtime_cursor, event_name
+            FROM realtime_quarantine
+            WHERE account_id = ?
+            ORDER BY realtime_cursor ASC, event_id ASC
+            LIMIT ?
+            """
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind([
+            .text(accountID.rawValue),
+            .integer(Int64(Self.maximumRealtimeQuarantineCount)),
+        ], to: statement)
+        var result: [RealtimeQuarantinedEvent] = []
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return result }
+            guard step == SQLITE_ROW,
+                  let eventID = sqliteText(statement, column: 0),
+                  let eventName = sqliteText(statement, column: 2)
+            else { throw DatabaseError.decode }
+            let cursor = sqlite3_column_int64(statement, 1)
+            guard !eventID.isEmpty,
+                  eventID.utf8.count <= 256,
+                  !eventID.unicodeScalars.contains(where: {
+                      CharacterSet.controlCharacters.contains($0)
+                  }),
+                  cursor >= 0,
+                  try Self.validatedQuarantinedEventName(eventName)
+                    == eventName
+            else { throw DatabaseError.decode }
+            result.append(RealtimeQuarantinedEvent(
+                eventID: EventID(eventID),
+                cursor: cursor,
+                eventName: eventName
+            ))
+        }
+    }
+
+    public func realtimeReceiptCount(accountID: AccountID) throws -> Int {
+        guard !accountID.isEmpty else { throw DatabaseError.decode }
+        return Int(try integer(
+            """
+            SELECT COUNT(*) FROM processed_events
+            WHERE account_id = ? AND realtime_cursor IS NOT NULL
+            """,
+            bindings: [.text(accountID.rawValue)]
+        ))
+    }
+
+    private func recordRealtimeQuarantine(
+        accountID: AccountID,
+        eventID: EventID,
+        cursor: Int64,
+        eventName: String
+    ) throws {
+        try execute(
+            """
+            INSERT INTO realtime_quarantine(
+                account_id, event_id, realtime_cursor, event_name, observed_at
+            ) VALUES(?, ?, ?, ?, ?)
+            """,
+            bindings: [
+                .text(accountID.rawValue), .text(eventID.rawValue),
+                .integer(cursor), .text(eventName),
+                .double(Date().timeIntervalSince1970),
+            ]
+        )
+        try execute(
+            """
+            DELETE FROM realtime_quarantine
+            WHERE account_id = ? AND event_id NOT IN (
+                SELECT event_id FROM realtime_quarantine
+                WHERE account_id = ?
+                ORDER BY realtime_cursor DESC, event_id DESC
+                LIMIT ?
+            )
+            """,
+            bindings: [
+                .text(accountID.rawValue), .text(accountID.rawValue),
+                .integer(Int64(Self.maximumRealtimeQuarantineCount)),
+            ]
+        )
+    }
+
+    private func pruneRealtimeReceipts(accountID: AccountID) throws {
+        // The cumulative applied cursor remains the integrity boundary. This
+        // window exists only to recognize recent exact event-ID replays; an
+        // event at or behind an applied cursor is still rejected after its
+        // receipt ages out. Generic DurableEventStore receipts carry NULL and
+        // are intentionally outside this retention policy.
+        try execute(
+            """
+            DELETE FROM processed_events
+            WHERE account_id = ? AND realtime_cursor IS NOT NULL
+              AND event_id NOT IN (
+                  SELECT event_id FROM processed_events
+                  WHERE account_id = ? AND realtime_cursor IS NOT NULL
+                  ORDER BY realtime_cursor DESC, event_id DESC
+                  LIMIT ?
+              )
+            """,
+            bindings: [
+                .text(accountID.rawValue), .text(accountID.rawValue),
+                .integer(Int64(Self.maximumRealtimeReceiptCount)),
+            ]
+        )
+    }
+
+    private func decodeRealtimeScopes(
+        from data: Data
+    ) throws -> Set<DurableRealtimeReconciliationScope> {
+        guard data.count <= Self.maximumRealtimeScopeBlobBytes else {
+            throw DatabaseError.decode
+        }
+        let decoded = try decode(
+            [DurableRealtimeReconciliationScope].self,
+            from: data
+        )
+        return try Self.validatedRealtimeScopes(
+            Set(decoded),
+            maximumInputCount: Self.maximumDecodedRealtimeScopeCount
+        )
+    }
+
+    private func encodeRealtimeScopes(
+        _ values: Set<DurableRealtimeReconciliationScope>
+    ) throws -> Data {
+        let sorted = values.sorted { lhs, rhs in
+            Self.realtimeScopeSortKey(lhs) < Self.realtimeScopeSortKey(rhs)
+        }
+        let data = try encode(sorted)
+        guard data.count <= Self.maximumRealtimeScopeBlobBytes else {
+            throw DatabaseError.decode
+        }
+        return data
+    }
+
     private static func validatedRealtimeScopes(
-        _ values: Set<String>
-    ) throws -> Set<String> {
-        guard values.count <= 32 else { throw DatabaseError.decode }
-        var result = Set<String>()
-        for value in values {
+        _ values: Set<DurableRealtimeReconciliationScope>,
+        maximumInputCount: Int
+    ) throws -> Set<DurableRealtimeReconciliationScope> {
+        guard values.count <= maximumInputCount else {
+            throw DatabaseError.decode
+        }
+        var result = Set<DurableRealtimeReconciliationScope>()
+        for scope in values {
+            let value = scope.projection
             let normalized = value.lowercased()
             guard value == value.trimmingCharacters(
                 in: .whitespacesAndNewlines
@@ -1600,9 +2630,98 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                         "abcdefghijklmnopqrstuvwxyz0123456789_.:-"
                 ).contains(scalar)
             }) else { throw DatabaseError.decode }
-            result.insert(normalized)
+            let normalizedScope: DurableRealtimeReconciliationScope
+            switch scope.entity {
+            case nil:
+                normalizedScope = DurableRealtimeReconciliationScope(normalized)
+            case let .chat(chatID) where normalized == "messages":
+                normalizedScope = .messages(
+                    chatID: try validatedRealtimeChatID(chatID)
+                )
+            case .chat:
+                throw DatabaseError.decode
+            }
+            result.insert(normalizedScope)
+        }
+
+        let broadProjections = Set(result.compactMap {
+            $0.isBroad ? $0.projection : nil
+        })
+        result = Set(result.filter {
+            $0.isBroad || !broadProjections.contains($0.projection)
+        })
+
+        if result.count > maximumPendingRealtimeScopeCount {
+            let entityProjections = Set(result.compactMap {
+                $0.entity == nil ? nil : $0.projection
+            })
+            result = Set(result.filter { $0.entity == nil })
+            result.formUnion(entityProjections.map {
+                DurableRealtimeReconciliationScope($0)
+            })
+        }
+
+        if result.count > maximumPendingRealtimeScopeCount {
+            let known = Set([
+                "profile", "chats", "messages", "unread", "sessions",
+                "settings", "stories", "stickers", "gifs",
+                "replay_reset", "future_projections",
+            ])
+            let retainsFutureEvidence = result.contains {
+                !known.contains($0.projection)
+            }
+            result = Set(result.filter {
+                $0.isBroad && known.contains($0.projection)
+            })
+            if retainsFutureEvidence {
+                result.insert("future_projections")
+            }
+        }
+        guard result.count <= maximumPendingRealtimeScopeCount else {
+            throw DatabaseError.decode
         }
         return result
+    }
+
+    private static func validatedRealtimeChatID(
+        _ chatID: ChatID
+    ) throws -> ChatID {
+        let value = chatID.rawValue
+        guard !value.isEmpty,
+              value == value.trimmingCharacters(in: .whitespacesAndNewlines),
+              value.utf8.count <= maximumRealtimeEntityIdentifierBytes,
+              !value.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              })
+        else { throw DatabaseError.decode }
+        // This opaque value is encoded in a JSON blob and used only as a bound
+        // SQLite parameter. It is never interpolated into SQL or a file path.
+        return chatID
+    }
+
+    private static func validatedQuarantinedEventName(
+        _ value: String?
+    ) throws -> String? {
+        guard let value else { return nil }
+        guard !value.isEmpty,
+              value == value.trimmingCharacters(in: .whitespacesAndNewlines),
+              value == value.lowercased(),
+              value.utf8.count <= 64,
+              value.unicodeScalars.allSatisfy({ scalar in
+                  CharacterSet(
+                      charactersIn:
+                          "abcdefghijklmnopqrstuvwxyz0123456789_.:-"
+                  ).contains(scalar)
+              })
+        else { throw DatabaseError.decode }
+        return value
+    }
+
+    private static func realtimeScopeSortKey(
+        _ scope: DurableRealtimeReconciliationScope
+    ) -> String {
+        let entity = scope.chatID?.rawValue ?? ""
+        return "\(scope.projection)\u{1F}\(scope.isBroad ? "0" : "1")\u{1F}\(entity)"
     }
 
     private func readSpecialMediaContext(
@@ -1825,17 +2944,765 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         return Data(bytes: bytes, count: count)
     }
 
-    private static func configure(_ db: OpaquePointer) throws {
-        sqlite3_busy_timeout(db, 5_000)
+    private func prepareOrdinaryAttachmentAccountDirectory(
+        accountID: AccountID
+    ) throws -> URL {
+        if let existing = try ordinaryAttachmentAccountDirectory(
+            accountID: accountID
+        ) {
+            return try Self.requireOwnedAttachmentAccountDirectory(
+                existing,
+                root: ordinaryAttachmentRoot,
+                create: true
+            )
+        }
+        let name = "account-\(UUID().uuidString.lowercased())"
+        let directory = ordinaryAttachmentRoot.appendingPathComponent(
+            name,
+            isDirectory: true
+        ).standardizedFileURL
+        _ = try Self.requireOwnedAttachmentAccountDirectory(
+            directory,
+            root: ordinaryAttachmentRoot,
+            create: true
+        )
+        do {
+            try execute(
+                """
+                INSERT INTO ordinary_attachment_accounts(
+                    account_id, directory_name, created_at
+                ) VALUES(?, ?, ?)
+                """,
+                bindings: [
+                    .text(accountID.rawValue),
+                    .text(name),
+                    .double(Date().timeIntervalSince1970),
+                ]
+            )
+        } catch {
+            Self.discardOwnedAttachmentDirectory(
+                directory,
+                root: ordinaryAttachmentRoot
+            )
+            throw error
+        }
+        return directory
+    }
+
+    private func ordinaryAttachmentAccountDirectory(
+        accountID: AccountID
+    ) throws -> URL? {
+        guard let directory = try ordinaryAttachmentAccountDirectoryCandidate(
+            accountID: accountID
+        ) else { return nil }
+        return try Self.requireOwnedAttachmentAccountDirectory(
+            directory,
+            root: ordinaryAttachmentRoot,
+            create: false
+        )
+    }
+
+    private func ordinaryAttachmentAccountDirectoryCandidate(
+        accountID: AccountID
+    ) throws -> URL? {
+        guard let name = try text(
+            """
+            SELECT directory_name FROM ordinary_attachment_accounts
+            WHERE account_id = ? LIMIT 1
+            """,
+            bindings: [.text(accountID.rawValue)]
+        ), Self.isGeneratedAccountDirectoryName(name) else { return nil }
+        let directory = ordinaryAttachmentRoot.appendingPathComponent(
+            name,
+            isDirectory: true
+        ).standardizedFileURL
+        guard directory.deletingLastPathComponent()
+                == ordinaryAttachmentRoot.standardizedFileURL
+        else { return nil }
+        return directory
+    }
+
+    private func ordinaryAttachmentAccountDirectoryCandidates() throws
+        -> [URL]
+    {
+        try strings(
+            "SELECT directory_name FROM ordinary_attachment_accounts",
+            bindings: []
+        ).compactMap { name in
+            guard Self.isGeneratedAccountDirectoryName(name) else {
+                return nil
+            }
+            let directory = ordinaryAttachmentRoot.appendingPathComponent(
+                name,
+                isDirectory: true
+            ).standardizedFileURL
+            guard directory.deletingLastPathComponent()
+                    == ordinaryAttachmentRoot.standardizedFileURL
+            else { return nil }
+            return directory
+        }
+    }
+
+    private func ordinaryAttachmentRows(
+        accountID: AccountID,
+        chatID: ChatID?,
+        clientMessageID: ClientMessageID? = nil,
+        requireExistingDirectory: Bool = true
+    ) throws -> [OrdinaryAttachmentOutboxRecord] {
+        let directory: URL
+        if requireExistingDirectory {
+            guard let existing = try ordinaryAttachmentAccountDirectory(
+                accountID: accountID
+            ) else { return [] }
+            directory = existing
+        } else {
+            guard let candidate = try
+                ordinaryAttachmentAccountDirectoryCandidate(
+                    accountID: accountID
+                )
+            else { return [] }
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                directory = try Self.requireOwnedAttachmentAccountDirectory(
+                    candidate,
+                    root: ordinaryAttachmentRoot,
+                    create: false
+                )
+            } else {
+                directory = candidate
+            }
+        }
+        var sql = """
+            SELECT o.chat_id, o.client_id, o.staged_name, o.byte_count,
+                   o.payload, m.payload
+            FROM ordinary_attachment_outbox o
+            LEFT JOIN messages m
+              ON m.account_id = o.account_id
+             AND m.chat_id = o.chat_id
+             AND m.client_id = o.client_id
+            WHERE o.account_id = ?
+            """
+        var bindings: [DatabaseValue] = [.text(accountID.rawValue)]
+        if let chatID {
+            sql += " AND o.chat_id = ?"
+            bindings.append(.text(chatID.rawValue))
+        }
+        if let clientMessageID {
+            sql += " AND o.client_id = ?"
+            bindings.append(.text(clientMessageID.rawValue))
+        }
+        sql += " ORDER BY o.created_at, o.client_id"
+
+        let db = try database()
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(bindings, to: statement)
+        var records: [OrdinaryAttachmentOutboxRecord] = []
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return records }
+            guard step == SQLITE_ROW,
+                  let chatRaw = sqliteText(statement, column: 0),
+                  let clientRaw = sqliteText(statement, column: 1),
+                  let stagedName = sqliteText(statement, column: 2),
+                  let payload = sqliteBlob(statement, column: 4),
+                  Self.isGeneratedAttachmentName(stagedName)
+            else { throw DatabaseError.decode }
+            let byteCount = sqlite3_column_int64(statement, 3)
+            guard byteCount > 0,
+                  byteCount <= Self.maximumOrdinaryAttachmentBytes,
+                  !payload.isEmpty,
+                  payload.count <= Self.maximumOrdinaryAttachmentPayloadBytes
+            else { throw DatabaseError.decode }
+            let fileURL = directory.appendingPathComponent(stagedName)
+                .standardizedFileURL
+            guard fileURL.deletingLastPathComponent() == directory else {
+                throw DatabaseError.decode
+            }
+            let persistedMessage: Message?
+            if let persistedPayload = sqliteBlob(statement, column: 5) {
+                let decoded = try decode(
+                    Message.self,
+                    from: persistedPayload
+                )
+                guard decoded.accountID == accountID,
+                      decoded.chatID == ChatID(chatRaw),
+                      decoded.clientMessageID == ClientMessageID(clientRaw)
+                else { throw DatabaseError.decode }
+                persistedMessage = decoded
+            } else {
+                persistedMessage = nil
+            }
+            records.append(OrdinaryAttachmentOutboxRecord(
+                accountID: accountID,
+                chatID: ChatID(chatRaw),
+                clientMessageID: ClientMessageID(clientRaw),
+                fileURL: fileURL,
+                byteCount: byteCount,
+                payload: payload,
+                persistedMessage: persistedMessage
+            ))
+        }
+    }
+
+    private static func prepareOrdinaryAttachmentRoot(
+        databasePath: String
+    ) throws -> URL {
+        let root: URL
+        if databasePath == ":memory:" {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent(
+                    "NexusAttachmentOutbox-memory-\(UUID().uuidString.lowercased())",
+                    isDirectory: true
+                )
+        } else {
+            let databaseURL = URL(fileURLWithPath: databasePath)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+            let digest = SHA256.hash(data: Data(databaseURL.path.utf8))
+                .prefix(16)
+                .map { String(format: "%02x", $0) }
+                .joined()
+            root = databaseURL.deletingLastPathComponent()
+                .appendingPathComponent(
+                    "NexusAttachmentOutbox-\(digest)",
+                    isDirectory: true
+                )
+        }
+        #if os(iOS)
+        let rootAttributes: [FileAttributeKey: Any]? = [
+            .protectionKey:
+                FileProtectionType.completeUntilFirstUserAuthentication,
+        ]
+        #else
+        let rootAttributes: [FileAttributeKey: Any]? = nil
+        #endif
+        try FileManager.default.createDirectory(
+            at: root,
+            withIntermediateDirectories: true,
+            attributes: rootAttributes
+        )
+        var ownedRoot = root.standardizedFileURL
+        let ownership = try ownedRoot.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey,
+        ])
+        guard ownership.isDirectory == true,
+              ownership.isSymbolicLink != true
+        else {
+            throw DatabaseError.open(
+                code: SQLITE_CANTOPEN,
+                message: "Unsafe ordinary attachment storage"
+            )
+        }
+        var backupValues = URLResourceValues()
+        backupValues.isExcludedFromBackup = true
+        try ownedRoot.setResourceValues(backupValues)
+        let values = try ownedRoot.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey, .isExcludedFromBackupKey,
+        ])
+        guard values.isDirectory == true,
+              values.isSymbolicLink != true,
+              values.isExcludedFromBackup == true
+        else {
+            throw DatabaseError.open(
+                code: SQLITE_CANTOPEN,
+                message: "Unsafe ordinary attachment storage"
+            )
+        }
+        return ownedRoot
+    }
+
+    private static func discardOwnedInMemoryAttachmentRoot(_ root: URL) {
+        let value = root.standardizedFileURL
+        let expectedParent = FileManager.default.temporaryDirectory
+            .standardizedFileURL
+        let name = value.lastPathComponent
+        guard value.deletingLastPathComponent() == expectedParent,
+              name.hasPrefix("NexusAttachmentOutbox-memory-"),
+              UUID(uuidString: String(name.dropFirst(29))) != nil,
+              let attributes = try? value.resourceValues(forKeys: [
+                .isDirectoryKey, .isSymbolicLinkKey,
+              ]),
+              attributes.isDirectory == true,
+              attributes.isSymbolicLink != true
+        else { return }
+        guard let directories = try? FileManager.default.contentsOfDirectory(
+            at: value,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for directory in directories {
+            discardOwnedAttachmentDirectory(directory, root: value)
+        }
+        guard (try? FileManager.default.contentsOfDirectory(
+            atPath: value.path
+        ).isEmpty) == true else { return }
+        try? FileManager.default.removeItem(at: value)
+    }
+
+    private static func requireOwnedAttachmentAccountDirectory(
+        _ directory: URL,
+        root: URL,
+        create: Bool
+    ) throws -> URL {
+        let value = directory.standardizedFileURL
+        guard value.deletingLastPathComponent() == root.standardizedFileURL,
+              isGeneratedAccountDirectoryName(value.lastPathComponent)
+        else { throw DatabaseError.decode }
+        if create && !FileManager.default.fileExists(atPath: value.path) {
+            try FileManager.default.createDirectory(
+                at: value,
+                withIntermediateDirectories: false
+            )
+        }
+        let attributes = try value.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey,
+        ])
+        guard attributes.isDirectory == true,
+              attributes.isSymbolicLink != true,
+              value.resolvingSymlinksInPath().deletingLastPathComponent()
+                == root.resolvingSymlinksInPath()
+        else { throw DatabaseError.decode }
+        #if os(iOS)
+        let expected = FileProtectionType.complete
+        try FileManager.default.setAttributes(
+            [.protectionKey: expected],
+            ofItemAtPath: value.path
+        )
+        let protectedAttributes = try FileManager.default.attributesOfItem(
+            atPath: value.path
+        )
+        guard protectedAttributes[.protectionKey] as? FileProtectionType
+                == expected
+        else { throw DatabaseError.decode }
+        #else
+        // FileProtectionType is an iOS contract. Normalizing old macOS test
+        // directories prevents the attribute from denying direct/atomic test
+        // writes while leaving the iOS parent-before-copy boundary unchanged.
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.none],
+            ofItemAtPath: value.path
+        )
+        #endif
+        return value
+    }
+
+    private static func copyOrdinaryAttachment(
+        from source: URL,
+        to destination: URL,
+        expectedByteCount: Int64
+    ) throws {
+        guard source.isFileURL else { throw DatabaseError.decode }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let before = try source.resourceValues(forKeys: [
+            .isRegularFileKey, .isReadableKey, .isSymbolicLinkKey, .fileSizeKey,
+        ])
+        guard before.isRegularFile == true,
+              before.isReadable != false,
+              before.isSymbolicLink != true,
+              Int64(before.fileSize ?? 0) == expectedByteCount
+        else { throw DatabaseError.decode }
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+            let copied = try destination.resourceValues(forKeys: [
+                .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey,
+            ])
+            let after = try source.resourceValues(forKeys: [.fileSizeKey])
+            guard copied.isRegularFile == true,
+                  copied.isSymbolicLink != true,
+                  Int64(copied.fileSize ?? 0) == expectedByteCount,
+                  Int64(after.fileSize ?? 0) == expectedByteCount
+            else { throw DatabaseError.decode }
+            #if os(iOS)
+            try FileManager.default.setAttributes(
+                [.protectionKey: FileProtectionType.complete],
+                ofItemAtPath: destination.path
+            )
+            #endif
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    private static func discardOwnedAttachmentFile(
+        _ fileURL: URL,
+        accountDirectory: URL,
+        root: URL
+    ) {
+        guard (try? requireOwnedAttachmentAccountDirectory(
+            accountDirectory,
+            root: root,
+            create: false
+        )) != nil else { return }
+        let file = fileURL.standardizedFileURL
+        guard file.deletingLastPathComponent()
+                == accountDirectory.standardizedFileURL,
+              isGeneratedAttachmentName(file.lastPathComponent)
+        else { return }
+        guard let values = try? file.resourceValues(forKeys: [
+            .isRegularFileKey, .isSymbolicLinkKey,
+        ]), values.isRegularFile == true, values.isSymbolicLink != true
+        else { return }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    private static func discardOwnedAttachmentDirectory(
+        _ directory: URL,
+        root: URL
+    ) {
+        guard let owned = try? requireOwnedAttachmentAccountDirectory(
+            directory,
+            root: root,
+            create: false
+        ), let children = try? FileManager.default.contentsOfDirectory(
+            at: owned,
+            includingPropertiesForKeys: [
+                .isRegularFileKey, .isSymbolicLinkKey,
+            ],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        for child in children {
+            discardOwnedAttachmentFile(
+                child,
+                accountDirectory: owned,
+                root: root
+            )
+        }
+        guard (try? FileManager.default.contentsOfDirectory(
+            atPath: owned.path
+        ).isEmpty) == true else { return }
+        try? FileManager.default.removeItem(at: owned)
+    }
+
+    private static func ownedAttachmentAccountDirectories(root: URL) -> [URL] {
+        guard let values = try? root.resourceValues(forKeys: [
+            .isDirectoryKey, .isSymbolicLinkKey,
+        ]), values.isDirectory == true, values.isSymbolicLink != true,
+              let directories = try? FileManager.default.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [
+                    .isDirectoryKey, .isSymbolicLinkKey,
+                ],
+                options: [.skipsHiddenFiles]
+              )
+        else { return [] }
+        return directories.filter { directory in
+            guard isGeneratedAccountDirectoryName(
+                directory.lastPathComponent
+            ), let attributes = try? directory.resourceValues(forKeys: [
+                .isDirectoryKey, .isSymbolicLinkKey,
+            ]) else { return false }
+            return attributes.isDirectory == true
+                && attributes.isSymbolicLink != true
+                && directory.standardizedFileURL.deletingLastPathComponent()
+                    == root.standardizedFileURL
+        }
+    }
+
+    private static func isGeneratedAccountDirectoryName(_ value: String)
+        -> Bool
+    {
+        guard value.hasPrefix("account-") else { return false }
+        return UUID(uuidString: String(value.dropFirst(8))) != nil
+    }
+
+    private static func isGeneratedAttachmentName(_ value: String) -> Bool {
+        guard value.hasPrefix("attachment-") else { return false }
+        return UUID(uuidString: String(value.dropFirst(11))) != nil
+    }
+
+    private static func cleanupOrdinaryAttachmentOrphans(
+        _ db: OpaquePointer,
+        root: URL
+    ) throws {
+        let active = try ordinaryAttachmentOwnership(db)
+        guard let directories = try? FileManager.default.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: [
+                .isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey,
+            ],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let cutoff = Date().addingTimeInterval(-ordinaryAttachmentOrphanGrace)
+        for directory in directories {
+            let name = directory.lastPathComponent
+            guard isGeneratedAccountDirectoryName(name),
+                  let values = try? directory.resourceValues(forKeys: [
+                    .isDirectoryKey, .isSymbolicLinkKey,
+                    .contentModificationDateKey,
+                  ]),
+                  values.isDirectory == true,
+                  values.isSymbolicLink != true
+            else { continue }
+            let activeFiles = active[name]
+            guard let files = try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [
+                    .isRegularFileKey, .isSymbolicLinkKey,
+                    .contentModificationDateKey,
+                ],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for file in files {
+                guard isGeneratedAttachmentName(file.lastPathComponent),
+                      activeFiles?.contains(file.lastPathComponent) != true,
+                      let fileValues = try? file.resourceValues(forKeys: [
+                        .isRegularFileKey, .isSymbolicLinkKey,
+                        .contentModificationDateKey,
+                      ]),
+                      fileValues.isRegularFile == true,
+                      fileValues.isSymbolicLink != true,
+                      (fileValues.contentModificationDate ?? .distantFuture)
+                        < cutoff
+                else { continue }
+                try? FileManager.default.removeItem(at: file)
+            }
+            if activeFiles == nil,
+               (values.contentModificationDate ?? .distantFuture) < cutoff
+            {
+                discardOwnedAttachmentDirectory(directory, root: root)
+            }
+        }
+    }
+
+    private static func ordinaryAttachmentOwnership(
+        _ db: OpaquePointer
+    ) throws -> [String: Set<String>] {
+        let sql = """
+            SELECT a.directory_name, o.staged_name
+            FROM ordinary_attachment_accounts a
+            LEFT JOIN ordinary_attachment_outbox o
+              ON o.account_id = a.account_id
+            """
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        var result: [String: Set<String>] = [:]
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return result }
+            guard step == SQLITE_ROW,
+                  let directoryBytes = sqlite3_column_text(statement, 0)
+            else { throw DatabaseError.decode }
+            let directory = String(cString: directoryBytes)
+            if result[directory] == nil { result[directory] = [] }
+            if let fileBytes = sqlite3_column_text(statement, 1) {
+                result[directory, default: []].insert(
+                    String(cString: fileBytes)
+                )
+            }
+        }
+    }
+
+    private static func configure(
+        _ db: OpaquePointer,
+        usesPersistentFile: Bool
+    ) throws {
+        let busyStatus = sqlite3_busy_timeout(db, 5_000)
+        guard busyStatus == SQLITE_OK else {
+            throw DatabaseError.execute(
+                code: busyStatus,
+                message: String(cString: sqlite3_errmsg(db)),
+                sql: "sqlite3_busy_timeout"
+            )
+        }
         try execute(db, "PRAGMA foreign_keys = ON")
+        try execute(db, "PRAGMA secure_delete = ON")
+        try execute(db, "PRAGMA trusted_schema = OFF")
+        try execute(db, "PRAGMA mmap_size = 0")
+        try execute(db, "PRAGMA cell_size_check = ON")
         try execute(db, "PRAGMA journal_mode = WAL")
         try execute(db, "PRAGMA synchronous = NORMAL")
         try execute(db, "PRAGMA temp_store = MEMORY")
+        let snapshot = try privacyConfigurationSnapshot(db)
+        guard snapshot.foreignKeysEnabled,
+              snapshot.secureDeleteEnabled,
+              !snapshot.trustedSchemaEnabled,
+              snapshot.cellSizeCheckEnabled,
+              snapshot.synchronousMode == 1,
+              snapshot.temporaryStoreMode == 2,
+              usesPersistentFile
+                ? snapshot.memoryMapSize == 0
+                    && snapshot.journalMode == "wal"
+                : snapshot.memoryMapSize == nil
+                    && snapshot.journalMode == "memory"
+        else {
+            throw DatabaseError.execute(
+                code: SQLITE_ERROR,
+                message: "Required SQLite privacy configuration is unavailable",
+                sql: "PRAGMA privacy configuration"
+            )
+        }
+    }
+
+    private static func privacyConfigurationSnapshot(
+        _ db: OpaquePointer
+    ) throws -> SQLitePrivacyConfigurationSnapshot {
+        SQLitePrivacyConfigurationSnapshot(
+            foreignKeysEnabled: try pragmaInteger(
+                db,
+                sql: "PRAGMA foreign_keys"
+            ) == 1,
+            secureDeleteEnabled: try pragmaInteger(
+                db,
+                sql: "PRAGMA secure_delete"
+            ) == 1,
+            trustedSchemaEnabled: try pragmaInteger(
+                db,
+                sql: "PRAGMA trusted_schema"
+            ) == 1,
+            memoryMapSize: try pragmaOptionalInteger(
+                db,
+                sql: "PRAGMA mmap_size"
+            ),
+            cellSizeCheckEnabled: try pragmaInteger(
+                db,
+                sql: "PRAGMA cell_size_check"
+            ) == 1,
+            journalMode: try pragmaText(
+                db,
+                sql: "PRAGMA journal_mode"
+            ).lowercased(),
+            synchronousMode: try pragmaInteger(
+                db,
+                sql: "PRAGMA synchronous"
+            ),
+            temporaryStoreMode: try pragmaInteger(
+                db,
+                sql: "PRAGMA temp_store"
+            )
+        )
+    }
+
+    private static func pragmaInteger(
+        _ db: OpaquePointer,
+        sql: String
+    ) throws -> Int64 {
+        guard let value = try pragmaOptionalInteger(db, sql: sql) else {
+            throw DatabaseError.execute(
+                code: SQLITE_ERROR,
+                message: "Required SQLite pragma is unavailable",
+                sql: sql
+            )
+        }
+        return value
+    }
+
+    private static func pragmaOptionalInteger(
+        _ db: OpaquePointer,
+        sql: String
+    ) throws -> Int64? {
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        let step = sqlite3_step(statement)
+        if step == SQLITE_DONE { return nil }
+        guard step == SQLITE_ROW,
+              sqlite3_column_type(statement, 0) == SQLITE_INTEGER
+        else {
+            throw DatabaseError.execute(
+                code: step,
+                message: String(cString: sqlite3_errmsg(db)),
+                sql: sql
+            )
+        }
+        return sqlite3_column_int64(statement, 0)
+    }
+
+    private static func pragmaText(
+        _ db: OpaquePointer,
+        sql: String
+    ) throws -> String {
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        let step = sqlite3_step(statement)
+        guard step == SQLITE_ROW,
+              let bytes = sqlite3_column_text(statement, 0)
+        else {
+            throw DatabaseError.execute(
+                code: step,
+                message: String(cString: sqlite3_errmsg(db)),
+                sql: sql
+            )
+        }
+        return String(cString: bytes)
+    }
+
+    private static func rejectVirtualTables(_ db: OpaquePointer) throws {
+        let count = try scalarInteger(
+            db,
+            sql: """
+                SELECT COUNT(*)
+                FROM sqlite_master
+                WHERE type = 'table'
+                  AND lower(ltrim(sql)) LIKE 'create virtual table%'
+                """
+        )
+        guard count == 0 else {
+            throw DatabaseError.execute(
+                code: SQLITE_SCHEMA,
+                message: "Virtual tables are outside the secure-delete model",
+                sql: "sqlite_master virtual-table audit"
+            )
+        }
+    }
+
+    private static func scalarInteger(
+        _ db: OpaquePointer,
+        sql: String
+    ) throws -> Int64 {
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        let step = sqlite3_step(statement)
+        guard step == SQLITE_ROW,
+              sqlite3_column_type(statement, 0) == SQLITE_INTEGER
+        else {
+            throw DatabaseError.execute(
+                code: step,
+                message: String(cString: sqlite3_errmsg(db)),
+                sql: sql
+            )
+        }
+        return sqlite3_column_int64(statement, 0)
     }
 
     private static func migrate(_ db: OpaquePointer) throws {
         var version = pragmaVersion(db)
-        guard version <= 6 else {
+        guard version <= 10 else {
             throw DatabaseError.unsupportedSchema(version)
         }
         if version < 1 {
@@ -2075,6 +3942,176 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 throw error
             }
         }
+        if version < 7 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(
+                    db,
+                    """
+                    CREATE TABLE IF NOT EXISTS ordinary_attachment_accounts(
+                        account_id TEXT NOT NULL PRIMARY KEY,
+                        directory_name TEXT NOT NULL UNIQUE,
+                        created_at REAL NOT NULL,
+                        CHECK(length(account_id) BETWEEN 1 AND 512),
+                        CHECK(length(directory_name) = 44)
+                    ) WITHOUT ROWID;
+
+                    CREATE TABLE IF NOT EXISTS ordinary_attachment_outbox(
+                        account_id TEXT NOT NULL,
+                        chat_id TEXT NOT NULL,
+                        client_id TEXT NOT NULL,
+                        staged_name TEXT NOT NULL UNIQUE,
+                        byte_count INTEGER NOT NULL
+                            CHECK(byte_count BETWEEN 1 AND 104857600),
+                        payload BLOB NOT NULL,
+                        created_at REAL NOT NULL,
+                        PRIMARY KEY(account_id, chat_id, client_id),
+                        FOREIGN KEY(account_id)
+                            REFERENCES ordinary_attachment_accounts(account_id)
+                            ON DELETE CASCADE,
+                        CHECK(length(account_id) BETWEEN 1 AND 512),
+                        CHECK(length(chat_id) BETWEEN 1 AND 512),
+                        CHECK(length(client_id) BETWEEN 1 AND 512),
+                        CHECK(length(staged_name) = 47),
+                        CHECK(length(payload) BETWEEN 1 AND 524288)
+                    ) WITHOUT ROWID;
+                    CREATE INDEX IF NOT EXISTS ordinary_attachment_chat
+                    ON ordinary_attachment_outbox(account_id, chat_id, created_at);
+
+                    PRAGMA user_version = 7;
+                    """
+                )
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 8 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(
+                    db,
+                    """
+                    CREATE TABLE IF NOT EXISTS processed_events(
+                        account_id TEXT NOT NULL,
+                        event_id TEXT NOT NULL,
+                        processed_at REAL NOT NULL,
+                        realtime_cursor INTEGER
+                            CHECK(
+                                realtime_cursor IS NULL
+                                OR realtime_cursor >= 0
+                            ),
+                        PRIMARY KEY(account_id, event_id)
+                    ) WITHOUT ROWID;
+
+                    CREATE TABLE IF NOT EXISTS realtime_quarantine(
+                        account_id TEXT NOT NULL,
+                        event_id TEXT NOT NULL,
+                        realtime_cursor INTEGER NOT NULL
+                            CHECK(realtime_cursor >= 0),
+                        event_name TEXT NOT NULL,
+                        observed_at REAL NOT NULL,
+                        PRIMARY KEY(account_id, event_id),
+                        FOREIGN KEY(account_id, event_id)
+                            REFERENCES processed_events(account_id, event_id)
+                            ON DELETE CASCADE,
+                        CHECK(length(account_id) BETWEEN 1 AND 512),
+                        CHECK(length(event_id) BETWEEN 1 AND 256),
+                        CHECK(length(event_name) BETWEEN 1 AND 64)
+                    ) WITHOUT ROWID;
+                    CREATE INDEX IF NOT EXISTS realtime_quarantine_order
+                    ON realtime_quarantine(
+                        account_id, realtime_cursor DESC, event_id DESC
+                    );
+                    CREATE INDEX IF NOT EXISTS processed_realtime_order
+                    ON processed_events(
+                        account_id, realtime_cursor DESC, event_id DESC
+                    ) WHERE realtime_cursor IS NOT NULL;
+
+                    PRAGMA user_version = 8;
+                    """
+                )
+                try execute(db, "COMMIT")
+                version = 8
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 9 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                // The revision is independent from the WebSocket cursor: a
+                // replay-reset/control invalidation can re-require the same
+                // scope without consuming an event. In-flight REST work must
+                // observe that causal change before clearing anything.
+                try execute(
+                    db,
+                    """
+                    CREATE TABLE IF NOT EXISTS realtime_state(
+                        account_id TEXT NOT NULL PRIMARY KEY,
+                        applied_cursor INTEGER,
+                        pending_scopes BLOB NOT NULL,
+                        updated_at REAL NOT NULL,
+                        reconciliation_revision INTEGER NOT NULL DEFAULT 0
+                            CHECK(reconciliation_revision >= 0),
+                        CHECK(applied_cursor IS NULL OR applied_cursor >= 0)
+                    ) WITHOUT ROWID;
+                    """
+                )
+                if !tableHasColumn(
+                    db,
+                    table: "realtime_state",
+                    column: "reconciliation_revision"
+                ) {
+                    try execute(
+                        db,
+                        """
+                        ALTER TABLE realtime_state
+                        ADD COLUMN reconciliation_revision INTEGER NOT NULL
+                            DEFAULT 0
+                            CHECK(reconciliation_revision >= 0)
+                        """
+                    )
+                }
+                try execute(db, "PRAGMA user_version = 9")
+                try execute(db, "COMMIT")
+                version = 9
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 10 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(
+                    db,
+                    """
+                    CREATE TABLE IF NOT EXISTS app_navigation_restoration(
+                        account_id TEXT NOT NULL PRIMARY KEY,
+                        schema_version INTEGER NOT NULL
+                            CHECK(schema_version = 1),
+                        saved_at_ms INTEGER NOT NULL
+                            CHECK(saved_at_ms BETWEEN 1 AND 253402300799999),
+                        payload BLOB NOT NULL,
+                        CHECK(
+                            length(CAST(account_id AS BLOB))
+                                BETWEEN 1 AND 512
+                        ),
+                        CHECK(length(payload) BETWEEN 1 AND 2048)
+                    ) WITHOUT ROWID;
+                    PRAGMA user_version = 10;
+                    """
+                )
+                try execute(db, "COMMIT")
+                version = 10
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
     }
 
     private static func pragmaVersion(_ db: OpaquePointer) -> Int32 {
@@ -2086,6 +4123,36 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
         return sqlite3_column_int(statement, 0)
+    }
+
+    private static func tableHasColumn(
+        _ db: OpaquePointer,
+        table: String,
+        column: String
+    ) -> Bool {
+        // Callers pass only compile-time schema identifiers. Keeping the
+        // allowlist here prevents this helper from becoming dynamic SQL.
+        guard table == "realtime_state",
+              column == "reconciliation_revision"
+        else { return false }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(
+            db,
+            "PRAGMA table_info(realtime_state)",
+            -1,
+            &statement,
+            nil
+        ) == SQLITE_OK,
+              let statement
+        else { return false }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let name = sqlite3_column_text(statement, 1) else {
+                continue
+            }
+            if String(cString: name) == column { return true }
+        }
+        return false
     }
 
     private static func prepareFileProtectionIfNeeded(path: String) throws {
@@ -2119,12 +4186,99 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
 
     #if os(iOS)
     private static func protect(_ path: String, fileManager: FileManager) throws {
-        try fileManager.setAttributes(
-            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+        let expected = FileProtectionType.completeUntilFirstUserAuthentication
+        #if targetEnvironment(simulator)
+        try? fileManager.setAttributes(
+            [.protectionKey: expected],
             ofItemAtPath: path
         )
+        #else
+        try fileManager.setAttributes(
+            [.protectionKey: expected],
+            ofItemAtPath: path
+        )
+        let attributes = try fileManager.attributesOfItem(atPath: path)
+        guard matchesFileProtection(
+            attributes[.protectionKey],
+            expected: expected
+        )
+        else {
+            throw DatabaseError.open(
+                code: SQLITE_CANTOPEN,
+                message: "Database file protection is unavailable"
+            )
+        }
+        #endif
     }
     #endif
+
+    static func matchesFileProtection(
+        _ value: Any?,
+        expected: FileProtectionType
+    ) -> Bool {
+        if let typed = value as? FileProtectionType {
+            return typed == expected
+        }
+        if let raw = value as? String {
+            return raw == expected.rawValue
+        }
+        return false
+    }
+
+    private func truncateWriteAheadLog() throws {
+        guard path != ":memory:" else { return }
+        let db = try database()
+        var logFrameCount: Int32 = -1
+        var checkpointedFrameCount: Int32 = -1
+        let status = sqlite3_wal_checkpoint_v2(
+            db,
+            nil,
+            SQLITE_CHECKPOINT_TRUNCATE,
+            &logFrameCount,
+            &checkpointedFrameCount
+        )
+        try Self.validateTruncateCheckpoint(
+            status: status,
+            logFrameCount: logFrameCount,
+            checkpointedFrameCount: checkpointedFrameCount,
+            message: String(cString: sqlite3_errmsg(db))
+        )
+        try Self.applyFileProtectionIfNeeded(path: path)
+    }
+
+    static func validateTruncateCheckpoint(
+        status: Int32,
+        logFrameCount: Int32,
+        checkpointedFrameCount: Int32,
+        message: String
+    ) throws {
+        let operation = "sqlite3_wal_checkpoint_v2(TRUNCATE)"
+        guard status == SQLITE_OK else {
+            throw DatabaseError.execute(
+                code: status,
+                message: message,
+                sql: operation
+            )
+        }
+        guard logFrameCount >= 0, checkpointedFrameCount >= 0 else {
+            throw DatabaseError.execute(
+                code: SQLITE_ERROR,
+                message: "SQLite connection is not using a WAL journal",
+                sql: operation
+            )
+        }
+        guard logFrameCount == 0, checkpointedFrameCount == 0 else {
+            // A busy handler may allow checkpoint APIs to return SQLITE_OK
+            // after making only partial progress. Treat that result exactly as
+            // a retryable busy outcome; privacy cleanup is complete only after
+            // TRUNCATE reports the documented zero/zero result.
+            throw DatabaseError.execute(
+                code: SQLITE_BUSY,
+                message: "WAL truncation was incomplete",
+                sql: operation
+            )
+        }
+    }
 
     private func database() throws -> OpaquePointer {
         guard let connection = handle.pointer else {
@@ -2213,6 +4367,32 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             } else {
                 values.append(Data())
             }
+        }
+    }
+
+    private func strings(
+        _ sql: String,
+        bindings: [DatabaseValue]
+    ) throws -> [String] {
+        let db = try database()
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(
+                code: status,
+                message: String(cString: sqlite3_errmsg(db))
+            )
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind(bindings, to: statement)
+        var values: [String] = []
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { return values }
+            guard step == SQLITE_ROW,
+                  let value = sqlite3_column_text(statement, 0)
+            else { throw DatabaseError.decode }
+            values.append(String(cString: value))
         }
     }
 

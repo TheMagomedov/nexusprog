@@ -14,7 +14,16 @@ public enum NexusURLSessionFactory {
     public static func liveConfiguration(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URLSessionConfiguration {
-        let configuration = URLSessionConfiguration.default
+        // The live API carries bearer-authenticated account data. Keep the
+        // session completely outside Foundation's process-wide persistent
+        // cache, cookie jar and credential store so a response or server-set
+        // cookie cannot survive logout or cross an account boundary.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
         configuration.waitsForConnectivity = true
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 120

@@ -13,6 +13,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
     private let specialMediaRemote: (any SpecialMediaRemoteAPI)?
     private let cache: any MessageCache
     private let drafts: any ComposerDraftStore
+    private let attachmentOutbox: (any OrdinaryAttachmentOutboxCache)?
     private let clock: any NexusClock
     private let attachmentUploadLimitProvider:
         any MessagingAttachmentUploadLimitProviding
@@ -21,6 +22,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
     /// Serializes mutation of one durable idempotency identity across actor
     /// reentrancy while persistence/network awaits are in flight.
     private var activeSpecialMediaClientIDs: Set<ClientMessageID> = []
+    private var activeAttachmentClientIDs: Set<ClientMessageID> = []
 
     public init(
         context: MessagingContext,
@@ -38,6 +40,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         self.specialMediaRemote = specialMediaRemote
         self.cache = cache
         self.drafts = drafts
+        attachmentOutbox = cache as? any OrdinaryAttachmentOutboxCache
         self.clock = clock
         attachmentUploadLimitProvider =
             FixedMessagingAttachmentUploadLimitProvider(
@@ -64,6 +67,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         self.specialMediaRemote = specialMediaRemote
         self.cache = cache
         self.drafts = drafts
+        attachmentOutbox = cache as? any OrdinaryAttachmentOutboxCache
         self.clock = clock
         self.attachmentUploadLimitProvider = attachmentUploadLimitProvider
         self.attachmentTransportCeiling = max(
@@ -75,31 +79,39 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
     public func bootstrap(limit: Int = 100) async throws
         -> MessagingBootstrap
     {
-        var messages = try await cache.messages(
-            accountID: context.accountID,
-            chatID: context.chatID,
-            beforeSequence: nil,
-            limit: boundedCacheLimit(limit)
+        let page = try await cachedPage(beforeSequence: nil, limit: limit)
+        let recovered = try await recoverOrdinaryAttachments(
+            cachedMessages: page.messages
         )
-        var recovered: [Message] = []
-        for index in messages.indices {
-            if messages[index].deliveryState == .preparing
-                || messages[index].deliveryState == .submitting
-                || (messages[index].pendingSpecialMedia != nil
-                    && (messages[index].deliveryState == .accepted
-                        || messages[index].deliveryState == .delivered
-                        || messages[index].deliveryState == .read))
-            {
-                messages[index].deliveryState = .queued
-                recovered.append(messages[index])
-            }
-        }
-        if !recovered.isEmpty { try await cache.upsert(recovered) }
         let draft = try await drafts.draft(
             accountID: context.accountID,
             chatID: context.chatID
         ) ?? ""
-        return MessagingBootstrap(messages: ordered(messages), draft: draft)
+        return MessagingBootstrap(
+            messages: ordered(mergingByClientID(
+                page.messages,
+                recovered.messages
+            )),
+            draft: draft,
+            nextCachedBeforeSequence: page.nextBeforeSequence,
+            pendingAttachmentDrafts: recovered.drafts
+        )
+    }
+
+    public func cachedMessages(
+        beforeSequence: Int64,
+        limit: Int
+    ) async throws -> MessagingCachedPage {
+        guard beforeSequence >= 0 else {
+            throw NexusError.invalidInput(
+                field: "before_sequence",
+                message: "Некорректная локальная граница истории"
+            )
+        }
+        return try await cachedPage(
+            beforeSequence: beforeSequence,
+            limit: limit
+        )
     }
 
     public func refresh(before: PageCursor?, limit: Int = 100) async throws
@@ -315,10 +327,9 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         return message
     }
 
-    /// Builds a transient optimistic media row. Local file URLs are not part
-    /// of the canonical `Message` document, so this row is deliberately not
-    /// persisted until the server accepts it. The store retains the typed
-    /// draft for in-process retry without leaking a sandbox path into cache.
+    /// Copies the source into the persistence-owned outbox and commits the
+    /// optimistic row with its stable client identity before the first upload.
+    /// The canonical `Message` document never contains a local sandbox path.
     public func prepareAttachment(
         _ draft: MessagingAttachmentDraft
     ) async throws -> Message {
@@ -334,7 +345,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         )
         try rateWindow.admit(at: clock.now)
         let clientID = ClientMessageID(UUID().uuidString.lowercased())
-        return Message(
+        let message = Message(
             accountID: context.accountID,
             chatID: context.chatID,
             clientMessageID: clientID,
@@ -349,6 +360,45 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             deliveryState: .queued,
             isOutgoing: true
         )
+        if let attachmentOutbox {
+            let payload = try DurableOrdinaryAttachmentEnvelope.encode(
+                message: message,
+                metadata: metadata
+            )
+            _ = try await attachmentOutbox.stageOrdinaryAttachment(
+                sourceFileURL: metadata.fileURL,
+                expectedByteCount: metadata.byteCount,
+                message: message,
+                payload: payload
+            )
+        } else {
+            // Preview/test caches without file ownership retain legacy
+            // behavior while production NexusDatabase is always durable.
+            try await cache.upsert([message])
+        }
+        return message
+    }
+
+    public func pendingAttachmentDraft(
+        clientMessageID: ClientMessageID
+    ) async throws -> MessagingAttachmentDraft? {
+        guard let attachmentOutbox else { return nil }
+        let records = try await attachmentOutbox.ordinaryAttachments(
+            accountID: context.accountID,
+            chatID: context.chatID
+        )
+        guard let record = records.first(where: {
+            $0.clientMessageID == clientMessageID
+        }) else { return nil }
+        let decoded = try DurableOrdinaryAttachmentEnvelope.decode(
+            record,
+            context: context
+        )
+        _ = try MessagingAttachmentGuard.validate(
+            decoded.draft,
+            maximumBytes: attachmentTransportCeiling
+        )
+        return decoded.draft
     }
 
     public func submit(_ message: Message) async -> MessageSubmissionResult {
@@ -392,7 +442,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                   receipt.chatID == context.chatID,
                   receipt.clientMessageID == message.clientMessageID,
                   let serverID = receipt.messageID,
-                  let sequence = receipt.sequence
+                  receipt.sequence.map({ $0 >= 0 }) ?? true
             else { throw NexusError.decoding }
 
             if receipt.deliveryState == .preparing
@@ -413,7 +463,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                 chatID: context.chatID,
                 clientMessageID: message.clientMessageID,
                 serverMessageID: serverID,
-                sequence: sequence,
+                sequence: receipt.sequence,
                 version: receipt.version
             )
             try await cache.upsert([receipt])
@@ -447,14 +497,28 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                 reason: .invariantViolation("Некорректное исходящее вложение")
             )
         }
+        guard activeAttachmentClientIDs.insert(
+            message.clientMessageID
+        ).inserted else {
+            return .queued(
+                withState(message, .queued),
+                reason: .conflict(code: "local_send_in_flight")
+            )
+        }
+        defer { activeAttachmentClientIDs.remove(message.clientMessageID) }
+        var retryBase = message
+        var remoteAttemptStarted = false
         do {
+            let durableDraft = try await pendingAttachmentDraft(
+                clientMessageID: message.clientMessageID
+            ) ?? draft
             let maximumAttachmentUploadBytes = try await
                 MessagingAttachmentUploadLimitPolicy.requireConfirmed(
                     from: attachmentUploadLimitProvider,
                     transportCeiling: attachmentTransportCeiling
                 )
             let expected = try MessagingAttachmentGuard.validate(
-                draft,
+                durableDraft,
                 maximumBytes: maximumAttachmentUploadBytes
             )
             guard case let .media(caption, attachments) = message.content,
@@ -467,30 +531,66 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                     "Вложение изменилось после подготовки"
                 )
             }
+            let submitting = withState(message, .submitting)
+            try await cache.upsert([submitting])
+            retryBase = submitting
+            remoteAttemptStarted = true
             var receipt = try await remote.sendAttachment(
                 context: context,
-                draft: draft,
+                draft: durableDraft,
                 clientMessageID: message.clientMessageID
             )
             guard receipt.accountID == context.accountID,
                   receipt.chatID == context.chatID,
                   receipt.clientMessageID == message.clientMessageID,
                   receipt.messageID != nil,
-                  receipt.sequence != nil,
+                  receipt.sequence.map({ $0 >= 0 }) ?? true,
                   case .media = receipt.content
             else { throw NexusError.decoding }
             receipt.deliveryState = .accepted
             // Only the server-accepted document becomes durable; sandbox file
             // paths never enter the account-scoped message cache.
-            try await cache.upsert([receipt])
+            try await finalizePendingAttachment(receipt)
             return .accepted(receipt)
         } catch {
             let reason = normalized(error)
-            if isRetryable(reason) {
-                return .queued(withState(message, .queued), reason: reason)
+            if isRetryable(reason)
+                || reason == .unauthenticated
+                || (remoteAttemptStarted && reason == .decoding)
+            {
+                let queued = withState(retryBase, .queued)
+                try? await cache.upsert([queued])
+                return .queued(queued, reason: reason)
             }
-            return .rejected(withState(message, .failed), reason: reason)
+            let failed = withState(retryBase, .failed)
+            do {
+                try await finalizePendingAttachment(failed)
+            } catch {
+                let queued = withState(retryBase, .queued)
+                try? await cache.upsert([queued])
+                return .queued(queued, reason: normalized(error))
+            }
+            return .rejected(failed, reason: reason)
         }
+    }
+
+    public func cancelPendingAttachment(
+        clientMessageID: ClientMessageID
+    ) async throws {
+        guard !activeAttachmentClientIDs.contains(clientMessageID) else {
+            throw NexusError.conflict(code: "local_send_in_flight")
+        }
+        try await discardPendingAttachment(
+            clientMessageID: clientMessageID,
+            removeMessage: true
+        )
+    }
+
+    public func purgePendingAttachments() async {
+        try? await attachmentOutbox?.purgeOrdinaryAttachments(
+            accountID: context.accountID,
+            chatID: context.chatID
+        )
     }
 
     public func editMessage(
@@ -688,7 +788,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
               forwarded.senderID == context.currentUserID,
               forwarded.clientMessageID == clientMessageID,
               forwarded.messageID != nil,
-              forwarded.sequence != nil
+              forwarded.sequence.map({ $0 >= 0 }) ?? true
         else { throw NexusError.decoding }
         try await cache.upsert([forwarded])
         return forwarded
@@ -841,6 +941,43 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         max(1, min(value, 500))
     }
 
+    private func cachedPage(
+        beforeSequence: Int64?,
+        limit: Int
+    ) async throws -> MessagingCachedPage {
+        let pageSize = max(1, min(limit, 200))
+        let cached = try await cache.messages(
+            accountID: context.accountID,
+            chatID: context.chatID,
+            beforeSequence: beforeSequence,
+            limit: boundedCacheLimit(pageSize + 1)
+        )
+        let hasEarlier = cached.count > pageSize
+        var messages = hasEarlier ? Array(cached.suffix(pageSize)) : cached
+        var recovered: [Message] = []
+        for index in messages.indices {
+            if messages[index].deliveryState == .preparing
+                || messages[index].deliveryState == .submitting
+                || (messages[index].pendingSpecialMedia != nil
+                    && (messages[index].deliveryState == .accepted
+                        || messages[index].deliveryState == .delivered
+                        || messages[index].deliveryState == .read))
+            {
+                messages[index].deliveryState = .queued
+                recovered.append(messages[index])
+            }
+        }
+        if !recovered.isEmpty { try await cache.upsert(recovered) }
+        let orderedMessages = ordered(messages)
+        let nextBeforeSequence = hasEarlier
+            ? orderedMessages.compactMap(\.sequence).min()
+            : nil
+        return MessagingCachedPage(
+            messages: orderedMessages,
+            nextBeforeSequence: nextBeforeSequence
+        )
+    }
+
     private var specialMediaConversation: SpecialMediaConversationContext {
         SpecialMediaConversationContext(
             messaging: context,
@@ -967,13 +1104,17 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
 
             let receipt: Message
             if requiresLookup,
-               let reconciled = try await specialMediaRemote
-                .messageByClientTempID(
+               let commitReceipt = try await specialMediaRemote
+                .messageCommitReceipt(
                     conversation: specialMediaConversation,
                     clientMessageID: message.clientMessageID
                 )
             {
-                receipt = reconciled
+                receipt = try await specialMediaRemote
+                    .committedMessageProjection(
+                        conversation: specialMediaConversation,
+                        receipt: commitReceipt
+                    )
             } else {
                 receipt = try await postSpecialMedia(
                     pending,
@@ -1051,8 +1192,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
               receipt.isOutgoing,
               let serverID = receipt.messageID,
               isValidServerMessageID(serverID),
-              let sequence = receipt.sequence,
-              sequence >= 0,
+              receipt.sequence.map({ $0 >= 0 }) ?? true,
               case let .media(caption, attachments) = receipt.content,
               caption?.trimmingCharacters(
                   in: .whitespacesAndNewlines
@@ -1073,7 +1213,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             chatID: context.chatID,
             clientMessageID: pendingMessage.clientMessageID,
             serverMessageID: serverID,
-            sequence: sequence,
+            sequence: receipt.sequence,
             version: accepted.version
         )
         try await cache.upsert([accepted])
@@ -1201,6 +1341,111 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         var result = message
         result.deliveryState = state
         return result
+    }
+
+    private func recoverOrdinaryAttachments(
+        cachedMessages: [Message]
+    ) async throws -> (
+        messages: [Message],
+        drafts: [ClientMessageID: MessagingAttachmentDraft]
+    ) {
+        guard let attachmentOutbox else { return ([], [:]) }
+        let records = try await attachmentOutbox.ordinaryAttachments(
+            accountID: context.accountID,
+            chatID: context.chatID
+        )
+        let cached = Dictionary(
+            cachedMessages.map { ($0.clientMessageID, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        var messages: [Message] = []
+        var drafts: [ClientMessageID: MessagingAttachmentDraft] = [:]
+        for record in records {
+            let persisted = record.persistedMessage
+                ?? cached[record.clientMessageID]
+            if let current = persisted,
+               current.messageID != nil
+                || current.deliveryState == .accepted
+                || current.deliveryState == .delivered
+                || current.deliveryState == .read
+                || current.deliveryState == .deleted
+            {
+                try? await attachmentOutbox.finalizeOrdinaryAttachment(current)
+                continue
+            }
+            if let current = persisted,
+               current.deliveryState == .failed
+            {
+                try? await attachmentOutbox.finalizeOrdinaryAttachment(current)
+                continue
+            }
+            do {
+                let decoded = try DurableOrdinaryAttachmentEnvelope.decode(
+                    record,
+                    context: context
+                )
+                _ = try MessagingAttachmentGuard.validate(
+                    decoded.draft,
+                    maximumBytes: attachmentTransportCeiling
+                )
+                var message = decoded.message
+                message.deliveryState = .queued
+                try await cache.upsert([message])
+                messages.append(message)
+                drafts[message.clientMessageID] = decoded.draft
+            } catch {
+                if let decoded = try? DurableOrdinaryAttachmentEnvelope.decode(
+                    record,
+                    context: context
+                ) {
+                    let failed = withState(decoded.message, .failed)
+                    try? await cache.upsert([failed])
+                    messages.append(failed)
+                }
+                try? await attachmentOutbox.discardOrdinaryAttachment(
+                    accountID: context.accountID,
+                    chatID: context.chatID,
+                    clientMessageID: record.clientMessageID,
+                    removeMessage: messages.last?.clientMessageID
+                        != record.clientMessageID
+                )
+            }
+        }
+        return (messages, drafts)
+    }
+
+    private func discardPendingAttachment(
+        clientMessageID: ClientMessageID,
+        removeMessage: Bool
+    ) async throws {
+        try await attachmentOutbox?.discardOrdinaryAttachment(
+            accountID: context.accountID,
+            chatID: context.chatID,
+            clientMessageID: clientMessageID,
+            removeMessage: removeMessage
+        )
+    }
+
+    private func finalizePendingAttachment(_ message: Message) async throws {
+        if let attachmentOutbox {
+            try await attachmentOutbox.finalizeOrdinaryAttachment(message)
+        } else {
+            try await cache.upsert([message])
+        }
+    }
+
+    private func mergingByClientID(
+        _ cached: [Message],
+        _ recovered: [Message]
+    ) -> [Message] {
+        var values = Dictionary(
+            cached.map { ($0.clientMessageID, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        for message in recovered {
+            values[message.clientMessageID] = message
+        }
+        return Array(values.values)
     }
 
     private func normalized(_ error: Error) -> NexusError {

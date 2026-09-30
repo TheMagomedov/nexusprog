@@ -58,7 +58,7 @@ public struct NexusProfileView<Footer: View>: View {
         message: message,
         systemImage: "person.crop.circle.badge.exclamationmark",
         retry: {
-          store.loadProfile()
+          store.refreshProfile()
         }
       )
     case .loaded:
@@ -70,7 +70,7 @@ public struct NexusProfileView<Footer: View>: View {
           message: "Сервер не вернул пользователя",
           systemImage: "person.crop.circle.badge.exclamationmark",
           retry: {
-            store.loadProfile()
+            store.refreshProfile()
           }
         )
       }
@@ -259,7 +259,7 @@ public struct NexusProfileView<Footer: View>: View {
               )
             }
             if store.photoPhase == .loading {
-              ProgressView()
+              ProgressView().tint(NexusColor.loadingIndicator)
                 .controlSize(.small)
                 .accessibilityLabel("Обновляем историю фото")
             }
@@ -277,7 +277,7 @@ public struct NexusProfileView<Footer: View>: View {
         switch store.photoPhase {
         case .idle, .loading:
           HStack(spacing: NexusSpacing.sm) {
-            ProgressView().controlSize(.small)
+            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
             Text("Обновляем историю фото…")
               .font(.subheadline)
               .foregroundStyle(.secondary)
@@ -464,10 +464,7 @@ public struct NexusProfileView<Footer: View>: View {
         store.uploadAvatar(upload)
       } catch {
         // Route local picker errors through the same user-visible channel.
-        let message =
-          (error as? LocalizedError)?.errorDescription
-          ?? "Не удалось прочитать выбранное изображение"
-        store.presentLocalError(message)
+        store.presentLocalError(ProfileStore.userFacingMessage(for: error))
       }
     }
 
@@ -730,7 +727,7 @@ struct ProfileAvatar: View {
           case .success(let image):
             image.resizable().scaledToFill()
           case .empty:
-            ProgressView().tint(NexusColor.electricBlue)
+            ProgressView().tint(NexusColor.loadingIndicator)
           case .failure:
             fallback
           @unknown default:
@@ -845,9 +842,9 @@ struct ProfileStatusPanel<Action: View>: View {
     ProfileSectionSurface(cornerRadius: NexusRadius.control) {
       VStack(spacing: NexusSpacing.md) {
         if showsProgress {
-          ProgressView()
+          ProgressView().tint(NexusColor.loadingIndicator)
             .controlSize(.large)
-            .tint(NexusColor.electricBlue)
+            .tint(NexusColor.loadingIndicator)
         } else {
           Image(systemName: systemImage)
             .font(.system(size: 36, weight: .medium))
@@ -903,31 +900,40 @@ extension ProfileStatusPanel where Action == NexusGlassButton<Text> {
 
 struct ProfileInlineNotice: View {
   let message: String
-  let tint: Color
   let systemImage: String
+  private let tone: NexusStatusNoticeTone
+  private let noticeIdentifier: String
+
+  init(message: String, tint _: Color, systemImage: String) {
+    self.message = message
+    self.systemImage = systemImage
+
+    switch systemImage {
+    case "exclamationmark.triangle.fill":
+      tone = .critical
+      noticeIdentifier = "profile-inline-error"
+    case "arrow.clockwise.circle",
+      "photo.on.rectangle.angled",
+      "externaldrive.badge.shield.half.filled",
+      "cart.badge.questionmark":
+      tone = .warning
+      noticeIdentifier = "profile-inline-warning"
+    case "checkmark.shield.fill", "globe.badge.chevron.backward":
+      tone = .success
+      noticeIdentifier = "profile-inline-success"
+    default:
+      tone = .information
+      noticeIdentifier = "profile-inline-information"
+    }
+  }
 
   var body: some View {
-    HStack(alignment: .top, spacing: NexusSpacing.sm) {
-      Image(systemName: systemImage).foregroundStyle(tint)
-      Text(message)
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 0)
-    }
-    .padding(NexusSpacing.md)
-    .background(
-      ProfileSurfaceColor(),
-      in: RoundedRectangle(
-        cornerRadius: NexusRadius.control,
-        style: .continuous
-      )
+    NexusStatusNotice(
+      message: message,
+      systemImage: systemImage,
+      tone: tone,
+      accessibilityIdentifier: noticeIdentifier
     )
-    .overlay(
-      RoundedRectangle(cornerRadius: NexusRadius.control, style: .continuous)
-        .stroke(Color.primary.opacity(0.10), lineWidth: 0.5)
-    )
-    .accessibilityElement(children: .combine)
   }
 }
 
@@ -938,32 +944,17 @@ struct ProfileMessageBanner: View {
   let dismiss: () -> Void
 
   var body: some View {
-    HStack(alignment: .top, spacing: NexusSpacing.sm) {
-      Image(systemName: systemImage).foregroundStyle(tint)
-      Text(message)
-        .font(.footnote.weight(.semibold))
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 0)
-      Button(action: dismiss) {
-        Image(systemName: "xmark")
-          .frame(width: 32, height: 32)
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel("Закрыть")
-    }
-    .padding(NexusSpacing.sm)
-    .background(
-      ProfileSurfaceColor(),
-      in: RoundedRectangle(
-        cornerRadius: NexusRadius.control,
-        style: .continuous
-      )
+    let isSuccess = systemImage == "checkmark.circle.fill"
+    NexusStatusNotice(
+      message: message,
+      systemImage: systemImage,
+      tone: isSuccess ? .success : .critical,
+      accessibilityIdentifier: isSuccess
+        ? "profile-feedback-success"
+        : "profile-feedback-error",
+      dismissAccessibilityLabel: "Закрыть сообщение",
+      dismiss: dismiss
     )
-    .overlay(
-      RoundedRectangle(cornerRadius: NexusRadius.control, style: .continuous)
-        .stroke(tint.opacity(0.22), lineWidth: 0.75)
-    )
-    .accessibilityElement(children: .contain)
   }
 }
 

@@ -2,7 +2,9 @@ import Foundation
 import Testing
 import NexusCore
 import NexusCalls
+import NexusDomain
 import NexusNetworking
+import NexusPersistence
 @testable import NexusAppFeature
 
 @Suite("Bundled rollout manifest")
@@ -55,6 +57,97 @@ struct BundledRolloutManifestTests {
     }
 }
 
+@Suite("Native credential startup preparation")
+struct NativeCredentialStartupPreparationTests {
+    @Test("Repair completes before legacy migration in the same launch")
+    func repairPrecedesMigration() async throws {
+        let recorder = StartupPreparationRecorder()
+
+        try await NativeCredentialStartupPreparation.run(
+            repair: {
+                await recorder.record("repair")
+            },
+            migration: {
+                await recorder.record("migration")
+            }
+        )
+
+        #expect(await recorder.events == ["repair", "migration"])
+    }
+
+    @Test("A transient repair fault retries before migration in the same launch")
+    func transientRepairFailureRetriesBeforeMigration() async throws {
+        let recorder = StartupPreparationRecorder()
+
+        try await NativeCredentialStartupPreparation.run(
+            repair: {
+                try await recorder.repair(failingFirstAttempts: 1)
+            },
+            migration: {
+                await recorder.record("migration")
+            }
+        )
+
+        #expect(await recorder.events == ["repair", "repair", "migration"])
+    }
+
+    @Test("Two repair faults exhaust the bound and never run migration")
+    func repairFailureExhaustionSkipsMigration() async {
+        let recorder = StartupPreparationRecorder()
+
+        await #expect(throws: StartupPreparationTestError.unavailable) {
+            try await NativeCredentialStartupPreparation.run(
+                repair: {
+                    try await recorder.repair(failingFirstAttempts: 2)
+                },
+                migration: {
+                    await recorder.record("migration")
+                }
+            )
+        }
+
+        #expect(await recorder.events == ["repair", "repair"])
+    }
+
+    @Test("A transient migration fault retries repair then migration")
+    func transientMigrationFailureRetriesWholePreparation() async throws {
+        let recorder = StartupPreparationRecorder()
+
+        try await NativeCredentialStartupPreparation.run(
+            repair: {
+                await recorder.record("repair")
+            },
+            migration: {
+                try await recorder.migration(failingFirstAttempts: 1)
+            }
+        )
+
+        #expect(await recorder.events == [
+            "repair", "migration", "repair", "migration",
+        ])
+    }
+
+    @Test("Two migration faults exhaust the bound after ordered repairs")
+    func migrationFailureExhaustionStopsAfterSecondAttempt() async {
+        let recorder = StartupPreparationRecorder()
+
+        await #expect(throws: StartupPreparationTestError.unavailable) {
+            try await NativeCredentialStartupPreparation.run(
+                repair: {
+                    await recorder.record("repair")
+                },
+                migration: {
+                    try await recorder.migration(failingFirstAttempts: 2)
+                }
+            )
+        }
+
+        #expect(await recorder.events == [
+            "repair", "migration", "repair", "migration",
+        ])
+    }
+}
+
 @Suite("Main realtime session ownership")
 struct MainRealtimeSessionPolicyTests {
     @Test("Chat realtime remains enabled when native calls are disabled")
@@ -94,6 +187,68 @@ struct MainRealtimeSessionPolicyTests {
         )
 
         #expect(!MainRealtimeSessionPolicy.isEnabled(for: rollout))
+    }
+}
+
+private enum StartupPreparationTestError: Error {
+    case unavailable
+}
+
+private actor StartupPreparationRecorder {
+    private(set) var events: [String] = []
+    private var repairAttempts = 0
+    private var migrationAttempts = 0
+
+    func record(_ event: String) {
+        events.append(event)
+    }
+
+    func repair(failingFirstAttempts: Int) throws {
+        repairAttempts += 1
+        events.append("repair")
+        if repairAttempts <= failingFirstAttempts {
+            throw StartupPreparationTestError.unavailable
+        }
+    }
+
+    func migration(failingFirstAttempts: Int) throws {
+        migrationAttempts += 1
+        events.append("migration")
+        if migrationAttempts <= failingFirstAttempts {
+            throw StartupPreparationTestError.unavailable
+        }
+    }
+}
+
+@Suite("Outgoing call account-exit admission")
+struct NexusOutgoingCallAdmissionPolicyTests {
+    @Test("Every account and update boundary fails closed")
+    func accountExitAndMandatoryUpdateDenyCalls() {
+        #expect(NexusOutgoingCallAdmissionPolicy.isAllowed(
+            hasMandatoryUpdate: false,
+            isTerminatingSession: false,
+            isPrivacyCleanupBlocked: false
+        ))
+        #expect(!NexusOutgoingCallAdmissionPolicy.isAllowed(
+            hasMandatoryUpdate: true,
+            isTerminatingSession: false,
+            isPrivacyCleanupBlocked: false
+        ))
+        #expect(!NexusOutgoingCallAdmissionPolicy.isAllowed(
+            hasMandatoryUpdate: false,
+            isTerminatingSession: true,
+            isPrivacyCleanupBlocked: false
+        ))
+        #expect(!NexusOutgoingCallAdmissionPolicy.isAllowed(
+            hasMandatoryUpdate: false,
+            isTerminatingSession: false,
+            isPrivacyCleanupBlocked: true
+        ))
+        #expect(!NexusOutgoingCallAdmissionPolicy.isAllowed(
+            hasMandatoryUpdate: true,
+            isTerminatingSession: true,
+            isPrivacyCleanupBlocked: true
+        ))
     }
 }
 
@@ -245,6 +400,146 @@ struct MainRealtimeReconciliationPlanTests {
     }
 }
 
+@Suite("Entity-scoped durable realtime planning")
+struct MainRealtimeDurablePlanningTests {
+    @Test("Message scope keeps exact chat identity through startup planning")
+    func exactMessageScopePlanning() throws {
+        let first = DurableRealtimeReconciliationScope.messages(
+            chatID: ChatID("chat-a")
+        )
+        let second = DurableRealtimeReconciliationScope.messages(
+            chatID: ChatID("chat-b")
+        )
+        let pending: Set<DurableRealtimeReconciliationScope> = [
+            "chats", first, second,
+        ]
+
+        let requests = MainRealtimeReconciliationScopePlanner.pendingRequests(
+            scopes: pending
+        )
+        #expect(requests.count == 3)
+        #expect(requests.map(\.chatID) == [nil, ChatID("chat-a"), ChatID("chat-b")])
+
+        let requestedForSecond = MainRealtimeReconciliationScopePlanner
+            .requestedScopes(
+                from: pending,
+                names: ["chats", "messages"],
+                chatID: ChatID("chat-b")
+            )
+        #expect(requestedForSecond == ["chats", second])
+        #expect(!requestedForSecond.contains(first))
+    }
+
+    @Test("Known message is exact while missing chat remains broad")
+    func durableMessageClassification() throws {
+        let exact = try MainRealtimeDurableCommitPlan(
+            event: durableRealtimeEvent([
+                "event": "message_created",
+                "event_id": "event-a",
+                "cursor": 1,
+                "chat_id": "chat-a",
+            ]),
+            accountID: AccountID("account")
+        )
+        #expect(exact.quarantineEvidence == nil)
+        #expect(exact.scopes == [
+            "chats",
+            .messages(chatID: ChatID("chat-a")),
+        ])
+
+        let broad = try MainRealtimeDurableCommitPlan(
+            event: durableRealtimeEvent([
+                "event": "message_created",
+                "event_id": "event-b",
+                "cursor": 2,
+            ]),
+            accountID: AccountID("account")
+        )
+        #expect(broad.scopes == ["chats", "messages"])
+    }
+
+    @Test("Bounded unknown event quarantines without retaining its payload")
+    func unknownEventClassification() throws {
+        let event = try durableRealtimeEvent([
+            "event": "future_projection_changed",
+            "event_id": "future-1",
+            "cursor": 10,
+            "account_id": "account",
+            "body": ["private": "must-not-be-persisted"],
+        ])
+
+        let plan = try MainRealtimeDurableCommitPlan(
+            event: event,
+            accountID: AccountID("account")
+        )
+
+        #expect(
+            plan.scopes
+                == MainRealtimeDurableCommitPlan.conservativeUnknownScopes
+        )
+        #expect(
+            plan.quarantineEvidence
+                == RealtimeQuarantineEvidence(
+                    eventName: "future_projection_changed"
+                )
+        )
+    }
+
+    @Test("Malformed known, account mismatch and unsafe names fail closed")
+    func malformedDurableEventsFailClosed() throws {
+        let malformedKnown = try durableRealtimeEvent([
+            "event": "sync_required",
+            "event_id": "known-malformed",
+            "cursor": 20,
+            "scope": ["messages", 7] as [Any],
+        ])
+        #expect(throws: RealtimeProtocolError.invalidEvent) {
+            try MainRealtimeDurableCommitPlan(
+                event: malformedKnown,
+                accountID: AccountID("account")
+            )
+        }
+
+        let wrongAccount = try durableRealtimeEvent([
+            "event": "future_event",
+            "event_id": "wrong-account",
+            "cursor": 21,
+            "account_id": "another-account",
+        ])
+        #expect(throws: RealtimeProtocolError.invalidEvent) {
+            try MainRealtimeDurableCommitPlan(
+                event: wrongAccount,
+                accountID: AccountID("account")
+            )
+        }
+
+        let oversizedChat = try durableRealtimeEvent([
+            "event": "message_created",
+            "event_id": "oversized-chat",
+            "cursor": 22,
+            "chat_id": String(repeating: "x", count: 257),
+        ])
+        #expect(throws: RealtimeProtocolError.invalidEvent) {
+            try MainRealtimeDurableCommitPlan(
+                event: oversizedChat,
+                accountID: AccountID("account")
+            )
+        }
+
+        let unsafeUnknown = try durableRealtimeEvent([
+            "event": "customer alice@example.com",
+            "event_id": "unsafe-name",
+            "cursor": 23,
+        ])
+        #expect(throws: RealtimeProtocolError.invalidEvent) {
+            try MainRealtimeDurableCommitPlan(
+                event: unsafeUnknown,
+                accountID: AccountID("account")
+            )
+        }
+    }
+}
+
 @Suite("Startup warning recovery provenance")
 struct StartupWarningRecoveryTests {
     @Test("Realtime readiness clears its own degraded-state warning")
@@ -314,4 +609,14 @@ struct StartupWarningRecoveryTests {
         #expect(state.message == nil)
         #expect(state.source == nil)
     }
+}
+
+private func durableRealtimeEvent(
+    _ object: [String: Any]
+) throws -> RealtimeDurableEvent {
+    let data = try JSONSerialization.data(
+        withJSONObject: object,
+        options: [.sortedKeys]
+    )
+    return try #require(RealtimeDurableEvent.parse(frame: data).first)
 }

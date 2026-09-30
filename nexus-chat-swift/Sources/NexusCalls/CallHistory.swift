@@ -321,4 +321,10 @@ public final class CallHistoryStore {
         isLoading = false
         isClearing = false
     }
+
+    public func beginCancellationBarrier() -> Task<Void, Never> {
+        let task = task
+        cancel()
+        return Task { await task?.value }
+    }
 }

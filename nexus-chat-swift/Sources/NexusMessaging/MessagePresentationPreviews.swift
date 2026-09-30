@@ -1397,7 +1397,7 @@ private struct MessagePollVisualPreview: View {
                         .foregroundStyle(palette.secondaryText)
                 }
 
-                ProgressView(value: value)
+                ProgressView(value: value).tint(NexusColor.loadingIndicator)
                     .tint(palette.accent)
             }
         }

@@ -292,6 +292,55 @@ final class ChatManagementContractTests: XCTestCase {
         )
         XCTAssertEqual(store.operationMessage, "Чат удалён у вас")
     }
+
+    @MainActor
+    func testStoreNeverPublishesArbitraryLocalizedErrorPayloads() async {
+        let accountID = AccountID("account")
+        let store = ChatManagementStore(
+            accountID: accountID,
+            remote: SensitiveChatManagementRemote()
+        )
+        let chat = managedChat(accountID: accountID, id: "chat")
+
+        store.startHiddenChats()
+        await store.waitForHiddenLoad()
+        XCTAssertEqual(
+            store.hiddenErrorMessage,
+            "Не удалось выполнить действие. Попробуйте ещё раз."
+        )
+
+        store.apply(.hide, to: chat)
+        await store.waitForOperation(chat.chatID)
+        XCTAssertEqual(
+            store.operationErrorMessage,
+            "Не удалось выполнить действие. Попробуйте ещё раз."
+        )
+        XCTAssertFalse(store.hiddenErrorMessage?.contains("token=") == true)
+        XCTAssertFalse(store.operationErrorMessage?.contains("token=") == true)
+    }
+}
+
+private struct SensitiveChatManagementRemote: ChatManagementRemoteSource {
+    func perform(
+        _ action: ChatManagementAction,
+        on chat: ChatSummary,
+        expectedAccountID: AccountID
+    ) async throws -> ChatManagementOutcome {
+        throw SensitiveChatManagementError()
+    }
+
+    func fetchHiddenChats(
+        accountID: AccountID,
+        limit: Int
+    ) async throws -> [ChatSummary] {
+        throw SensitiveChatManagementError()
+    }
+}
+
+private struct SensitiveChatManagementError: LocalizedError, Sendable {
+    var errorDescription: String? {
+        "https://internal.nexus.test/chats?token=secret server_reason=debug"
+    }
 }
 
 private actor ChatManagementRecordingClient: NexusHTTPClient {

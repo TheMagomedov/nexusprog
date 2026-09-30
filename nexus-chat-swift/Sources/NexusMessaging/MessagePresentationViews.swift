@@ -194,7 +194,10 @@ struct ReplyPreviewView: View {
     private func thumbnail(url: URL) -> some View {
         NexusRemoteImage(
             url: url,
-            targetSize: CGSize(width: 34, height: 34)
+            targetSize: CGSize(
+                width: NexusMessageMetrics.replyThumbnailSize,
+                height: NexusMessageMetrics.replyThumbnailSize
+            )
         ) { phase in
             switch phase {
             case let .success(image):
@@ -210,8 +213,11 @@ struct ReplyPreviewView: View {
                     }
             }
         }
-        .frame(width: 34, height: 34)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .frame(
+            width: NexusMessageMetrics.replyThumbnailSize,
+            height: NexusMessageMetrics.replyThumbnailSize
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .accessibilityHidden(true)
     }
 }
@@ -512,7 +518,8 @@ struct ReactionBarPalette {
 struct ReactionBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
-    @ScaledMetric(relativeTo: .caption) private var scaledChipHeight = 28
+    @ScaledMetric(relativeTo: .caption) private var scaledChipHeight =
+        NexusMessageMetrics.reactionHeight
     @ScaledMetric(relativeTo: .caption) private var scaledHorizontalPadding = 8
     @State private var haptics = MessageInteractionHapticEngine()
 
@@ -708,7 +715,7 @@ struct ReactionBar: View {
     }
 
     private var reactionChipHeight: CGFloat {
-        min(44, max(28, scaledChipHeight))
+        min(44, max(NexusMessageMetrics.reactionHeight, scaledChipHeight))
     }
 
     private var reactionHorizontalPadding: CGFloat {
@@ -731,13 +738,13 @@ private struct MessageDeliveryCheckmarks: View {
             .stroke(
                 color,
                 style: StrokeStyle(
-                    lineWidth: 1.05,
+                    lineWidth: 1.55,
                     lineCap: .round,
                     lineJoin: .round
                 )
             )
-            .frame(width: 13, height: 7)
-            .frame(width: 13, height: 11)
+            .frame(width: 16, height: 8.5)
+            .frame(width: 17, height: 11)
             .offset(y: 0.5)
             .fixedSize()
             .animation(

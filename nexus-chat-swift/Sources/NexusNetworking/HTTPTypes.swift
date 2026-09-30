@@ -71,12 +71,29 @@ extension NexusTraceID: CustomStringConvertible,
     public var debugDescription: String { redactedValue }
 }
 
+/// A replayable request body backed by a regular local file.
+///
+/// Large uploads must not be materialized as one `Data` value. The declared
+/// byte count is checked against the file immediately before every transport
+/// attempt, including an authenticated replay after token refresh.
+public struct APIRequestFileBody: Equatable, Sendable {
+    public let fileURL: URL
+    public let byteCount: Int64
+
+    public init?(fileURL: URL, byteCount: Int64) {
+        guard fileURL.isFileURL, byteCount > 0 else { return nil }
+        self.fileURL = fileURL.standardizedFileURL
+        self.byteCount = byteCount
+    }
+}
+
 public struct APIRequest: Sendable {
     public let method: HTTPMethod
     public let path: String
     public let query: [URLQueryItem]
     public let headers: [String: String]
     public let body: Data?
+    public let fileBody: APIRequestFileBody?
     public let requiresAuthentication: Bool
     public let allowsAuthenticationRetry: Bool
     /// Optional ownership gate for account-local background work. The client
@@ -93,6 +110,7 @@ public struct APIRequest: Sendable {
         query: [URLQueryItem] = [],
         headers: [String: String] = [:],
         body: Data? = nil,
+        fileBody: APIRequestFileBody? = nil,
         requiresAuthentication: Bool = true,
         allowsAuthenticationRetry: Bool? = nil,
         expectedAccountID: AccountID? = nil,
@@ -104,6 +122,7 @@ public struct APIRequest: Sendable {
         self.query = query
         self.headers = headers
         self.body = body
+        self.fileBody = fileBody
         self.requiresAuthentication = requiresAuthentication
         // The production backend rejects an expired bearer token before route
         // handlers run, and the legacy client retried every authenticated verb
@@ -128,6 +147,7 @@ public struct APIRequest: Sendable {
         method: HTTPMethod,
         path: String,
         body: Body,
+        headers: [String: String] = [:],
         requiresAuthentication: Bool = true,
         allowsAuthenticationRetry: Bool = true,
         expectedAccountID: AccountID? = nil,
@@ -135,10 +155,12 @@ public struct APIRequest: Sendable {
         traceID: NexusTraceID? = nil,
         encoder: JSONEncoder = NexusJSON.encoder()
     ) throws -> APIRequest {
-        APIRequest(
+        var requestHeaders = headers
+        requestHeaders["Content-Type"] = "application/json"
+        return APIRequest(
             method: method,
             path: path,
-            headers: ["Content-Type": "application/json"],
+            headers: requestHeaders,
             body: try encoder.encode(body),
             requiresAuthentication: requiresAuthentication,
             allowsAuthenticationRetry: allowsAuthenticationRetry,
@@ -171,6 +193,10 @@ public struct ServerErrorDetails: Equatable, Sendable {
     public let message: String?
     public let minimumBuild: String?
     public let status: String?
+    /// Advisory server metadata only. Retry decisions remain anchored to the
+    /// HTTP allowlist in `HTTPFailureDisposition`.
+    public let retryable: Bool?
+    public let bodyTraceID: NexusTraceID?
     public let validationIssues: [ServerValidationIssue]
 
     public var minBuild: String? { minimumBuild }
@@ -180,12 +206,16 @@ public struct ServerErrorDetails: Equatable, Sendable {
         message: String?,
         minimumBuild: String?,
         status: String?,
+        retryable: Bool? = nil,
+        bodyTraceID: NexusTraceID? = nil,
         validationIssues: [ServerValidationIssue] = []
     ) {
         self.code = code
         self.message = message
         self.minimumBuild = minimumBuild
         self.status = status
+        self.retryable = retryable
+        self.bodyTraceID = bodyTraceID
         self.validationIssues = validationIssues
     }
 }
@@ -238,6 +268,19 @@ public struct HTTPResponse: Sendable {
     }
 
     public var diagnosticTraceID: String? { traceID?.redactedValue }
+
+    /// Bounded contract identity returned by handoff-0061 servers. Absence is
+    /// observable for rollout diagnostics but does not reinterpret a valid
+    /// HTTP response as a transport failure while the backend is still marked
+    /// `implemented_not_deployed`.
+    public var backendContractID: String? {
+        headerValue(named: NexusBackendContract.headerName)
+            .flatMap(NexusBackendContract.validatedIdentifier)
+    }
+
+    public var usesCurrentBackendContract: Bool {
+        backendContractID == NexusBackendContract.identifier
+    }
 
     public var serverErrorDetails: ServerErrorDetails? {
         ServerErrorDecoder.decode(body)
@@ -421,12 +464,16 @@ private enum ServerErrorDecoder {
                 code: nil,
                 message: message,
                 minimumBuild: nil,
-                status: nil
+                status: nil,
+                retryable: nil,
+                bodyTraceID: nil
             )
         }
         guard let root = json as? [String: Any] else { return nil }
 
         let rootFields = fields(in: root)
+        let errorFields = (root["error"] as? [String: Any])
+            .map(fields(in:)) ?? Fields()
         var detailFields = Fields()
         var detailMessage: String?
         var detailCode: String?
@@ -446,22 +493,32 @@ private enum ServerErrorDecoder {
         // identifier directly as `{ "detail": "gif_selection_expired" }`.
         // Preserve it for recovery logic without treating arbitrary prose as
         // a machine code.
-        let code = detailFields.code ?? rootFields.code ?? detailCode
-        let message = detailFields.message
+        let code = errorFields.code ?? detailFields.code
+            ?? rootFields.code ?? detailCode
+        let message = errorFields.message ?? detailFields.message
             ?? validationMessage(from: issues)
             ?? rootFields.message
             ?? detailMessage
-        let minimumBuild = detailFields.minimumBuild
+        let minimumBuild = errorFields.minimumBuild
+            ?? detailFields.minimumBuild
             ?? rootFields.minimumBuild
-        let status = detailFields.status ?? rootFields.status
+        let status = errorFields.status ?? detailFields.status
+            ?? rootFields.status
+        let retryable = errorFields.retryable ?? detailFields.retryable
+            ?? rootFields.retryable
+        let bodyTraceID = errorFields.traceID ?? detailFields.traceID
+            ?? rootFields.traceID
         guard code != nil || message != nil || minimumBuild != nil
-                || status != nil || !issues.isEmpty
+                || status != nil || retryable != nil || bodyTraceID != nil
+                || !issues.isEmpty
         else { return nil }
         return ServerErrorDetails(
             code: code,
             message: message,
             minimumBuild: minimumBuild,
             status: status,
+            retryable: retryable,
+            bodyTraceID: bodyTraceID,
             validationIssues: issues
         )
     }
@@ -471,6 +528,8 @@ private enum ServerErrorDecoder {
         var message: String?
         var minimumBuild: String?
         var status: String?
+        var retryable: Bool?
+        var traceID: NexusTraceID?
     }
 
     private static func fields(in object: [String: Any]) -> Fields {
@@ -489,6 +548,11 @@ private enum ServerErrorDecoder {
             limit: 128
         )
         result.status = sanitizedScalar(object["status"], limit: 128)
+        result.retryable = object["retryable"] as? Bool
+        result.traceID = sanitizedScalar(
+            object["trace_id"] ?? object["traceId"],
+            limit: 128
+        ).flatMap(NexusTraceID.init(rawValue:))
         return result
     }
 

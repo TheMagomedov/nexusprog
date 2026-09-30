@@ -164,15 +164,33 @@ public struct MessagingBootstrap: Equatable, Sendable {
     public let messages: [Message]
     public let draft: String
     public let actions: [MessageID: MessageActionMetadata]
+    public let nextCachedBeforeSequence: Int64?
+    public let pendingAttachmentDrafts:
+        [ClientMessageID: MessagingAttachmentDraft]
 
     public init(
         messages: [Message],
         draft: String = "",
-        actions: [MessageID: MessageActionMetadata] = [:]
+        actions: [MessageID: MessageActionMetadata] = [:],
+        nextCachedBeforeSequence: Int64? = nil,
+        pendingAttachmentDrafts:
+            [ClientMessageID: MessagingAttachmentDraft] = [:]
     ) {
         self.messages = messages
         self.draft = draft
         self.actions = actions
+        self.nextCachedBeforeSequence = nextCachedBeforeSequence
+        self.pendingAttachmentDrafts = pendingAttachmentDrafts
+    }
+}
+
+public struct MessagingCachedPage: Equatable, Sendable {
+    public let messages: [Message]
+    public let nextBeforeSequence: Int64?
+
+    public init(messages: [Message], nextBeforeSequence: Int64?) {
+        self.messages = messages
+        self.nextBeforeSequence = nextBeforeSequence
     }
 }
 
@@ -475,6 +493,59 @@ public struct MessagingRemotePage: Sendable {
     ) {
         self.page = page
         self.actions = actions
+    }
+}
+
+/// Minimal proof returned by
+/// `GET /messages/by-client-temp-id`. This is deliberately not a `Message`:
+/// the backend does not include sequence, revision or content in this receipt.
+/// Callers must fetch an authoritative message projection before accepting an
+/// optimistic outbox row.
+public struct MessageCommitReceipt: Equatable, Sendable {
+    public enum Status: String, Equatable, Sendable {
+        case committed
+        case deleted
+    }
+
+    public let messageID: MessageID
+    public let chatID: ChatID
+    public let senderID: UserID
+    public let clientMessageID: ClientMessageID
+    public let status: Status
+    public let deleted: Bool
+    public let createdAt: Date?
+
+    public init?(
+        messageID: MessageID,
+        chatID: ChatID,
+        senderID: UserID,
+        clientMessageID: ClientMessageID,
+        status: Status,
+        deleted: Bool,
+        createdAt: Date?
+    ) {
+        let clientBytes = clientMessageID.rawValue.utf8
+        guard UUID(uuidString: messageID.rawValue) != nil,
+              UUID(uuidString: chatID.rawValue) != nil,
+              UUID(uuidString: senderID.rawValue) != nil,
+              !clientBytes.isEmpty,
+              clientBytes.count <= 120,
+              clientMessageID.rawValue
+                == clientMessageID.rawValue.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                ),
+              !clientMessageID.rawValue.unicodeScalars.contains(where: {
+                  CharacterSet.controlCharacters.contains($0)
+              }),
+              deleted == (status == .deleted)
+        else { return nil }
+        self.messageID = messageID
+        self.chatID = chatID
+        self.senderID = senderID
+        self.clientMessageID = clientMessageID
+        self.status = status
+        self.deleted = deleted
+        self.createdAt = createdAt
     }
 }
 
@@ -851,6 +922,8 @@ public enum MessageSubmissionResult: Equatable, Sendable {
 public protocol MessagingRepositoryProtocol: Sendable {
     var messagingContext: MessagingContext? { get }
     func bootstrap(limit: Int) async throws -> MessagingBootstrap
+    func cachedMessages(beforeSequence: Int64, limit: Int) async throws
+        -> MessagingCachedPage
     func refresh(before: PageCursor?, limit: Int) async throws
         -> MessagingSnapshot
     func enqueueText(_ text: String) async throws -> Message
@@ -867,10 +940,17 @@ public protocol MessagingRepositoryProtocol: Sendable {
     func submit(_ message: Message) async -> MessageSubmissionResult
     func prepareAttachment(_ draft: MessagingAttachmentDraft) async throws
         -> Message
+    func pendingAttachmentDraft(
+        clientMessageID: ClientMessageID
+    ) async throws -> MessagingAttachmentDraft?
     func submitAttachment(
         _ message: Message,
         draft: MessagingAttachmentDraft
     ) async -> MessageSubmissionResult
+    func cancelPendingAttachment(
+        clientMessageID: ClientMessageID
+    ) async throws
+    func purgePendingAttachments() async
     func editMessage(_ message: Message, text: String) async throws -> Message
     func deleteMessage(
         _ message: Message,
@@ -929,6 +1009,14 @@ public protocol MessagingRepositoryProtocol: Sendable {
 
 public extension MessagingRepositoryProtocol {
     var messagingContext: MessagingContext? { nil }
+    func cachedMessages(beforeSequence: Int64, limit: Int) async throws
+        -> MessagingCachedPage
+    {
+        _ = beforeSequence
+        _ = limit
+        return MessagingCachedPage(messages: [], nextBeforeSequence: nil)
+    }
+
     func enqueueReply(_ text: String, to messageID: MessageID) async throws
         -> Message
     {
@@ -968,6 +1056,21 @@ public extension MessagingRepositoryProtocol {
             "Транспорт вложений не настроен"
         )
     }
+
+    func pendingAttachmentDraft(
+        clientMessageID: ClientMessageID
+    ) async throws -> MessagingAttachmentDraft? {
+        _ = clientMessageID
+        return nil
+    }
+
+    func cancelPendingAttachment(
+        clientMessageID: ClientMessageID
+    ) async throws {
+        _ = clientMessageID
+    }
+
+    func purgePendingAttachments() async {}
 
     func resolveOrdinaryMediaURL(
         _ attachment: MediaAttachment,

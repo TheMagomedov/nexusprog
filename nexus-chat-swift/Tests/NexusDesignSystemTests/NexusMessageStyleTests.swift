@@ -74,13 +74,13 @@ struct NexusMessageStyleTests {
         #expect(
             abs(
                 NexusMessageMetrics.maximumBubbleWidth(in: 390)
-                    - 302
+                    - 319.8
             ) < 0.001
         )
         #expect(
             abs(
                 NexusMessageMetrics.maximumBubbleWidth(in: 320)
-                    - 249.6
+                    - 262.4
             ) < 0.001
         )
         #expect(NexusMessageMetrics.maximumBubbleWidth(in: -.infinity) == 0)

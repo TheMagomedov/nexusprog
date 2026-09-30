@@ -15,11 +15,13 @@ enum AppLockGatePolicy {
     /// resource timeout. This deadline only bounds the startup presentation;
     /// it deliberately does not cancel the authoritative request so a late
     /// enabled response can still close the gate.
-    static let startupTimeout: Duration = .seconds(7)
+    static let startupTimeout: Duration = .seconds(1)
     static let startupPollInterval: Duration = .milliseconds(100)
 
-    /// Called after the authoritative lookup completes. A server result wins;
-    /// otherwise only a previously confirmed disabled state may open offline.
+    /// A confirmed enabled state is the only reason to present a PIN gate.
+    /// Treating an unavailable server as an invented four-digit PIN traps users
+    /// who never enabled app-lock. A late authoritative enabled response still
+    /// wins and closes the shell through the pending startup observation.
     static func resolvedPhase(
         cached: Bool?,
         authoritative: Bool?
@@ -27,7 +29,7 @@ enum AppLockGatePolicy {
         if let authoritative {
             return authoritative ? .locked : .unlocked
         }
-        return cached == false ? .unlocked : .locked
+        return cached == true ? .locked : .unlocked
     }
 
     static func initialPhase(cached: Bool?) -> AppLockGatePhase {
@@ -36,13 +38,13 @@ enum AppLockGatePolicy {
 }
 
 /// Deterministic presentation state for the bounded startup lookup. A deadline
-/// does not mark the lookup as complete: keeping it pending is what lets a late
-/// authoritative `enabled` response immediately re-lock an app that was opened
-/// from a previously confirmed `disabled` cache entry.
+/// does not mark the lookup as complete: a late authoritative enabled response
+/// can still close a shell that opened from local disabled/unknown state.
 struct AppLockStartupGateState: Equatable {
     private(set) var phase: AppLockGatePhase = .checking
     private(set) var isAuthoritativeLookupPending = false
     private(set) var canRetryServerCheck = false
+    private(set) var unlockAttemptID = UUID()
     private var cached: Bool?
 
     mutating func beginAuthoritativeLookup(cached: Bool?) {
@@ -63,8 +65,8 @@ struct AppLockStartupGateState: Equatable {
         canRetryServerCheck = phase == .locked
     }
 
-    /// A completed transport failure has no later response to observe. The
-    /// same fail-closed cache policy applies and locked users receive retry UI.
+    /// A completed transport failure has no later response to observe. Only a
+    /// locally confirmed enabled state remains locked and offers a retry.
     mutating func authoritativeLookupUnavailable() {
         guard isAuthoritativeLookupPending else { return }
         phase = AppLockGatePolicy.resolvedPhase(
@@ -88,10 +90,18 @@ struct AppLockStartupGateState: Equatable {
     /// A successful local unlock proves device ownership for this foreground
     /// session. It must not be undone by the response that supplied the state
     /// used for the same PIN verification.
-    mutating func userDidUnlock() {
+    /// Accepts only an attempt issued for the current foreground lock epoch.
+    /// `lock()` rotates the epoch even when the gate is already locked, so a
+    /// PIN/biometric result started before backgrounding cannot reopen it.
+    @discardableResult
+    mutating func userDidUnlock(attemptID: UUID) -> Bool {
+        guard attemptID == unlockAttemptID, phase == .locked else {
+            return false
+        }
         phase = .unlocked
         isAuthoritativeLookupPending = false
         canRetryServerCheck = false
+        return true
     }
 
     mutating func authoritativeDisableArrivedOutsideStartup() {
@@ -101,6 +111,7 @@ struct AppLockStartupGateState: Equatable {
     }
 
     mutating func lock() {
+        unlockAttemptID = UUID()
         phase = .locked
     }
 }
@@ -112,20 +123,25 @@ struct AppLockStartupGateState: Equatable {
 @MainActor
 struct NexusAppLockGateView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: ProfileStore
     let userID: String
+    let unlockAttemptID: UUID
     let canRetryServerCheck: Bool
-    let unlock: () -> Void
+    let unlock: (UUID) -> Void
     let retry: @MainActor () async -> Void
 
     @State private var pin = ""
     @State private var localError: String?
     @State private var biometricKind: BiometricKind = .unavailable
     @State private var isEvaluatingBiometrics = false
+    @State private var pinVerificationTask: Task<Void, Never>?
+    @State private var biometricTask: Task<Void, Never>?
+    @State private var biometricContext: LAContext?
 
     var body: some View {
         ZStack {
-            NexusAmbientBackground()
+            NexusDarkBackground()
             ScrollView {
                 VStack(spacing: NexusSpacing.lg) {
                     Spacer(minLength: 64)
@@ -160,6 +176,11 @@ struct NexusAppLockGateView: View {
         }
         .preferredColorScheme(.dark)
         .task { determineBiometricKind() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active else { return }
+            cancelUnlockAttempts()
+        }
+        .onDisappear(perform: cancelUnlockAttempts)
     }
 
     private var unlockControls: some View {
@@ -273,13 +294,16 @@ struct NexusAppLockGateView: View {
               !store.isAppLockMutationRunning
         else { return }
         let transientPIN = pin
+        let attemptID = unlockAttemptID
         pin = ""
-        Task { @MainActor in
+        pinVerificationTask?.cancel()
+        pinVerificationTask = Task { @MainActor in
+            defer { pinVerificationTask = nil }
             let isValid = await store.verifyAppLockPIN(transientPIN)
-            if isValid {
+            if isValid, !Task.isCancelled {
                 localError = nil
-                unlock()
-            } else if store.errorMessage == nil {
+                unlock(attemptID)
+            } else if !Task.isCancelled, store.errorMessage == nil {
                 localError = "Неверный код-пароль"
             }
         }
@@ -312,20 +336,35 @@ struct NexusAppLockGateView: View {
         }
         isEvaluatingBiometrics = true
         localError = nil
+        let attemptID = unlockAttemptID
         let context = LAContext()
         context.localizedCancelTitle = "Использовать код"
-        Task { @MainActor in
-            defer { isEvaluatingBiometrics = false }
+        biometricContext = context
+        biometricTask?.cancel()
+        biometricTask = Task { @MainActor in
+            defer {
+                isEvaluatingBiometrics = false
+                biometricContext = nil
+                biometricTask = nil
+            }
             do {
                 let success = try await context.evaluatePolicy(
                     .deviceOwnerAuthenticationWithBiometrics,
                     localizedReason: "Разблокировать Nexus"
                 )
-                if success { unlock() }
+                if success, !Task.isCancelled { unlock(attemptID) }
             } catch {
-                localError = "Биометрическая проверка не выполнена. Используйте код-пароль."
+                if !Task.isCancelled {
+                    localError = "Биометрическая проверка не выполнена. Используйте код-пароль."
+                }
             }
         }
+    }
+
+    private func cancelUnlockAttempts() {
+        pinVerificationTask?.cancel()
+        biometricContext?.invalidate()
+        biometricTask?.cancel()
     }
 }
 

@@ -81,6 +81,19 @@ public actor NativeE2EECore: E2EECoreRawCalling {
     public init() {}
 
     public func call(request: Data, storageKey: Data) throws -> Data {
+        try E2EEReleaseGate.requireCoreRequestAllowed(request)
+        return try callAfterReleaseAuthorization(
+            request: request,
+            storageKey: storageKey
+        )
+    }
+
+    /// Internal qualification path for `@testable` vector/ABI tests. Shipping
+    /// targets cannot call this release-gate bypass across the module boundary.
+    func callAfterReleaseAuthorization(
+        request: Data,
+        storageKey: Data
+    ) throws -> Data {
         guard request.count <= E2EECoreLimits.requestBytes else {
             throw E2EECoreError.requestTooLarge
         }
@@ -135,6 +148,21 @@ public actor E2EECoreClient {
         _ operation: Operation,
         storageKey: Data
     ) async throws -> Operation.Response {
+        if !(operation is E2EEVersionOperation) {
+            try E2EEReleaseGate.requireActivationAuthorized()
+        }
+        return try await executeAfterReleaseAuthorization(
+            operation,
+            storageKey: storageKey
+        )
+    }
+
+    /// Internal qualification path for `@testable` golden-vector tests. The
+    /// public entry point above always evaluates release readiness first.
+    func executeAfterReleaseAuthorization<Operation: E2EECoreOperation>(
+        _ operation: Operation,
+        storageKey: Data
+    ) async throws -> Operation.Response {
         guard storageKey.count == E2EECoreLimits.storageKeyBytes else {
             throw E2EECoreError.invalidStorageKey
         }
@@ -145,10 +173,18 @@ public actor E2EECoreClient {
         guard request.count <= E2EECoreLimits.requestBytes else {
             throw E2EECoreError.requestTooLarge
         }
-        let response = try await core.call(
-            request: request,
-            storageKey: storageKey
-        )
+        let response: Data
+        if let nativeCore = core as? NativeE2EECore {
+            response = try await nativeCore.callAfterReleaseAuthorization(
+                request: request,
+                storageKey: storageKey
+            )
+        } else {
+            response = try await core.call(
+                request: request,
+                storageKey: storageKey
+            )
+        }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         guard let envelope = try? decoder.decode(

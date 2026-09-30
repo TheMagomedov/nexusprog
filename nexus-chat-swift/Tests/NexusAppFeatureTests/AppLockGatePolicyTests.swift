@@ -38,12 +38,12 @@ struct AppLockGatePolicyTests {
         ) == .unlocked)
     }
 
-    @Test("Unknown or enabled offline state fails closed")
-    func offlineStateFailsClosed() {
+    @Test("Only a confirmed local enabled state remains locked offline")
+    func offlineStateUsesConfirmedLocalSetting() {
         #expect(AppLockGatePolicy.resolvedPhase(
             cached: nil,
             authoritative: nil
-        ) == .locked)
+        ) == .unlocked)
         #expect(AppLockGatePolicy.resolvedPhase(
             cached: true,
             authoritative: nil
@@ -54,17 +54,17 @@ struct AppLockGatePolicyTests {
         ) == .unlocked)
     }
 
-    @Test("Startup presentation uses a bounded seven-second deadline")
+    @Test("Startup presentation uses a bounded one-second deadline")
     func boundedStartupConfiguration() {
-        #expect(AppLockGatePolicy.startupTimeout == .seconds(7))
+        #expect(AppLockGatePolicy.startupTimeout == .seconds(1))
         #expect(AppLockGatePolicy.startupPollInterval < .seconds(1))
         #expect(AppLockGatePolicy.initialPhase(cached: nil) == .checking)
         #expect(AppLockGatePolicy.initialPhase(cached: false) == .checking)
         #expect(AppLockGatePolicy.initialPhase(cached: true) == .locked)
     }
 
-    @Test("Cached disabled opens at deadline but late enabled re-locks")
-    func lateEnabledResponseRelocksOfflineOpen() {
+    @Test("Cached disabled opens at deadline while observing a late response")
+    func cachedDisabledCanOpenAtDeadline() {
         var gate = AppLockStartupGateState()
         gate.beginAuthoritativeLookup(cached: false)
         #expect(gate.phase == .checking)
@@ -81,40 +81,46 @@ struct AppLockGatePolicyTests {
         #expect(!gate.canRetryServerCheck)
     }
 
-    @Test("Unknown and enabled caches fail closed at deadline with retry")
-    func failClosedDeadlineStatesOfferRetry() {
-        for cached in [Bool?.none, true] {
+    @Test("Only confirmed enabled cache offers retry at deadline")
+    func deadlineStatesMatchLocalSetting() {
+        for cached in [Bool?.none, false] {
             var gate = AppLockStartupGateState()
             gate.beginAuthoritativeLookup(cached: cached)
             gate.startupDeadlineElapsed()
 
-            #expect(gate.phase == .locked)
+            #expect(gate.phase == .unlocked)
             #expect(gate.isAuthoritativeLookupPending)
-            #expect(gate.canRetryServerCheck)
+            #expect(!gate.canRetryServerCheck)
         }
+
+        var enabledGate = AppLockStartupGateState()
+        enabledGate.beginAuthoritativeLookup(cached: true)
+        enabledGate.startupDeadlineElapsed()
+        #expect(enabledGate.phase == .locked)
+        #expect(enabledGate.canRetryServerCheck)
     }
 
-    @Test("Late disabled response unlocks a fail-closed deadline")
-    func lateDisabledResponseUnlocks() {
+    @Test("Late enabled response locks an offline-opened gate")
+    func lateEnabledResponseLocks() {
         var gate = AppLockStartupGateState()
         gate.beginAuthoritativeLookup(cached: nil)
         gate.startupDeadlineElapsed()
-        #expect(gate.phase == .locked)
-
-        gate.receiveAuthoritativeState(enabled: false)
         #expect(gate.phase == .unlocked)
+
+        gate.receiveAuthoritativeState(enabled: true)
+        #expect(gate.phase == .locked)
         #expect(!gate.isAuthoritativeLookupPending)
         #expect(!gate.canRetryServerCheck)
     }
 
-    @Test("Completed lookup failure uses cache policy deterministically")
-    func completedFailureUsesCachePolicy() {
+    @Test("Completed lookup failure follows confirmed local setting")
+    func completedFailureUsesLocalSetting() {
         var unknownGate = AppLockStartupGateState()
         unknownGate.beginAuthoritativeLookup(cached: nil)
         unknownGate.authoritativeLookupUnavailable()
-        #expect(unknownGate.phase == .locked)
+        #expect(unknownGate.phase == .unlocked)
         #expect(!unknownGate.isAuthoritativeLookupPending)
-        #expect(unknownGate.canRetryServerCheck)
+        #expect(!unknownGate.canRetryServerCheck)
 
         var disabledGate = AppLockStartupGateState()
         disabledGate.beginAuthoritativeLookup(cached: false)
@@ -122,16 +128,43 @@ struct AppLockGatePolicyTests {
         #expect(disabledGate.phase == .unlocked)
         #expect(!disabledGate.isAuthoritativeLookupPending)
         #expect(!disabledGate.canRetryServerCheck)
+
+        var enabledGate = AppLockStartupGateState()
+        enabledGate.beginAuthoritativeLookup(cached: true)
+        enabledGate.authoritativeLookupUnavailable()
+        #expect(enabledGate.phase == .locked)
+        #expect(enabledGate.canRetryServerCheck)
     }
 
     @Test("Successful user unlock ends startup re-lock observation")
     func verifiedUnlockEndsStartupObservation() {
         var gate = AppLockStartupGateState()
         gate.beginAuthoritativeLookup(cached: true)
-        gate.userDidUnlock()
+        _ = gate.userDidUnlock(attemptID: gate.unlockAttemptID)
 
         #expect(gate.phase == .unlocked)
         #expect(!gate.isAuthoritativeLookupPending)
         #expect(!gate.canRetryServerCheck)
+    }
+
+    @Test("A background lock rejects an older asynchronous unlock result")
+    func staleUnlockAttemptCannotCrossBackgroundBoundary() {
+        var gate = AppLockStartupGateState()
+        gate.receiveAuthoritativeState(enabled: true)
+        let staleAttempt = gate.unlockAttemptID
+
+        gate.lock()
+
+        let acceptedStaleAttempt = gate.userDidUnlock(
+            attemptID: staleAttempt
+        )
+        #expect(!acceptedStaleAttempt)
+        #expect(gate.phase == .locked)
+        let currentAttempt = gate.unlockAttemptID
+        let acceptedCurrentAttempt = gate.userDidUnlock(
+            attemptID: currentAttempt
+        )
+        #expect(acceptedCurrentAttempt)
+        #expect(gate.phase == .unlocked)
     }
 }

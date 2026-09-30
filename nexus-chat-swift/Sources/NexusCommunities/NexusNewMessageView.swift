@@ -1,5 +1,4 @@
 import NexusDesignSystem
-import NexusMascot
 import SwiftUI
 
 /// Server-backed recipient chooser opened exclusively from the compose
@@ -42,6 +41,7 @@ public struct NexusNewMessageView: View {
                     .padding(.bottom, 32)
                 }
                 .scrollDismissesKeyboard(.interactively)
+                .nexusSoftScrollEdges()
             }
         }
         .task {
@@ -176,11 +176,11 @@ public struct NexusNewMessageView: View {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(NexusColor.electricBlue)
+                    .foregroundStyle(NexusColor.textPrimary)
                     .frame(width: 30)
                 Text(title)
                     .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(NexusColor.electricBlue)
+                    .foregroundStyle(NexusColor.textPrimary)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 18)
@@ -205,7 +205,9 @@ public struct NexusNewMessageView: View {
                 )
         } else if case .loading = store.phase {
             HStack(spacing: 9) {
-                ProgressView().controlSize(.small)
+                ProgressView().tint(NexusColor.loadingIndicator)
+                    .controlSize(.small)
+                    .tint(NexusColor.loadingIndicator)
                 Text("Синхронизируем контакты")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(NexusColor.textSecondary)
@@ -221,11 +223,11 @@ public struct NexusNewMessageView: View {
         if store.visibleContacts.isEmpty {
             NexusLiquidPanel(cornerRadius: 24) {
                 VStack(spacing: 8) {
-                    NexiView(
-                        scene: store.searchQuery.isEmpty
-                            ? .emptyContacts : .emptySearch,
-                        size: 118
-                    )
+                    Image(systemName: store.searchQuery.isEmpty
+                        ? "person.2.slash" : "magnifyingglass")
+                    .font(.system(size: 40, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(NexusColor.textSecondary)
                     .accessibilityHidden(true)
                     Text(store.searchQuery.isEmpty
                          ? "Контактов пока нет" : "Ничего не найдено")
@@ -295,7 +297,9 @@ public struct NexusNewMessageView: View {
                 }
                 Spacer(minLength: 8)
                 if openingContactID == user.id {
-                    ProgressView().controlSize(.small)
+                    ProgressView().tint(NexusColor.loadingIndicator)
+                        .controlSize(.small)
+                        .tint(NexusColor.loadingIndicator)
                 }
             }
             .padding(.horizontal, 14)

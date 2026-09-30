@@ -198,8 +198,8 @@ struct AttachmentDraftLifetimeTests {
         #expect(await repository.submissionCount == 1)
     }
 
-    @Test("retryable transport failure also releases its temp media")
-    func retryableFailureReleasesDraft() async throws {
+    @Test("retryable transport failure retains its owned media for retry")
+    func retryableFailureRetainsDraft() async throws {
         let url = try ownedVoiceFile()
         let repository = DraftLifetimeRepository(behavior: .retryableFailure)
         let store = MessagingStore(
@@ -210,10 +210,12 @@ struct AttachmentDraftLifetimeTests {
         store.sendAttachment(draft(url))
 
         #expect(await eventually {
-            !FileManager.default.fileExists(atPath: url.path)
-                && store.messages.first?.deliveryState == .failed
+            FileManager.default.fileExists(atPath: url.path)
+                && store.messages.first?.deliveryState == .queued
                 && !store.isFlushingOutbox
         })
+        store.cancelAllTasks()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
     }
 
     @Test("cancelling preparation releases the captured photo/video draft")

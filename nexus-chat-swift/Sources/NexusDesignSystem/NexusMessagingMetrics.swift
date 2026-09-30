@@ -35,13 +35,22 @@ public enum NexusConversationMetric {
     /// Full Figma height includes its 28 pt home-indicator region.
     public static let writeBarHeight: CGFloat = 74
     public static let writeBarContentHeight: CGFloat = 42
-    public static let writeBarHorizontalInset: CGFloat = 28
+    /// The external controls sit close to the safe screen edge while their
+    /// Liquid Glass bloom remains contained. This leaves the central field
+    /// wide enough for an inline reply preview on a 402 pt phone.
+    public static let writeBarHorizontalInset: CGFloat = 10
     public static let writeBarTopInset: CGFloat = 4
     public static let writeBarBottomInset: CGFloat = 28
     public static let writeBarSpacing: CGFloat = 6
     public static let writeBarAccessorySpacing: CGFloat = 5
     public static let writeBarControlSize: CGFloat = 42
     public static let writeBarFieldRadius: CGFloat = 21
+    /// Asymmetric insets keep the single-line placeholder optically centered.
+    /// SF Pro's baseline otherwise reads about two points too low in the
+    /// bottom-aligned composer used for multiline messages.
+    public static let writeBarTextTopInset: CGFloat = 5
+    public static let writeBarTextBottomInset: CGFloat = 9
+    public static let writeBarSendVerticalOffset: CGFloat = -4
     public static let writeBarLineStep: CGFloat = 19
     public static let writeBarMaximumVisibleLines = 4
     public static let writeBarMultilineHeight: CGFloat = 98
@@ -56,10 +65,9 @@ public enum NexusConversationMetric {
     public static let emojiSectionHeaderHeight: CGFloat = 32
     public static let emojiToolbarHeight: CGFloat = 98
 
-    public static let attachmentInspectorHeight: CGFloat = 595
-    public static let attachmentStackedHeight: CGFloat = 802
-    public static let attachmentHeaderHeight: CGFloat = 70
-    public static let attachmentToolbarHeight: CGFloat = 103
+    public static let attachmentInspectorHeight: CGFloat = 356
+    public static let attachmentHeaderHeight: CGFloat = 62
+    public static let attachmentActionHeight: CGFloat = 96
 
     /// Keeps bubble tails, strokes and shadows visibly clear of the viewport.
     /// Twelve points are still compact, but prevent personal-chat bubbles from

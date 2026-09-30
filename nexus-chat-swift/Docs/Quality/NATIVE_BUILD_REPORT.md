@@ -1,8 +1,100 @@
 # Native Build and Verification Report
 
 Status: `INTEGRATED NATIVE SWIFT MILESTONE — BUILDS AND TESTS PASS — PHYSICAL INTEROP AND FULL PARITY NOT CLAIMED`  
-Snapshot: 2026-07-15  
+Historical evidence snapshot: 2026-08-11
 Project: `Nexus.xcodeproj`, scheme `Nexus`
+
+## Dated native release gate — 2026-08-11
+
+The complete native release verifier passed against that dated integration
+tree:
+
+```sh
+bash scripts/verify_native_release.sh --scope all --allow-untracked-inputs
+```
+
+The table also records separately executed focused and XCUI evidence; those
+rows are labelled and are not implied to be steps inside the verifier script.
+
+| Gate | Result |
+| --- | --- |
+| Canonical native boundary and tracked-secret scan | PASS |
+| E2EE fail-closed boundary and pinned native artifact hashes | PASS |
+| Swift package suite | PASS — 1,004 tests / 102 suites / 0 failures (10.269 s test run) |
+| Release, generic iOS Simulator | PASS — universal arm64/x86_64 Nexus executable |
+| Legacy migration/retirement boundary | PASS — canonical legacy mutation gate; Flutter source remains frozen for Gate G7 rather than being deleted |
+| Release artifact Flutter exclusion | PASS — no Flutter framework, app framework, assets, or runtime link |
+| Remote rollout Phase A isolation | PASS — 42/42 focused tests; mutation gate 2 positive / 41 negative; no rollout module, schema, authority/storage or fixture markers in the Release app |
+| Privacy required-reason and bundled-manifest validation | PASS — 16 bundled `PrivacyInfo.xcprivacy` files linted, including app, Firebase Messaging and WebRTC |
+| RU/EN localization artifact | PASS — compiled catalogs contain exactly 80 English and 80 Russian entries |
+| Focused Auth/localization regressions (separate targeted runs) | PASS — Auth 58/58; Localization 12/12; locale-session integration 2/2 |
+| Release debug UI-marker exclusion | PASS — no UI-test/preview language hook markers in the Release executable/app |
+| Targeted native XCUI evidence (separate retained runs) | PASS — six post-bootstrap-fix product smokes; separate signed-out Auth RU and EN checks each passed 1/1 with 0 failed/skipped |
+| Rust formatting and Clippy | PASS |
+| Rust locked test suite | PASS — 10/10 |
+| Rust dependency advisory scan | PASS — 83 locked dependencies checked after loading 1,207 advisories; no vulnerability failure |
+
+This run includes account-scoped call admission/transport, durable logout and
+session-revocation cleanup, push, realtime, durable attachment, timeline
+performance, SQLite privacy, E2EE release-gate, Bot/Mini App, Stories,
+off-screen video lifecycle, accessibility and Reduce Motion regressions. Wave
+8 additionally covers protected SQLite v10 tab/chat/message-anchor restoration,
+fresh-geometry receipt gating, exact guest/account locale generations, the
+80-key RU/EN Auth catalog, shared account-ID admission and targeted repair of
+structurally readable invalid pre-policy native Keychain rows. The final P1
+regressions enforce shared 160-byte navigation persistence admission and an
+ordered, cancellation-aware, at-most-two-attempt startup `repair → migration`
+sequence. The Figma handoff exporter security suite separately passes 7/7.
+
+The release-inactive `NexusRollout` target additionally compiles in Release for
+macOS, arm64 iOS Simulator and the arm64 iPhoneOS SDK. The latter two are
+compile evidence only, not signed-device runtime evidence. Production authority,
+network fetch, key material and app wiring remain absent; `CB-003` stays open.
+
+The SQLite bootstrap fix was exercised by six targeted XCUI smokes: clean and
+install-over chat list, conversation, stories, calls and appearance/settings.
+Signed-out Auth localization was retained as two separate targeted bundles:
+
+- English `NexusChatListSmokeUITests/testSignedOutEnglishAuthSurfaceValidatesLocallyWithoutAdvancing()`:
+  1 passed, 0 failed, 0 skipped at
+  `/private/tmp/nexus-wave8a-auth-en-lproj.xcresult`;
+- Russian `NexusChatListSmokeUITests/testSignedOutAuthSurfaceValidatesLocallyWithoutAdvancing()`:
+  1 passed, 0 failed, 0 skipped at
+  `/private/tmp/nexus-wave8a-auth-ru-post-policy.xcresult`.
+
+Both methods validate the local signed-out surface without advancing the flow
+or issuing an auth request. The English bundle predates the final P1 source
+freeze; a later post-freeze English attempt did not complete and produced no
+result bundle, so it is not counted. These are targeted runs, not a claim that
+every historical XCUI method was rerun as one current-tree matrix.
+
+The legacy boundary gate preserves the frozen Flutter source/hash evidence
+while proving that it is not a Release input. Native Keychain regressions cover
+bounded allowlisted import, exact persistent-reference handling for nil-service
+rows, targeted/idempotent repair of structurally readable invalid pre-policy
+owners, valid-account isolation and fail-closed malformed containers. This is
+client/mutation evidence, not the still-open signed-device install-over and
+rollback matrix, and it does not authorize Gate G7 source deletion.
+
+The localization artifact gate inspects the built Release resources rather
+than trusting only source presence: both `ru.lproj` and `en.lproj`
+`Localizable.strings` outputs must exist, be non-empty, contain exactly 80
+entries and pass `plutil -lint`.
+The Release artifact scan also rejects the Debug-only UI-test/preview language
+hook markers. Product-wide localization remains incomplete outside the current
+80-key Auth catalog.
+
+`--allow-untracked-inputs` was required only because the reviewed changes are
+still an intentionally uncommitted working tree. It is acceptable for local
+integration evidence, but it is not an acceptable release or CI mode. A release
+candidate must commit or otherwise provenance-pin every canonical input and run
+the verifier again without that flag.
+
+This gate proves the source/build/test boundary and Simulator artifact shape. It
+does not prove signed physical-device operation, provider-side APNs/Figma
+credential rotation, authenticated staging acceptance, WebRTC upstream
+provenance/reproducibility, Android-to-iPhone interoperability, or production
+E2EE readiness. Those remain explicit external release gates.
 
 ## Latest handoff 0035 verification — 2026-07-23
 
@@ -349,15 +441,21 @@ destroy a real account merely to manufacture acceptance evidence.
 Production feature composition wraps authenticated repositories in
 `AccountScopedHTTPClient`; each request receives the immutable account expected
 by the store and fails closed if a credential switch races transport. Chat,
-message, media, profile, notification and community state is partitioned by
-account and session teardown cancels/discards its stores. The call-specific
-exception and remaining TOCTOU boundary are documented in the Calls section.
+message, media, profile, notification, community and authenticated call REST
+state is partitioned by account. Logout/session-revocation installs a durable
+intent plus process-wide write quarantine, joins account producers, tears down
+push/realtime/calls, purges exact-account state and releases the gate only after
+credential transition and journal finalization. Delivery-secret call routes
+remain deliberately unauthenticated and do not inherit bearer ownership.
 
 The app target includes `PrivacyInfo.xcprivacy` with observed required-reason
-API entries, tracking disabled and conservative linked app-functionality data
-categories. Inclusion and plist validity are engineering evidence only. The
-manifest, dependency manifests, retention purposes and App Store privacy label
-still require backend/legal review against the shipped binary and operations.
+API entries, including `35F9.1` for local `systemUptime`-based animation timers,
+tracking disabled and conservative linked app-functionality data categories.
+The release gate requires the app-owned, Firebase Messaging and WebRTC
+manifests and lint-validates every bundled manifest. Inclusion, declared API
+reasons and plist validity are engineering evidence only. Retention purposes,
+actual backend/SDK collection and the App Store privacy label still require
+backend/legal review against the shipped binary and operations.
 
 ## Remaining blockers and mandatory evidence
 
@@ -386,8 +484,10 @@ still require backend/legal review against the shipped binary and operations.
    restrict the client key, prove backend Admin SDK/APNs identity matches, and
    retain a signed-device end-to-end FCM token/delivery trace.
 7. **Realtime backend qualification:** the client now persists the
-   main-WebSocket cursor, event receipts and pending REST scopes, uses cursor
-   CAS, completes replay reset atomically and ACKs only after durable commit.
+   main-WebSocket cursor, causal revision, event receipts and exact chat REST
+   scopes, uses cursor+revision CAS, bounds payload-free unknown-event
+   quarantine, completes replay reset atomically and ACKs only after durable
+   commit. Local regressions cover chat A/B isolation and same-cursor ABA.
    Supply the complete versioned event/retention/session-revocation catalog and
    signed offline/duplicate/out-of-order/reconnect evidence. Event bodies remain
    bounded REST invalidation hints rather than direct UI state.
@@ -401,9 +501,13 @@ still require backend/legal review against the shipped binary and operations.
 10. **Clear-history finality:** define the local cache, tombstone and cursor
     invalidation result after `history/me` and `history/all`. A 2xx mutation
     alone does not prove that an older cached message timeline is erased.
-11. **Per-call account ownership:** extend the call REST protocol with an
-    immutable owner per call and run account-switch race tests. A global wrapper
-    would incorrectly scope unauthenticated native delivery-secret routes.
+11. **Call transport/account qualification:** the client now binds every
+    authenticated call REST route to an immutable expected account, keeps
+    delivery-secret routes unauthenticated, denies every WebSocket HTTP
+    redirect before bearer-subprotocol replay and gates all outgoing call
+    entrypoints during termination/privacy/update transitions. Supply backend
+    authorization/audit evidence plus the signed multi-account/device race
+    matrix; local tests and a Simulator build are not end-to-end proof.
 12. **Backend qualification:** run authenticated REST and WebSocket integration
    against approved sanitized fixtures for profile, communities, stories,
    messaging/media, call history, and lifecycle error cases.

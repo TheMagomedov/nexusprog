@@ -232,6 +232,13 @@ public struct LiveAccountDeletionAPI: AccountDeletionAPI, Sendable {
             )
         )
         guard response.statusCode == 200 else { throw mappedError(response) }
+        guard !response.body.isEmpty,
+              response.body.count <= Self.maximumResponseBytes,
+              let object = try? JSONSerialization.jsonObject(
+                  with: response.body
+              ) as? [String: Any],
+              object["status"] as? String == "deleted"
+        else { throw AccountDeletionRemoteError.malformedResponse }
         return AccountDeletionReceipt(confirmedAt: clock.now)
     }
 
@@ -247,15 +254,17 @@ public struct LiveAccountDeletionAPI: AccountDeletionAPI, Sendable {
         let code = payload.code
         switch code?.lowercased() {
         case "invalid_code", "deletion_code_invalid", "deletion_invalid_code",
-             "invalid_deletion_code":
+             "invalid_deletion_code", "account_deletion_code_invalid":
             return AccountDeletionRemoteError.invalidCode(
                 attemptsRemaining: payload.attemptsRemaining
             )
         case "code_expired", "deletion_code_expired", "challenge_expired",
-             "deletion_challenge_expired":
+             "deletion_challenge_expired", "account_deletion_code_expired",
+             "account_deletion_challenge_invalid":
             return AccountDeletionRemoteError.codeExpired
         case "too_many_attempts", "attempts_exhausted",
-             "deletion_attempts_exhausted":
+             "deletion_attempts_exhausted",
+             "account_deletion_attempts_exceeded":
             return AccountDeletionRemoteError.attemptsExhausted
         case "account_deleted", "deletion_already_completed":
             if endpoints.alreadyCompletedStatusCodes.contains(
@@ -288,8 +297,10 @@ public struct LiveAccountDeletionAPI: AccountDeletionAPI, Sendable {
               let root = try? JSONSerialization.jsonObject(with: data)
                 as? [String: Any]
         else { return (nil, nil, nil) }
+        let error = root["error"] as? [String: Any]
+        let errorDetails = error?["details"] as? [String: Any]
         let detail = root["detail"] as? [String: Any]
-        let values = [detail, root].compactMap { $0 }
+        let values = [error, errorDetails, detail, root].compactMap { $0 }
         func string(_ names: [String]) -> String? {
             for values in values {
                 for name in names {
@@ -313,7 +324,10 @@ public struct LiveAccountDeletionAPI: AccountDeletionAPI, Sendable {
         }
         return (
             string(["code", "error"]),
-            integer(["attempts_remaining", "attemptsRemaining"]),
+            integer([
+                "remaining_attempts", "attempts_remaining",
+                "attemptsRemaining",
+            ]),
             string(["message"])
         )
     }
@@ -324,4 +338,39 @@ private struct AccountDeletionChallengeDTO: Decodable, Sendable {
     let expiresIn: Int?
     let resendAfter: Int?
     let maxAttempts: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case status
+        case challengeId
+        case expiresInSeconds
+        case resendAfterSeconds
+        case expiresIn
+        case resendAfter
+        case maxAttempts
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let status = try container.decode(String.self, forKey: .status)
+        if status != "code_sent" {
+            throw DecodingError.dataCorruptedError(
+                forKey: .status,
+                in: container,
+                debugDescription: "Unexpected deletion challenge status"
+            )
+        }
+        challengeId = try container.decode(String.self, forKey: .challengeId)
+        expiresIn = try container.decodeIfPresent(
+            Int.self,
+            forKey: .expiresInSeconds
+        ) ?? container.decodeIfPresent(Int.self, forKey: .expiresIn)
+        resendAfter = try container.decodeIfPresent(
+            Int.self,
+            forKey: .resendAfterSeconds
+        ) ?? container.decodeIfPresent(Int.self, forKey: .resendAfter)
+        maxAttempts = try container.decodeIfPresent(
+            Int.self,
+            forKey: .maxAttempts
+        )
+    }
 }

@@ -8,6 +8,47 @@ import Testing
 @Suite("Native text messaging", .serialized)
 @MainActor
 struct NexusMessagingTests {
+    @Test("Blocking bootstrap failure is presented once")
+    func blockingBootstrapFailureOwnsErrorPresentation() async {
+        let repository = MockMessagingRepository(
+            bootstrap: MessagingBootstrap(messages: []),
+            refresh: MessagingSnapshot(messages: [], nextCursor: nil),
+            bootstrapError: .transport
+        )
+        let store = MessagingStore(repository: repository, draftDebounce: .zero)
+
+        store.start()
+
+        #expect(await eventually {
+            if case .failed = store.phase { return true }
+            return false
+        })
+        #expect(store.errorMessage == nil)
+        guard case let .failed(message) = store.phase else {
+            Issue.record("Expected a blocking failure")
+            return
+        }
+        #expect(message == "Нет подключения. Проверьте интернет и повторите.")
+    }
+
+    @Test("Empty refresh failure is not duplicated in a banner")
+    func emptyRefreshFailureOwnsErrorPresentation() async {
+        let repository = MockMessagingRepository(
+            bootstrap: MessagingBootstrap(messages: []),
+            refresh: MessagingSnapshot(messages: [], nextCursor: nil),
+            refreshError: .transport
+        )
+        let store = MessagingStore(repository: repository, draftDebounce: .zero)
+
+        store.start()
+
+        #expect(await eventually {
+            if case .failed = store.phase { return !store.isRefreshing }
+            return false
+        })
+        #expect(store.errorMessage == nil)
+    }
+
     @Test("Cached timeline and draft remain visible when refresh is offline")
     func offlineFirstBootstrap() async {
         let cached = fixtureMessage(
@@ -297,6 +338,7 @@ struct NexusMessagingTests {
         )
         defer { try? FileManager.default.removeItem(at: localURL) }
         let client = RecordingMessagingHTTPClient(responses: [
+            HTTPResponse(statusCode: 404, headers: [:], body: Data()),
             HTTPResponse(
                 statusCode: 201,
                 headers: [:],
@@ -329,26 +371,36 @@ struct NexusMessagingTests {
         )
 
         let requests = await client.recordedRequests
-        #expect(requests.count == 2)
-        #expect(requests[0].method == .post)
-        #expect(requests[0].path == "/files/upload")
-        #expect(requests[0].allowsAuthenticationRetry == true)
-        #expect(requests[0].timeout == .seconds(120))
-        #expect(requests[0].headers["Idempotency-Key"] == nil)
-        let contentType = try #require(requests[0].headers["Content-Type"])
+        let fileBodies = await client.recordedFileBodies
+        #expect(requests.count == 3)
+        #expect(requests[0].method == .get)
+        #expect(requests[0].path == "/messages/by-client-temp-id")
+        #expect(requests[0].expectedAccountID == messagingContext.accountID)
+        #expect(requests[1].method == .post)
+        #expect(requests[1].path == "/files/upload")
+        #expect(requests[1].allowsAuthenticationRetry == true)
+        #expect(requests[1].timeout == .seconds(120))
+        #expect(requests[1].headers["Idempotency-Key"]
+            == "attachment-upload-client-photo")
+        #expect(requests[1].fileBody != nil)
+        #expect(!FileManager.default.fileExists(
+            atPath: try #require(requests[1].fileBody).fileURL.path
+        ))
+        let contentType = try #require(requests[1].headers["Content-Type"])
         #expect(contentType.hasPrefix("multipart/form-data; boundary="))
         let uploadBody = String(
-            decoding: try #require(requests[0].body),
+            decoding: try #require(fileBodies[1]),
             as: UTF8.self
         )
         #expect(uploadBody.contains("name=\"file\""))
         #expect(uploadBody.contains("filename=\"summer-photo.jpg\""))
         #expect(uploadBody.contains("Content-Type: image/jpeg"))
 
-        #expect(requests[1].method == .post)
-        #expect(requests[1].path == "/messages/")
-        #expect(requests[1].allowsAuthenticationRetry == true)
-        let body = try jsonObject(requests[1])
+        #expect(requests[2].method == .post)
+        #expect(requests[2].path == "/messages/")
+        #expect(requests[2].allowsAuthenticationRetry == true)
+        #expect(requests[2].headers["Idempotency-Key"] == "client-photo")
+        let body = try jsonObject(requests[2])
         #expect(body["chat_id"] as? String == "chat")
         #expect(body["client_temp_id"] as? String == "client-photo")
         #expect(body["text"] as? String == "Лето")
@@ -384,6 +436,7 @@ struct NexusMessagingTests {
         )
         defer { try? FileManager.default.removeItem(at: localURL) }
         let client = RecordingMessagingHTTPClient(responses: [
+            HTTPResponse(statusCode: 404, headers: [:], body: Data()),
             HTTPResponse(
                 statusCode: 200,
                 headers: [:],
@@ -439,6 +492,7 @@ struct NexusMessagingTests {
         )
         defer { try? FileManager.default.removeItem(at: localURL) }
         let client = RecordingMessagingHTTPClient(responses: [
+            HTTPResponse(statusCode: 404, headers: [:], body: Data()),
             HTTPResponse(
                 statusCode: 200,
                 headers: [:],
@@ -482,7 +536,7 @@ struct NexusMessagingTests {
         #expect(attachment.waveformSamples == [0.1, 0.8, 0.4])
     }
 
-    @Test("Multipart body reads the source file in place and verifies its size")
+    @Test("Multipart body copies bounded chunks and verifies its size")
     func fileBackedMultipartBody() throws {
         let localURL = try temporaryFile(
             name: "streamed-photo.jpg",
@@ -498,9 +552,51 @@ struct NexusMessagingTests {
             expectedByteCount: 16,
             boundary: "NexusBoundary-Test"
         )
-        let value = String(decoding: multipart.data, as: UTF8.self)
+        defer { multipart.removeTemporaryFile() }
+        let value = String(
+            decoding: try Data(contentsOf: multipart.fileURL),
+            as: UTF8.self
+        )
+        #expect(multipart.requestBody?.byteCount == multipart.byteCount)
         #expect(value.contains("streamed-payload"))
         #expect(value.hasSuffix("\r\n--NexusBoundary-Test--\r\n"))
+
+        let foreign = multipart.fileURL.deletingLastPathComponent()
+            .appendingPathComponent("multipart-foreign.body")
+        try Data("foreign".utf8).write(to: foreign)
+        defer { try? FileManager.default.removeItem(at: foreign) }
+        MultipartFileBody.discardOwnedFile(foreign)
+        #expect(FileManager.default.fileExists(atPath: foreign.path))
+
+        let directory = multipart.fileURL.deletingLastPathComponent()
+        let stale = directory.appendingPathComponent(
+            "multipart-\(UUID().uuidString.lowercased()).body"
+        )
+        let fresh = directory.appendingPathComponent(
+            "multipart-\(UUID().uuidString.lowercased()).body"
+        )
+        try Data("stale".utf8).write(to: stale)
+        try Data("fresh".utf8).write(to: fresh)
+        defer {
+            try? FileManager.default.removeItem(at: stale)
+            try? FileManager.default.removeItem(at: fresh)
+        }
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: -25 * 60 * 60)],
+            ofItemAtPath: stale.path
+        )
+        let janitorTrigger = try MultipartFileBody(
+            fieldName: "file",
+            fileName: "streamed-photo.jpg",
+            mimeType: "image/jpeg",
+            fileURL: localURL,
+            expectedByteCount: 16,
+            boundary: "NexusBoundary-Janitor"
+        )
+        janitorTrigger.removeTemporaryFile()
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
+        #expect(FileManager.default.fileExists(atPath: fresh.path))
+        #expect(FileManager.default.fileExists(atPath: foreign.path))
 
         #expect(throws: (any Error).self) {
             _ = try MultipartFileBody(
@@ -522,6 +618,7 @@ struct NexusMessagingTests {
         )
         defer { try? FileManager.default.removeItem(at: localURL) }
         let client = RecordingMessagingHTTPClient(responses: [
+            HTTPResponse(statusCode: 404, headers: [:], body: Data()),
             HTTPResponse(
                 statusCode: 200,
                 headers: [:],
@@ -892,6 +989,7 @@ struct NexusMessagingTests {
     @Test("Reply emits the current MessageSend schema")
     func replyRequestShape() async throws {
         let client = RecordingMessagingHTTPClient(responses: [
+            HTTPResponse(statusCode: 404, headers: [:], body: Data()),
             HTTPResponse(
                 statusCode: 200,
                 headers: [:],
@@ -910,12 +1008,14 @@ struct NexusMessagingTests {
         )
 
         let requests = await client.recordedRequests
-        #expect(requests.count == 1)
-        #expect(requests[0].method == .post)
-        #expect(requests[0].path == "/messages/")
-        #expect(requests[0].headers["Idempotency-Key"] == nil)
-        #expect(requests[0].allowsAuthenticationRetry == true)
-        let body = try jsonObject(requests[0])
+        #expect(requests.count == 2)
+        #expect(requests[0].method == .get)
+        #expect(requests[0].path == "/messages/by-client-temp-id")
+        #expect(requests[1].method == .post)
+        #expect(requests[1].path == "/messages/")
+        #expect(requests[1].headers["Idempotency-Key"] == "client-reply")
+        #expect(requests[1].allowsAuthenticationRetry == true)
+        let body = try jsonObject(requests[1])
         #expect(body["chat_id"] as? String == "chat")
         #expect(body["text"] as? String == "Ответ")
         #expect(body["reply_to"] as? String == "source-7")
@@ -1512,6 +1612,7 @@ private enum MockSubmission: Sendable {
 
 private actor MockMessagingRepository: MessagingRepositoryProtocol {
     private let bootstrapValue: MessagingBootstrap
+    private let bootstrapError: NexusError?
     private let refreshValue: MessagingSnapshot
     private let refreshError: NexusError?
     private let enqueueDelay: Duration?
@@ -1523,11 +1624,13 @@ private actor MockMessagingRepository: MessagingRepositoryProtocol {
     init(
         bootstrap: MessagingBootstrap,
         refresh: MessagingSnapshot,
+        bootstrapError: NexusError? = nil,
         refreshError: NexusError? = nil,
         enqueueDelay: Duration? = nil,
         submission: MockSubmission = .accept
     ) {
         bootstrapValue = bootstrap
+        self.bootstrapError = bootstrapError
         refreshValue = refresh
         self.refreshError = refreshError
         self.enqueueDelay = enqueueDelay
@@ -1536,6 +1639,7 @@ private actor MockMessagingRepository: MessagingRepositoryProtocol {
 
     func bootstrap(limit: Int) async throws -> MessagingBootstrap {
         _ = limit
+        if let bootstrapError { throw bootstrapError }
         return bootstrapValue
     }
 
@@ -1599,6 +1703,7 @@ private actor MockMessagingRepository: MessagingRepositoryProtocol {
 private actor RecordingMessagingHTTPClient: NexusHTTPClient {
     private var responses: [HTTPResponse]
     private(set) var recordedRequests: [APIRequest] = []
+    private(set) var recordedFileBodies: [Data?] = []
 
     init(responses: [HTTPResponse]) {
         self.responses = responses
@@ -1606,6 +1711,11 @@ private actor RecordingMessagingHTTPClient: NexusHTTPClient {
 
     func send(_ request: APIRequest) async throws -> HTTPResponse {
         recordedRequests.append(request)
+        if let fileBody = request.fileBody {
+            recordedFileBodies.append(try Data(contentsOf: fileBody.fileURL))
+        } else {
+            recordedFileBodies.append(nil)
+        }
         guard !responses.isEmpty else { throw NexusError.transport }
         return responses.removeFirst()
     }

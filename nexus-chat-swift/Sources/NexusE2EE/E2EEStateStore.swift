@@ -30,6 +30,7 @@ public actor KeychainE2EEStorageKeyVault: E2EEStorageKeyVault {
     }
 
     public func existingKey(userID: String) throws -> Data? {
+        try E2EEReleaseGate.requireActivationAuthorized()
         let account = try account(userID)
         var query = baseQuery(account: account)
         query[kSecReturnData] = true
@@ -50,6 +51,7 @@ public actor KeychainE2EEStorageKeyVault: E2EEStorageKeyVault {
     }
 
     public func loadOrCreateKey(userID: String) throws -> Data {
+        try E2EEReleaseGate.requireActivationAuthorized()
         if let existing = try existingKey(userID: userID) { return existing }
         var bytes = [UInt8](
             repeating: 0,
@@ -137,7 +139,8 @@ public actor E2EELocalStateStore {
     }
 
     public func storageKey(userID: String) async throws -> Data {
-        try await keyVault.loadOrCreateKey(userID: userID)
+        try E2EEReleaseGate.requireActivationAuthorized()
+        return try await keyVault.loadOrCreateKey(userID: userID)
     }
 
     public func writeOpaqueRecord(
@@ -145,6 +148,7 @@ public actor E2EELocalStateStore {
         userID: String,
         name: String
     ) async throws {
+        try E2EEReleaseGate.requireActivationAuthorized()
         guard data.count <= E2EECoreLimits.localCacheBytes else {
             throw E2EEStateStoreError.storage
         }
@@ -168,6 +172,7 @@ public actor E2EELocalStateStore {
     public func opaqueRecord(userID: String, name: String) async throws
         -> Data?
     {
+        try E2EEReleaseGate.requireActivationAuthorized()
         guard try await keyVault.existingKey(userID: userID) != nil else {
             return nil
         }

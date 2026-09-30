@@ -1,4 +1,5 @@
 import Foundation
+import NexusDomain
 import NexusNetworking
 
 /// A deliberately small, normalized allowlist of ordinary realtime events.
@@ -140,13 +141,19 @@ enum CallReconnectBackoff {
 }
 
 enum CallWebSocketClosePolicy {
+    static func disconnectReason(
+        closeCode: Int
+    ) -> CallSignalingDisconnectReason {
+        .resolve(closeCode: closeCode)
+    }
+
     static func shouldReconnect(closeCode: Int) -> Bool {
         // 4001 requires the owning auth/session layer to refresh or terminate
         // the session; retrying the same token is an authentication loop.
         // 4006 is server-authoritative update_required and must stop retries.
         // 4002 means a newer socket owns this same server session. Retrying it
         // would create a connection-eviction loop between the two sockets.
-        closeCode != 4_001 && closeCode != 4_002 && closeCode != 4_006
+        disconnectReason(closeCode: closeCode).shouldReconnect
     }
 
     static func latchMandatoryUpdateIfNeeded(
@@ -194,9 +201,15 @@ struct MainRealtimeHandshakeGate {
 
         if case let .connected(connected)? = control {
             guard !isEstablished,
-                  connected.protocolVersion == 2,
+                  connected.protocolVersion
+                    == NexusBackendContract.webSocketProtocolVersion,
                   connected.capabilities.isSuperset(
                       of: Self.requiredCapabilities
+                  ),
+                  connected.eventCatalogVersion
+                    == NexusBackendContract.webSocketEventCatalogVersion,
+                  connected.contractIDs.contains(
+                      NexusBackendContract.identifier
                   )
             else {
                 isTerminal = true
@@ -295,6 +308,9 @@ enum MainRealtimeURLBuilder {
         cursor: Int64?
     ) -> URL? {
         guard cursor.map({ $0 >= 0 }) ?? true,
+              let approvedOrigin = CallWebSocketEndpointOrigin(
+                  endpointURL: baseURL
+              ),
               var components = URLComponents(
                   url: baseURL,
                   resolvingAgainstBaseURL: false
@@ -311,7 +327,7 @@ enum MainRealtimeURLBuilder {
         // Discard caller query items, especially query-token authentication;
         // the live monitor uses the WebSocket subprotocol instead.
         components.queryItems = items
-        guard let url = components.url, url.scheme?.lowercased() == "wss"
+        guard let url = components.url, approvedOrigin.contains(url)
         else { return nil }
         return url
     }
@@ -340,6 +356,12 @@ public enum MainRealtimeContentHintParser {
     public static let maximumIdentifierBytes = 256
     public static let maximumScopeItems = 32
     public static let maximumScopeBytes = 32
+
+    /// Distinguishes a forward-compatible unknown event from a malformed
+    /// envelope that claimed a name already understood by this build.
+    public static func recognizesEventName(_ rawValue: String) -> Bool {
+        normalizedEvent(rawValue) != nil
+    }
 
     public static func parse(
         frame data: Data,
@@ -574,6 +596,8 @@ public actor MainCallRealtimeMonitor: RealtimeDurableOperationSending {
     private let session: URLSession
     private let openObserver: WebSocketOpenObserver?
     private let accessTokenProvider: CallSignalingAccessTokenProvider?
+    private let operationStatusResolver:
+        (any RealtimeOperationStatusResolving)?
     private let mandatoryUpdateRelay: MandatoryUpdateRelay
     private var inboundHandler: CallSignalingInboundHandler
     private var contentHintHandler: MainRealtimeContentHintHandler = { _ in }
@@ -610,6 +634,8 @@ public actor MainCallRealtimeMonitor: RealtimeDurableOperationSending {
     public init(
         session: URLSession? = nil,
         accessTokenProvider: CallSignalingAccessTokenProvider? = nil,
+        operationStatusResolver:
+            (any RealtimeOperationStatusResolving)? = nil,
         inboundHandler: @escaping CallSignalingInboundHandler = { _ in },
         mandatoryUpdateRelay: MandatoryUpdateRelay = .processWide,
         durableEventCommitHandler: RealtimeDurableEventCommitHandler? = nil
@@ -628,6 +654,7 @@ public actor MainCallRealtimeMonitor: RealtimeDurableOperationSending {
             openObserver = observer
         }
         self.accessTokenProvider = accessTokenProvider
+        self.operationStatusResolver = operationStatusResolver
         self.mandatoryUpdateRelay = mandatoryUpdateRelay
         self.inboundHandler = inboundHandler
         self.durableEventCommitHandler = durableEventCommitHandler
@@ -1506,11 +1533,49 @@ public actor MainCallRealtimeMonitor: RealtimeDurableOperationSending {
         _ operationID: String,
         pendingID: UUID,
         generation: UInt64
-    ) {
+    ) async {
         guard let pending = pendingOperations[operationID],
               pending.id == pendingID,
               pending.lifecycleGeneration == generation
         else { return }
+
+        if let operationStatusResolver,
+           let sessionID = configuration?.sessionID,
+           NexusAccountIdentifierPolicy.isValid(sessionID)
+        {
+            let lookup = try? await operationStatusResolver.resolve(
+                operationID: operationID,
+                expectedAccountID: AccountID(sessionID)
+            )
+            guard let current = pendingOperations[operationID],
+                  current.id == pendingID,
+                  current.lifecycleGeneration == generation,
+                  lifecycleGeneration == generation,
+                  configuration?.sessionID == sessionID
+            else { return }
+            if case let .some(.resolved(acknowledgement)) = lookup {
+                guard acknowledgement.operationID == operationID,
+                      acknowledgement.operation
+                        == current.operation.operation
+                else {
+                    pendingOperations.removeValue(forKey: operationID)
+                    current.continuation.resume(
+                        throwing: RealtimeOperationTransportError
+                            .acknowledgementMismatch
+                    )
+                    return
+                }
+                await operationAcknowledgementHandler(acknowledgement)
+                guard let latest = pendingOperations[operationID],
+                      latest.id == pendingID,
+                      latest.lifecycleGeneration == generation
+                else { return }
+                pendingOperations.removeValue(forKey: operationID)
+                latest.continuation.resume(returning: acknowledgement)
+                return
+            }
+        }
+
         pendingOperations.removeValue(forKey: operationID)
         pending.continuation.resume(
             throwing: RealtimeOperationTransportError.timeout

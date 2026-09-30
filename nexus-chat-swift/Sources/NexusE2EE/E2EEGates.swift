@@ -14,6 +14,27 @@ public enum E2EEGate {
             -> Void,
         displayPlaintext: @Sendable (Acknowledgement) throws -> Displayed
     ) async throws -> Displayed {
+        try E2EEReleaseGate.requireActivationAuthorized()
+        return try await sendAfterReleaseAuthorization(
+            prepareAndPersistRatchets: prepareAndPersistRatchets,
+            persistCiphertextOutbox: persistCiphertextOutbox,
+            transportCiphertextOnly: transportCiphertextOnly,
+            verifyServerAcknowledgement: verifyServerAcknowledgement,
+            displayPlaintext: displayPlaintext
+        )
+    }
+
+    /// Internal qualification path for `@testable` ordering/vector tests.
+    static func sendAfterReleaseAuthorization<Encrypted: Sendable,
+        Acknowledgement: Sendable, Displayed: Sendable>(
+        prepareAndPersistRatchets: @Sendable () async throws -> Encrypted,
+        persistCiphertextOutbox: @Sendable (Encrypted) async throws -> Void,
+        transportCiphertextOnly: @Sendable (Encrypted) async throws
+            -> Acknowledgement,
+        verifyServerAcknowledgement: @Sendable (Acknowledgement) async throws
+            -> Void,
+        displayPlaintext: @Sendable (Acknowledgement) throws -> Displayed
+    ) async throws -> Displayed {
         let encrypted = try await prepareAndPersistRatchets()
         try await persistCiphertextOutbox(encrypted)
         let acknowledgement = try await transportCiphertextOnly(encrypted)
@@ -24,6 +45,33 @@ public enum E2EEGate {
     /// The order is security-sensitive. UI never sees a new plaintext until
     /// signature/identity/decrypt/cache/ratchet/cursor stages have all passed.
     public static func receiveBeforeDisplay<Verified: Sendable,
+        Displayed: Sendable>(
+        readCommittedCache: @Sendable () async throws -> Verified?,
+        verifySignedDeviceKey: @Sendable () async throws -> Void,
+        pinIdentity: @Sendable () async throws -> Void,
+        verifyOwnershipAndCiphertextHash: @Sendable () async throws -> Void,
+        decryptAndBuildVerified: @Sendable () async throws -> Verified,
+        stageEncryptedCache: @Sendable (Verified) async throws -> Void,
+        persistAdvancedRatchet: @Sendable () async throws -> Void,
+        commitProcessedCursor: @Sendable () async throws -> Void,
+        display: @Sendable (Verified) throws -> Displayed
+    ) async throws -> Displayed {
+        try E2EEReleaseGate.requireActivationAuthorized()
+        return try await receiveAfterReleaseAuthorization(
+            readCommittedCache: readCommittedCache,
+            verifySignedDeviceKey: verifySignedDeviceKey,
+            pinIdentity: pinIdentity,
+            verifyOwnershipAndCiphertextHash: verifyOwnershipAndCiphertextHash,
+            decryptAndBuildVerified: decryptAndBuildVerified,
+            stageEncryptedCache: stageEncryptedCache,
+            persistAdvancedRatchet: persistAdvancedRatchet,
+            commitProcessedCursor: commitProcessedCursor,
+            display: display
+        )
+    }
+
+    /// Internal qualification path for `@testable` ordering/vector tests.
+    static func receiveAfterReleaseAuthorization<Verified: Sendable,
         Displayed: Sendable>(
         readCommittedCache: @Sendable () async throws -> Verified?,
         verifySignedDeviceKey: @Sendable () async throws -> Void,

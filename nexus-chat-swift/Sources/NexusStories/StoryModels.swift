@@ -504,6 +504,7 @@ public enum StoriesContractError: Error, Equatable, Sendable {
     case unexpectedStatus(Int)
     case unsupportedMedia
     case fileTooLarge(maxBytes: Int)
+    case unavailable
 }
 
 extension StoriesContractError: LocalizedError {
@@ -516,6 +517,7 @@ extension StoriesContractError: LocalizedError {
         case .unsupportedMedia: "Поддерживаются только фото и видео"
         case let .fileTooLarge(maxBytes):
             "Файл превышает лимит \(maxBytes / 1_048_576) МБ"
+        case .unavailable: "Функция историй недоступна в этой конфигурации"
         }
     }
 }

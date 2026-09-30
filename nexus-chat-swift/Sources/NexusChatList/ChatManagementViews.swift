@@ -6,6 +6,36 @@ import SwiftUI
 import LocalAuthentication
 #endif
 
+extension ChatListNoticePresentationPolicy {
+    static func hiddenLoadFailure(
+        candidate _: String
+    ) -> ChatListNoticePresentation {
+        ChatListNoticePresentation(
+            message: "Не удалось загрузить скрытые чаты. Повторите попытку.",
+            systemImage: "wifi.slash",
+            tone: .warning,
+            accessibilityIdentifier: "hidden-chats-load-error"
+        )
+    }
+
+    static func currentHiddenChatsNotice(
+        successCandidate: String?,
+        managementFailureCandidate: String?,
+        loadFailureCandidate: String?
+    ) -> ChatListNoticePresentation? {
+        if let managementFailureCandidate {
+            return managementFailure(candidate: managementFailureCandidate)
+        }
+        if let loadFailureCandidate {
+            return hiddenLoadFailure(candidate: loadFailureCandidate)
+        }
+        if let successCandidate {
+            return managementSuccess(candidate: successCandidate)
+        }
+        return nil
+    }
+}
+
 struct PendingChatManagement: Identifiable {
     let id = UUID()
     let action: ChatManagementAction
@@ -213,7 +243,6 @@ public struct HiddenChatsView: View {
     @ViewBuilder
     private var hiddenContent: some View {
         List {
-            noticeRows
             switch store.hiddenPhase {
             case .idle, .loading:
                 status(
@@ -230,10 +259,11 @@ public struct HiddenChatsView: View {
                 )
             case .failed:
                 status(
-                    icon: "wifi.exclamationmark",
-                    title: "Список недоступен",
-                    detail: store.hiddenErrorMessage
-                        ?? "Не удалось загрузить скрытые чаты"
+                    icon: "wifi.slash",
+                    title: "Скрытые чаты недоступны",
+                    detail: "Повторите загрузку защищённого списка",
+                    actionTitle: "Повторить",
+                    action: store.refreshHiddenChats
                 )
             case .content:
                 Section {
@@ -249,7 +279,9 @@ public struct HiddenChatsView: View {
                             HStack(spacing: 10) {
                                 ChatListRow(chat: chat)
                                 if store.isBusy(chat.chatID) {
-                                    ProgressView().controlSize(.small)
+                                    ProgressView().tint(NexusColor.loadingIndicator)
+                                        .controlSize(.small)
+                                        .tint(NexusColor.loadingIndicator)
                                 } else {
                                     Image(systemName: "chevron.right")
                                         .font(.caption.bold())
@@ -301,10 +333,7 @@ public struct HiddenChatsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable {
-            store.refreshHiddenChats()
-            await store.waitForHiddenLoad()
-        }
+        .nexusSoftScrollEdges()
         .task {
             store.startHiddenChats()
             await store.waitForHiddenLoad()
@@ -317,43 +346,6 @@ public struct HiddenChatsView: View {
             }
             .accessibilityLabel("Обновить скрытые чаты")
         }
-    }
-
-    @ViewBuilder
-    private var noticeRows: some View {
-        if let message = store.operationMessage {
-            notice(message, icon: "checkmark.circle.fill", tint: NexusColor.success)
-        }
-        if let message = store.operationErrorMessage {
-            notice(
-                message,
-                icon: "exclamationmark.triangle.fill",
-                tint: NexusColor.warning
-            )
-        }
-    }
-
-    private func notice(_ message: String, icon: String, tint: Color) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon).foregroundStyle(tint)
-            Text(message)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(NexusColor.textSecondary)
-            Spacer(minLength: 0)
-            Button {
-                store.clearNotices()
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .accessibilityLabel("Закрыть уведомление")
-        }
-        .padding(11)
-        .background(Color.primary.opacity(0.07), in: RoundedRectangle(
-            cornerRadius: NexusRadius.compact,
-            style: .continuous
-        ))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
     }
 
     private var lockPanel: some View {
@@ -369,7 +361,9 @@ public struct HiddenChatsView: View {
                 .foregroundStyle(NexusColor.textSecondary)
                 .multilineTextAlignment(.center)
             if access == .authenticating {
-                ProgressView().controlSize(.large)
+                ProgressView().tint(NexusColor.loadingIndicator)
+                    .controlSize(.large)
+                    .tint(NexusColor.loadingIndicator)
             } else {
                 Button {
                     Task { await authenticate() }
@@ -432,21 +426,30 @@ public struct HiddenChatsView: View {
         icon: String,
         title: String,
         detail: String,
-        progress: Bool = false
+        progress: Bool = false,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
     ) -> some View {
         VStack(spacing: 12) {
             if progress {
-                ProgressView().controlSize(.large)
+                ProgressView().tint(NexusColor.loadingIndicator)
+                    .controlSize(.large)
+                    .tint(NexusColor.loadingIndicator)
             } else {
                 Image(systemName: icon)
                     .font(.system(size: 34, weight: .medium))
-                    .foregroundStyle(NexusColor.electricBlue)
+                    .foregroundStyle(NexusColor.textSecondary)
             }
             Text(title).font(.headline)
             Text(detail)
                 .font(.subheadline)
                 .foregroundStyle(NexusColor.textSecondary)
                 .multilineTextAlignment(.center)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(.bordered)
+                    .tint(NexusColor.textPrimary)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 52)

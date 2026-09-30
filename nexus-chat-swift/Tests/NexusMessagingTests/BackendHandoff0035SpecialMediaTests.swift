@@ -1391,7 +1391,7 @@ private actor SpecialMediaMessagePersistence: MessageCache,
         chatID: ChatID,
         clientMessageID: ClientMessageID,
         serverMessageID: MessageID,
-        sequence: Int64,
+        sequence: Int64?,
         version: Int64
     ) async throws {
         _ = accountID

@@ -37,13 +37,12 @@ public struct AppEnvironment: Equatable, Sendable {
     }
 
     public static let production: AppEnvironment = {
-        // Verified against backend handoff 0035 and the deployed production
-        // health/capabilities endpoints. APIRequest paths are relative to
-        // `/api`; call signaling and application realtime use separate WSS
-        // transports.
+        // Handoff 0061 makes `/api/ws` canonical for main realtime. APIRequest
+        // paths remain relative to `/api`; call signaling and application
+        // realtime use separate WSS transports.
         try! AppEnvironment(
             restBaseURL: URL(string: "https://api.nexus-corp.ru/api")!,
-            realtimeURL: URL(string: "wss://api.nexus-corp.ru/ws/")!,
+            realtimeURL: URL(string: "wss://api.nexus-corp.ru/api/ws")!,
             callSignalingURL: URL(
                 string: "wss://api.nexus-corp.ru/api/calls/signal"
             )!,

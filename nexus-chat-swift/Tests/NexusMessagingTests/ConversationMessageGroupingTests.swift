@@ -65,9 +65,9 @@ struct ConversationMessageGroupingTests {
         #expect(grouping.positions(in: senderBreak) == [.single, .single])
         #expect(grouping.positions(in: timeBreak) == [.single, .single])
         #expect(grouping.presentations(in: senderBreak).map(\.spacingBefore)
-            == [0, 8])
+            == [0, 9])
         #expect(grouping.presentations(in: timeBreak).map(\.spacingBefore)
-            == [0, 8])
+            == [0, 9])
     }
 
     @Test("System, deleted and unsupported content break sender runs")
@@ -93,7 +93,7 @@ struct ConversationMessageGroupingTests {
             #expect(grouping.positions(in: messages)
                 == [.single, .single, .single])
             #expect(grouping.presentations(in: messages).map(\.spacingBefore)
-                == [0, 8, 8])
+                == [0, 9, 9])
             #expect(grouping.presentations(in: messages)[1].showsTail == false)
             #expect(
                 grouping.presentations(in: messages)[1].showsSenderName == false
@@ -133,7 +133,7 @@ struct ConversationMessageGroupingTests {
         #expect(outgoing.showsSenderName == false)
         #expect(outgoing.showsAvatar == false)
         #expect(outgoing.showsTail)
-        #expect(outgoing.spacingBefore == 8)
+        #expect(outgoing.spacingBefore == 9)
     }
 
     private var grouping: ConversationMessageGrouping {

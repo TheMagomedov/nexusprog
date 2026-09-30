@@ -47,7 +47,7 @@ public final class AuthStore {
     public var displayName = ""
     public private(set) var isWorking = false
     public private(set) var activeOperation: AuthOperation?
-    public private(set) var errorMessage: String?
+    public private(set) var userMessage: AuthUserMessage?
     public private(set) var suggestedEmailMode: AuthMode?
     public private(set) var successNotice: AuthSuccessNotice?
     public private(set) var sendCodeCooldownSeconds = 0
@@ -95,10 +95,17 @@ public final class AuthStore {
     }
 
     public func start() {
+        start(nativeCredentialStateIsPrepared: false)
+    }
+
+    public func start(nativeCredentialStateIsPrepared: Bool) {
         guard !hasStarted else { return }
         hasStarted = true
         run(.bootstrap) { [repository] in
-            let result = await repository.bootstrap()
+            let result = await repository.bootstrap(
+                nativeCredentialStateIsPrepared:
+                    nativeCredentialStateIsPrepared
+            )
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 self.applyBootstrap(result)
@@ -172,25 +179,24 @@ public final class AuthStore {
                         self.route = .profileSetup(userID: userID)
                     case .sessionRecovery:
                         self.route = .sessionRecovery
-                        self.errorMessage =
-                            "Код принят. Сервер ещё восстанавливает профиль — "
-                            + "повторно вводить код не нужно."
+                        self.userMessage = .recoveryAccepted
+                    case let .acceptedSessionUnavailable(reason):
+                        // No usable accepted session remains to hydrate. Go
+                        // straight to a fresh sign-in instead of entering the
+                        // recovery route, whose automatic bootstrap could
+                        // rediscover optional stale challenge metadata.
+                        self.route = .email(.signIn)
+                        self.userMessage = switch reason {
+                        case .malformedAcknowledgement:
+                            .unsupportedResponse
+                        case .credentialStorageUnavailable:
+                            .acceptedCodeStorageFailed
+                        case .credentialRejected:
+                            .sessionExpired
+                        }
                     case let .authenticated(profile):
                         self.route = .authenticated(profile)
                     }
-                }
-            } catch AuthRepositoryError.acceptedCodeStorageFailed {
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    // The server consumed this one-time code before protected
-                    // storage failed. Never leave the consumed value visible
-                    // or invite the user to submit it again.
-                    self.code = ""
-                    self.stopVerificationCooldown()
-                    self.errorMessage =
-                        "Код принят сервером, но сессию не удалось безопасно "
-                        + "сохранить. Перезапустите приложение и запросите "
-                        + "новый код."
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -221,14 +227,27 @@ public final class AuthStore {
                 )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    // `/set-profile` consumed the temporary token for every
+                    // typed outcome. Remove editable values before exposing the
+                    // next route so this form cannot be submitted again.
+                    self.username = ""
+                    self.displayName = ""
                     switch outcome {
                     case let .authenticated(profile):
                         self.route = .authenticated(profile)
                     case .sessionRecovery:
                         self.route = .sessionRecovery
-                        self.errorMessage =
-                            "Профиль создан. Сервер ещё завершает вход — "
-                            + "повторно отправлять данные не нужно."
+                        self.userMessage = .profileCreatedRecovery
+                    case let .acceptedSessionUnavailable(reason):
+                        self.route = .email(.signIn)
+                        self.userMessage = switch reason {
+                        case .malformedAcknowledgement:
+                            .unsupportedResponse
+                        case .credentialStorageUnavailable:
+                            .profileCreatedRecovery
+                        case .credentialRejected:
+                            .sessionExpired
+                        }
                     }
                 }
             } catch {
@@ -393,7 +412,7 @@ public final class AuthStore {
         displayName = ""
         stopSendCodeCooldown()
         stopVerificationCooldown()
-        errorMessage = "Сессия истекла. Войдите снова."
+        userMessage = .sessionExpired
         return true
     }
 
@@ -410,7 +429,7 @@ public final class AuthStore {
         code = ""
         username = ""
         displayName = ""
-        errorMessage = nil
+        userMessage = nil
         dismissSuccessNotice()
         stopSendCodeCooldown()
         stopVerificationCooldown()
@@ -435,7 +454,7 @@ public final class AuthStore {
         hasStarted = true
         isWorking = false
         activeOperation = nil
-        errorMessage = nil
+        userMessage = nil
         dismissSuccessNotice()
         stopSendCodeCooldown()
         stopVerificationCooldown()
@@ -445,7 +464,7 @@ public final class AuthStore {
 
     public func clearError() {
         rateLimitErrorID = nil
-        errorMessage = nil
+        userMessage = nil
         suggestedEmailMode = nil
     }
 
@@ -468,7 +487,7 @@ public final class AuthStore {
     /// An active server Retry-After notice remains authoritative.
     private func clearEditableInputError() {
         guard rateLimitErrorID == nil else { return }
-        errorMessage = nil
+        userMessage = nil
         suggestedEmailMode = nil
     }
 
@@ -487,7 +506,7 @@ public final class AuthStore {
         isWorking = true
         self.activeOperation = activeOperation
         rateLimitErrorID = nil
-        errorMessage = nil
+        userMessage = nil
         suggestedEmailMode = nil
         operation?.cancel()
         let id = UUID()
@@ -508,9 +527,7 @@ public final class AuthStore {
             route = .email(.signIn)
         case .profileUnavailable:
             route = .sessionRecovery
-            errorMessage =
-                "Код уже принят, но профиль пока недоступен. "
-                + "Проверьте подключение и повторите загрузку."
+            userMessage = .profileUnavailable
         case let .challenge(challenge):
             email = challenge.email
             route = .code(challenge)
@@ -538,29 +555,34 @@ public final class AuthStore {
         _ error: Error,
         rateLimitTarget: RateLimitTarget = .none
     ) {
+        // A failure replaces any transient confirmation. Keeping both would
+        // present mutually contradictory feedback for the same auth step.
+        dismissSuccessNotice()
         rateLimitErrorID = nil
         suggestedEmailMode = nil
         switch error {
         case AuthValidationError.invalidEmail:
-            errorMessage = "Введите корректный email"
+            userMessage = .invalidEmail
         case AuthValidationError.invalidCode:
-            errorMessage = "Введите код из письма"
+            userMessage = .invalidCode
         case AuthValidationError.invalidUsername:
-            errorMessage = "Ник: 4–20 символов, латиница, цифры или _"
+            userMessage = .invalidUsername
         case AuthValidationError.invalidDisplayName:
-            errorMessage = "Введите отображаемое имя"
+            userMessage = .invalidDisplayName
         case AuthRemoteError.accountNotFound:
-            errorMessage = "Аккаунт не найден. Создайте новый."
+            userMessage = .accountNotFound
             suggestedEmailMode = .registration
         case AuthRemoteError.emailAlreadyRegistered:
-            errorMessage = "Этот email уже зарегистрирован. Войдите в аккаунт."
+            userMessage = .emailAlreadyRegistered
             suggestedEmailMode = .signIn
         case AuthRemoteError.accountBlocked:
-            errorMessage = "Аккаунт заблокирован"
+            userMessage = .accountBlocked
         case AuthRemoteError.invalidOrExpiredCode:
-            errorMessage = "Код неверный или уже истёк"
+            userMessage = .invalidOrExpiredCode
         case AuthRemoteError.usernameTaken:
-            errorMessage = "Этот ник уже занят"
+            userMessage = .usernameTaken
+        case AuthRemoteError.malformedResponse:
+            userMessage = .unsupportedResponse
         case let NexusError.rateLimited(retryAfter):
             let seconds = retryAfter.map {
                 max(1, min(3_600, Int(clamping: $0.components.seconds)))
@@ -588,14 +610,12 @@ public final class AuthStore {
                 // requests until the authoritative server limit expires.
                 startVerificationCooldown(seconds: seconds)
             case .none:
-                errorMessage = Self.rateLimitMessage(seconds: seconds)
+                userMessage = .rateLimited(seconds: seconds)
             }
         case let nexusError as NexusError:
-            errorMessage = nexusError.errorDescription
-                ?? "Не удалось выполнить запрос. Попробуйте ещё раз."
+            userMessage = Self.userMessage(for: nexusError)
         default:
-            errorMessage = (error as? LocalizedError)?.errorDescription
-                ?? "Не удалось выполнить запрос. Попробуйте ещё раз."
+            userMessage = .requestFailed
         }
     }
 
@@ -619,7 +639,7 @@ public final class AuthStore {
            rateLimitErrorID == previousID
         {
             rateLimitErrorID = nil
-            errorMessage = nil
+            userMessage = nil
         }
         sendCodeCooldownTask?.cancel()
         let id = UUID()
@@ -629,7 +649,7 @@ public final class AuthStore {
         sendCodeCooldownIsServerEnforced = authoritativeServerLimit
         if displaysError {
             rateLimitErrorID = id
-            errorMessage = Self.rateLimitMessage(seconds: seconds)
+            userMessage = .rateLimited(seconds: seconds)
         }
         sendCodeCooldownTask = Task { [weak self] in
             while true {
@@ -643,9 +663,7 @@ public final class AuthStore {
                 guard remaining > 0 else { break }
                 self.sendCodeCooldownSeconds = remaining
                 if displaysError, self.rateLimitErrorID == id {
-                    self.errorMessage = Self.rateLimitMessage(
-                        seconds: remaining
-                    )
+                    self.userMessage = .rateLimited(seconds: remaining)
                 }
                 do { try await Task.sleep(for: .seconds(1)) }
                 catch { return }
@@ -661,7 +679,7 @@ public final class AuthStore {
             self.sendCodeCooldownTask = nil
             if displaysError, self.rateLimitErrorID == id {
                 self.rateLimitErrorID = nil
-                self.errorMessage = nil
+                self.userMessage = nil
             }
         }
     }
@@ -678,7 +696,7 @@ public final class AuthStore {
         resendAttemptsRemaining = Self.resendEscalationThreshold
         if let id, rateLimitErrorID == id {
             rateLimitErrorID = nil
-            errorMessage = nil
+            userMessage = nil
         }
     }
 
@@ -696,7 +714,7 @@ public final class AuthStore {
            rateLimitErrorID == previousID
         {
             rateLimitErrorID = nil
-            errorMessage = nil
+            userMessage = nil
         }
         verificationCooldownTask?.cancel()
         let id = UUID()
@@ -704,7 +722,7 @@ public final class AuthStore {
         verificationCooldownDeadline = deadline
         rateLimitErrorID = id
         verificationCooldownSeconds = seconds
-        errorMessage = Self.rateLimitMessage(seconds: seconds)
+        userMessage = .rateLimited(seconds: seconds)
         verificationCooldownTask = Task { [weak self] in
             while true {
                 guard !Task.isCancelled,
@@ -717,9 +735,7 @@ public final class AuthStore {
                 guard remaining > 0 else { break }
                 self.verificationCooldownSeconds = remaining
                 if self.rateLimitErrorID == id {
-                    self.errorMessage = Self.rateLimitMessage(
-                        seconds: remaining
-                    )
+                    self.userMessage = .rateLimited(seconds: remaining)
                 }
                 do { try await Task.sleep(for: .seconds(1)) }
                 catch { return }
@@ -734,7 +750,7 @@ public final class AuthStore {
             self.verificationCooldownTask = nil
             if self.rateLimitErrorID == id {
                 self.rateLimitErrorID = nil
-                self.errorMessage = nil
+                self.userMessage = nil
             }
         }
     }
@@ -748,7 +764,7 @@ public final class AuthStore {
         verificationCooldownSeconds = 0
         if let id, rateLimitErrorID == id {
             rateLimitErrorID = nil
-            errorMessage = nil
+            userMessage = nil
         }
     }
 
@@ -770,18 +786,44 @@ public final class AuthStore {
         }
     }
 
-    private static func rateLimitMessage(seconds: Int) -> String {
-        "Слишком много запросов. Лимит сервера: "
-            + cooldownText(seconds: seconds) + "."
-    }
-
-    private static func cooldownText(seconds: Int) -> String {
-        let bounded = max(1, seconds)
-        let minutes = bounded / 60
-        let remainder = bounded % 60
-        guard minutes > 0 else { return "\(remainder) сек." }
-        let padded = remainder < 10 ? "0\(remainder)" : "\(remainder)"
-        return "\(minutes):\(padded)"
+    private static func userMessage(
+        for error: NexusError
+    ) -> AuthUserMessage {
+        switch error {
+        case .invalidInput, .invariantViolation:
+            .requestFailed
+        case .unauthenticated:
+            .authorizationRequired
+        case .forbidden:
+            .forbidden
+        case .notFound:
+            .notFound
+        case .conflict:
+            .conflict
+        case let .rateLimited(retryAfter):
+            .rateLimited(seconds: retryAfter.map {
+                max(1, min(3_600, Int(clamping: $0.components.seconds)))
+            } ?? 60)
+        case .transport:
+            .transport
+        case .timeout:
+            .timeout
+        case .cancelled:
+            .cancelled
+        case let .server(status, _, _):
+            switch status {
+            case 400, 422: .rejected
+            case 408: .timeout
+            case 413: .payloadTooLarge
+            case 426: .updateRequired
+            case 500...599: .serverUnavailable
+            default: .requestFailed
+            }
+        case .decoding:
+            .unsupportedResponse
+        case .storage:
+            .storage
+        }
     }
 
     private func startInitialResendCooldown() {

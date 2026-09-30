@@ -289,6 +289,40 @@ public struct CallSignalingInboundEvent: Decodable, Sendable,
     public var customMirror: Mirror { Mirror(reflecting: debugDescription) }
 }
 
+struct CallWebSocketEndpointOrigin: Equatable, Sendable {
+    let host: String
+    let port: Int
+
+    init?(endpointURL: URL) {
+        guard let components = URLComponents(
+            url: endpointURL,
+            resolvingAgainstBaseURL: false
+        ), components.scheme?.lowercased() == "wss",
+            components.user == nil,
+            components.password == nil,
+            components.fragment == nil,
+            let host = components.host?.lowercased(),
+            !host.isEmpty
+        else { return nil }
+        self.host = host
+        port = components.port ?? 443
+    }
+
+    func contains(_ candidate: URL) -> Bool {
+        guard let components = URLComponents(
+            url: candidate,
+            resolvingAgainstBaseURL: false
+        ), components.scheme?.lowercased() == "wss",
+            components.user == nil,
+            components.password == nil,
+            components.fragment == nil,
+            components.host?.lowercased() == host,
+            (components.port ?? 443) == port
+        else { return false }
+        return true
+    }
+}
+
 public struct CallSignalingConfiguration: Sendable,
     CustomDebugStringConvertible, CustomReflectable
 {
@@ -303,7 +337,9 @@ public struct CallSignalingConfiguration: Sendable,
         sessionID: String,
         accessToken: CallSensitiveString
     ) throws {
-        guard var components = URLComponents(
+        guard let approvedOrigin = CallWebSocketEndpointOrigin(
+            endpointURL: endpointURL
+        ), var components = URLComponents(
             url: endpointURL,
             resolvingAgainstBaseURL: false
         ) else { throw CallWireError.invalidURL }
@@ -312,12 +348,8 @@ public struct CallSignalingConfiguration: Sendable,
             URLQueryItem(name: "version", value: version),
             URLQueryItem(name: "platform", value: "ios"),
         ]
-        components.fragment = nil
         guard let url = components.url,
-              url.scheme?.lowercased() == "wss",
-              url.host != nil,
-              url.user == nil,
-              url.password == nil
+              approvedOrigin.contains(url)
         else {
             throw CallWireError.invalidURL
         }
@@ -364,6 +396,7 @@ enum CallSignalingControlFrameAction: Equatable, Sendable {
     case forward
     case ignore
     case respond(Data)
+    case disconnect(CallSignalingDisconnectReason)
 }
 
 /// Application-level ping/pong is part of the call signaling contract in
@@ -381,6 +414,9 @@ enum CallSignalingControlFrame {
         let event = rawEvent.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         if event == "pong" { return .ignore }
+        if event == "session_revoked" || event == "kicked" {
+            return .disconnect(.sessionRevoked)
+        }
         guard event == "ping" else { return .forward }
 
         var response: [String: Any] = ["event": "pong"]

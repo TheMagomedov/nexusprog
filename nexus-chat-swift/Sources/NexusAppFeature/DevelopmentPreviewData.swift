@@ -3,6 +3,7 @@ import Foundation
 import NexusChatList
 import NexusCalls
 import NexusCommunities
+import NexusCore
 import NexusDomain
 import NexusMessaging
 import NexusPersistence
@@ -234,12 +235,16 @@ actor DevelopmentPreviewChatSource: ChatListRemoteSource {
 
 actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
     private var sequence: Int64 = 100
+    private var rejectedMessageControlSend = false
 
     func fetchMessages(
         context: MessagingContext,
         before: PageCursor?,
         limit: Int
     ) async throws -> Page<Message> {
+        if usesIsolatedMessageControlsFixture {
+            return messageControlsPage(context: context, before: before, limit: limit)
+        }
         if usesIsolatedLongChatFixture {
             return longChatPage(context: context, before: before, limit: limit)
         }
@@ -301,9 +306,17 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
     /// three-message preview stays unchanged, and production storage is never
     /// selected by this fixture's launch configuration.
     private var usesIsolatedLongChatFixture: Bool {
+        usesIsolatedFixture("--nexus-ui-preview-long-chat")
+    }
+
+    private var usesIsolatedMessageControlsFixture: Bool {
+        usesIsolatedFixture("--nexus-ui-preview-message-controls")
+    }
+
+    private func usesIsolatedFixture(_ argument: String) -> Bool {
         #if targetEnvironment(simulator)
         let process = ProcessInfo.processInfo
-        guard process.arguments.contains("--nexus-ui-preview-long-chat"),
+        guard process.arguments.contains(argument),
               process.arguments.contains("--nexus-ui-preview"),
               process.arguments.contains("--nexus-ui-auth-signed-out"),
               process.environment["NEXUS_UI_TEST_PREVIEW"] == "1",
@@ -315,6 +328,53 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
         #else
         return false
         #endif
+    }
+
+    /// Keeps the source offscreen when the last reply is visible, so an edge
+    /// tap must actually navigate the timeline instead of passing on geometry.
+    private func messageControlsPage(
+        context: MessagingContext,
+        before: PageCursor?,
+        limit: Int
+    ) -> Page<Message> {
+        let beforeSequence = before.flatMap { Int($0.value) } ?? 13
+        let numbers = (1...12)
+            .filter { $0 < beforeSequence }
+            .suffix(max(0, limit))
+        let start = Date(timeIntervalSince1970: 1_784_356_860)
+        let messages = numbers.map { number in
+            let identifier = "preview-control-\(number)"
+            let outgoing = number.isMultiple(of: 2)
+            let text: String
+            switch number {
+            case 1:
+                text = "Исходное сообщение для перехода"
+            case 12:
+                text = "Ответ со ссылкой на исходное сообщение"
+            default:
+                text = "Сообщение \(number). Проверяем переход к исходному "
+                    + "сообщению из превью ответа в длинной переписке."
+            }
+            return Message(
+                accountID: context.accountID,
+                chatID: context.chatID,
+                messageID: MessageID(identifier),
+                clientMessageID: ClientMessageID(identifier),
+                senderID: outgoing ? context.currentUserID : UserID("preview-peer"),
+                senderDisplayName: outgoing ? nil : "Александра",
+                content: .text(text),
+                createdAt: start.addingTimeInterval(TimeInterval(number * 60)),
+                sequence: Int64(number),
+                version: 1,
+                deliveryState: .read,
+                replyToMessageID: number == 12 ? MessageID("preview-control-1") : nil,
+                isOutgoing: outgoing
+            )
+        }
+        let next = numbers.first.flatMap { first in
+            first > 1 ? PageCursor(String(first)) : nil
+        }
+        return Page(items: messages, next: next)
     }
 
     private func longChatPage(
@@ -361,6 +421,16 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
         text: String,
         clientMessageID: ClientMessageID
     ) async throws -> Message {
+        if usesIsolatedMessageControlsFixture, !rejectedMessageControlSend {
+            // Exercise the real failed-message/retry path without expiring a
+            // session or introducing a network dependency into this fixture.
+            rejectedMessageControlSend = true
+            throw NexusError.server(
+                status: 422,
+                code: "preview_retry_required",
+                message: "Тестовый отказ первой отправки"
+            )
+        }
         sequence += 1
         return Message(
             accountID: context.accountID,

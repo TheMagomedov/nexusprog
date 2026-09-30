@@ -117,6 +117,7 @@ struct ReplyPreviewView: View {
     let textColor: Color
     let thumbnailPlaceholderColor: Color
     let thumbnailIconColor: Color
+    let backgroundColor: Color?
     let accessibilityHint: String
     let onTap: (() -> Void)?
 
@@ -129,6 +130,7 @@ struct ReplyPreviewView: View {
         textColor: Color,
         thumbnailPlaceholderColor: Color,
         thumbnailIconColor: Color,
+        backgroundColor: Color? = nil,
         accessibilityHint: String =
             MessagePresentationCopy.openOriginalMessage,
         onTap: (() -> Void)?
@@ -141,6 +143,7 @@ struct ReplyPreviewView: View {
         self.textColor = textColor
         self.thumbnailPlaceholderColor = thumbnailPlaceholderColor
         self.thumbnailIconColor = thumbnailIconColor
+        self.backgroundColor = backgroundColor
         self.accessibilityHint = accessibilityHint
         self.onTap = onTap
     }
@@ -149,17 +152,39 @@ struct ReplyPreviewView: View {
     var body: some View {
         if let onTap {
             Button(action: onTap) {
-                previewContent
+                previewSurface
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(author), \(preview)")
             .accessibilityHint(accessibilityHint)
+            .accessibilityIdentifier("message-reply-preview")
         } else {
-            previewContent
+            previewSurface
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(author), \(preview)")
         }
+    }
+
+    private var previewSurface: some View {
+        previewContent
+            // Keep the whole tinted quote, including its padding, inside the
+            // button's label. Static unstyled previews keep their old sizing.
+            .padding(.horizontal, backgroundColor == nil ? 0 : 8)
+            .padding(.vertical, backgroundColor == nil ? 0 : 7)
+            .frame(
+                minWidth: onTap == nil ? 0 : NexusControlMetric.minimumTouch,
+                minHeight: onTap != nil || backgroundColor != nil
+                    ? NexusControlMetric.minimumTouch : 0,
+                alignment: .leading
+            )
+            .background {
+                if let backgroundColor {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(backgroundColor)
+                }
+            }
+            .contentShape(Rectangle())
     }
 
     private var previewContent: some View {
@@ -401,23 +426,29 @@ struct MessageDeliveryStatusView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(errorColor)
                         .frame(width: 18, height: 18)
+                        .frame(
+                            width: NexusControlMetric.minimumTouch,
+                            height: NexusControlMetric.minimumTouch
+                        )
+                        .contentShape(Rectangle())
                 }
-                // Preserve the compact transport glyph while exposing a
-                // full-size finger target around it.
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-                .padding(-13)
                 .buttonStyle(NexusLiquidPressStyle())
                 .disabled(!presentation.isRetryInteractive)
                 .accessibilityLabel(labels.retry)
+                .accessibilityIdentifier("message-retry-button")
             case .hidden:
                 EmptyView()
             }
         }
-        // Every transport state occupies one stable footprint, preventing the
-        // timestamp from shifting when an 18 pt retry control replaces a
-        // 13 pt clock or checkmark.
-        .frame(width: 18, height: 18)
+        // Passive indicators remain compact. A failed message reserves its
+        // actual touch footprint in the footer instead of overlapping the
+        // timestamp, message text, or another action with negative padding.
+        .frame(
+            width: presentation.kind == .retry
+                ? NexusControlMetric.minimumTouch : 18,
+            height: presentation.kind == .retry
+                ? NexusControlMetric.minimumTouch : 18
+        )
         // Keep all checkmark states in the same identity so accepted →
         // delivered → read can morph in place. Other transport states still
         // replace one compact glyph with another.

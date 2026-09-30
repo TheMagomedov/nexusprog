@@ -419,6 +419,101 @@ final class NexusChatListSmokeUITests: XCTestCase {
         XCTAssertLessThanOrEqual(composer.frame.height, 54)
     }
 
+    func testReplyPreviewEdgeTapOpensOriginalMessage() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(additionalArguments: [
+            "--nexus-ui-preview-chat", "--nexus-ui-preview-message-controls",
+        ])
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let latest = app.staticTexts["Ответ со ссылкой на исходное сообщение"]
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let jumpToBottom = app.buttons["conversation-scroll-to-bottom"]
+        if jumpToBottom.waitForExistence(timeout: 3), jumpToBottom.isHittable {
+            jumpToBottom.tap()
+        }
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        assertInsideWindow(latest, in: app)
+
+        // The quote repeats this text. The original is the first occurrence
+        // in timeline order, even while its frame is above the viewport.
+        let original = app.staticTexts["Исходное сообщение для перехода"].firstMatch
+        XCTAssertFalse(original.isHittable, "The source must begin offscreen")
+        // SwiftUI exposes the explicit AX element as a container around the
+        // actual button. Tap that button, preserving its full edge geometry.
+        let preview = identifiedElement("message-reply-preview", in: app)
+            .buttons.firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        assertInsideWindow(preview, in: app)
+        XCTAssertTrue(preview.isHittable)
+        XCTAssertGreaterThanOrEqual(preview.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(preview.frame.height, 44)
+
+        // Hit the quote's padded edge, outside the old text-only target.
+        preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 3)).tap()
+        assertEventually("The padded quote edge must open its original message") {
+            original.exists && original.isHittable
+                && app.windows.firstMatch.frame.contains(original.frame)
+                && !latest.isHittable
+        }
+        attachScreenshot(of: app, named: "Reply preview edge opens original message")
+    }
+
+    func testFailedMessageRetryEdgeTapSendsExactlyOnce() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(
+            additionalArguments: [
+                "--nexus-ui-preview-chat", "--nexus-ui-preview-message-controls",
+            ],
+            prefersLight: false
+        )
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        let text = "Повторная отправка сохраняет одно сообщение"
+        field.typeText(text)
+        let send = app.buttons["composer-send-button"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isHittable)
+        send.tap()
+
+        let retry = app.buttons["message-retry-button"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        assertInsideWindow(retry, in: app)
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertGreaterThanOrEqual(retry.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+        let composer = identifiedElement("message-composer-bar", in: app)
+        XCTAssertLessThanOrEqual(
+            retry.frame.maxY, composer.frame.minY + 2,
+            "The full retry target must remain above the composer"
+        )
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(
+            format: "label == %@", text
+        )).count, 1)
+        attachScreenshot(of: app, named: "Failed message exposes a full retry target")
+
+        // Four points below the 44pt target's top is outside its 18pt glyph.
+        retry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 4)).tap()
+        let accepted = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@", "Отправлено"
+        )).firstMatch
+        XCTAssertTrue(accepted.waitForExistence(timeout: 5))
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(
+            format: "label == %@", text
+        )).count, 1, "Retry must update the existing message without a duplicate")
+        XCTAssertTrue(app.staticTexts[text].isHittable)
+        attachScreenshot(of: app, named: "Retry edge tap accepts the existing message")
+    }
+
     func testComposerExpandsOnlyForWrappedText() {
         continueAfterFailure = false
         let app = makePreviewApplication(

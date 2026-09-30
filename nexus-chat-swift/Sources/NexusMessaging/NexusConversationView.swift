@@ -461,33 +461,16 @@ private struct ConversationReplyPresentation {
     let targetMessageID: String?
 }
 
-/// A restrained readability veil behind the floating Liquid Glass controls.
-/// The native soft scroll edge still performs the actual dissolve; this layer
-/// only adds the subtle top/bottom dimming visible in the Status destination,
-/// and never intercepts timeline gestures.
-private struct ConversationTimelineEdgeVeil: View {
-    let edge: VerticalEdge
-    let height: CGFloat
-
-    var body: some View {
-        LinearGradient(
-            colors: edge == .top
-                ? [
-                    Color.black.opacity(0.30),
-                    Color.black.opacity(0.12),
-                    Color.clear,
-                ]
-                : [
-                    Color.clear,
-                    Color.black.opacity(0.14),
-                    Color.black.opacity(0.34),
-                ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .frame(height: max(0, height))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+/// Floating controls own their glass surfaces. The timeline and wallpaper
+/// stay clear instead of acquiring a second, full-width shaded surface.
+private struct ConversationScrollEdgeStyle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: [.top, .bottom])
+        } else {
+            content
+        }
     }
 }
 
@@ -2504,26 +2487,10 @@ public struct NexusConversationView: View {
                     }
                 }
                 .scrollIndicators(.hidden)
-                .nexusSoftScrollEdges([.top, .bottom])
-                // Native scroll-edge rendering can extend into the status
-                // area. Clip only history; wallpaper and floating chrome
-                // remain separate siblings, including the context menu.
+                .modifier(ConversationScrollEdgeStyle())
+                // Keep scrolling messages out of the status area. Wallpaper
+                // and floating controls remain independent of this clipping.
                 .clipped()
-                .overlay(alignment: .top) {
-                    ConversationTimelineEdgeVeil(
-                        edge: .top,
-                        height: max(84, timelineTopClearance + 24)
-                    )
-                }
-                .overlay(alignment: .bottom) {
-                    ConversationTimelineEdgeVeil(
-                        edge: .bottom,
-                        height: min(
-                            164,
-                            max(92, timelineChromeBottomClearance + 24)
-                        )
-                    )
-                }
                 .scrollDismissesKeyboard(.interactively)
                 .modifier(ConversationTimelineScrollAnchor())
                 .onPreferenceChange(
@@ -2843,13 +2810,6 @@ public struct NexusConversationView: View {
 
     private var timelineBottomClearance: CGFloat {
         timelineClearance.bottom
-    }
-
-    private var timelineChromeBottomClearance: CGFloat {
-        ConversationPresentation.timelineClearance(
-            topComponents: [],
-            bottomComponents: timelineChromeBottomComponents
-        ).bottom
     }
 
     private var timelineChromeBottomComponents: [CGFloat] {
@@ -3515,7 +3475,7 @@ public struct NexusConversationView: View {
                 .padding(.bottom, timelineBottomClearance)
             }
             .scrollIndicators(.hidden)
-            .nexusSoftScrollEdges()
+            .modifier(ConversationScrollEdgeStyle())
         }
         .nexusEntrance(offset: 12)
         .accessibilityElement(children: .contain)
@@ -4213,7 +4173,7 @@ public struct NexusConversationView: View {
             ZStack {
                 Capsule(style: .continuous).fill(NexusColor.electricBlue)
                 if store.isPreparingSend {
-                    ProgressView().tint(NexusColor.loadingIndicator)
+                    ProgressView()
                         .controlSize(.small)
                         .tint(.white)
                         .transition(.opacity)
@@ -4244,13 +4204,15 @@ public struct NexusConversationView: View {
         .buttonStyle(NexusLiquidPressStyle())
         .fixedSize()
         .disabled(!canSendComposerContent)
-        .opacity(canSendComposerContent ? 1 : 0.42)
+        .opacity(store.isPreparingSend || canSendComposerContent ? 1 : 0.42)
         .matchedGeometryEffect(
             id: "composer-primary-action",
             in: composerActionNamespace,
             isSource: showsComposerSendButton
         )
         .accessibilityLabel(copy("Отправить", "Send"))
+        .accessibilityValue(store.isPreparingSend
+            ? copy("Подготовка сообщения", "Preparing message") : "")
         .accessibilityIdentifier("composer-send-button")
     }
 
@@ -5598,21 +5560,13 @@ private struct MessageBubble: View {
                         thumbnailPlaceholderColor:
                             palette.reactionBackground,
                         thumbnailIconColor: palette.secondaryText,
+                        backgroundColor:
+                            palette.replyBackground(for: messageDirection),
                         accessibilityHint: copy(
                             "Открыть исходное сообщение",
                             "Open original message"
                         ),
                         onTap: replyCanOpen ? openReply : nil
-                    )
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 7)
-                    .frame(minHeight: 43)
-                    .background(
-                        palette.replyBackground(for: messageDirection),
-                        in: RoundedRectangle(
-                            cornerRadius: 11,
-                            style: .continuous
-                        )
                     )
                 }
                 messageContentAndFooter
@@ -5864,7 +5818,7 @@ private struct MessageBubble: View {
         .font(.system(size: 10, weight: .medium))
         .foregroundStyle(.white)
         .padding(.horizontal, 5)
-        .frame(height: 17)
+        .frame(minHeight: 17)
         .background(Color.black.opacity(0.40), in: Capsule())
     }
 

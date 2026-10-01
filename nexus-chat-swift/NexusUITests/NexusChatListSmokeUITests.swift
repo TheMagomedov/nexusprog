@@ -981,14 +981,14 @@ final class NexusChatListSmokeUITests: XCTestCase {
             )
         }
         performLockGesture()
-        if !activeCapture.waitForExistence(timeout: 2),
-           dismissNotificationPermissionIfNeeded()
-        {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        // The recording surface is mounted while permission is pending. Its
+        // existence is not evidence that the microphone prompt was answered.
+        let handledMicrophonePermission = dismissNotificationPermissionIfNeeded()
+        let finish = app.buttons["composer-capture-finish"]
+        if handledMicrophonePermission, !finish.waitForExistence(timeout: 3) {
+            XCTAssertTrue(capture.waitForExistence(timeout: 5))
             performLockGesture()
         }
-
-        let finish = app.buttons["composer-capture-finish"]
         XCTAssertTrue(
             activeCapture.waitForExistence(timeout: 5),
             "An upward long-press must leave voice capture active"
@@ -1009,6 +1009,9 @@ final class NexusChatListSmokeUITests: XCTestCase {
             activeCapture.waitForNonExistence(timeout: 5),
             "Finishing a locked recording must restore the composer"
         )
+        XCTAssertTrue(app.buttons["pending-attachment-preview"].waitForExistence(timeout: 5),
+                      "Stopping a recording must stage it for review before a separate send action")
+        XCTAssertTrue(app.buttons["composer-send-button"].isEnabled)
     }
 
     func testComposeButtonOpensRecipientChooser() {

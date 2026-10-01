@@ -303,6 +303,21 @@ and deletion, plus scoped curation/moderation and an audit trail. Stories suppor
 local text/photo/video publishing, expiry/archive, reactions and deletion;
 local story replies are unavailable. Illustrative seed authors are demo data.
 
+Comments retain a separate draft per post, including text/emoji and up to four
+photos or one bundled Nexus sticker. Closing the editor saves the draft; a
+successful submission atomically clears it and uses the draft UUID to prevent
+duplicate comments on retry. Existing text-only comments remain readable.
+Attachments use the same bounded image import and account-owned storage as
+Feed publications. Removing a draft attachment releases a file only after its
+last draft/publication/comment reference is gone.
+
+Publication timestamps use minute-level labels instead of live seconds. Chat
+scroll edges fade the messages themselves, while voice/video playback keeps
+precise media durations. Reply and link cards use compact accent rails inspired
+by the supplied Telegram UI kit; link labels use the actual URL and do not claim
+to have fetched website metadata. Tab and story transitions preserve reading
+positions and respect Reduce Motion.
+
 File/media persistence is account-bound and uses atomic manifests. Writable labs
 require DEBUG, Simulator and the complete isolated preview/signed-out gates.
 Production Feed uses `FeedUnavailableRepository`; no Feed server is simulated

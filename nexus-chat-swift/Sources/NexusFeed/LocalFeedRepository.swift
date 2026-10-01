@@ -19,6 +19,7 @@ public actor LocalFeedRepository: FeedRepository {
         var posts: [FeedPost]
         var snapshot: FeedAccountSnapshot
         var media: [FeedMedia] = []
+        var commentDrafts: [String: FeedCommentDraft]?
     }
     private struct Cursor: Codable {
         let accountID: String
@@ -137,7 +138,11 @@ public actor LocalFeedRepository: FeedRepository {
                 document.posts[i].isRemoved = true
                 document.posts[i].deletedAt = Date()
                 let candidates = document.posts[i].media
+                    + document.posts[i].comments.flatMap(\.media)
+                    + (document.commentDrafts?[id]?.media ?? [])
                 document.posts[i].media = []
+                for c in document.posts[i].comments.indices { document.posts[i].comments[c].media = [] }
+                document.commentDrafts?.removeValue(forKey: id)
                 mediaToDelete = removeUnreferenced(candidates, document: &document)
                 audit(&document, postID: id, action: "post.deleted", note: "")
             }
@@ -155,12 +160,10 @@ public actor LocalFeedRepository: FeedRepository {
         case let .setInterests(values):
             document.snapshot.preferences.interests = values
         case let .addComment(id, body):
-            let i = try index(id); try requireVisible(document.posts[i])
-            let body = try validatedText(body, maximum: 2_000, required: true)
-            guard document.posts[i].comments.count < 1_000 else {
-                throw FeedError.invalidInput("Достигнут предел комментариев локального режима.")
-            }
-            document.posts[i].comments.append(FeedComment(postID: id, author: currentAuthor, body: body))
+            let draft = FeedCommentDraft(postID: id, body: body)
+            mediaToDelete = try appendComment(draft, document: &document)
+        case let .submitComment(draft):
+            mediaToDelete = try appendComment(draft, document: &document)
         case let .acceptAnswer(id, commentID):
             let i = try index(id); let post = document.posts[i]
             try requireVisible(post)
@@ -266,6 +269,81 @@ public actor LocalFeedRepository: FeedRepository {
         deleteFiles(garbage)
     }
 
+    public func loadCommentDraft(postID: String) throws -> FeedCommentDraft {
+        let document = try load()
+        guard document.posts.contains(where: { $0.id == postID && !$0.isRemoved }) else { throw FeedError.notFound }
+        return document.commentDrafts?[postID] ?? FeedCommentDraft(postID: postID)
+    }
+
+    public func saveCommentDraft(_ draft: FeedCommentDraft) throws {
+        var document = try load()
+        if let sent = document.posts.lazy.flatMap(\.comments).first(where: { $0.id == draft.id }) {
+            guard sent.postID == draft.postID, sent.author.id == context.userID else { throw FeedError.permissionDenied }
+            // A debounced UI save arriving after commit must not resurrect a
+            // sent draft or become a second submission on the next launch.
+            return
+        }
+        try validateComment(draft, document: document, submitting: false)
+        var drafts = document.commentDrafts ?? [:]
+        let previous = drafts[draft.postID]?.media ?? []
+        if draft.isEmpty {
+            drafts.removeValue(forKey: draft.postID)
+        } else {
+            guard drafts[draft.postID] != nil || drafts.count < FeedCommentLimits.maximumSavedDrafts else {
+                throw FeedError.invalidInput("Сохранено 20 черновиков комментариев. Отправьте или очистите один из них.")
+            }
+            drafts[draft.postID] = draft
+        }
+        document.commentDrafts = drafts
+        let garbage = removeUnreferenced(previous, document: &document)
+        try commit(document)
+        deleteFiles(garbage)
+    }
+
+    private func appendComment(_ draft: FeedCommentDraft, document: inout Document) throws -> [FeedMedia] {
+        guard let index = document.posts.firstIndex(where: { $0.id == draft.postID }) else { throw FeedError.notFound }
+        // Retry the same client identity after an uncertain completion without
+        // creating a second comment or transferring it to another publication.
+        if let existing = document.posts.lazy.flatMap(\.comments).first(where: { $0.id == draft.id }) {
+            guard existing.postID == draft.postID, existing.author.id == context.userID,
+                  existing.body == draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
+                  existing.media == draft.media, existing.sticker == draft.sticker else {
+                throw FeedError.invalidInput("Этот комментарий уже отправлен с другим содержимым.")
+            }
+            return []
+        }
+        try validateComment(draft, document: document, submitting: true)
+        guard document.posts[index].comments.count < 1_000 else {
+            throw FeedError.invalidInput("Достигнут предел комментариев локального режима.")
+        }
+        document.posts[index].comments.append(FeedComment(
+            id: draft.id, postID: draft.postID, author: currentAuthor,
+            body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines), media: draft.media, sticker: draft.sticker))
+        var candidates: [FeedMedia] = []
+        if document.commentDrafts?[draft.postID]?.id == draft.id {
+            candidates = document.commentDrafts?[draft.postID]?.media ?? []
+            document.commentDrafts?.removeValue(forKey: draft.postID)
+        }
+        return removeUnreferenced(candidates, document: &document)
+    }
+
+    private func validateComment(_ draft: FeedCommentDraft, document: Document, submitting: Bool) throws {
+        guard UUID(uuidString: draft.id) != nil else { throw FeedError.invalidInput("Некорректный комментарий.") }
+        guard let post = document.posts.first(where: { $0.id == draft.postID }), !post.isRemoved,
+              !document.snapshot.preferences.blockedAuthorIDs.contains(post.author.id) else { throw FeedError.notFound }
+        _ = try validatedText(draft.body, maximum: FeedCommentLimits.maximumTextLength, required: false)
+        guard draft.media.count <= FeedCommentLimits.maximumPhotoCount,
+              Set(draft.media.map(\.id)).count == draft.media.count,
+              draft.sticker == nil || draft.media.isEmpty else {
+            throw FeedError.invalidInput("Добавьте до 4 фотографий или один стикер.")
+        }
+        for media in draft.media {
+            guard document.media.contains(media) else { throw FeedError.permissionDenied }
+            _ = try mediaURL(media)
+        }
+        if submitting, draft.isEmpty { throw FeedError.invalidInput("Добавьте текст, фотографию или стикер.") }
+    }
+
     public func publish(_ draft: FeedDraft) throws -> FeedPost {
         var document = try load()
         // The draft ID is the publication identity across retries/relaunches.
@@ -354,6 +432,13 @@ public actor LocalFeedRepository: FeedRepository {
                 for index in document.posts.indices where document.posts[index].deletedAt != nil {
                     if !document.posts[index].media.isEmpty {
                         document.posts[index].media = []
+                        releasedTombstoneMedia = true
+                    }
+                    for c in document.posts[index].comments.indices where !document.posts[index].comments[c].media.isEmpty {
+                        document.posts[index].comments[c].media = []
+                        releasedTombstoneMedia = true
+                    }
+                    if document.commentDrafts?.removeValue(forKey: document.posts[index].id) != nil {
                         releasedTombstoneMedia = true
                     }
                 }
@@ -495,7 +580,9 @@ public actor LocalFeedRepository: FeedRepository {
 
     private func removeUnreferenced(_ candidates: [FeedMedia], document: inout Document) -> [FeedMedia] {
         let referenced = Set(document.posts.flatMap(\.media).map(\.id))
+            .union(document.posts.flatMap(\.comments).flatMap(\.media).map(\.id))
             .union(document.snapshot.draft.media.map(\.id))
+            .union((document.commentDrafts ?? [:]).values.flatMap(\.media).map(\.id))
         let garbage = candidates.filter { !referenced.contains($0.id) && document.media.contains($0) }
         let ids = Set(garbage.map(\.id))
         document.media.removeAll { ids.contains($0.id) }

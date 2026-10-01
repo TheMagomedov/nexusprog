@@ -825,7 +825,7 @@ public struct NexusStoryViewer: View {
                     .font(.headline)
                     .lineLimit(1)
                     .accessibilityIdentifier("story-viewer-title")
-                Text(relativeTime(story.createdAt))
+                NexusRelativeTimestamp(date: story.createdAt)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
@@ -1565,11 +1565,6 @@ public struct NexusStoryViewer: View {
         }
     }
 
-    private func relativeTime(_ date: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: .now)
-    }
 }
 
 private struct StoryViewersSelection: Identifiable {

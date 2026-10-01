@@ -205,7 +205,21 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         .ignoresSafeArea(edges: .top)
         .scrollIndicators(.hidden)
         .accessibilityIdentifier("settings-scroll")
-        .nexusSoftScrollEdges()
+        .nexusSoftScrollEdges(.top)
+        // Remove row detail before it reaches the floating tab bar. A mask
+        // reveals this screen's own background instead of darkening the glass.
+        .mask(alignment: .bottom) {
+          VStack(spacing: 0) {
+            Rectangle().fill(.white)
+            LinearGradient(
+              colors: [.white, .clear],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+            .frame(height: 28)
+          }
+          .ignoresSafeArea(edges: .top)
+        }
         .onPreferenceChange(SettingsScrollOffsetPreferenceKey.self) { minY in
           // The native tracker includes adjusted content insets. Only use
           // the legacy coordinate-space fallback where it is unavailable.

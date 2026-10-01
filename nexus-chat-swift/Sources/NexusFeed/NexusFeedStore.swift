@@ -36,6 +36,7 @@ public final class NexusFeedStore {
     @ObservationIgnored private var mutationTasks: [UUID: Task<Bool, Never>] = [:]
     @ObservationIgnored private var mutationID = UUID()
     @ObservationIgnored private var draftSaveID = UUID()
+    @ObservationIgnored private var commentSaveIDs: [String: UUID] = [:]
     @ObservationIgnored private var mediaTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var mediaCancellations: [UUID: @Sendable () -> Void] = [:]
 
@@ -68,7 +69,7 @@ public final class NexusFeedStore {
         queryTask = nil; mutationTask = nil
         isLoading = false; isLoadingMore = false; isWorking = false
         posts = []; cachedPosts = [:]; selectedPost = nil
-        draft = FeedDraft(); snapshot = FeedAccountSnapshot()
+        draft = FeedDraft(); snapshot = FeedAccountSnapshot(); commentSaveIDs = [:]
     }
 
     public func deactivate() {
@@ -198,7 +199,11 @@ public final class NexusFeedStore {
     }
 
     public func perform(_ action: FeedAction) async {
-        _ = await mutate { [self] in
+        _ = await apply(action)
+    }
+
+    private func apply(_ action: FeedAction) async -> Bool {
+        await mutate { [self] in
             let previousCount = posts.count
             let result = try await repository.perform(action)
             guard isActive, !Task.isCancelled else { return }
@@ -245,6 +250,7 @@ public final class NexusFeedStore {
              let .acceptAnswer(id, _), let .setCuratorPick(id, _),
              let .updatePost(id, _, _, _), let .deleteOwnPost(id): return id
         case let .setCollectionPost(_, id, _): return id
+        case let .submitComment(draft): return draft.postID
         case let .resolveReport(id, _, _): return snapshot.reports.first { $0.id == id }?.postID
         default: return nil
         }
@@ -267,6 +273,32 @@ public final class NexusFeedStore {
     public func setNotInterested(_ post: FeedPost, value: Bool) async { await perform(.setNotInterested(postID: post.id, value: value)) }
     public func setBlocked(authorID: String, value: Bool) async { await perform(.setBlocked(authorID: authorID, value: value)) }
     public func addComment(postID: String, body: String) async { await perform(.addComment(postID: postID, body: body)) }
+    public func loadCommentDraft(postID: String) async -> FeedCommentDraft? {
+        guard isActive, !Task.isCancelled else { return nil }
+        return await mediaOperation { [self] in
+            do {
+                let value = try await repository.loadCommentDraft(postID: postID)
+                guard isActive, !Task.isCancelled else { return nil }
+                return value
+            } catch { if isActive, !Task.isCancelled { errorMessage = message(error) }; return nil }
+        }
+    }
+
+    @discardableResult public func saveCommentDraft(_ draft: FeedCommentDraft) async -> Bool {
+        let id = UUID(); commentSaveIDs[draft.postID] = id
+        return await mutate { [self] in
+            guard commentSaveIDs[draft.postID] == id else { return }
+            try await repository.saveCommentDraft(draft)
+        }
+    }
+
+    @discardableResult public func submitComment(_ draft: FeedCommentDraft) async -> Bool {
+        // Invalidate a queued autosave of the submitted draft. The repository
+        // commits the comment and clears its durable draft in one manifest.
+        commentSaveIDs[draft.postID] = UUID()
+        return await apply(.submitComment(draft))
+    }
+
     public func acceptAnswer(postID: String, commentID: String?) async { await perform(.acceptAnswer(postID: postID, commentID: commentID)) }
 
     @discardableResult public func saveDraft(_ value: FeedDraft) async -> Bool {

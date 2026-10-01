@@ -237,7 +237,7 @@ public struct NexusStatusView: View {
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(statusSubtitle(group))
+                    statusSubtitle(group)
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -394,15 +394,11 @@ public struct NexusStatusView: View {
         composerMode = requestedMode
     }
 
-    private func statusSubtitle(_ group: StoryGroup) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        let time = formatter.localizedString(
-            for: group.latestAt,
-            relativeTo: .now
-        )
-        guard group.stories.count > 1 else { return time }
-        return "\(time)  •  \(group.stories.count)"
+    private func statusSubtitle(_ group: StoryGroup) -> some View {
+        HStack(spacing: 6) {
+            NexusRelativeTimestamp(date: group.latestAt)
+            if group.stories.count > 1 { Text("•  \(group.stories.count)") }
+        }
     }
 
     private func statusAccessibilityLabel(_ group: StoryGroup) -> String {

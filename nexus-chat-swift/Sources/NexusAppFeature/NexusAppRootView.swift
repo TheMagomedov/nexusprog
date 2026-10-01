@@ -1030,6 +1030,7 @@ private struct NexusAuthenticatedShell: View {
                 feedShare = FeedSharePayload(text: text)
             }
         }
+        .modifier(NexusShellTabEntranceModifier(isSelected: selection == .feed))
     }
 
     private var storyManagement: some View {
@@ -1054,6 +1055,7 @@ private struct NexusAuthenticatedShell: View {
                 startCall: repeatCall
             )
         }
+        .modifier(NexusShellTabEntranceModifier(isSelected: selection == .calls))
     }
 
     private var settingsTab: some View {
@@ -1069,6 +1071,7 @@ private struct NexusAuthenticatedShell: View {
                 profileFooter
             }
         }
+        .modifier(NexusShellTabEntranceModifier(isSelected: selection == .settings))
     }
 
     #if os(iOS)
@@ -1576,6 +1579,7 @@ private struct NexusAuthenticatedShell: View {
         } message: {
             Text(conversationProfileError ?? "Попробуйте ещё раз")
         }
+        .modifier(NexusShellTabEntranceModifier(isSelected: selection == (initiallyPresentsSearch ? .search : .chats)))
     }
 
     private var shellTabSelection: Binding<NexusShellTab> {
@@ -1927,6 +1931,33 @@ private struct NexusAuthenticatedShell: View {
         }
         .frame(minHeight: 58)
         .contentShape(Rectangle())
+    }
+}
+
+/// Changes presentation opacity only. Native tab/navigation identity and the
+/// feature stores stay intact, including their drafts and reading positions.
+private struct NexusShellTabEntranceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isSelected: Bool
+    @State private var presentedOpacity = 1.0
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(reduceMotion ? 1 : presentedOpacity)
+            .onChange(of: isSelected) { _, selected in
+                // A push/pop or full-screen cover must never clear the image
+                // used by native interactive transitions. Only tab selection
+                // changes this phase, and even an inactive snapshot stays visible.
+                if selected {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        presentedOpacity = 1
+                    }
+                } else {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) { presentedOpacity = 0.75 }
+                }
+            }
     }
 }
 

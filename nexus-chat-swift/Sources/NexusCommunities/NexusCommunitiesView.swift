@@ -561,7 +561,7 @@ private struct CommunityRow: View {
       Spacer(minLength: 4)
       VStack(alignment: .trailing, spacing: NexusSpacing.xs) {
         if let date = community.lastMessageAt {
-          Text(date, style: .relative)
+          NexusRelativeTimestamp(date: date)
             .font(.caption2)
             .foregroundStyle(NexusColor.textSecondary)
             .lineLimit(1)

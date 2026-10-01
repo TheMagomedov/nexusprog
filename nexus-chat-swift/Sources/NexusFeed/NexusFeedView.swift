@@ -125,25 +125,7 @@ public struct NexusFeedView: View {
                 : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 Text("Лента").font(.largeTitle.bold()).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                FeedIconButton(title: "Сохранённое", symbol: "bookmark", identifier: "feed-library") { sheet = .library }
-                Menu {
-                    Button("Мои интересы", systemImage: "slider.horizontal.3") { sheet = .interests }
-                        .accessibilityIdentifier("feed-menu-interests")
-                    Button("Мой черновик", systemImage: "square.and.pencil") { sheet = .compose }
-                        .accessibilityIdentifier("feed-menu-draft")
-                    Button("Обновить ленту", systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
-                    Button("Обращения и управление", systemImage: "checkmark.shield") { sheet = .dashboard }
-                        .accessibilityIdentifier("feed-menu-dashboard")
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold))
-                        .frame(width: 48, height: 48).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Настройки ленты")
-                .accessibilityIdentifier("feed-settings")
-                FeedIconButton(title: "Новая публикация", symbol: "plus", identifier: "feed-compose") { sheet = .compose }
-                    .disabled(store.storageMode != .local)
-                }
+                headerActions
             }
             Picker("Лента", selection: Binding(get: { store.mode }, set: { store.setMode($0) })) {
                 ForEach(FeedMode.allCases) { mode in Text(mode.title).tag(mode) }
@@ -172,6 +154,55 @@ public struct NexusFeedView: View {
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
         .background(.regularMaterial)
         .accessibilityElement(children: .contain)
+    }
+
+    private var headerActions: some View {
+        NexusLiquidContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                NexusLiquidCapsule {
+                    HStack(spacing: 0) {
+                        Menu {
+                            Button("Мои интересы", systemImage: "slider.horizontal.3") { sheet = .interests }
+                                .accessibilityIdentifier("feed-menu-interests")
+                            Button("Мой черновик", systemImage: "square.and.pencil") { sheet = .compose }
+                                .accessibilityIdentifier("feed-menu-draft")
+                            Button("Обновить ленту", systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
+                            Button("Обращения и управление", systemImage: "checkmark.shield") { sheet = .dashboard }
+                                .accessibilityIdentifier("feed-menu-dashboard")
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 20, weight: .semibold))
+                                .frame(width: 48, height: 48).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Настройки ленты")
+                        .accessibilityIdentifier("feed-settings")
+                        Rectangle().fill(.primary.opacity(0.10)).frame(width: 1, height: 20)
+                            .accessibilityHidden(true)
+                        Button { sheet = .library } label: {
+                            Image(systemName: "bookmark")
+                                .font(.system(size: 20, weight: .semibold))
+                                .frame(width: 48, height: 48).contentShape(Rectangle())
+                        }
+                        .buttonStyle(NexusLiquidPressStyle())
+                        .accessibilityLabel("Сохранённое")
+                        .accessibilityIdentifier("feed-library")
+                    }
+                    .foregroundStyle(NexusColor.electricBlue)
+                }
+                Button { sheet = .compose } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .background(NexusColor.electricBlue.gradient, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel("Новая публикация")
+                .accessibilityIdentifier("feed-compose")
+                .disabled(store.storageMode != .local)
+            }
+        }
     }
 
     private var introduction: some View {

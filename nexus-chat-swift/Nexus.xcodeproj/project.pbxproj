@@ -20,6 +20,8 @@
 		B20000000000000000000005 /* ConversationDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* ConversationDesignUITests.swift */; };
 		B20000000000000000000006 /* StoriesDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* StoriesDesignUITests.swift */; };
 		B20000000000000000000007 /* FeedDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* FeedDesignUITests.swift */; };
+		B20000000000000000000008 /* ShellMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* ShellMotionUITests.swift */; };
+		B20000000000000000000009 /* MediaMessageUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000A /* MediaMessageUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -49,6 +51,8 @@
 		A20000000000000000000006 /* ConversationDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationDesignUITests.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* StoriesDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoriesDesignUITests.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* FeedDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedDesignUITests.swift; sourceTree = "<group>"; };
+		A20000000000000000000009 /* ShellMotionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellMotionUITests.swift; sourceTree = "<group>"; };
+		A2000000000000000000000A /* MediaMessageUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaMessageUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -110,6 +114,8 @@
 				A20000000000000000000003 /* ConversationAttachmentUITests.swift */,
 				A20000000000000000000007 /* StoriesDesignUITests.swift */,
 				A20000000000000000000008 /* FeedDesignUITests.swift */,
+				A20000000000000000000009 /* ShellMotionUITests.swift */,
+				A2000000000000000000000A /* MediaMessageUITests.swift */,
 				A20000000000000000000006 /* ConversationDesignUITests.swift */,
 				A20000000000000000000005 /* ContactReportUITests.swift */,
 				A20000000000000000000004 /* ProfileDesignUITests.swift */,
@@ -230,6 +236,8 @@
 				B20000000000000000000002 /* ConversationAttachmentUITests.swift in Sources */,
 				B20000000000000000000006 /* StoriesDesignUITests.swift in Sources */,
 				B20000000000000000000007 /* FeedDesignUITests.swift in Sources */,
+				B20000000000000000000008 /* ShellMotionUITests.swift in Sources */,
+				B20000000000000000000009 /* MediaMessageUITests.swift in Sources */,
 				B20000000000000000000005 /* ConversationDesignUITests.swift in Sources */,
 				B20000000000000000000004 /* ContactReportUITests.swift in Sources */,
 				B20000000000000000000003 /* ProfileDesignUITests.swift in Sources */,

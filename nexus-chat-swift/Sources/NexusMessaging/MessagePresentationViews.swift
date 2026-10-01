@@ -107,8 +107,109 @@ struct MessageRichTextView: View {
     }
 }
 
+/// A local summary, not scraped metadata. No request is made until the user
+/// opens the link, and credentials/query tokens are never repeated in the card.
+struct MessageLinkPresentation: Equatable {
+    let url: URL
+    let domain: String
+    let path: String?
+    let isStandalone: Bool
+
+    static func first(in text: String) -> Self? {
+        for match in MessageDataDetector.shared.matches(in: text) {
+            let url = match.url
+            guard let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  url.user == nil, url.password == nil,
+                  let host = url.host, !host.isEmpty,
+                  let range = Range(match.range, in: text)
+            else { continue }
+            let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            let path = encodedPath.removingPercentEncoding ?? encodedPath
+            let readablePath = path.unicodeScalars.filter {
+                !CharacterSet.controlCharacters.contains($0)
+                    && $0.properties.generalCategory != .format
+            }.map(String.init).joined()
+                .split(separator: "/", omittingEmptySubsequences: true)
+                .joined(separator: " / ")
+            return Self(
+                url: url,
+                domain: host.lowercased(),
+                path: readablePath.isEmpty ? nil : String(readablePath.prefix(180)),
+                isStandalone: text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == String(text[range])
+            )
+        }
+        return nil
+    }
+}
+
+struct MessageTextAndLinkPreview: View {
+    let text: String
+    let textColor: Color
+    let accent: Color
+    let background: Color
+    let font: Font
+    private let link: MessageLinkPresentation?
+
+    init(text: String, textColor: Color, accent: Color,
+         background: Color, font: Font = .body) {
+        self.text = text
+        self.textColor = textColor
+        self.accent = accent
+        self.background = background
+        self.font = font
+        link = MessageLinkPresentation.first(in: text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if link?.isStandalone != true {
+                MessageRichTextView(text: text, textColor: textColor,
+                                    linkColor: accent, font: font)
+            }
+            if let link {
+                Link(destination: link.url) {
+                    HStack(alignment: .center, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(link.domain)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(accent)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                            if let path = link.path {
+                                Text(path)
+                                    .font(.caption)
+                                    .foregroundStyle(textColor)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(accent)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.leading, 11)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(accent).frame(width: 3)
+                    }
+                    .padding(8)
+                    .frame(minHeight: NexusControlMetric.minimumTouch)
+                    .background(background, in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("message-link-preview")
+            }
+        }
+    }
+}
+
 /// Compact in-bubble reference to the message being replied to.
 struct ReplyPreviewView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let author: String
     let preview: String
     let thumbnailURL: URL?
@@ -193,11 +294,11 @@ struct ReplyPreviewView: View {
                 Text(author)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(authorColor)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 Text(preview)
                     .font(.caption)
                     .foregroundStyle(textColor)
-                    .lineLimit(2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
                     .multilineTextAlignment(.leading)
             }
 

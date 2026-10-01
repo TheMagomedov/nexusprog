@@ -106,6 +106,176 @@ final class FeedDesignUITests: XCTestCase {
         closeDetail(in: app)
     }
 
+    func testCommentDraftAndStickerSurviveDismissalAndRestartBeforeSingleSubmission() {
+        continueAfterFailure = false
+        let app = application()
+        launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        let field = identified("feed-comment-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        let draft = "Фото и стикеры делают обсуждение живее"
+        field.typeText(draft)
+        chooseCommentSticker(in: app)
+        let remove = app.buttons["feed-comment-sticker-remove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        assertControl(remove, in: app)
+        closeDetail(in: app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, draft)
+        XCTAssertTrue(remove.exists, "Closing the sheet must retain the selected sticker")
+        closeDetail(in: app)
+
+        app.terminate()
+        launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, draft)
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "Comment attachments must survive a new process")
+        app.buttons["feed-comment-send"].tap()
+        assertEventually("Submission clears the saved draft and re-enables an empty composer") {
+            !remove.exists && !app.buttons["feed-comment-send"].isEnabled
+                && (field.value as? String) != draft
+        }
+        let content = identified("feed-detail-content", in: app)
+        let published = content.staticTexts[draft]
+        reveal(published, in: app)
+        XCTAssertEqual(content.staticTexts.matching(NSPredicate(format: "label == %@", draft)).count, 1)
+        let sticker = content.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "feed-comment-sticker-content-"
+        )).firstMatch
+        reveal(sticker, in: app)
+        XCTAssertTrue(sticker.isHittable)
+        XCTAssertFalse(identified("feed-detail-error", in: app).exists)
+        screenshot(app, name: "Comment with restored sticker and caption")
+        closeDetail(in: app)
+    }
+
+    func testRemovingCommentStickerPreservesTextAndEmojiCanBeInserted() {
+        continueAfterFailure = false
+        let app = application(light: false)
+        launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        let field = identified("feed-comment-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Привет")
+        chooseCommentSticker(in: app)
+        let remove = app.buttons["feed-comment-sticker-remove"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "Привет")
+        app.buttons["feed-comment-expressions"].tap()
+        let mode = app.segmentedControls["feed-comment-expression-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        mode.buttons["Эмодзи"].tap()
+        let emoji = app.buttons["feed-comment-emoji-0"]
+        XCTAssertTrue(emoji.waitForExistence(timeout: 5))
+        emoji.tap()
+        XCTAssertTrue(identified("feed-comment-expression-picker", in: app).waitForNonExistence(timeout: 5))
+        assertEventually("The emoji picker inserts actual text into the draft") {
+            (field.value as? String)?.contains("😀") == true
+        }
+        assertEventually("The comment can be sent after the picker closes and its draft finishes saving") {
+            let send = app.buttons["feed-comment-send"]
+            return send.isEnabled && send.isHittable
+        }
+        screenshot(app, name: "Comment composer with emoji in dark theme")
+        closeDetail(in: app)
+    }
+
+    private func chooseCommentSticker(in app: XCUIApplication) {
+        let expressions = app.buttons["feed-comment-expressions"]
+        assertControl(expressions, in: app)
+        expressions.tap()
+        let mode = app.segmentedControls["feed-comment-expression-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        mode.buttons["Стикеры"].tap()
+        let sticker = app.buttons["feed-comment-sticker-nexus-hello-v1"]
+        XCTAssertTrue(sticker.waitForExistence(timeout: 5))
+        sticker.tap()
+        XCTAssertTrue(identified("feed-comment-expression-picker", in: app).waitForNonExistence(timeout: 5))
+    }
+
+    func testCommentPhotoCanBeInspectedAndRestoredBeforePublishing() {
+        continueAfterFailure = false
+        let app = application()
+        launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        let picker = app.buttons["feed-comment-photo-picker"]
+        assertControl(picker, in: app)
+        picker.tap()
+        // The system Photos picker exposes its iOS 26 grid items as images,
+        // rather than collection-view cells. Scope the query to that grid.
+        let grid = app.scrollViews["photosView_content_scroll_view"]
+        let photos = grid.images.matching(identifier: "PXGGridLayout-Info")
+        let window = app.windows.firstMatch
+        var photo: XCUIElement?
+        assertEventually("The native photo picker must display at least one seeded image inside its viewport") {
+            guard grid.exists else { return false }
+            let viewport = grid.frame.intersection(window.frame)
+            photo = photos.allElementsBoundByIndex.first {
+                let frame = $0.frame
+                return frame.width >= 44 && frame.height >= 44 && viewport.contains(frame)
+            }
+            return photo != nil
+        }
+        guard let photo else { return }
+        if photo.isHittable {
+            photo.tap()
+        } else {
+            // iOS 26's remote Photos grid reports {-1, -1} as its AX hit point
+            // even for a fully visible image. Use that image's verified frame.
+            let frame = photo.frame
+            let origin = window.frame.origin
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y)).tap()
+        }
+        let done = app.navigationBars.buttons["Add"]
+        assertEventually("Selecting a photo must enable the native picker's confirmation") {
+            photo.isSelected && done.exists && done.isEnabled
+                && !done.frame.isEmpty && window.frame.contains(done.frame)
+        }
+        if done.isHittable {
+            done.tap()
+        } else {
+            // The remote picker's confirmation has the same AX hit-point
+            // limitation as its grid. Its enabled, visible frame is verified.
+            let frame = done.frame
+            let origin = window.frame.origin
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - origin.x, dy: frame.midY - origin.y)).tap()
+        }
+        let preview = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "feed-comment-attachment-preview-"
+        )).firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 12))
+        assertEventually("A selected photo must finish importing before leaving the discussion") {
+            app.buttons["feed-comment-send"].isEnabled
+        }
+        preview.tap()
+        XCTAssertTrue(identified("feed-photo-viewer", in: app).waitForExistence(timeout: 5))
+        screenshot(app, name: "Comment photo fits the full viewer")
+        app.buttons["feed-photo-close"].tap()
+        closeDetail(in: app)
+        app.terminate()
+        launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 8), "Selected photos must survive process restart")
+        app.buttons["feed-comment-send"].tap()
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
+        let published = identified("feed-detail-content", in: app).descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "feed-comment-photos-"
+        )).firstMatch
+        reveal(published, in: app)
+        XCTAssertTrue(published.isHittable)
+        XCTAssertFalse(identified("feed-detail-error", in: app).exists)
+        screenshot(app, name: "Published photo-only comment")
+        closeDetail(in: app)
+    }
+
     func testSavedPostCanBeAddedToCollectionAndFoundInLibrary() {
         continueAfterFailure = false
         let app = application()

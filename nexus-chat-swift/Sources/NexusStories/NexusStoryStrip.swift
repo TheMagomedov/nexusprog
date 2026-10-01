@@ -68,6 +68,10 @@ public struct NexusStoryStrip: View {
     @State private var storyRailPositionID: String? =
         StoryRailPresentationPolicy.ownTileID
     @State private var storyRailIsReady = false
+    @State private var didPrepareStoryRail = false
+    @State private var railPreparationID = UUID()
+    @State private var lastVisibleRailPositionID: String?
+    @State private var isVisible = false
     @State private var pendingLaunchGroupID: String?
     @State private var playedLaunchThresholdHaptic = false
     @Namespace private var storyTransition
@@ -116,7 +120,7 @@ public struct NexusStoryStrip: View {
                 composerMode = .media
             }
             .onChange(of: storyLaunchRequest) { oldValue, newValue in
-                guard newValue > oldValue else { return }
+                guard isVisible, isActiveProjection, newValue > oldValue else { return }
                 guard case .expanded = presentation else { return }
                 guard let groupID =
                     StoryRailPresentationPolicy.automaticLaunchGroupID(
@@ -141,6 +145,11 @@ public struct NexusStoryStrip: View {
                 ) != nil else { return }
                 playedLaunchThresholdHaptic = true
                 playLaunchThresholdHaptic()
+            }
+            .onAppear { isVisible = true }
+            .onDisappear {
+                isVisible = false
+                pendingLaunchGroupID = nil
             }
         )
     }
@@ -457,20 +466,24 @@ public struct NexusStoryStrip: View {
                     ),
                     value: store.groups.map(\.id)
                 )
-                .task {
-                    hideStoryCreateTile(using: proxy)
+                .task(id: StoryRailPreparationKey(id: railPreparationID, isActive: isActiveProjection)) {
+                    guard isActiveProjection else {
+                        storyRailIsReady = false
+                        return
+                    }
+                    guard pendingLaunchGroupID == nil else { return }
+                    await prepareStoryRail(using: proxy)
                 }
-                .onChange(of: isActiveProjection) { _, isActive in
-                    guard isActive else { return }
-                    guard case .expanded = presentation else { return }
-                    hideStoryCreateTile(using: proxy)
+                .onChange(of: storyRailPositionID) { _, positionID in
+                    guard isActiveProjection, let positionID else { return }
+                    lastVisibleRailPositionID = positionID
                 }
                 .onChange(of: composerMode) { previousMode, mode in
                     guard previousMode != nil, mode == nil else { return }
-                    hideStoryCreateTile(using: proxy)
+                    railPreparationID = UUID()
                 }
-                .onChange(of: pendingLaunchGroupID) { _, groupID in
-                    guard let groupID else { return }
+                .task(id: StoryRailLaunchKey(groupID: pendingLaunchGroupID, isActive: isActiveProjection)) {
+                    guard isActiveProjection, let groupID = pendingLaunchGroupID else { return }
                     let targetID =
                         StoryRailPresentationPolicy.peerTileID(groupID)
                     var transaction = Transaction()
@@ -479,27 +492,29 @@ public struct NexusStoryStrip: View {
                         storyRailPositionID = targetID
                         proxy.scrollTo(targetID, anchor: .leading)
                     }
-                    Task { @MainActor in
-                        await Task.yield()
-                        // `scrollTo` mutates the ScrollView transaction before
-                        // SwiftUI has placed the newly-visible matched source.
-                        // Give it one display frame, then revalidate the target
-                        // so the viewer never zooms from a removed tile.
-                        try? await Task.sleep(for: .milliseconds(20))
-                        guard !Task.isCancelled,
-                              pendingLaunchGroupID == groupID,
-                              store.groups.contains(where: {
-                                  $0.id == groupID
-                              })
-                        else {
-                            if pendingLaunchGroupID == groupID {
-                                pendingLaunchGroupID = nil
-                            }
-                            return
+                    await Task.yield()
+                    // Cancellation belongs to this visible rail/request. A
+                    // previous request cannot present after collapse or exit.
+                    do { try await Task.sleep(for: .milliseconds(20)) }
+                    catch { return }
+                    guard !Task.isCancelled else { return }
+                    guard isVisible, isActiveProjection,
+                          pendingLaunchGroupID == groupID,
+                          store.groups.contains(where: { $0.id == groupID })
+                    else {
+                        if pendingLaunchGroupID == groupID {
+                            pendingLaunchGroupID = nil
                         }
-                        selection = StorySelection(id: groupID)
-                        pendingLaunchGroupID = nil
+                        return
                     }
+                    selection = StorySelection(id: groupID)
+                    pendingLaunchGroupID = nil
+                }
+                .onChange(of: isActiveProjection) { _, isActive in
+                    if !isActive { pendingLaunchGroupID = nil }
+                }
+                .onDisappear {
+                    pendingLaunchGroupID = nil
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Истории Nexus")
@@ -516,22 +531,29 @@ public struct NexusStoryStrip: View {
         )
     }
 
-    private func hideStoryCreateTile(using proxy: ScrollViewProxy) {
+    private func prepareStoryRail(using proxy: ScrollViewProxy) async {
         storyRailIsReady = false
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            storyRailPositionID = StoryRailPresentationPolicy.ownTileID
-            proxy.scrollTo(
-                StoryRailPresentationPolicy.ownTileID,
-                anchor: .leading
-            )
+        let targetID = StoryRailPresentationPolicy.restoredPosition(
+            storyRailPositionID,
+            lastVisiblePositionID: lastVisibleRailPositionID,
+            availableGroupIDs: store.groups.map(\.id)
+        )
+        // Leave an already valid scroll offset alone: snapping even the same
+        // ID back to .leading loses the reader's fractional tile position.
+        if !didPrepareStoryRail || storyRailPositionID != targetID {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                storyRailPositionID = targetID
+                proxy.scrollTo(targetID, anchor: .leading)
+            }
         }
-        Task { @MainActor in
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(20))
-            storyRailIsReady = true
-        }
+        didPrepareStoryRail = true
+        await Task.yield()
+        do { try await Task.sleep(for: .milliseconds(20)) }
+        catch { return }
+        guard !Task.isCancelled, isActiveProjection else { return }
+        storyRailIsReady = true
     }
 
     private var ownTile: some View {
@@ -691,12 +713,35 @@ private struct StorySelection: Identifiable {
     let id: String
 }
 
+private struct StoryRailPreparationKey: Equatable {
+    let id: UUID
+    let isActive: Bool
+}
+
+private struct StoryRailLaunchKey: Equatable {
+    let groupID: String?
+    let isActive: Bool
+}
+
 enum StoryRailPresentationPolicy {
     static let createTileID = "nexus-story-create"
     static let ownTileID = "nexus-story-own"
 
     static func peerTileID(_ groupID: String) -> String {
         "nexus-story-peer:\(groupID)"
+    }
+
+    /// Reopening a rail/composer preserves a still-visible peer, while the
+    /// add tile and vanished groups safely return to the own-story position.
+    static func restoredPosition(
+        _ positionID: String?,
+        lastVisiblePositionID: String? = nil,
+        availableGroupIDs: [String]
+    ) -> String {
+        guard let positionID = positionID ?? lastVisiblePositionID else { return ownTileID }
+        if positionID == ownTileID { return ownTileID }
+        return availableGroupIDs.contains { peerTileID($0) == positionID }
+            ? positionID : ownTileID
     }
 
     static func automaticLaunchGroupID(

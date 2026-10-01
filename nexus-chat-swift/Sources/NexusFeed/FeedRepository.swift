@@ -13,6 +13,7 @@ public enum FeedAction: Sendable {
     case setBlocked(authorID: String, value: Bool)
     case setInterests(Set<FeedCategory>)
     case addComment(postID: String, body: String)
+    case submitComment(FeedCommentDraft)
     case acceptAnswer(postID: String, commentID: String?)
     case createCollection(name: String)
     case renameCollection(id: String, name: String)
@@ -36,6 +37,8 @@ public protocol FeedRepository: Sendable {
     func post(id: String) async throws -> FeedPost
     func perform(_ action: FeedAction) async throws -> FeedAccountSnapshot
     func saveDraft(_ draft: FeedDraft) async throws
+    func loadCommentDraft(postID: String) async throws -> FeedCommentDraft
+    func saveCommentDraft(_ draft: FeedCommentDraft) async throws
     func publish(_ draft: FeedDraft) async throws -> FeedPost
     func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia
     func mediaURL(_ media: FeedMedia) async throws -> URL
@@ -51,6 +54,8 @@ public struct FeedUnavailableRepository: FeedRepository {
     public func post(id: String) async throws -> FeedPost { throw FeedError.unavailable }
     public func perform(_ action: FeedAction) async throws -> FeedAccountSnapshot { throw FeedError.unavailable }
     public func saveDraft(_ draft: FeedDraft) async throws { throw FeedError.unavailable }
+    public func loadCommentDraft(postID: String) async throws -> FeedCommentDraft { throw FeedError.unavailable }
+    public func saveCommentDraft(_ draft: FeedCommentDraft) async throws { throw FeedError.unavailable }
     public func publish(_ draft: FeedDraft) async throws -> FeedPost { throw FeedError.unavailable }
     public func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia { throw FeedError.unavailable }
     public func mediaURL(_ media: FeedMedia) async throws -> URL { throw FeedError.unavailable }

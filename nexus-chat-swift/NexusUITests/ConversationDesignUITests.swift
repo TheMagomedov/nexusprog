@@ -18,6 +18,27 @@ final class ConversationDesignUITests: XCTestCase {
         attach(app, "Unread marker and soft conversation edges")
     }
 
+    func testStandaloneWebLinkUsesReadableCardWithoutDuplicatingTheURL() {
+        let app = launch(light: true, extra: ["--nexus-local-lab"])
+        let field = identified("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("https://example.com/notes/Useful%20page?ref=nexus")
+        let send = app.buttons["composer-send-button"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        let card = identified("message-link-preview", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertTrue(card.isHittable)
+        XCTAssertTrue(card.label.contains("example.com"))
+        XCTAssertTrue(card.label.contains("Useful page"))
+        XCTAssertFalse(card.label.contains("ref=nexus"))
+        XCTAssertGreaterThanOrEqual(card.frame.height, 44)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(card.frame))
+        attach(app, "Local link card with domain and readable path")
+    }
+
     private func verifyForwardPicker(light: Bool, accessibilityText: Bool = false) {
         let app = launch(light: light, accessibilityText: accessibilityText)
         let message = app.staticTexts.matching(NSPredicate(

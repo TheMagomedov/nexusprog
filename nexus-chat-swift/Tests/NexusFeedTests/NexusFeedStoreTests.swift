@@ -268,6 +268,8 @@ private actor HoldingFeedRepository: FeedRepository {
         if holdSave { holdSave = false; await withCheckedContinuation { saveGate = $0 } }
         try await base.saveDraft(draft)
     }
+    func loadCommentDraft(postID: String) async throws -> FeedCommentDraft { try await base.loadCommentDraft(postID: postID) }
+    func saveCommentDraft(_ draft: FeedCommentDraft) async throws { try await base.saveCommentDraft(draft) }
     func publish(_ draft: FeedDraft) async throws -> FeedPost { try await base.publish(draft) }
     func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia {
         let media = try await base.importPhoto(data: data, width: width, height: height)

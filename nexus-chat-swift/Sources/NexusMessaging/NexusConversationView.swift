@@ -746,6 +746,9 @@ public struct NexusConversationView: View {
     @State private var measuredBottomChromeHeight: CGFloat?
     @State private var wideAreaBackTranslation: CGFloat = 0
     @State private var wideAreaBackCrossedThreshold = false
+    @State private var controlGestureRegions = ConversationControlGestureRegions()
+    @GestureState private var backGestureStartsInControl: Bool?
+    @State private var latchedBackControlExclusion: Bool?
     @State private var pendingInitialMessageID: String?
     @State private var pendingRestorationAnchor:
         ConversationRestorationAnchor?
@@ -832,6 +835,7 @@ public struct NexusConversationView: View {
         ZStack {
             conversationBackground.ignoresSafeArea()
             ConversationWallpaper(accountID: chatBackgroundAccountID)
+            ConversationStatusBarBackdrop(accountID: chatBackgroundAccountID)
             Group {
                 // Keep the timeline mounted while the full emoji browser is
                 // open. Removing the ScrollView discards its reading anchor
@@ -978,6 +982,12 @@ public struct NexusConversationView: View {
             alignment: .topLeading
         )
 #if os(iOS)
+        .background {
+            ConversationControlGestureGuard(regions: controlGestureRegions)
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         // A conversation is a focused destination, not another root tab.
         // Keeping the system tab bar visible steals the composer's safe area
         // and produces a second navigation surface below the write bar.
@@ -987,6 +997,7 @@ public struct NexusConversationView: View {
             \.nexusMediaPlaybackCoordinator,
             mediaPlaybackCoordinator
         )
+        .environment(\.conversationControlGestureRegions, controlGestureRegions)
         .onAppear {
             captureScenePhase = scenePhase
             isConversationPresented = true
@@ -1082,6 +1093,7 @@ public struct NexusConversationView: View {
             accessoryMachine.dismiss()
             wideAreaBackTranslation = 0
             wideAreaBackCrossedThreshold = false
+            latchedBackControlExclusion = nil
         }
 #if canImport(PhotosUI)
         .photosPicker(
@@ -2213,7 +2225,8 @@ public struct NexusConversationView: View {
                         // inside the timeline. System and keyboard safe areas
                         // remain owned by the surrounding native layout.
                         Color.clear
-                            .frame(height: timelineTopClearance)
+                            .frame(height: timelineTopClearance
+                                + ConversationTimelineFadeBands.featherLength)
                             .animation(
                                 reduceMotion ? nil : NexusMotion.quick,
                                 value: timelineTopClearance
@@ -2445,7 +2458,8 @@ public struct NexusConversationView: View {
                             }
                         }
                         Color.clear
-                            .frame(height: timelineBottomClearance)
+                            .frame(height: timelineBottomClearance
+                                + ConversationTimelineFadeBands.featherLength)
                             .animation(
                                 reduceMotion ? nil : NexusMotion.quick,
                                 value: timelineBottomClearance
@@ -3089,7 +3103,19 @@ public struct NexusConversationView: View {
                 ConversationWideAreaBackGesturePolicy.minimumDragDistance,
             coordinateSpace: .global
         )
+        .updating($backGestureStartsInControl) { value, excluded, _ in
+            if excluded == nil {
+                excluded = controlGestureRegions.contains(value.startLocation)
+            }
+        }
         .onChanged { value in
+            latchedBackControlExclusion = backGestureStartsInControl
+                ?? controlGestureRegions.contains(value.startLocation)
+            guard latchedBackControlExclusion != true else {
+                wideAreaBackTranslation = 0
+                wideAreaBackCrossedThreshold = false
+                return
+            }
             if abs(value.translation.height) > abs(value.translation.width) {
                 // A deliberate history scroll overrides keyboard pinning.
                 // Geometry changes alone must not clear this flag because
@@ -3114,12 +3140,17 @@ public struct NexusConversationView: View {
             wideAreaBackCrossedThreshold = crossed
         }
         .onEnded { value in
+            // Slider editing can finish before this parent callback. Keep the
+            // starting control ownership, rather than reading isSeeking here.
+            let excluded = latchedBackControlExclusion
+                ?? controlGestureRegions.contains(value.startLocation)
+            defer { latchedBackControlExclusion = nil }
             let shouldDismiss =
                 ConversationWideAreaBackGesturePolicy.shouldDismiss(
                 startLocation: value.startLocation,
                 translation: value.translation,
                 predictedEndTranslation: value.predictedEndTranslation,
-                isEnabled: permitsWideAreaBackGesture
+                isEnabled: permitsWideAreaBackGesture && !excluded
             )
             if shouldDismiss {
                 if !wideAreaBackCrossedThreshold {
@@ -4249,7 +4280,7 @@ public struct NexusConversationView: View {
             NexusLiquidOrb(isInteractive: true) {
                 ZStack {
                     Circle().fill(NexusColor.electricBlue)
-                    Image(systemName: "arrow.up")
+                    Image(systemName: "stop.fill")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(.white)
                 }
@@ -4266,6 +4297,10 @@ public struct NexusConversationView: View {
         }
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityLabel(copy("Завершить запись", "Finish recording"))
+        .accessibilityHint(copy(
+            "Останавливает запись для проверки перед отправкой",
+            "Stops recording for review before sending"
+        ))
         .accessibilityIdentifier("composer-capture-finish")
     }
 
@@ -4325,6 +4360,29 @@ public struct NexusConversationView: View {
             reduceMotion ? nil : NexusMotion.quick,
             value: captureMachine.phase
         )
+        .overlay(alignment: .bottom) {
+            if isVoice, isRecording, !isCaptureLocked {
+                VStack(spacing: 7) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    ZStack(alignment: .bottom) {
+                        Capsule().fill(NexusColor.electricBlue.opacity(0.15))
+                        Capsule().fill(NexusColor.electricBlue)
+                            .frame(height: max(2, 22 * CGFloat(captureDragState.lockProgress)))
+                    }
+                    .frame(width: 3, height: 22)
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .foregroundStyle(NexusColor.electricBlue)
+                .frame(width: 36, height: 76)
+                .background(.regularMaterial, in: Capsule())
+                .offset(y: -54)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            }
+        }
         .gesture(captureGesture)
         .accessibilityElement()
         .accessibilityAddTraits(.isButton)
@@ -4353,6 +4411,13 @@ public struct NexusConversationView: View {
                     ? "Record voice message" : "Record video message")
         ))) {
             accessibilityToggleCapture()
+        }
+        .accessibilityActions {
+            if isVoice, isRecording, !isCaptureLocked {
+                Button(copy("Зафиксировать запись", "Lock recording")) {
+                    handleCaptureDragMilestone(captureDragState.lock())
+                }
+            }
         }
     }
 
@@ -4450,6 +4515,7 @@ public struct NexusConversationView: View {
                         "Отменить запись",
                         "Cancel recording"
                     ))
+                    .accessibilityIdentifier("composer-capture-cancel")
                 }
 
                 CaptureLiveIndicator(
@@ -4462,6 +4528,7 @@ public struct NexusConversationView: View {
                 ))
                 .font(.callout.monospacedDigit().weight(.semibold))
                 .foregroundStyle(NexusColor.textPrimary)
+                .fixedSize()
                 .contentTransition(
                     reduceMotion ? .identity : .numericText()
                 )
@@ -4494,11 +4561,9 @@ public struct NexusConversationView: View {
             .padding(.trailing, NexusSpacing.sm)
             .frame(
                 maxWidth: .infinity,
-                minHeight: NexusConversationMetric.writeBarContentHeight,
-                maxHeight: NexusConversationMetric.writeBarContentHeight
+                minHeight: scaledComposerCompactHeight
             )
         }
-        .frame(height: NexusConversationMetric.writeBarContentHeight)
         .overlay {
             Capsule(style: .continuous)
                 .stroke(
@@ -4512,7 +4577,7 @@ public struct NexusConversationView: View {
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: captureDragState.isCancelArmed
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(copy("Идёт запись голоса", "Recording voice"))
         .accessibilityValue(
             Self.captureDuration(composerVoiceRecorder.elapsedSeconds)
@@ -4529,8 +4594,8 @@ public struct NexusConversationView: View {
         if isCaptureLocked {
             Label(
                 copy(
-                    "Зафиксировано · ↑ завершить",
-                    "Locked · ↑ to finish"
+                    "Зафиксировано · остановите для прослушивания",
+                    "Locked · stop to review"
                 ),
                 systemImage: "lock.fill"
             )
@@ -5987,7 +6052,8 @@ private struct MessageBubble: View {
         if case let .text(text) = message.content,
            !metadata.isForwarded,
            replyPreview == nil,
-           metadata.structuredContent == nil
+           metadata.structuredContent == nil,
+           MessageLinkPresentation.first(in: text) == nil
         {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .lastTextBaseline, spacing: 6) {
@@ -6013,10 +6079,11 @@ private struct MessageBubble: View {
     }
 
     private func messageText(_ text: String) -> some View {
-        MessageRichTextView(
+        MessageTextAndLinkPreview(
             text: text,
             textColor: messageTextColor,
-            linkColor: palette.accent,
+            accent: palette.accent,
+            background: palette.replyBackground(for: messageDirection),
             font: NexusConversationTypography.message
         )
             .lineSpacing(1)
@@ -6118,10 +6185,13 @@ private struct MessageBubble: View {
 
     private var bubbleShape: NexusMessageBubbleShape {
         NexusMessageBubbleShape(
-            isOutgoing: message.isOutgoing,
-            beginsGroup: beginsGroup,
-            endsGroup: showsTail,
-            layoutDirection: layoutDirection
+            direction: messageDirection,
+            groupPosition: NexusMessageGroupPosition(
+                beginsGroup: beginsGroup,
+                endsGroup: showsTail
+            ),
+            layoutDirection: layoutDirection,
+            connectedCornerRadius: 8
         )
     }
 
@@ -6799,10 +6869,10 @@ private struct MessageContextOverlay: View {
 
     private var previewShape: NexusMessageBubbleShape {
         NexusMessageBubbleShape(
-            isOutgoing: message.isOutgoing,
-            beginsGroup: true,
-            endsGroup: true,
-            layoutDirection: layoutDirection
+            direction: message.isOutgoing ? .outgoing : .incoming,
+            groupPosition: .single,
+            layoutDirection: layoutDirection,
+            connectedCornerRadius: 8
         )
     }
 
@@ -6830,6 +6900,7 @@ private struct MessageContextOverlay: View {
 
 private struct SwipeToReplyBubble<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.conversationControlGestureRegions) private var controlGestureRegions
 
     let enabled: Bool
     let reply: () -> Void
@@ -6839,6 +6910,8 @@ private struct SwipeToReplyBubble<Content: View>: View {
     @State private var crossedThreshold = false
     @State private var hasEmittedThresholdHaptic = false
     @State private var haptics = MessageInteractionHapticEngine()
+    @GestureState private var gestureStartsInControl: Bool?
+    @State private var latchedControlExclusion: Bool?
 
     var body: some View {
         ZStack(alignment: replyIconAlignment) {
@@ -6877,9 +6950,22 @@ private struct SwipeToReplyBubble<Content: View>: View {
         .simultaneousGesture(
             DragGesture(
                 minimumDistance:
-                    ConversationSwipeToReplyPolicy.minimumDragDistance
+                    ConversationSwipeToReplyPolicy.minimumDragDistance,
+                coordinateSpace: .global
             )
+                .updating($gestureStartsInControl) { value, excluded, _ in
+                    if excluded == nil {
+                        excluded = controlGestureRegions?.contains(value.startLocation) ?? false
+                    }
+                }
                 .onChanged { value in
+                    latchedControlExclusion = gestureStartsInControl
+                        ?? controlGestureRegions?.contains(value.startLocation) ?? false
+                    guard latchedControlExclusion != true else {
+                        dragOffset = 0
+                        crossedThreshold = false
+                        return
+                    }
                     dragOffset = elasticReplyOffset(
                         for: value.translation
                     )
@@ -6895,10 +6981,13 @@ private struct SwipeToReplyBubble<Content: View>: View {
                     crossedThreshold = isOverThreshold
                 }
                 .onEnded { value in
+                    let excluded = latchedControlExclusion
+                        ?? controlGestureRegions?.contains(value.startLocation) ?? false
+                    defer { latchedControlExclusion = nil }
                     let shouldReply =
                         ConversationSwipeToReplyPolicy.shouldReply(
                             for: value.translation,
-                            isEnabled: enabled
+                            isEnabled: enabled && !excluded
                         )
 
                     withAnimation(
@@ -9076,7 +9165,7 @@ private struct CaptureWaveformView: View {
     var body: some View {
         GeometryReader { _ in
             Canvas { context, size in
-                let count = max(1, barCount)
+                let count = max(1, min(barCount, Int(max(0, size.width) / 4)))
                 let slot = size.width / CGFloat(count)
                 let lineWidth = max(1.5, min(3, slot * 0.46))
                 let values = renderedSamples(count: count)
@@ -9118,9 +9207,7 @@ private struct CaptureWaveformView: View {
             min(1, max(0.06, $0))
         }
         let missing = max(0, count - live.count)
-        let idle = (0..<missing).map { index in
-            0.08 + Double((index * 7) % 5) * 0.018
-        }
+        let idle = Array(repeating: 0.08, count: missing)
         return idle + live
     }
 }
@@ -10010,12 +10097,13 @@ private struct MediaMessageContent: View {
                 }
             }
             if let caption, !caption.isEmpty {
-                MessageRichTextView(
+                MessageTextAndLinkPreview(
                     text: caption,
                     textColor: mediaPalette.primaryText(
                         for: mediaDirection
                     ),
-                    linkColor: mediaPalette.accent
+                    accent: mediaPalette.accent,
+                    background: mediaPalette.replyBackground(for: mediaDirection)
                 )
                 .padding(.horizontal, usesEdgeVisualLayout ? 7 : 0)
                 .padding(.bottom, usesEdgeVisualLayout ? 2 : 0)
@@ -10452,7 +10540,6 @@ private struct MediaAttachmentCard: View {
             case let .ready(url):
                 NativeAudioAttachment(
                     url: url,
-                    waveformKey: attachment.assetID.rawValue,
                     waveformSamples: attachment.waveformSamples,
                     duration: attachment.duration,
                     isVoice: attachment.kind == .voice,
@@ -11033,6 +11120,38 @@ private struct NexusMediaPlaybackCoordinatorKey: EnvironmentKey {
     static let defaultValue: MediaPlaybackCoordinator? = nil
 }
 
+private struct ConversationControlGestureRegionsKey: EnvironmentKey {
+    static let defaultValue: ConversationControlGestureRegions? = nil
+}
+
+private extension EnvironmentValues {
+    var conversationControlGestureRegions: ConversationControlGestureRegions? {
+        get { self[ConversationControlGestureRegionsKey.self] }
+        set { self[ConversationControlGestureRegionsKey.self] = newValue }
+    }
+}
+
+private struct ConversationControlGestureRegion: ViewModifier {
+    @Environment(\.conversationControlGestureRegions) private var regions
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                GeometryReader { geometry in
+                    let frame = geometry.frame(in: .global)
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .onAppear { regions?.update(frame, for: id) }
+                        .onChange(of: frame, initial: true) { _, frame in
+                            regions?.update(frame, for: id)
+                        }
+                }
+            }
+            .onDisappear { regions?.remove(id) }
+    }
+}
+
 private extension EnvironmentValues {
     var nexusMediaPlaybackCoordinator: MediaPlaybackCoordinator? {
         get { self[NexusMediaPlaybackCoordinatorKey.self] }
@@ -11281,9 +11400,12 @@ private struct PreparedLoopingVideoAttachment: View {
 private struct PreparedVideoNoteAttachment: View {
     @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     let player: AVPlayer
     @State private var isPlaying = false
+    @State private var isBuffering = false
     @State private var isMuted = true
+    @State private var hasChosenMutePreference = false
     @State private var progress = 0.0
     @State private var timeObserver: Any?
     @State private var playbackToken: MediaPlaybackCoordinator.Token
@@ -11308,7 +11430,14 @@ private struct PreparedVideoNoteAttachment: View {
                 .fill(Color.black.opacity(isPlaying ? 0 : 0.18))
                 .allowsHitTesting(false)
 
-            if !isPlaying {
+            if isBuffering {
+                ProgressView()
+                    .tint(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.black.opacity(0.34), in: Circle())
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else if !isPlaying {
                 Image(systemName: "play.fill")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.white)
@@ -11322,9 +11451,25 @@ private struct PreparedVideoNoteAttachment: View {
                     .allowsHitTesting(false)
             }
 
+            Button(action: togglePlayback) {
+                Color.clear.contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(localized(
+                isPlaying ? "Приостановить видеокружок" : "Воспроизвести видеокружок",
+                isPlaying ? "Pause video note" : "Play video note"
+            ))
+            .accessibilityValue(isBuffering
+                ? localized("Загрузка", "Buffering")
+                : localized(isMuted ? "Без звука" : "Со звуком",
+                            isMuted ? "Muted" : "Sound on")
+                    + ", \(Int(progress * 100))%")
+            .accessibilityIdentifier("message-video-note-play")
+
             VStack {
                 Spacer(minLength: 0)
                 Button {
+                    hasChosenMutePreference = true
                     isMuted.toggle()
                     player.isMuted = isMuted
                 } label: {
@@ -11345,10 +11490,18 @@ private struct PreparedVideoNoteAttachment: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(isMuted
-                    ? "Включить звук" : "Выключить звук")
+                .accessibilityLabel(localized(
+                    isMuted ? "Включить звук" : "Выключить звук",
+                    isMuted ? "Unmute" : "Mute"
+                ))
+                .accessibilityIdentifier("message-video-note-mute")
                 .padding(.bottom, 6)
             }
+
+            Circle()
+                .stroke(Color.white.opacity(0.22), lineWidth: 3)
+                .padding(4)
+                .allowsHitTesting(false)
 
             Circle()
                 .trim(from: 0, to: progress)
@@ -11365,7 +11518,6 @@ private struct PreparedVideoNoteAttachment: View {
                 )
         }
         .contentShape(Circle())
-        .onTapGesture(perform: togglePlayback)
         .animation(reduceMotion ? nil : NexusMotion.quick, value: isPlaying)
         .animation(reduceMotion ? nil : NexusMotion.quick, value: isMuted)
         .onAppear {
@@ -11381,12 +11533,13 @@ private struct PreparedVideoNoteAttachment: View {
                 playbackCoordinator?.activate(playbackToken) {
                     player.pause()
                     isPlaying = false
+                    isBuffering = false
                 }
                 isPlaying = true
+                isBuffering = status == .waitingToPlayAtSpecifiedRate
             case .paused:
-                if player.currentItem?.status == .readyToPlay {
-                    isPlaying = false
-                }
+                isPlaying = false
+                isBuffering = false
                 playbackCoordinator?.deactivate(playbackToken)
             @unknown default:
                 break
@@ -11396,9 +11549,11 @@ private struct PreparedVideoNoteAttachment: View {
             for: .AVPlayerItemDidPlayToEndTime,
             object: player.currentItem
         )) { _ in
+            player.pause()
             player.seek(to: .zero)
             progress = 0
             isPlaying = false
+            isBuffering = false
             playbackCoordinator?.deactivate(playbackToken)
         }
         .onReceive(NotificationCenter.default.publisher(
@@ -11406,6 +11561,7 @@ private struct PreparedVideoNoteAttachment: View {
             object: player.currentItem
         )) { _ in
             isPlaying = false
+            isBuffering = false
             playbackCoordinator?.deactivate(playbackToken)
             failure()
         }
@@ -11415,13 +11571,12 @@ private struct PreparedVideoNoteAttachment: View {
         )) { _ in
             guard player.currentItem?.error != nil else { return }
             isPlaying = false
+            isBuffering = false
             playbackCoordinator?.deactivate(playbackToken)
             failure()
         }
-        .accessibilityLabel("Видеокружок")
-        .accessibilityHint(isPlaying
-            ? "Нажмите, чтобы поставить на паузу"
-            : "Нажмите, чтобы воспроизвести")
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("message-video-note")
     }
 
     private func togglePlayback() {
@@ -11429,11 +11584,19 @@ private struct PreparedVideoNoteAttachment: View {
             player.pause()
             playbackCoordinator?.deactivate(playbackToken)
             isPlaying = false
+            isBuffering = false
         } else {
             guard player.currentItem != nil else { return }
+            // This player does not autoplay. An explicit first play should
+            // be audible, while later choices of the mute control persist.
+            if !hasChosenMutePreference {
+                isMuted = false
+                player.isMuted = false
+            }
             playbackCoordinator?.activate(playbackToken) {
                 player.pause()
                 isPlaying = false
+                isBuffering = false
             }
             player.play()
             isPlaying = true
@@ -11465,8 +11628,13 @@ private struct PreparedVideoNoteAttachment: View {
     private func teardownPlayback() {
         player.pause()
         isPlaying = false
+        isBuffering = false
         playbackCoordinator?.deactivate(playbackToken)
         stopObserving()
+    }
+
+    private func localized(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
     }
 }
 
@@ -11474,7 +11642,6 @@ private struct NativeAudioAttachment: View {
     @State private var playbackURL: URL?
     @State private var didFail = false
     let url: URL
-    let waveformKey: String
     let waveformSamples: [Double]
     let duration: Duration?
     let isVoice: Bool
@@ -11483,7 +11650,6 @@ private struct NativeAudioAttachment: View {
 
     init(
         url: URL,
-        waveformKey: String,
         waveformSamples: [Double],
         duration: Duration?,
         isVoice: Bool,
@@ -11491,7 +11657,6 @@ private struct NativeAudioAttachment: View {
         failure: @escaping () -> Void
     ) {
         self.url = url
-        self.waveformKey = waveformKey
         self.waveformSamples = waveformSamples
         self.duration = duration
         self.isVoice = isVoice
@@ -11504,7 +11669,6 @@ private struct NativeAudioAttachment: View {
             if let playbackURL {
                 PreparedAudioAttachment(
                     url: playbackURL,
-                    waveformKey: waveformKey,
                     waveformSamples: waveformSamples,
                     duration: duration,
                     isVoice: isVoice,
@@ -11555,7 +11719,6 @@ private struct PreparedAudioAttachment: View {
     @State private var playbackToken: MediaPlaybackCoordinator.Token
     @State private var haptics = MessageInteractionHapticEngine()
     let duration: Duration?
-    let waveformKey: String
     let waveformSamples: [Double]
     let isVoice: Bool
     let title: String
@@ -11563,7 +11726,6 @@ private struct PreparedAudioAttachment: View {
 
     init(
         url: URL,
-        waveformKey: String,
         waveformSamples: [Double],
         duration: Duration?,
         isVoice: Bool,
@@ -11573,7 +11735,6 @@ private struct PreparedAudioAttachment: View {
         _player = State(initialValue: AVPlayer(url: url))
         _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
         self.duration = duration
-        self.waveformKey = waveformKey
         self.waveformSamples = waveformSamples
         self.isVoice = isVoice
         self.title = title
@@ -11590,6 +11751,7 @@ private struct PreparedAudioAttachment: View {
             }
         }
         .padding(.vertical, isVoice ? 0 : 2)
+        .modifier(ConversationControlGestureRegion())
         .animation(
             reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.88),
             value: isPlaying
@@ -11655,10 +11817,10 @@ private struct PreparedAudioAttachment: View {
                     )
             }
             .frame(
-                width: isVoice ? 40 : 44,
-                height: isVoice ? 40 : 44
+                width: isVoice ? 45 : 44,
+                height: isVoice ? 45 : 44
             )
-            .frame(width: 44, height: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Circle())
         }
         .buttonStyle(NexusLiquidPressStyle())
@@ -11667,34 +11829,31 @@ private struct PreparedAudioAttachment: View {
                 ? localized("Пауза", "Pause")
                 : localized("Воспроизвести", "Play")
         )
+        .accessibilityIdentifier("message-audio-play")
     }
 
     private var voiceDetails: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
+        HStack(alignment: .center, spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
                 seekableWaveform
-                    .frame(width: 154, height: 29)
-                Spacer(minLength: 0)
-                playbackRateButton
-            }
-            .frame(height: 30)
-
-            HStack(spacing: 4) {
-                Text(Self.format(seconds: positionSeconds))
+                    .frame(minHeight: NexusControlMetric.minimumTouch)
+                Text(MessageAudioPresentation.timeLabel(
+                    position: positionSeconds,
+                    duration: totalDurationSeconds,
+                    isPlaying: isPlaying
+                ))
+                    .font(.caption2)
                     .monospacedDigit()
+                    .foregroundStyle(voiceSecondaryColor)
+                    .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(
                         reduceMotion ? .identity : .numericText()
                     )
-                Circle()
-                    .fill(voiceAccentColor)
-                    .frame(width: 3, height: 3)
-                Spacer(minLength: 0)
+                    .accessibilityIdentifier("message-audio-duration")
             }
-            .font(.system(size: 11, weight: .regular))
-            .foregroundStyle(voiceSecondaryColor)
-            .frame(height: 14)
+            playbackRateButton
         }
-        .frame(width: 204, height: 42)
+        .frame(minWidth: 108, idealWidth: 204, maxWidth: 226)
     }
 
     private var audioDetails: some View {
@@ -11707,7 +11866,7 @@ private struct PreparedAudioAttachment: View {
                 playbackRateButton
             }
 
-            seekableWaveform.frame(height: 25)
+            seekableWaveform.frame(minHeight: NexusControlMetric.minimumTouch)
 
             HStack {
                 Text(Self.format(seconds: positionSeconds))
@@ -11727,72 +11886,94 @@ private struct PreparedAudioAttachment: View {
     }
 
     private var seekableWaveform: some View {
-        ZStack {
-            AudioWaveformProgress(
-                key: waveformKey,
-                samples: waveformSamples,
-                progress: playbackProgress,
-                activeColor: voiceAccentColor,
-                inactiveColor: voiceInactiveColor
-            )
-            Slider(
-                value: Binding(
-                    get: { positionSeconds },
-                    set: { positionSeconds = $0 }
-                ),
-                in: 0...max(totalDurationSeconds, 0.01),
-                onEditingChanged: seekChanged
-            )
-            .tint(.clear)
-            .opacity(0.015)
-            .disabled(totalDurationSeconds <= 0)
+        GeometryReader { geometry in
+            ZStack {
+                AudioWaveformProgress(
+                    samples: waveformSamples,
+                    progress: playbackProgress,
+                    activeColor: voiceAccentColor,
+                    inactiveColor: voiceInactiveColor
+                )
+                .frame(height: 28)
+                .allowsHitTesting(false)
+                VStack(spacing: 0) {
+                    seekTouchExtension(width: geometry.size.width)
+                    Slider(
+                        value: Binding(
+                            get: { positionSeconds },
+                            set: { positionSeconds = $0 }
+                        ),
+                        in: 0...max(totalDurationSeconds, 0.01),
+                        onEditingChanged: seekChanged
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    .tint(.clear)
+                    .opacity(0.015)
+                    .accessibilityLabel(localized("Позиция воспроизведения", "Playback position"))
+                    .accessibilityValue("\(Self.format(seconds: positionSeconds)) / \(Self.format(seconds: totalDurationSeconds))")
+                    .accessibilityIdentifier("message-audio-seek")
+                    seekTouchExtension(width: geometry.size.width)
+                }
+            }
         }
+        .frame(height: NexusControlMetric.minimumTouch)
+        .disabled(totalDurationSeconds <= 0)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("message-audio-seek-area")
+    }
+
+    /// The system slider keeps its native thumb tracking and adjustable AX
+    /// semantics. Its intrinsic height is 31 pt on iOS; make the spare space
+    /// above/below it respond too, without overlapping play or speed buttons.
+    private func seekTouchExtension(width: CGFloat) -> some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard width > 0, totalDurationSeconds > 0 else { return }
+                    if !isSeeking { seekChanged(true) }
+                    seekAt(x: value.location.x, width: width)
+                }
+                .onEnded { value in
+                    guard width > 0, totalDurationSeconds > 0 else { return }
+                    seekAt(x: value.location.x, width: width)
+                    seekChanged(false)
+                })
+            .accessibilityHidden(true)
+    }
+
+    private func seekAt(x: CGFloat, width: CGFloat) {
+        guard width.isFinite, width > 0, x.isFinite else { return }
+        positionSeconds = min(1, max(0, Double(x / width))) * totalDurationSeconds
     }
 
     private var playbackRateButton: some View {
         Button(action: advancePlaybackRate) {
-            if isVoice {
+            Group {
                 Text(Self.rateLabel(playbackRate))
-                    .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    .font(.caption2.weight(.bold).monospacedDigit())
                     .foregroundStyle(voiceAccentColor)
                     .contentTransition(
                         reduceMotion ? .identity : .numericText()
                     )
-                    .frame(width: 30, height: 30)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
                     .background(
                         playbackRateBackground,
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
-            } else {
-                Text(Self.rateLabel(playbackRate))
-                    .font(.caption2.monospacedDigit().weight(.bold))
-                    .foregroundStyle(voiceAccentColor)
-                    .contentTransition(
-                        reduceMotion ? .identity : .numericText()
-                    )
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(playbackRateBackground, in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .stroke(
-                                voiceAccentColor.opacity(0.18),
-                                lineWidth: 0.5
-                            )
-                    }
             }
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        // A 44 pt hit surface is collapsed back to the compact 30 pt layout
-        // footprint used by the voice bubble.
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
-        .padding(-7)
+        .fixedSize()
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityLabel(localized(
             "Скорость воспроизведения",
             "Playback speed"
         ))
         .accessibilityValue(Self.rateLabel(playbackRate))
+        .accessibilityIdentifier("message-audio-rate")
     }
 
     private var voiceAccentColor: Color {
@@ -11920,6 +12101,7 @@ private struct PreparedAudioAttachment: View {
     private func teardownPlayback() {
         player.pause()
         isPlaying = false
+        isSeeking = false
         playbackCoordinator?.deactivate(playbackToken)
         stopObserving()
     }
@@ -11932,8 +12114,7 @@ private struct PreparedAudioAttachment: View {
     }
 
     private static func format(seconds value: Double) -> String {
-        let seconds = max(0, Int(value.rounded(.down)))
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        MessageAudioPresentation.format(seconds: value)
     }
 
     private func localized(_ russian: String, _ english: String) -> String {
@@ -11943,105 +12124,34 @@ private struct PreparedAudioAttachment: View {
 }
 
 private struct AudioWaveformProgress: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let samples: [Double]
     let progress: Double
     let activeColor: Color
     let inactiveColor: Color
 
-    private let heights: [CGFloat]
-
-    init(
-        key: String,
-        samples: [Double],
-        progress: Double,
-        activeColor: Color,
-        inactiveColor: Color
-    ) {
-        self.progress = progress
-        self.activeColor = activeColor
-        self.inactiveColor = inactiveColor
-        heights = Self.renderedHeights(
-            samples: samples,
-            fallbackKey: key
-        )
-    }
-
     var body: some View {
-        GeometryReader { proxy in
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(Array(heights.enumerated()), id: \.offset) {
-                    index, height in
-                    Capsule()
-                        .fill(Double(index) / Double(heights.count) <= progress
-                            ? activeColor
-                            : inactiveColor)
-                        .frame(
-                            width: max(
-                                2,
-                                (proxy.size.width
-                                    - CGFloat(heights.count - 1) * 2)
-                                    / CGFloat(heights.count)
-                            ),
-                            height: max(4, proxy.size.height * height)
-                        )
-                }
+        Canvas { context, size in
+            // Reduce bar count to the actual available width. Neither a
+            // compact bubble nor large playback controls can overflow it.
+            let count = max(1, min(32, Int(max(0, size.width) / 4)))
+            let heights = MessageAudioPresentation.waveform(samples: samples, barCount: count)
+            let slot = size.width / CGFloat(count)
+            for (index, height) in heights.enumerated() {
+                let barHeight = max(2, CGFloat(height) * size.height)
+                let rect = CGRect(
+                    x: CGFloat(index) * slot + slot * 0.18,
+                    y: (size.height - barHeight) / 2,
+                    width: max(1, slot * 0.64), height: barHeight
+                )
+                let heard = progress > 0
+                    && Double(index + 1) / Double(count) <= progress
+                context.fill(
+                    Path(roundedRect: rect, cornerRadius: rect.width / 2),
+                    with: .color(heard ? activeColor : inactiveColor)
+                )
             }
-            .frame(
-                maxWidth: .infinity,
-                maxHeight: .infinity,
-                alignment: .center
-            )
         }
-        .animation(
-            reduceMotion ? nil : .linear(duration: 0.1),
-            value: progress
-        )
         .accessibilityHidden(true)
-    }
-
-    private static func deterministicHeights(
-        for key: String
-    ) -> [CGFloat] {
-        var state: UInt64 = 1_469_598_103_934_665_603
-        for scalar in key.unicodeScalars {
-            state ^= UInt64(scalar.value)
-            state &*= 1_099_511_628_211
-        }
-
-        return (0..<32).map { _ in
-            state ^= state << 13
-            state ^= state >> 7
-            state ^= state << 17
-            let normalized = CGFloat(state % 1_000) / 999
-            return 0.28 + normalized * 0.72
-        }
-    }
-
-    private static func renderedHeights(
-        samples: [Double],
-        fallbackKey: String
-    ) -> [CGFloat] {
-        guard !samples.isEmpty else {
-            return deterministicHeights(for: fallbackKey)
-        }
-
-        let targetCount = min(32, max(12, samples.count))
-        return (0..<targetCount).map { index in
-            let lower = Int(
-                (Double(index) * Double(samples.count)
-                    / Double(targetCount)).rounded(.down)
-            )
-            let proposedUpper = Int(
-                (Double(index + 1) * Double(samples.count)
-                    / Double(targetCount)).rounded(.up)
-            )
-            let upper = min(
-                samples.count,
-                max(lower + 1, proposedUpper)
-            )
-            let peak = samples[lower..<upper].max() ?? 0
-            return 0.20 + CGFloat(min(1, max(0, peak))) * 0.80
-        }
     }
 }
 

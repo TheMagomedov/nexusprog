@@ -3,6 +3,8 @@ import ImageIO
 import NexusDesignSystem
 import SwiftUI
 
+typealias FeedTimestamp = NexusRelativeTimestamp
+
 struct FeedIconButton: View {
     let title: String
     let symbol: String

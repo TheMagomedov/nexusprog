@@ -6,9 +6,12 @@ struct FeedPostDetailView: View {
     @Bindable var store: NexusFeedStore
     let postID: String
     let onShare: @MainActor (String) -> Void
-    @State private var comment = ""
+    @State private var commentDraft: FeedCommentDraft?
     @State private var sheet: FeedSheetRoute?
-    @State private var isSending = false
+    @State private var commentBusy = false
+    @State private var isLeaving = false
+    @State private var showsSaveFailure = false
+    @State private var pendingLeave: LeaveAction?
     @FocusState private var commentFocused: Bool
 
     private var post: FeedPost? {
@@ -28,7 +31,7 @@ struct FeedPostDetailView: View {
                         if let post {
                             FeedPostCardView(store: store, post: post, expanded: true,
                                              open: { commentFocused = true },
-                                             author: { sheet = .author(post) }, share: onShare,
+                                             author: { sheet = .author(post) }, share: shareSavingDraft,
                                              report: { sheet = .report(post) }, collect: { sheet = .collect(post) },
                                              edit: { sheet = .edit(post) })
                             FeedSectionHeading(title: "Обсуждение · \(post.commentCount)",
@@ -56,18 +59,45 @@ struct FeedPostDetailView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if post != nil { commentComposer }
+                    if post != nil, let draft = commentDraft {
+                        FeedCommentComposerView(store: store, draft: Binding(
+                            get: { commentDraft ?? draft }, set: { commentDraft = $0 }
+                        ), isBusy: $commentBusy, focused: $commentFocused, inputLocked: isLeaving)
+                    }
                 }
             }
             .navigationTitle(post?.kind == .question ? "Вопрос" : "Публикация")
             .feedInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") { dismiss() }.accessibilityIdentifier("feed-detail-close")
+                    Button("Закрыть") { closeSavingDraft() }
+                        .disabled(commentBusy)
+                        .accessibilityIdentifier("feed-detail-close")
                 }
             }
-            .task(id: postID) { _ = await store.loadPost(id: postID) }
-            .sheet(item: $sheet) { route in FeedSheetView(route: route, store: store, onShare: onShare) }
+            .interactiveDismissDisabled(commentBusy || commentDraft?.isEmpty == false)
+            .task(id: postID) {
+                _ = await store.loadPost(id: postID)
+                let draft = await store.loadCommentDraft(postID: postID)
+                guard !Task.isCancelled else { return }
+                commentDraft = draft
+            }
+            .task(id: CommentAutosaveKey(draft: commentDraft, isBusy: commentBusy)) {
+                guard let draft = commentDraft, !commentBusy else { return }
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+                guard !Task.isCancelled, draft == commentDraft, !commentBusy else { return }
+                _ = await store.saveCommentDraft(draft)
+            }
+            .sheet(item: $sheet) { route in FeedSheetView(route: route, store: store, onShare: shareSavingDraft) }
+            .confirmationDialog("Не удалось сохранить последние изменения", isPresented: $showsSaveFailure, titleVisibility: .visible) {
+                Button("Повторить сохранение") {
+                    if let action = pendingLeave { leaveSavingDraft(action) }
+                }
+                Button("Закрыть без последних изменений", role: .destructive) { leaveWithoutLatestChanges() }
+                Button("Остаться", role: .cancel) { pendingLeave = nil }
+            } message: {
+                Text("Ранее сохранённый черновик останется. Последние несохранённые изменения будут потеряны.")
+            }
         }
     }
 
@@ -78,9 +108,17 @@ struct FeedPostDetailView: View {
                     FeedAvatarView(name: reply.author.name, size: 34)
                     Text(reply.author.name).font(.subheadline.weight(.semibold))
                     Spacer(minLength: 0)
-                    Text(reply.createdAt, style: .relative).font(.caption).foregroundStyle(.secondary)
+                    FeedTimestamp(date: reply.createdAt).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(reply.body).font(.body).fixedSize(horizontal: false, vertical: true)
+                if !reply.body.isEmpty { Text(reply.body).font(.body).fixedSize(horizontal: false, vertical: true) }
+                if !reply.media.isEmpty {
+                    FeedMediaCarouselView(store: store, media: reply.media, title: "Комментарий", caption: reply.body)
+                        .accessibilityIdentifier("feed-comment-photos-\(reply.id)")
+                }
+                if let sticker = reply.sticker {
+                    FeedCommentStickerView(sticker: sticker, size: 132)
+                        .accessibilityIdentifier("feed-comment-sticker-content-\(reply.id)")
+                }
                 if post.acceptedAnswerID == reply.id {
                     Label("Ответ принят", systemImage: "checkmark.seal.fill")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(NexusColor.success)
@@ -97,38 +135,61 @@ struct FeedPostDetailView: View {
             }.padding(16)
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("feed-comment-\(reply.id)")
     }
 
-    private var commentComposer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Написать комментарий", text: $comment, axis: .vertical)
-                    .font(.body).lineLimit(1...5)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .frame(minHeight: 48)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 22))
-                    .focused($commentFocused)
-                    .accessibilityIdentifier("feed-comment-field")
-                FeedIconButton(title: "Добавить комментарий", symbol: isSending ? "ellipsis" : "arrow.up",
-                               identifier: "feed-comment-send") {
-                    guard !isSending, post != nil else { return }
-                    let submitted = comment
-                    isSending = true
-                    Task {
-                        await store.addComment(postID: postID, body: submitted)
-                        if store.errorMessage == nil && comment == submitted { comment = "" }
-                        isSending = false
-                    }
-                }
-                .disabled(isSending || store.isWorking || comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || comment.count > 2_000)
-            }
-            if comment.count > 1_800 {
-                Text("\(comment.count)/2000").font(.caption).monospacedDigit()
-                    .foregroundStyle(comment.count > 2_000 ? NexusColor.danger : Color.secondary)
+    private struct CommentAutosaveKey: Equatable {
+        let draft: FeedCommentDraft?
+        let isBusy: Bool
+    }
+
+    private enum LeaveAction {
+        case close
+        case share(String)
+    }
+
+    private func closeSavingDraft() { leaveSavingDraft(.close) }
+    private func shareSavingDraft(_ text: String) { leaveSavingDraft(.share(text)) }
+
+    private func leaveSavingDraft(_ action: LeaveAction) {
+        guard !commentBusy, !isLeaving else { return }
+        pendingLeave = action
+        guard let draft = commentDraft else { completeLeave(action); return }
+        isLeaving = true; commentBusy = true; commentFocused = false
+        Task {
+            defer { isLeaving = false; commentBusy = false }
+            // The field is locked for the full save. Closing and sharing use
+            // the same preflight rather than racing the debounce timer.
+            if await store.saveCommentDraft(draft), !Task.isCancelled {
+                completeLeave(action)
+            } else if !Task.isCancelled {
+                showsSaveFailure = true
             }
         }
-        .padding(12).background(.regularMaterial)
     }
+
+    private func leaveWithoutLatestChanges() {
+        guard let action = pendingLeave, !isLeaving else { return }
+        isLeaving = true; commentBusy = true
+        let attachments = commentDraft?.media ?? []
+        Task {
+            // Saved references are protected by the repository. Cleanup of an
+            // unsaved import must not remove the last durable draft's photos.
+            for attachment in attachments { await store.discardPhoto(attachment) }
+            isLeaving = false; commentBusy = false
+            guard !Task.isCancelled else { return }
+            completeLeave(action)
+        }
+    }
+
+    private func completeLeave(_ action: LeaveAction) {
+        pendingLeave = nil
+        switch action {
+        case .close: dismiss()
+        case let .share(text): onShare(text)
+        }
+    }
+
 }
 
 struct FeedAuthorView: View {

@@ -242,6 +242,11 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
         before: PageCursor?,
         limit: Int
     ) async throws -> Page<Message> {
+        #if targetEnvironment(simulator)
+        if let page = try await DevelopmentPreviewMediaMessages.shared.pageIfRequested(
+            context: context, before: before, limit: limit
+        ) { return page }
+        #endif
         if usesIsolatedMessageControlsFixture {
             return messageControlsPage(context: context, before: before, limit: limit)
         }

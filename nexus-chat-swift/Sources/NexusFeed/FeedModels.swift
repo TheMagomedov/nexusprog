@@ -97,16 +97,71 @@ public struct FeedMedia: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// Stable local artwork identities; these are not backend sticker IDs.
+public enum FeedCommentSticker: String, CaseIterable, Codable, Sendable, Identifiable {
+    case hello = "nexus-hello-v1", love = "nexus-love-v1", thanks = "nexus-thanks-v1"
+    case wow = "nexus-wow-v1", celebrate = "nexus-celebrate-v1", idea = "nexus-idea-v1"
+    case coffee = "nexus-coffee-v1", support = "nexus-support-v1"
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .hello: "Привет!"
+        case .love: "С любовью"
+        case .thanks: "Спасибо!"
+        case .wow: "Вот это да!"
+        case .celebrate: "Ура!"
+        case .idea: "Есть идея"
+        case .coffee: "Пауза на кофе"
+        case .support: "Я рядом"
+        }
+    }
+}
+
+public enum FeedCommentLimits {
+    public static let maximumTextLength = 2_000
+    public static let maximumPhotoCount = 4
+    public static let maximumSavedDrafts = 20
+}
+
+public struct FeedCommentDraft: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public let postID: String
+    public var body: String
+    public var media: [FeedMedia]
+    public var sticker: FeedCommentSticker?
+    public init(id: String = UUID().uuidString, postID: String, body: String = "",
+                media: [FeedMedia] = [], sticker: FeedCommentSticker? = nil) {
+        self.id = id; self.postID = postID; self.body = body; self.media = media; self.sticker = sticker
+    }
+    public var isEmpty: Bool {
+        body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && media.isEmpty && sticker == nil
+    }
+}
+
 public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let postID: String
     public let author: FeedAuthor
     public let body: String
     public let createdAt: Date
+    public var media: [FeedMedia]
+    public let sticker: FeedCommentSticker?
     public init(id: String = UUID().uuidString, postID: String, author: FeedAuthor,
-                body: String, createdAt: Date = Date()) {
+                body: String, createdAt: Date = Date(), media: [FeedMedia] = [],
+                sticker: FeedCommentSticker? = nil) {
         self.id = id; self.postID = postID; self.author = author
-        self.body = body; self.createdAt = createdAt
+        self.body = body; self.createdAt = createdAt; self.media = media; self.sticker = sticker
+    }
+    private enum CodingKeys: String, CodingKey { case id, postID, author, body, createdAt, media, sticker }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        postID = try c.decode(String.self, forKey: .postID)
+        author = try c.decode(FeedAuthor.self, forKey: .author)
+        body = try c.decode(String.self, forKey: .body)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        media = try c.decodeIfPresent([FeedMedia].self, forKey: .media) ?? []
+        sticker = try c.decodeIfPresent(FeedCommentSticker.self, forKey: .sticker)
     }
 }
 

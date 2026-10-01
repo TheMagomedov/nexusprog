@@ -101,7 +101,7 @@ struct FeedPostCardView: View {
                         if post.community != nil {
                             Text(post.author.name).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         }
-                        Text(post.createdAt, style: .relative)
+                        FeedTimestamp(date: post.createdAt)
                             .font(.caption).foregroundStyle(.secondary)
                         if post.editedAt != nil {
                             Text("Изменено").font(.caption2).foregroundStyle(.secondary)

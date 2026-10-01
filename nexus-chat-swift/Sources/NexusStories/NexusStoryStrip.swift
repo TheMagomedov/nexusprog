@@ -56,12 +56,15 @@ public struct NexusStoryStrip: View {
     private var storyLaunchRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var ownTitlePointSize: CGFloat = 11
+    @ScaledMetric(relativeTo: .caption2) private var captionLineHeight: CGFloat = 14
     @Bindable private var store: NexusStoriesStore
     private let currentUser: StoryOwnerSummary?
     private let composerRequest: Int
 
     @State private var selection: StorySelection?
-    @State private var showsComposer = false
+    @State private var composerMode: StoryComposerMode?
+    @State private var showsArchive = false
     @State private var storyRailPositionID: String? =
         StoryRailPresentationPolicy.ownTileID
     @State private var storyRailIsReady = false
@@ -95,8 +98,13 @@ public struct NexusStoryStrip: View {
                 guard isActiveProjection else { return }
                 if store.phase == .idle { await store.load() }
             }
-            .sheet(isPresented: $showsComposer) {
-                NexusStoryComposer(store: store)
+            .sheet(item: $composerMode) { mode in
+                NexusStoryComposer(store: store, initialMode: mode)
+            }
+            .sheet(isPresented: $showsArchive) {
+                NavigationStack {
+                    NexusStoryArchiveView(store: store)
+                }
             }
             .preference(
                 key:
@@ -105,7 +113,7 @@ public struct NexusStoryStrip: View {
             )
             .onChange(of: composerRequest) { oldValue, newValue in
                 guard isActiveProjection, newValue > oldValue else { return }
-                showsComposer = true
+                composerMode = .media
             }
             .onChange(of: storyLaunchRequest) { oldValue, newValue in
                 guard newValue > oldValue else { return }
@@ -156,18 +164,8 @@ public struct NexusStoryStrip: View {
     private var presentationContent: some View {
         switch presentation {
         case .expanded:
-            switch store.phase {
-            case .idle where store.groups.isEmpty,
-                 .loading where store.groups.isEmpty:
-                loadingStrip
-                    .transition(stripTransition)
-            case let .failed(message) where store.groups.isEmpty:
-                failureStrip(message)
-                    .transition(stripTransition)
-            default:
-                storyRail
-                    .transition(stripTransition)
-            }
+            storyRail
+                .transition(stripTransition)
         case .compact:
             compactStoryStack
                 .transition(stripTransition)
@@ -178,17 +176,13 @@ public struct NexusStoryStrip: View {
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)
     }
 
-    /// The collapsed Figma toolbar exposes a 60×32 slot containing three
-    /// overlapping 32 pt story avatars (`I6806:19050;6794:12953`). These are
-    /// projections of the same server-backed groups used by the expanded rail;
-    /// an empty account shows only the real "add my story" affordance.
-    @ViewBuilder
+    /// A visual summary inside ChatListView's single 44 pt reveal button.
+    /// Individual 32 pt avatars are decorative; viewing starts from a tile in
+    /// the expanded rail, so overlapping avatars never become tiny controls.
     private var compactStoryStack: some View {
         let groups = Array(store.groups.prefix(3))
-        if groups.isEmpty {
-            Button {
-                showsComposer = true
-            } label: {
+        return ZStack(alignment: .leading) {
+            if groups.isEmpty {
                 ZStack(alignment: .bottomTrailing) {
                     compactAvatar(
                         url: currentUser?.avatarURL,
@@ -202,13 +196,7 @@ public struct NexusStoryStrip: View {
                         .background(NexusColor.electricBlue, in: Circle())
                         .overlay(Circle().stroke(.background, lineWidth: 1))
                 }
-                .frame(width: 32, height: 32)
-            }
-            .buttonStyle(NexusLiquidPressStyle())
-            .frame(width: 60, height: 32, alignment: .leading)
-            .accessibilityLabel("Добавить мою историю")
-        } else {
-            ZStack(alignment: .leading) {
+            } else {
                 ForEach(Array(groups.enumerated()), id: \.element.id) {
                     index, group in
                     let fan = StoryRailPresentationPolicy.compactFan(
@@ -216,31 +204,21 @@ public struct NexusStoryStrip: View {
                         count: groups.count,
                         progress: reduceMotion ? 0 : storyLaunchProgress
                     )
-                    Button {
-                        selection = StorySelection(id: group.id)
-                    } label: {
-                        compactAvatar(
-                            url: group.displayAvatarURL,
-                            title: group.displayTitle,
-                            viewed: group.stories.map(\.viewedByMe)
-                        )
-                        .storyTransitionSource(
-                            id: group.id,
-                            namespace: storyTransition
-                        )
-                    }
-                    .buttonStyle(NexusLiquidPressStyle())
+                    compactAvatar(
+                        url: group.displayAvatarURL,
+                        title: group.displayTitle,
+                        viewed: group.stories.map(\.viewedByMe)
+                    )
                     .scaleEffect(fan.scale)
                     .rotationEffect(.degrees(fan.rotationDegrees))
                     .offset(x: fan.xOffset, y: fan.yOffset)
                     .zIndex(Double(groups.count - index))
-                    .accessibilityLabel(compactAccessibilityLabel(group))
                 }
             }
-            .frame(width: 60, height: 32, alignment: .leading)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Истории Nexus")
         }
+        .frame(width: 60, height: 32, alignment: .leading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func compactAvatar(
@@ -267,11 +245,6 @@ public struct NexusStoryStrip: View {
         .contentShape(Circle())
     }
 
-    private func compactAccessibilityLabel(_ group: StoryGroup) -> String {
-        let state = group.hasUnviewed ? ", есть непросмотренные" : ""
-        return "\(group.displayTitle), историй: \(group.stories.count)\(state)"
-    }
-
     private var storyRail: some View {
         let createTileIsReady = storyRailIsReady
         let reducesCreateTileMotion = reduceMotion
@@ -282,7 +255,7 @@ public struct NexusStoryStrip: View {
                         spacing: StoryCreateRevealPolicy.itemSpacing
                     ) {
                         StoryCreateRailTile {
-                            showsComposer = true
+                            composerMode = .media
                         }
                         .padding(
                             .leading,
@@ -378,6 +351,17 @@ public struct NexusStoryStrip: View {
                                     )
                             }
                             .transition(stripTransition)
+
+                        if store.groups.isEmpty {
+                            switch store.phase {
+                            case .idle, .loading:
+                                loadingStrip.frame(width: 220)
+                            case let .failed(message):
+                                failureStrip(message).frame(width: 240)
+                            default:
+                                EmptyView()
+                            }
+                        }
 
                         let launchGroupID =
                             StoryRailPresentationPolicy
@@ -481,8 +465,8 @@ public struct NexusStoryStrip: View {
                     guard case .expanded = presentation else { return }
                     hideStoryCreateTile(using: proxy)
                 }
-                .onChange(of: showsComposer) { wasPresented, isPresented in
-                    guard wasPresented, !isPresented else { return }
+                .onChange(of: composerMode) { previousMode, mode in
+                    guard previousMode != nil, mode == nil else { return }
                     hideStoryCreateTile(using: proxy)
                 }
                 .onChange(of: pendingLaunchGroupID) { _, groupID in
@@ -525,7 +509,8 @@ public struct NexusStoryStrip: View {
         .frame(
             height: StoryRailPresentationPolicy.expandedRailHeight(
                 usesAccessibilityTextSize: dynamicTypeSize.isAccessibilitySize,
-                emphasisProgress: storyLaunchProgress
+                emphasisProgress: storyLaunchProgress,
+                captionLineHeight: captionLineHeight
             ),
             alignment: .top
         )
@@ -551,24 +536,84 @@ public struct NexusStoryStrip: View {
 
     private var ownTile: some View {
         let group = store.ownGroup
-        return StoryRailTile(
-            title: "Моя история",
-            avatarURL: currentUser?.avatarURL ?? group?.displayAvatarURL,
-            hasStory: group != nil,
-            hasUnviewed: false,
-            viewedSegments: group?.stories.map { _ in true } ?? [],
-            showsAddBadge: true,
-            transitionID: group?.id ?? "nexus-story-new",
-            transitionNamespace: storyTransition,
-            action: {
-                if let group {
+        return Menu {
+            if let group {
+                Button {
                     selection = StorySelection(id: group.id)
-                } else {
-                    showsComposer = true
+                } label: {
+                    Label("Посмотреть мою историю", systemImage: "play.circle")
                 }
-            },
-            addAction: { showsComposer = true }
-        )
+                .accessibilityIdentifier("story-view-own")
+            }
+            Button {
+                composerMode = .media
+            } label: {
+                Label("Фото или видео", systemImage: "photo.on.rectangle")
+            }
+            .accessibilityIdentifier("story-create-media")
+            Button {
+                composerMode = .text
+            } label: {
+                Label("Текстовая история", systemImage: "textformat")
+            }
+            .disabled(!store.publishingCapabilities.allowsTextStories)
+            .accessibilityIdentifier("story-create-text")
+            Button {
+                showsArchive = true
+            } label: {
+                Label("Архив историй", systemImage: "archivebox")
+            }
+            .accessibilityIdentifier("story-open-archive")
+            Button {
+                Task { await store.load() }
+            } label: {
+                Label("Обновить истории", systemImage: "arrow.clockwise")
+            }
+        } label: {
+            VStack(spacing: 3) {
+                ZStack(alignment: .bottomTrailing) {
+                    ZStack {
+                        if let group {
+                            NexusSegmentedRing(
+                                viewed: group.stories.map { _ in true },
+                                activeColor: Color.secondary.opacity(0.48)
+                            )
+                        } else {
+                            Circle()
+                                .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
+                        }
+                        StoryAvatar(
+                            url: currentUser?.avatarURL ?? group?.displayAvatarURL,
+                            title: currentUser?.displayName ?? "Моя история",
+                            size: 52
+                        )
+                    }
+                    .frame(width: 60, height: 60)
+                    .storyTransitionSource(
+                        id: group?.id ?? "nexus-story-new",
+                        namespace: storyTransition
+                    )
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(NexusColor.electricBlue, in: Circle())
+                        .overlay(Circle().stroke(.background, lineWidth: 2))
+                }
+                Text("Моя история")
+                    .font(.system(size: ownTitlePointSize))
+                    .foregroundStyle(.primary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(width: dynamicTypeSize.isAccessibilitySize
+                ? max(96, ownTitlePointSize * 5.2) : 72)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityLabel("Моя история, действия")
+        .accessibilityHint("Просмотр, создание фото или текстовой истории и архив")
+        .accessibilityIdentifier("story-own-menu")
     }
 
     private var peerGroups: [StoryGroup] {
@@ -606,10 +651,13 @@ public struct NexusStoryStrip: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
             Spacer(minLength: 0)
-            Button("Повторить") {
+            Button {
                 Task { await store.load() }
+            } label: {
+                Text("Повторить")
+                    .font(.caption.bold())
+                    .frame(minWidth: 44, minHeight: 44)
             }
-            .font(.caption.bold())
             .buttonStyle(NexusLiquidPressStyle())
         }
         .padding(.horizontal, NexusSpacing.md)
@@ -700,11 +748,14 @@ enum StoryRailPresentationPolicy {
     /// sizes gain room for a two-line, scaled caption instead of clipping it.
     static func expandedRailHeight(
         usesAccessibilityTextSize: Bool,
-        emphasisProgress: CGFloat
+        emphasisProgress: CGFloat,
+        captionLineHeight: CGFloat = 0
     ) -> CGFloat {
         let baseHeight: CGFloat = usesAccessibilityTextSize ? 132 : 84
+        let captionLines: CGFloat = usesAccessibilityTextSize ? 2 : 1
+        let contentHeight = 60 + 3 + captionLines * max(0, captionLineHeight) + 10
         let boundedProgress = min(1, max(0, emphasisProgress))
-        return baseHeight + (30 * boundedProgress)
+        return max(baseHeight, contentHeight) + (30 * boundedProgress)
     }
 }
 

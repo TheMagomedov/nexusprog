@@ -12,7 +12,7 @@ Without a UDID, choose an available iPhone 17 Pro (prefer an already booted one)
 Options:
   --udid UDID      Select an available iOS simulator explicitly.
   --skip-build     Install the existing Debug app from .build/ci-derived-data.
-  --screen SCREEN  Open chats (default), chat, long-chat, settings, status,
+  --screen SCREEN  Open chats (default), chat, long-chat, settings, feed, status,
                    calls, or search.
   --local-session UUID
                    Use a persistent, isolated local chat session (reuse UUID to
@@ -109,7 +109,7 @@ case "$preview_screen" in
   long-chat)
     preview_destination_arguments=(--nexus-ui-preview-chat --nexus-ui-preview-long-chat)
     ;;
-  settings|status|calls|search)
+  settings|feed|status|calls|search)
     preview_destination_arguments=("--nexus-ui-preview-$preview_screen")
     ;;
   *)

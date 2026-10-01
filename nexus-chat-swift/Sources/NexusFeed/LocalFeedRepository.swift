@@ -1,0 +1,509 @@
+import Foundation
+
+/// A local-only account store. All file I/O stays on this actor; failed writes
+/// leave the previous in-memory and on-disk snapshots intact.
+public actor LocalFeedRepository: FeedRepository {
+    public nonisolated let context: FeedContext
+    public nonisolated let storageMode: FeedStorageMode = .local
+    public static let maximumPhotoBytes = 12 * 1024 * 1024
+    public static let maximumPhotoCount = 6
+    public static let maximumManifestBytes = 64 * 1024 * 1024
+    private let directoryURL: URL
+    private let seedPosts: [FeedPost]
+    private var state: Document?
+
+    private struct Document: Codable {
+        var schema = 1
+        let accountID: String
+        let ownerID: String
+        var posts: [FeedPost]
+        var snapshot: FeedAccountSnapshot
+        var media: [FeedMedia] = []
+    }
+    private struct Cursor: Codable {
+        let accountID: String
+        let query: FeedQuery
+        let interests: Set<FeedCategory>
+        let cutoff: Date
+        let rank: Int
+        let date: Date
+        let id: String
+    }
+
+    public init(context: FeedContext, directoryURL: URL, seedPosts: [FeedPost] = []) {
+        self.context = context
+        let encoded = context.accountID.utf8.map { String(format: "%02x", $0) }.joined()
+        self.directoryURL = directoryURL.resolvingSymlinksInPath().appendingPathComponent("account-" + encoded, isDirectory: true)
+        self.seedPosts = seedPosts
+    }
+
+    public func loadSnapshot() throws -> FeedAccountSnapshot { try load().snapshot }
+
+    public func page(query: FeedQuery, cursor: FeedCursor?, limit: Int) throws -> FeedPage {
+        let document = try load()
+        let decoded: Cursor?
+        if let cursor {
+            guard cursor.value.utf8.count < 16_384,
+                  let data = Data(base64Encoded: cursor.value),
+                  let value = try? JSONDecoder().decode(Cursor.self, from: data),
+                  value.accountID == context.accountID,
+                  value.query == query,
+                  value.interests == document.snapshot.preferences.interests
+            else { throw FeedError.staleCursor }
+            decoded = value
+        } else { decoded = nil }
+        let cutoff = decoded?.cutoff ?? Date()
+        let values = filtered(document, query: query).filter { post in
+            guard post.createdAt <= cutoff else { return false }
+            guard let decoded else { return true }
+            let rank = rank(post, preferences: document.snapshot.preferences, query: query)
+            if rank != decoded.rank { return rank < decoded.rank }
+            if post.createdAt != decoded.date { return post.createdAt < decoded.date }
+            return post.id < decoded.id
+        }
+        let size = max(1, min(limit, 100))
+        let items = Array(values.prefix(size))
+        var next: FeedCursor?
+        if values.count > size, let last = items.last {
+            let value = Cursor(accountID: context.accountID, query: query,
+                               interests: document.snapshot.preferences.interests, cutoff: cutoff,
+                               rank: rank(last, preferences: document.snapshot.preferences, query: query),
+                               date: last.createdAt, id: last.id)
+            next = FeedCursor(try JSONEncoder().encode(value).base64EncodedString())
+        }
+        return FeedPage(items: items.map { projected($0, document: document) }, nextCursor: next)
+    }
+
+    public func post(id: String) throws -> FeedPost {
+        let document = try load()
+        guard let post = document.posts.first(where: { $0.id == id }) else { throw FeedError.notFound }
+        return projected(post, document: document)
+    }
+
+    public func perform(_ action: FeedAction) throws -> FeedAccountSnapshot {
+        var document = try load()
+        var mediaToDelete: [FeedMedia] = []
+        func index(_ id: String) throws -> Int {
+            guard let value = document.posts.firstIndex(where: { $0.id == id }) else { throw FeedError.notFound }
+            return value
+        }
+        func requireVisible(_ post: FeedPost) throws {
+            guard !post.isRemoved, !document.snapshot.preferences.blockedAuthorIDs.contains(post.author.id)
+            else { throw FeedError.notFound }
+        }
+        switch action {
+        case let .setLike(id, value):
+            let i = try index(id); try requireVisible(document.posts[i])
+            if document.posts[i].isLiked != value {
+                document.posts[i].likeCount = max(0, document.posts[i].likeCount + (value ? 1 : -1))
+                document.posts[i].isLiked = value
+            }
+        case let .setSaved(id, value):
+            let i = try index(id); try requireVisible(document.posts[i])
+            document.posts[i].isSaved = value
+            if !value {
+                for c in document.snapshot.collections.indices {
+                    document.snapshot.collections[c].postIDs.removeAll { $0 == id }
+                }
+            }
+        case let .setFollowing(authorID, value):
+            guard authorID != context.userID,
+                  document.posts.contains(where: { $0.author.id == authorID })
+            else { throw FeedError.invalidInput("Нельзя подписаться на этого автора.") }
+            update(&document.snapshot.preferences.followedAuthorIDs, authorID, value)
+        case let .setFollowingCommunity(communityID, value):
+            guard document.posts.contains(where: { $0.community?.id == communityID }) else {
+                throw FeedError.invalidInput("Сообщество не найдено в локальной ленте.")
+            }
+            update(&document.snapshot.preferences.followedCommunityIDs, communityID, value)
+        case let .updatePost(id, title, body, tags):
+            let i = try index(id); let post = document.posts[i]
+            guard post.author.id == context.userID else { throw FeedError.permissionDenied }
+            try requireVisible(post)
+            let title = try validatedText(title, maximum: 140, required: post.kind == .question)
+            let body = try validatedText(body, maximum: 8_000, required: false)
+            guard !title.isEmpty || !body.isEmpty || !post.media.isEmpty,
+                  tags.count <= 5, tags.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 32 })
+            else { throw FeedError.invalidInput("Добавьте текст; допускается не больше 5 тем.") }
+            document.posts[i].title = title
+            document.posts[i].body = body
+            document.posts[i].tags = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })).sorted()
+            document.posts[i].editedAt = Date()
+            audit(&document, postID: id, action: "post.edited", note: "")
+        case let .deleteOwnPost(id):
+            let i = try index(id)
+            guard document.posts[i].author.id == context.userID else { throw FeedError.permissionDenied }
+            if document.posts[i].deletedAt == nil {
+                document.posts[i].isRemoved = true
+                document.posts[i].deletedAt = Date()
+                let candidates = document.posts[i].media
+                document.posts[i].media = []
+                mediaToDelete = removeUnreferenced(candidates, document: &document)
+                audit(&document, postID: id, action: "post.deleted", note: "")
+            }
+        case let .setHidden(id, value):
+            _ = try index(id)
+            update(&document.snapshot.preferences.hiddenPostIDs, id, value)
+        case let .setNotInterested(id, value):
+            _ = try index(id)
+            update(&document.snapshot.preferences.notInterestedPostIDs, id, value)
+        case let .setBlocked(authorID, value):
+            guard authorID != context.userID,
+                  document.posts.contains(where: { $0.author.id == authorID })
+            else { throw FeedError.invalidInput("Нельзя заблокировать этого автора.") }
+            update(&document.snapshot.preferences.blockedAuthorIDs, authorID, value)
+        case let .setInterests(values):
+            document.snapshot.preferences.interests = values
+        case let .addComment(id, body):
+            let i = try index(id); try requireVisible(document.posts[i])
+            let body = try validatedText(body, maximum: 2_000, required: true)
+            guard document.posts[i].comments.count < 1_000 else {
+                throw FeedError.invalidInput("Достигнут предел комментариев локального режима.")
+            }
+            document.posts[i].comments.append(FeedComment(postID: id, author: currentAuthor, body: body))
+        case let .acceptAnswer(id, commentID):
+            let i = try index(id); let post = document.posts[i]
+            try requireVisible(post)
+            guard post.kind == .question,
+                  post.author.id == context.userID || permits(.moderator, communityID: post.community?.id, category: post.category, document: document)
+            else { throw FeedError.permissionDenied }
+            if let commentID, !post.comments.contains(where: { $0.id == commentID && $0.postID == id }) {
+                throw FeedError.notFound
+            }
+            document.posts[i].acceptedAnswerID = commentID
+            audit(&document, postID: id, action: "answer.accepted", note: commentID ?? "Ответ не выбран")
+        case let .createCollection(name):
+            let name = try validatedText(name, maximum: 60, required: true)
+            guard document.snapshot.collections.count < 100 else { throw FeedError.invalidInput("Не больше 100 подборок.") }
+            document.snapshot.collections.append(FeedCollection(name: name))
+        case let .renameCollection(id, name):
+            guard let i = document.snapshot.collections.firstIndex(where: { $0.id == id }) else { throw FeedError.notFound }
+            document.snapshot.collections[i].name = try validatedText(name, maximum: 60, required: true)
+        case let .deleteCollection(id):
+            guard document.snapshot.collections.contains(where: { $0.id == id }) else { throw FeedError.notFound }
+            document.snapshot.collections.removeAll { $0.id == id }
+        case let .setCollectionPost(collectionID, postID, included):
+            let p = try index(postID); try requireVisible(document.posts[p])
+            guard let c = document.snapshot.collections.firstIndex(where: { $0.id == collectionID }) else { throw FeedError.notFound }
+            document.snapshot.collections[c].postIDs.removeAll { $0 == postID }
+            if included {
+                document.snapshot.collections[c].postIDs.append(postID)
+                document.posts[p].isSaved = true
+            }
+        case let .setCuratorPick(id, value):
+            let i = try index(id); let post = document.posts[i]
+            guard permits(.curator, communityID: post.community?.id, category: post.category, document: document) else { throw FeedError.permissionDenied }
+            try requireVisible(post)
+            document.posts[i].isCuratorPick = value
+            audit(&document, postID: id, action: value ? "curator.added" : "curator.removed", note: "")
+        case let .report(id, reason, note):
+            let i = try index(id); try requireVisible(document.posts[i])
+            let note = try validatedText(note, maximum: 1_000, required: false)
+            if document.snapshot.reports.contains(where: {
+                $0.postID == id && $0.reporterID == context.userID && ($0.status == .open || $0.status == .appealed)
+            }) { throw FeedError.invalidInput("Жалоба уже ожидает рассмотрения.") }
+            let report = FeedReport(id: UUID().uuidString, postID: id, reporterID: context.userID,
+                                    reason: reason, note: note, createdAt: Date(), status: .open)
+            document.snapshot.reports.append(report)
+            audit(&document, postID: id, reportID: report.id, action: "report.created", note: reason.rawValue + ": " + note)
+        case let .resolveReport(id, decision, note):
+            guard let r = document.snapshot.reports.firstIndex(where: { $0.id == id }) else { throw FeedError.notFound }
+            let p = try index(document.snapshot.reports[r].postID)
+            let post = document.posts[p]
+            guard permits(.moderator, communityID: post.community?.id, category: post.category, document: document) else { throw FeedError.permissionDenied }
+            let note = try validatedText(note, maximum: 1_000, required: true)
+            let status = document.snapshot.reports[r].status
+            guard status == .open || status == .appealed else { throw FeedError.invalidInput("Жалоба уже рассмотрена.") }
+            if decision == .restore {
+                guard status == .appealed else { throw FeedError.invalidInput("Восстановление доступно при обжаловании.") }
+                guard post.deletedAt == nil else { throw FeedError.invalidInput("Публикацию удалил её автор.") }
+            }
+            switch decision {
+            case .dismiss: document.snapshot.reports[r].status = .dismissed
+            case .remove: document.snapshot.reports[r].status = .removed; document.posts[p].isRemoved = true
+            case .restore: document.snapshot.reports[r].status = .restored; document.posts[p].isRemoved = false
+            }
+            document.snapshot.reports[r].resolutionNote = note
+            audit(&document, postID: post.id, reportID: id, action: "report." + decision.rawValue, note: note)
+        case let .appealReport(id, note):
+            guard let r = document.snapshot.reports.firstIndex(where: { $0.id == id }) else { throw FeedError.notFound }
+            let report = document.snapshot.reports[r]
+            let p = try index(report.postID)
+            guard report.reporterID == context.userID || document.posts[p].author.id == context.userID else { throw FeedError.permissionDenied }
+            guard report.status == .dismissed || report.status == .removed else { throw FeedError.invalidInput("Это решение пока нельзя обжаловать.") }
+            guard report.appealNote == nil else { throw FeedError.invalidInput("Обжалование уже отправлено.") }
+            let note = try validatedText(note, maximum: 1_000, required: true)
+            document.snapshot.reports[r].appealNote = note
+            document.snapshot.reports[r].status = .appealed
+            audit(&document, postID: report.postID, reportID: id, action: "report.appealed", note: note)
+        case let .grantRole(userID, role, communityID, category):
+            guard permits(.administrator, communityID: communityID, category: category, document: document) else { throw FeedError.permissionDenied }
+            guard role != .owner || communityID != nil else { throw FeedError.invalidInput("Владелец назначается конкретному сообществу.") }
+            let userID = try validatedText(userID, maximum: 128, required: true)
+            let assignment = FeedRoleAssignment(role: role, communityID: communityID, category: category)
+            if !document.snapshot.roleGrants.contains(where: { $0.userID == userID && $0.assignment == assignment }) {
+                document.snapshot.roleGrants.append(FeedAccessGrant(userID: userID, assignment: assignment))
+                audit(&document, postID: "", action: "role.granted", note: "\(userID):\(role.rawValue):\(communityID ?? "local"):\(category?.rawValue ?? "all")")
+            }
+        case let .revokeRole(grantID):
+            guard let grant = document.snapshot.roleGrants.first(where: { $0.id == grantID }) else { throw FeedError.notFound }
+            guard permits(.administrator, communityID: grant.assignment.communityID, category: grant.assignment.category, document: document) else { throw FeedError.permissionDenied }
+            document.snapshot.roleGrants.removeAll { $0.id == grantID }
+            audit(&document, postID: "", action: "role.revoked", note: "\(grant.userID):\(grant.assignment.role.rawValue)")
+        }
+        try commit(document)
+        deleteFiles(mediaToDelete)
+        return document.snapshot
+    }
+
+    public func saveDraft(_ draft: FeedDraft) throws {
+        var document = try load()
+        try validateDraft(draft, document: document, publishing: false)
+        let previous = document.snapshot.draft.media
+        document.snapshot.draft = draft
+        let garbage = removeUnreferenced(previous, document: &document)
+        try commit(document)
+        deleteFiles(garbage)
+    }
+
+    public func publish(_ draft: FeedDraft) throws -> FeedPost {
+        var document = try load()
+        // The draft ID is the publication identity across retries/relaunches.
+        if let existing = document.posts.first(where: { $0.id == draft.id }) {
+            guard existing.author.id == context.userID else { throw FeedError.permissionDenied }
+            return projected(existing, document: document)
+        }
+        try validateDraft(draft, document: document, publishing: true)
+        guard document.posts.count < 10_000 else { throw FeedError.invalidInput("Достигнут предел публикаций локального режима.") }
+        let post = FeedPost(id: draft.id, author: currentAuthor, community: draft.community,
+                            kind: draft.kind, category: draft.category,
+                            title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+                            body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
+                            tags: Array(Set(draft.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })).sorted(),
+                            media: draft.media)
+        document.posts.append(post)
+        if document.snapshot.draft.id == draft.id { document.snapshot.draft = FeedDraft() }
+        try commit(document)
+        return projected(post, document: document)
+    }
+
+    public func importPhoto(data: Data, width: Int, height: Int) throws -> FeedMedia {
+        var document = try load()
+        guard !data.isEmpty, data.count <= Self.maximumPhotoBytes,
+              width > 0, height > 0, width <= 16_384, height <= 16_384,
+              document.media.reduce(0, { $0 + $1.byteCount }) + data.count <= 256 * 1024 * 1024
+        else { throw FeedError.invalidInput("Фото должно быть не больше 12 МБ. Локальное хранилище ограничено 256 МБ.") }
+        let fileExtension: String
+        if data.starts(with: [0xff, 0xd8, 0xff]) { fileExtension = "jpg" }
+        else if data.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) { fileExtension = "png" }
+        else { throw FeedError.invalidInput("Поддерживаются подготовленные фото JPEG и PNG.") }
+        let id = UUID().uuidString
+        let media = FeedMedia(id: id, relativePath: id + "." + fileExtension,
+                              width: width, height: height, byteCount: data.count)
+        let url = try ownedURL(media)
+        do { try data.write(to: url, options: .atomic) } catch { throw FeedError.storage }
+        document.media.append(media)
+        do { try commit(document) }
+        catch { try? FileManager.default.removeItem(at: url); throw error }
+        return media
+    }
+
+    public func mediaURL(_ media: FeedMedia) throws -> URL {
+        let document = try load()
+        guard document.media.contains(media) else { throw FeedError.permissionDenied }
+        let url = try ownedURL(media)
+        guard FileManager.default.fileExists(atPath: url.path) else { throw FeedError.notFound }
+        return url
+    }
+
+    public func discardUnreferencedMedia(_ media: FeedMedia) throws {
+        var document = try load()
+        guard document.media.contains(media) else { return }
+        let garbage = removeUnreferenced([media], document: &document)
+        guard !garbage.isEmpty else { return }
+        try commit(document)
+        deleteFiles(garbage)
+    }
+
+    private var currentAuthor: FeedAuthor { FeedAuthor(id: context.userID, name: context.displayName) }
+
+    private func load() throws -> Document {
+        if let state { return state }
+        guard !context.accountID.isEmpty, context.accountID.utf8.count <= 128,
+              !context.userID.isEmpty else { throw FeedError.permissionDenied }
+        try prepareDirectory()
+        let url = directoryURL.appendingPathComponent("feed-v1.json")
+        if FileManager.default.fileExists(atPath: url.path) {
+            do {
+                guard url.resolvingSymlinksInPath().deletingLastPathComponent() == directoryURL,
+                      (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= Self.maximumManifestBytes
+                else { throw FeedError.corruptStorage }
+                let data = try Data(contentsOf: url)
+                var document = try JSONDecoder().decode(Document.self, from: data)
+                guard document.schema == 1, document.accountID == context.accountID,
+                      document.ownerID == context.userID,
+                      Set(document.posts.map(\.id)).count == document.posts.count
+                else { throw FeedError.corruptStorage }
+                // A terminated import can leave an owned image with no draft
+                // or publication reference. Reclaim it only at cold load.
+                let candidates = document.media
+                // Older local manifests retained photos on permanent author
+                // tombstones. Release those references without touching posts
+                // hidden by moderators, which may still be restored on appeal.
+                var releasedTombstoneMedia = false
+                for index in document.posts.indices where document.posts[index].deletedAt != nil {
+                    if !document.posts[index].media.isEmpty {
+                        document.posts[index].media = []
+                        releasedTombstoneMedia = true
+                    }
+                }
+                let garbage = removeUnreferenced(candidates, document: &document)
+                if !garbage.isEmpty || releasedTombstoneMedia {
+                    try commit(document); deleteFiles(garbage)
+                }
+                state = document
+                return document
+            } catch { throw FeedError.corruptStorage }
+        }
+        var seen = Set<String>()
+        let posts = seedPosts.filter { seen.insert($0.id).inserted }
+        let document = Document(accountID: context.accountID, ownerID: context.userID,
+                                posts: posts, snapshot: FeedAccountSnapshot())
+        try commit(document)
+        return document
+    }
+
+    private func commit(_ document: Document) throws {
+        try Task.checkCancellation()
+        do {
+            try prepareDirectory()
+            let data = try JSONEncoder().encode(document)
+            guard data.count <= Self.maximumManifestBytes else {
+                throw FeedError.invalidInput("Локальное хранилище публикаций заполнено (64 МБ).")
+            }
+            try data.write(to: directoryURL.appendingPathComponent("feed-v1.json"), options: .atomic)
+            state = document
+        } catch is CancellationError { throw CancellationError() }
+        catch let error as FeedError { throw error }
+        catch { throw FeedError.storage }
+    }
+
+    private func prepareDirectory() throws {
+        do {
+            try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            let resolved = directoryURL.resolvingSymlinksInPath().standardizedFileURL
+            guard resolved == directoryURL.standardizedFileURL else { throw FeedError.permissionDenied }
+            try FileManager.default.createDirectory(at: directoryURL.appendingPathComponent("media", isDirectory: true), withIntermediateDirectories: true)
+        } catch let error as FeedError { throw error }
+        catch { throw FeedError.storage }
+    }
+
+    private func ownedURL(_ media: FeedMedia) throws -> URL {
+        guard UUID(uuidString: media.id) != nil,
+              media.relativePath == media.id + ".jpg" || media.relativePath == media.id + ".png"
+        else { throw FeedError.permissionDenied }
+        let root = directoryURL.appendingPathComponent("media", isDirectory: true).standardizedFileURL
+        let url = root.appendingPathComponent(media.relativePath).standardizedFileURL
+        guard url.resolvingSymlinksInPath().deletingLastPathComponent() == root.resolvingSymlinksInPath(),
+              root.resolvingSymlinksInPath().deletingLastPathComponent() == directoryURL.resolvingSymlinksInPath()
+        else { throw FeedError.permissionDenied }
+        return url
+    }
+
+    private func validateDraft(_ draft: FeedDraft, document: Document, publishing: Bool) throws {
+        guard UUID(uuidString: draft.id) != nil else { throw FeedError.invalidInput("Некорректный черновик.") }
+        _ = try validatedText(draft.title, maximum: 140, required: false)
+        _ = try validatedText(draft.body, maximum: 8_000, required: false)
+        guard draft.tags.count <= 5, draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }),
+              draft.media.count <= Self.maximumPhotoCount,
+              Set(draft.media.map(\.id)).count == draft.media.count
+        else { throw FeedError.invalidInput("Не больше 5 тем и 6 фотографий.") }
+        for media in draft.media {
+            guard document.media.contains(media) else { throw FeedError.permissionDenied }
+            _ = try mediaURL(media)
+        }
+        if let community = draft.community,
+           !permits(.editor, communityID: community.id, category: draft.category, document: document) {
+            throw FeedError.permissionDenied
+        }
+        if publishing {
+            guard !draft.isEmpty else { throw FeedError.invalidInput("Добавьте текст или фото.") }
+            if draft.kind == .photoCarousel, draft.media.isEmpty { throw FeedError.invalidInput("Добавьте хотя бы одно фото.") }
+            if draft.kind != .photoCarousel, !draft.media.isEmpty { throw FeedError.invalidInput("Для фото выберите формат «Фото».") }
+            if draft.kind == .question, draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw FeedError.invalidInput("Сформулируйте вопрос в заголовке.")
+            }
+        }
+    }
+
+    private func filtered(_ document: Document, query: FeedQuery) -> [FeedPost] {
+        let preferences = document.snapshot.preferences
+        let collection = query.collectionID.flatMap { id in document.snapshot.collections.first { $0.id == id } }
+        let search = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return document.posts.filter { post in
+            !post.isRemoved && !preferences.blockedAuthorIDs.contains(post.author.id)
+                && !preferences.hiddenPostIDs.contains(post.id)
+                && !preferences.notInterestedPostIDs.contains(post.id)
+                && (query.mode != .subscriptions || preferences.followedAuthorIDs.contains(post.author.id)
+                    || post.community.map { preferences.followedCommunityIDs.contains($0.id) } == true)
+                && (query.category == nil || query.category == post.category)
+                && (!query.savedOnly || post.isSaved)
+                && (query.collectionID == nil || collection?.postIDs.contains(post.id) == true)
+                && (!query.curatorPicksOnly || post.isCuratorPick)
+                && (search.isEmpty || ([post.title, post.body, post.author.name] + post.tags)
+                    .contains { $0.localizedCaseInsensitiveContains(search) })
+        }.sorted { lhs, rhs in
+            let l = rank(lhs, preferences: preferences, query: query)
+            let r = rank(rhs, preferences: preferences, query: query)
+            if l != r { return l > r }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id > rhs.id
+        }
+    }
+
+    private func projected(_ post: FeedPost, document: Document) -> FeedPost {
+        var value = post
+        value.isFollowingAuthor = document.snapshot.preferences.followedAuthorIDs.contains(post.author.id)
+        value.isFollowingCommunity = post.community.map { document.snapshot.preferences.followedCommunityIDs.contains($0.id) } == true
+        return value
+    }
+    private func rank(_ post: FeedPost, preferences: FeedPreferences, query: FeedQuery) -> Int {
+        query.mode == .forYou && preferences.interests.contains(post.category) ? 1 : 0
+    }
+    private func permits(_ role: FeedRole, communityID: String?, category: FeedCategory?, document: Document) -> Bool {
+        context.permits(role, communityID: communityID, category: category) || document.snapshot.roleGrants.contains {
+            $0.userID == context.userID && ($0.assignment.role == role || $0.assignment.role == .administrator
+                || ($0.assignment.role == .owner && role != .administrator))
+                && ($0.assignment.communityID == nil || $0.assignment.communityID == communityID)
+                && ($0.assignment.category == nil || $0.assignment.category == category)
+        }
+    }
+    private func audit(_ document: inout Document, postID: String, reportID: String? = nil, action: String, note: String) {
+        document.snapshot.audit.append(FeedAuditEntry(id: UUID().uuidString, postID: postID,
+            reportID: reportID, actorID: context.userID, action: action, note: note, createdAt: Date()))
+    }
+    private func validatedText(_ text: String, maximum: Int, required: Bool) throws -> String {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count <= maximum, !required || !value.isEmpty else {
+            throw FeedError.invalidInput(required && value.isEmpty ? "Заполните текст." : "Текст слишком длинный: максимум \(maximum) символов.")
+        }
+        return value
+    }
+    private func update(_ values: inout Set<String>, _ value: String, _ included: Bool) {
+        if included { values.insert(value) } else { values.remove(value) }
+    }
+
+    private func removeUnreferenced(_ candidates: [FeedMedia], document: inout Document) -> [FeedMedia] {
+        let referenced = Set(document.posts.flatMap(\.media).map(\.id))
+            .union(document.snapshot.draft.media.map(\.id))
+        let garbage = candidates.filter { !referenced.contains($0.id) && document.media.contains($0) }
+        let ids = Set(garbage.map(\.id))
+        document.media.removeAll { ids.contains($0.id) }
+        return garbage
+    }
+    private func deleteFiles(_ values: [FeedMedia]) {
+        for media in values {
+            if let url = try? ownedURL(media) { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+}

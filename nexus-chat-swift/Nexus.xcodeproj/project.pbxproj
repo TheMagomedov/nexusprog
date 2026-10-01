@@ -19,6 +19,7 @@
 		B20000000000000000000004 /* ContactReportUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* ContactReportUITests.swift */; };
 		B20000000000000000000005 /* ConversationDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* ConversationDesignUITests.swift */; };
 		B20000000000000000000006 /* StoriesDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* StoriesDesignUITests.swift */; };
+		B20000000000000000000007 /* FeedDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* FeedDesignUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -47,6 +48,7 @@
 		A20000000000000000000005 /* ContactReportUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactReportUITests.swift; sourceTree = "<group>"; };
 		A20000000000000000000006 /* ConversationDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationDesignUITests.swift; sourceTree = "<group>"; };
 		A20000000000000000000007 /* StoriesDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoriesDesignUITests.swift; sourceTree = "<group>"; };
+		A20000000000000000000008 /* FeedDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedDesignUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -107,6 +109,7 @@
 				A20000000000000000000001 /* NexusChatListSmokeUITests.swift */,
 				A20000000000000000000003 /* ConversationAttachmentUITests.swift */,
 				A20000000000000000000007 /* StoriesDesignUITests.swift */,
+				A20000000000000000000008 /* FeedDesignUITests.swift */,
 				A20000000000000000000006 /* ConversationDesignUITests.swift */,
 				A20000000000000000000005 /* ContactReportUITests.swift */,
 				A20000000000000000000004 /* ProfileDesignUITests.swift */,
@@ -226,6 +229,7 @@
 				B20000000000000000000001 /* NexusChatListSmokeUITests.swift in Sources */,
 				B20000000000000000000002 /* ConversationAttachmentUITests.swift in Sources */,
 				B20000000000000000000006 /* StoriesDesignUITests.swift in Sources */,
+				B20000000000000000000007 /* FeedDesignUITests.swift in Sources */,
 				B20000000000000000000005 /* ConversationDesignUITests.swift in Sources */,
 				B20000000000000000000004 /* ContactReportUITests.swift in Sources */,
 				B20000000000000000000003 /* ProfileDesignUITests.swift in Sources */,

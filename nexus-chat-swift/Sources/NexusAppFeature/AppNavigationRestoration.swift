@@ -192,12 +192,13 @@ enum AppNavigationRestorationCodec {
         )
     }
 
-    /// Restores installations that persisted the former Contacts tab before
-    /// it was replaced by Status. Contact workflows now live behind the chat
-    /// header plus button, so the closest stable shell destination is Status.
+    /// Stories and contact workflows now live in Chats. Existing installations
+    /// must reach those workflows instead of unexpectedly opening the new feed.
     private static func restoredTab(rawValue: String) -> NexusShellTab? {
-        rawValue == "contacts"
-            ? .status : NexusShellTab(rawValue: rawValue)
+        switch rawValue {
+        case "contacts", "status": .chats
+        default: NexusShellTab(rawValue: rawValue)
+        }
     }
 
     static func isValidAccountID(_ accountID: AccountID) -> Bool {

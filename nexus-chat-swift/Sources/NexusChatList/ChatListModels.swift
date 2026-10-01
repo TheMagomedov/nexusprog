@@ -248,6 +248,21 @@ enum ChatListStoryRailPolicy {
         progress >= 1
     }
 
+    /// The chat header reveals stories by default. Viewer launch is a separate
+    /// opt-in so a long pull or native rebound cannot unexpectedly leave Chats.
+    static func automaticLaunchProgress(
+        for offset: CGFloat,
+        restingExpanded: Bool,
+        allowsAutomaticLaunch: Bool = false,
+        hasLaunchableStory: Bool
+    ) -> CGFloat {
+        guard allowsAutomaticLaunch, hasLaunchableStory else { return 0 }
+        return firstStoryLaunchProgress(
+            for: offset,
+            restingExpanded: restingExpanded
+        )
+    }
+
     /// Expanded chrome is driven from the gesture's own origin so a safe-area
     /// inset update cannot leave the next pull with a stale UIKit baseline.
     /// A downward gesture that begins inside the list is ordinary scrolling

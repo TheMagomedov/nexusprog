@@ -5,6 +5,7 @@ import NexusCommunities
 import NexusCore
 import NexusDesignSystem
 import NexusDomain
+import NexusFeed
 import NexusMessaging
 import NexusNetworking
 import NexusPersistence
@@ -125,6 +126,7 @@ public struct NexusAppRootView: View {
                         storiesStore: coordinator.storiesStore(
                             for: profile.userID
                         ),
+                        feedStore: coordinator.feedStore(for: profile),
                         deletionStore: coordinator.accountDeletionStore(
                             for: profile
                         ),
@@ -528,7 +530,7 @@ private struct NexusMandatoryUpdateRequiredView: View {
 }
 
 enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
-    case status
+    case feed
     case calls
     case chats
     case settings
@@ -537,7 +539,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
     /// Search is rendered as the detached iOS search role, not as a fifth
     /// product destination inside the four-item tab capsule.
     static let allCases: [NexusShellTab] = [
-        .status,
+        .feed,
         .calls,
         .chats,
         .settings,
@@ -545,7 +547,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .status: "Статус"
+        case .feed: "Лента"
         case .calls: "Звонки"
         case .chats: "Чаты"
         case .settings: "Настройки"
@@ -555,7 +557,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
 
     var systemImage: String {
         switch self {
-        case .status: "circle.dashed"
+        case .feed: "rectangle.stack"
         case .calls: "phone"
         case .chats: "bubble.left.and.bubble.right"
         case .settings: "gearshape.fill"
@@ -565,7 +567,7 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
 
     var selectedSystemImage: String {
         switch self {
-        case .status: "circle.dashed.inset.filled"
+        case .feed: "rectangle.stack.fill"
         case .calls: "phone.fill"
         case .chats: "bubble.left.and.bubble.right.fill"
         case .settings: "gearshape.fill"
@@ -627,6 +629,7 @@ private struct NexusAuthenticatedShell: View {
     let profileStore: ProfileStore
     let notificationSettingsStore: NotificationSettingsStore
     let storiesStore: NexusStoriesStore
+    let feedStore: NexusFeedStore
     let deletionStore: AccountDeletionStore
     let deletionContractConfigured: Bool
     let claimRoute: (UUID, AccountID) -> NexusAppRoute?
@@ -646,7 +649,7 @@ private struct NexusAuthenticatedShell: View {
     @State private var selection: NexusShellTab = {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--nexus-ui-preview-status") { return .status }
+        if arguments.contains("--nexus-ui-preview-feed") { return .feed }
         if arguments.contains("--nexus-ui-preview-calls") { return .calls }
         if arguments.contains("--nexus-ui-preview-settings") { return .settings }
         if arguments.contains("--nexus-ui-preview-search") { return .search }
@@ -656,7 +659,7 @@ private struct NexusAuthenticatedShell: View {
     @State private var lastContentSelection: NexusShellTab = {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--nexus-ui-preview-status") { return .status }
+        if arguments.contains("--nexus-ui-preview-feed") { return .feed }
         if arguments.contains("--nexus-ui-preview-calls") { return .calls }
         if arguments.contains("--nexus-ui-preview-settings") { return .settings }
         #endif
@@ -670,6 +673,9 @@ private struct NexusAuthenticatedShell: View {
     @State private var conversationProfileError: String?
     @State private var pendingRouteNotice: String?
     @State private var appLockGate = AppLockStartupGateState()
+    @State private var didApplyDevelopmentPreviewDestination = false
+    @State private var storyComposerRequest = 0
+    @State private var feedShare: FeedSharePayload?
     @State private var showsNewMessageComposer = false
     @State private var showsLogoutConfirmation = false
     @State private var navigationRestoration =
@@ -683,6 +689,18 @@ private struct NexusAuthenticatedShell: View {
             } else {
                 newMessagePresentation(rootSurface)
             }
+        }
+        .sheet(item: $feedShare) { payload in
+            FeedChatShareSheet(
+                text: payload.text,
+                chatListStore: chatListStore,
+                conversationStore: conversationStore,
+                openChat: { chat in
+                    navigationRestoration.invalidatePendingRestoration()
+                    selection = .chats
+                    selectedChatRoute = SelectedChatRoute(chat: chat)
+                }
+            )
         }
         .tint(NexusColor.textPrimary)
         .environment(
@@ -910,6 +928,9 @@ private struct NexusAuthenticatedShell: View {
                     communityID: DevelopmentPreviewCommunitiesAPI.communityID
                 )
             }
+        } else if isDevelopmentPreview,
+                  ProcessInfo.processInfo.arguments.contains("--nexus-ui-preview-status") {
+            storyManagement
         } else {
             shellTabs
         }
@@ -924,46 +945,57 @@ private struct NexusAuthenticatedShell: View {
     @MainActor
     private func presentDevelopmentPreviewDestinationIfRequested() async {
         #if DEBUG
-        guard isDevelopmentPreview else { return }
+        guard isDevelopmentPreview, !didApplyDevelopmentPreviewDestination else { return }
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--nexus-ui-preview-community-profile") {
+            didApplyDevelopmentPreviewDestination = true
             return
         }
-        if arguments.contains("--nexus-ui-preview-status") {
-            selection = .status
+        if arguments.contains("--nexus-ui-preview-feed") {
+            selection = .feed
+            didApplyDevelopmentPreviewDestination = true
             return
         }
         if arguments.contains("--nexus-ui-preview-contact-profile") {
             selection = .chats
             routedContactID = "preview-penguin"
             showsContactDirectory = true
+            didApplyDevelopmentPreviewDestination = true
             return
         }
         if arguments.contains("--nexus-ui-preview-contacts") {
             selection = .chats
             showsNewMessageComposer = true
+            didApplyDevelopmentPreviewDestination = true
             return
         }
         if arguments.contains("--nexus-ui-preview-calls") {
             selection = .calls
+            didApplyDevelopmentPreviewDestination = true
             return
         }
         if arguments.contains("--nexus-ui-preview-settings") {
             selection = .settings
+            didApplyDevelopmentPreviewDestination = true
             return
         }
         if arguments.contains("--nexus-ui-preview-search") {
             selection = .search
+            didApplyDevelopmentPreviewDestination = true
             return
         }
         selection = .chats
-        guard arguments.contains("--nexus-ui-preview-chat") else { return }
+        guard arguments.contains("--nexus-ui-preview-chat") else {
+            didApplyDevelopmentPreviewDestination = true
+            return
+        }
         chatListStore.start()
         guard selectedChatRoute == nil else { return }
         let chat = arguments.contains("--nexus-ui-preview-group")
             ? chatListStore.chats.first(where: { $0.kind == .group })
             : chatListStore.chats.first
         guard let chat else { return }
+        didApplyDevelopmentPreviewDestination = true
         await Task.yield()
         selectedChatRoute = SelectedChatRoute(chat: chat)
         #endif
@@ -982,7 +1014,25 @@ private struct NexusAuthenticatedShell: View {
         #endif
     }
 
-    private var statusTab: some View {
+    private var storyOwner: StoryOwnerSummary {
+        let presented = profileStore.profile ?? profile
+        return StoryOwnerSummary(
+            id: presented.userID.rawValue,
+            username: presented.username,
+            displayName: presented.displayName,
+            avatarURL: presented.avatarURL
+        )
+    }
+
+    private var feedTab: some View {
+        NavigationStack {
+            NexusFeedView(store: feedStore) { text in
+                feedShare = FeedSharePayload(text: text)
+            }
+        }
+    }
+
+    private var storyManagement: some View {
         let presentedProfile = profileStore.profile ?? profile
         return NavigationStack {
             NexusStatusView(
@@ -1025,10 +1075,10 @@ private struct NexusAuthenticatedShell: View {
     @available(iOS 18.0, *)
     private var modernTabs: some View {
         TabView(selection: shellTabSelection) {
-            Tab(value: NexusShellTab.status) {
-                statusTab
+            Tab(value: NexusShellTab.feed) {
+                feedTab
             } label: {
-                shellTabLabel(.status)
+                shellTabLabel(.feed)
             }
 
             Tab(value: NexusShellTab.calls) {
@@ -1060,10 +1110,10 @@ private struct NexusAuthenticatedShell: View {
 
     private var legacyTabs: some View {
         TabView(selection: shellTabSelection) {
-            statusTab
-            .tag(NexusShellTab.status)
+            feedTab
+            .tag(NexusShellTab.feed)
             .tabItem {
-                shellTabLabel(.status)
+                shellTabLabel(.feed)
             }
 
             callsTab
@@ -1397,6 +1447,13 @@ private struct NexusAuthenticatedShell: View {
         return NavigationStack {
             ChatListView(
                 store: chatListStore,
+                header: initiallyPresentsSearch ? nil : AnyView(
+                    NexusStoryStrip(
+                        store: storiesStore,
+                        currentUser: storyOwner,
+                        composerRequest: storyComposerRequest
+                    )
+                ),
                 allowsHiddenChats:
                     profileStore.entitlements?.allows("hidden_chats") == true,
                 initiallyPresentsSearch: initiallyPresentsSearch,
@@ -1410,6 +1467,7 @@ private struct NexusAuthenticatedShell: View {
                     navigationRestoration.invalidatePendingRestoration()
                     showsNewMessageComposer = true
                 },
+                onCreateStory: { storyComposerRequest += 1 },
                 onDismissSearch: {
                     if initiallyPresentsSearch { dismissDetachedSearch() }
                 }

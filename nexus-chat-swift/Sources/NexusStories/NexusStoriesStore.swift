@@ -4,6 +4,7 @@ import Observation
 @MainActor
 @Observable
 public final class NexusStoriesStore {
+    public private(set) var isRevoked = false
     public let currentUserID: String
     public let publishingCapabilities: StoryPublishingCapabilities
     public private(set) var phase: StoriesPhase = .idle
@@ -25,6 +26,12 @@ public final class NexusStoriesStore {
     @ObservationIgnored private var isLoadInFlight = false
     @ObservationIgnored private var isArchiveLoadInFlight = false
     @ObservationIgnored private var viewerLoadsInFlight: Set<String> = []
+    @ObservationIgnored private var requests: [UUID: PendingRequest] = [:]
+
+    private struct PendingRequest: Sendable {
+        let cancel: @Sendable () -> Void
+        let completion: Task<Void, Never>
+    }
 
     public init(
         currentUserID: String,
@@ -40,6 +47,28 @@ public final class NexusStoriesStore {
         self.now = now
     }
 
+    /// Permanent account boundary. Retained views cannot restart this store.
+    public func revoke() {
+        guard !isRevoked else { return }
+        isRevoked = true
+        loadGeneration = UUID()
+        for request in requests.values { request.cancel() }
+        groups = []; archivedStories = []; nextCursor = nil
+        viewersByStoryID = [:]; viewerPhaseByStoryID = [:]
+        busyStoryIDs = []; submittedViews = []; viewerLoadsInFlight = []
+        phase = .idle; archivePhase = .idle
+        isPublishing = false; isLoadInFlight = false; isArchiveLoadInFlight = false
+        message = nil; messageIsError = false
+    }
+
+    public func beginRevocationBarrier() -> Task<Void, Never> {
+        let completions = requests.values.map(\.completion)
+        revoke()
+        return Task {
+            for completion in completions { await completion.value }
+        }
+    }
+
     public var ownGroup: StoryGroup? {
         groups.first { !$0.isChannel && $0.owner?.id == currentUserID }
     }
@@ -53,7 +82,7 @@ public final class NexusStoriesStore {
     }
 
     public func load(limit: Int = 250) async {
-        guard !isLoadInFlight else { return }
+        guard !isRevoked, !isLoadInFlight else { return }
         _ = await performLoad(limit: limit)
     }
 
@@ -64,17 +93,18 @@ public final class NexusStoriesStore {
     }
 
     private func performLoad(limit: Int) async -> Bool {
+        guard !isRevoked else { return false }
         let expectedGeneration = UUID()
         loadGeneration = expectedGeneration
         isLoadInFlight = true
         let retainedContent = !groups.isEmpty
         if !retainedContent { phase = .loading }
         do {
-            let page = try await api.fetchActiveStories(
+            let page = try await request { [api] in try await api.fetchActiveStories(
                 limit: limit,
                 cursor: nil
-            )
-            try Task.checkCancellation()
+            ) }
+            try ensureActive()
             guard loadGeneration == expectedGeneration else { return false }
             apply(page)
             message = nil
@@ -101,7 +131,7 @@ public final class NexusStoriesStore {
     }
 
     public func markViewed(_ story: StoryItem) async {
-        guard story.userID != currentUserID,
+        guard !isRevoked, story.userID != currentUserID,
               !story.viewedByMe,
               submittedViews.insert(story.id).inserted
         else { return }
@@ -111,7 +141,8 @@ public final class NexusStoriesStore {
             with: story.replacingViewed(true, incrementCount: true)
         )
         do {
-            try await api.markViewed(storyID: story.id)
+            try await request { [api] in try await api.markViewed(storyID: story.id) }
+            try ensureActive()
         } catch is CancellationError {
             submittedViews.remove(story.id)
             rollbackViewed(snapshot)
@@ -122,7 +153,7 @@ public final class NexusStoriesStore {
     }
 
     public func toggleReaction(_ emoji: String, storyID: String) async {
-        guard let current = story(id: storyID),
+        guard !isRevoked, let current = story(id: storyID),
               current.userID != currentUserID,
               busyStoryIDs.insert(storyID).inserted
         else { return }
@@ -130,12 +161,14 @@ public final class NexusStoriesStore {
         do {
             let updated: StoryItem
             if current.myReaction == emoji {
-                updated = try await api.deleteReaction(storyID: storyID)
+                updated = try await request { [api] in try await api.deleteReaction(storyID: storyID) }
+                try ensureActive()
             } else {
-                updated = try await api.setReaction(
+                updated = try await request { [api] in try await api.setReaction(
                     storyID: storyID,
                     emoji: emoji
-                )
+                ) }
+                try ensureActive()
             }
             replaceStory(id: storyID, with: updated)
         } catch {
@@ -145,7 +178,7 @@ public final class NexusStoriesStore {
 
     @discardableResult
     public func sendReply(_ text: String, storyID: String) async -> Bool {
-        guard let current = story(id: storyID),
+        guard !isRevoked, let current = story(id: storyID),
               current.userID != currentUserID,
               !current.isChannelStory,
               current.allowReplies,
@@ -153,7 +186,8 @@ public final class NexusStoriesStore {
         else { return false }
         defer { busyStoryIDs.remove(storyID) }
         do {
-            try await api.reply(storyID: storyID, text: text)
+            try await request { [api] in try await api.reply(storyID: storyID, text: text) }
+            try ensureActive()
             setMessage("Ответ отправлен", isError: false)
             return true
         } catch {
@@ -164,6 +198,7 @@ public final class NexusStoriesStore {
 
     @discardableResult
     public func publish(_ draft: StoryCreateDraft) async -> StoryItem? {
+        guard !isRevoked else { return nil }
         guard draft.mediaKind != .text
                 || publishingCapabilities.allowsTextStories
         else {
@@ -177,7 +212,8 @@ public final class NexusStoriesStore {
         isPublishing = true
         defer { isPublishing = false }
         do {
-            let created = try await api.createStory(draft)
+            let created = try await request { [api] in try await api.createStory(draft) }
+            try ensureActive()
             setMessage("Статус опубликован", isError: false)
             await load()
             return created
@@ -198,16 +234,17 @@ public final class NexusStoriesStore {
         coverTimeSeconds: Double? = nil,
         audience: StoryAudienceDraft = .contacts
     ) async -> StoryItem? {
-        guard mediaKind == .image || mediaKind == .video,
+        guard !isRevoked, mediaKind == .image || mediaKind == .video,
               !isPublishing
         else { return nil }
         isPublishing = true
         defer { isPublishing = false }
         do {
-            let remoteURL = try await api.uploadStoryMedia(
+            let remoteURL = try await request { [api] in try await api.uploadStoryMedia(
                 fileURL: fileURL,
                 mimeType: mimeType
-            )
+            ) }
+            try ensureActive()
             let draft = try StoryCreateDraft(
                 mediaURL: remoteURL,
                 mediaKind: mediaKind,
@@ -217,7 +254,8 @@ public final class NexusStoriesStore {
                 coverTimeSeconds: coverTimeSeconds,
                 audience: audience
             )
-            let created = try await api.createStory(draft)
+            let created = try await request { [api] in try await api.createStory(draft) }
+            try ensureActive()
             setMessage("История опубликована", isError: false)
             await load()
             return created
@@ -229,12 +267,13 @@ public final class NexusStoriesStore {
 
     @discardableResult
     public func delete(_ story: StoryItem) async -> Bool {
-        guard canManage(story), busyStoryIDs.insert(story.id).inserted else {
+        guard !isRevoked, canManage(story), busyStoryIDs.insert(story.id).inserted else {
             return false
         }
         defer { busyStoryIDs.remove(story.id) }
         do {
-            try await api.deleteStory(storyID: story.id)
+            try await request { [api] in try await api.deleteStory(storyID: story.id) }
+            try ensureActive()
             groups = groups.compactMap { group in
                 let stories = group.stories.filter { $0.id != story.id }
                 return stories.isEmpty ? nil : group.replacingStories(stories)
@@ -249,6 +288,7 @@ public final class NexusStoriesStore {
     }
 
     public func canManage(_ story: StoryItem) -> Bool {
+        guard !isRevoked else { return false }
         if story.userID == currentUserID { return true }
         guard story.isChannelStory else { return false }
         return groups.first(where: { group in
@@ -257,16 +297,16 @@ public final class NexusStoriesStore {
     }
 
     public func loadArchive(days: Int = 30, limit: Int = 100) async {
-        guard !isArchiveLoadInFlight else { return }
+        guard !isRevoked, !isArchiveLoadInFlight else { return }
         isArchiveLoadInFlight = true
         if archivedStories.isEmpty { archivePhase = .loading }
         defer { isArchiveLoadInFlight = false }
         do {
-            let values = try await api.fetchArchivedStories(
+            let values = try await request { [api] in try await api.fetchArchivedStories(
                 days: days,
                 limit: limit
-            )
-            try Task.checkCancellation()
+            ) }
+            try ensureActive()
             archivedStories = values.sorted { left, right in
                 if left.createdAt != right.createdAt {
                     return left.createdAt > right.createdAt
@@ -275,27 +315,31 @@ public final class NexusStoriesStore {
             }
             archivePhase = archivedStories.isEmpty ? .empty : .content
         } catch is CancellationError {
+            guard !isRevoked else { return }
             if archivedStories.isEmpty { archivePhase = .idle }
         } catch {
+            guard !isRevoked else { return }
             archivePhase = .failed(Self.errorMessage(error))
         }
     }
 
     public func loadViewers(storyID: String, limit: Int = 200) async {
-        guard viewerLoadsInFlight.insert(storyID).inserted else { return }
+        guard !isRevoked, viewerLoadsInFlight.insert(storyID).inserted else { return }
         viewerPhaseByStoryID[storyID] = .loading
         defer { viewerLoadsInFlight.remove(storyID) }
         do {
-            let values = try await api.fetchViewers(
+            let values = try await request { [api] in try await api.fetchViewers(
                 storyID: storyID,
                 limit: limit
-            )
-            try Task.checkCancellation()
+            ) }
+            try ensureActive()
             viewersByStoryID[storyID] = values
             viewerPhaseByStoryID[storyID] = values.isEmpty ? .empty : .content
         } catch is CancellationError {
+            guard !isRevoked else { return }
             viewerPhaseByStoryID[storyID] = .idle
         } catch {
+            guard !isRevoked else { return }
             viewersByStoryID[storyID] = []
             viewerPhaseByStoryID[storyID] = .failed(Self.errorMessage(error))
         }
@@ -307,6 +351,7 @@ public final class NexusStoriesStore {
     }
 
     private func apply(_ page: StoryPage) {
+        guard !isRevoked else { return }
         let reference = page.serverTime
         groups = Self.sorted(
             page.groups.compactMap { group in
@@ -323,6 +368,7 @@ public final class NexusStoriesStore {
     }
 
     private func replaceStory(id: String, with story: StoryItem) {
+        guard !isRevoked else { return }
         groups = groups.map { group in
             guard let index = group.stories.firstIndex(where: { $0.id == id })
             else { return group }
@@ -344,8 +390,37 @@ public final class NexusStoriesStore {
     }
 
     private func setMessage(_ value: String, isError: Bool) {
+        guard !isRevoked else { return }
         message = value
         messageIsError = isError
+    }
+
+    private func ensureActive() throws {
+        try Task.checkCancellation()
+        guard !isRevoked else { throw CancellationError() }
+    }
+
+    private func request<Value: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        guard !isRevoked else { throw CancellationError() }
+        try Task.checkCancellation()
+        let id = UUID()
+        let worker = Task {
+            try Task.checkCancellation()
+            return try await operation()
+        }
+        let completion = Task { _ = try? await worker.value }
+        requests[id] = PendingRequest(cancel: { worker.cancel() }, completion: completion)
+        defer { requests[id] = nil }
+        let value = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        try Task.checkCancellation()
+        guard !isRevoked else { throw CancellationError() }
+        return value
     }
 
     private static func sorted(

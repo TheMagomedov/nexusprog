@@ -7,11 +7,11 @@ struct NexusShellTabTests {
     func fourTabOrderAndLabels() {
         #expect(
             NexusShellTab.allCases
-                == [.status, .calls, .chats, .settings]
+                == [.feed, .calls, .chats, .settings]
         )
         #expect(
             NexusShellTab.allCases.map(\.title)
-                == ["Статус", "Звонки", "Чаты", "Настройки"]
+                == ["Лента", "Звонки", "Чаты", "Настройки"]
         )
     }
 

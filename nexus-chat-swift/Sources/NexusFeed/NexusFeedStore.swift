@@ -1,0 +1,438 @@
+import Foundation
+import Observation
+
+@MainActor @Observable
+public final class NexusFeedStore {
+    public let context: FeedContext
+    public let storageMode: FeedStorageMode
+    public private(set) var posts: [FeedPost] = []
+    public private(set) var selectedPost: FeedPost?
+    public private(set) var snapshot = FeedAccountSnapshot()
+    public var draft = FeedDraft()
+    public private(set) var mode: FeedMode = .forYou
+    public private(set) var category: FeedCategory?
+    public private(set) var searchText = ""
+    public private(set) var isLoading = false
+    public private(set) var isLoadingMore = false
+    public private(set) var isWorking = false
+    public private(set) var errorMessage: String?
+    public private(set) var noticeMessage: String?
+    public private(set) var newPostsCount = 0
+    /// Signals persisted feed/library changes, including post flags that are
+    /// intentionally not duplicated in the account snapshot.
+    public private(set) var contentRevision = 0
+    public var scrollAnchorID: String?
+
+    @ObservationIgnored private let repository: any FeedRepository
+    @ObservationIgnored private let pageSize: Int
+    @ObservationIgnored private var cursor: FeedCursor?
+    private var cachedPosts: [String: FeedPost] = [:]
+    @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var stateRevision = 0
+    @ObservationIgnored private var hasStarted = false
+    @ObservationIgnored private var isActive = true
+    @ObservationIgnored private var queryTask: Task<Void, Never>?
+    @ObservationIgnored private var mutationTask: Task<Bool, Never>?
+    @ObservationIgnored private var mutationTasks: [UUID: Task<Bool, Never>] = [:]
+    @ObservationIgnored private var mutationID = UUID()
+    @ObservationIgnored private var draftSaveID = UUID()
+    @ObservationIgnored private var mediaTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var mediaCancellations: [UUID: @Sendable () -> Void] = [:]
+
+    public init(repository: any FeedRepository, pageSize: Int = 20) {
+        self.repository = repository; self.context = repository.context
+        self.storageMode = repository.storageMode; self.pageSize = max(1, min(pageSize, 100))
+    }
+    deinit { queryTask?.cancel(); mutationTask?.cancel() }
+
+    public var hasMore: Bool { cursor != nil }
+    public var collections: [FeedCollection] { snapshot.collections }
+    public var reports: [FeedReport] { snapshot.reports }
+    public var preferences: FeedPreferences { snapshot.preferences }
+    public var audit: [FeedAuditEntry] { snapshot.audit }
+
+    public func start() {
+        guard isActive, !hasStarted else { return }
+        hasStarted = true
+        queryTask = Task { [weak self] in await self?.refresh() }
+    }
+
+    /// Account teardown invalidates UI completions and cancels queued work.
+    /// The repository remains permanently scoped to its original account.
+    public func revoke() {
+        isActive = false; generation = UUID(); mutationID = UUID()
+        queryTask?.cancel(); mutationTask?.cancel()
+        for task in mutationTasks.values { task.cancel() }
+        for cancel in mediaCancellations.values { cancel() }
+        mutationTasks.removeAll()
+        queryTask = nil; mutationTask = nil
+        isLoading = false; isLoadingMore = false; isWorking = false
+        posts = []; cachedPosts = [:]; selectedPost = nil
+        draft = FeedDraft(); snapshot = FeedAccountSnapshot()
+    }
+
+    public func deactivate() {
+        generation = UUID(); queryTask?.cancel(); queryTask = nil
+        isLoading = false; isLoadingMore = false; hasStarted = false
+    }
+
+    public func beginRevocationBarrier() -> Task<Void, Never> {
+        let query = queryTask
+        let mutations = Array(mutationTasks.values)
+        let media = Array(mediaTasks.values)
+        revoke()
+        return Task {
+            await query?.value
+            for task in mutations { _ = await task.value }
+            for task in media { await task.value }
+        }
+    }
+
+    public func setMode(_ value: FeedMode) {
+        guard mode != value else { return }; mode = value; scheduleQuery()
+    }
+    public func setCategory(_ value: FeedCategory?) {
+        guard category != value else { return }; category = value; scheduleQuery()
+    }
+    public func setSearch(_ value: String) {
+        guard searchText != value else { return }
+        searchText = String(value.prefix(200)); scheduleQuery(debounce: true)
+    }
+
+    public func refresh() async {
+        await refresh(maintainingCount: pageSize)
+    }
+
+    private func refresh(maintainingCount: Int) async {
+        guard isActive else { return }
+        let token = UUID(); generation = token
+        let revision = stateRevision
+        let query = query
+        isLoading = true; isLoadingMore = false; errorMessage = nil
+        do {
+            let snapshot = try await repository.loadSnapshot()
+            var values: [FeedPost] = []
+            var next: FeedCursor?
+            var seenCursors = Set<String>()
+            repeat {
+                let page = try await repository.page(query: query, cursor: next, limit: pageSize)
+                guard current(token), revision == stateRevision else {
+                    if current(token) { await refresh(maintainingCount: maintainingCount) }
+                    return
+                }
+                values = deduplicated(values + page.items)
+                next = page.nextCursor
+                if let next, !seenCursors.insert(next.value).inserted { throw FeedError.staleCursor }
+            } while next != nil && values.count < max(pageSize, maintainingCount)
+            guard current(token), revision == stateRevision else { return }
+            self.snapshot = snapshot
+            if !hasStarted || draft.isEmpty { draft = snapshot.draft }
+            hasStarted = true
+            posts = values
+            cache(values); cursor = next; newPostsCount = 0
+        } catch {
+            guard current(token) else { return }
+            errorMessage = message(error)
+        }
+        if current(token) { isLoading = false }
+    }
+
+    public func loadMore() async {
+        guard isActive, !isLoading, !isLoadingMore, let cursor else { return }
+        let token = generation
+        let revision = stateRevision
+        isLoadingMore = true
+        do {
+            let page = try await repository.page(query: query, cursor: cursor, limit: pageSize)
+            guard current(token) else { return }
+            guard revision == stateRevision else {
+                isLoadingMore = false
+                await loadMore()
+                return
+            }
+            posts = deduplicated(posts + page.items)
+            cache(page.items); self.cursor = page.nextCursor
+        } catch {
+            guard current(token) else { return }
+            if revision == stateRevision { errorMessage = message(error) }
+        }
+        if current(token) { isLoadingMore = false }
+    }
+
+    /// Explicitly announce incoming content instead of shifting a reading list.
+    public func checkForUpdates() async {
+        guard isActive, !isLoading else { return }
+        let token = generation
+        let revision = stateRevision
+        do {
+            let page = try await repository.page(query: query, cursor: nil, limit: pageSize)
+            guard current(token), revision == stateRevision else { return }
+            let existing = Set(posts.map(\.id))
+            newPostsCount = page.items.filter { !existing.contains($0.id) }.count
+        } catch { if current(token) { errorMessage = message(error) } }
+    }
+    public func applyNewPosts() async { await refresh() }
+
+    public func post(id: String) -> FeedPost? { cachedPosts[id] ?? posts.first { $0.id == id } }
+    public func comments(postID: String) -> [FeedComment] { post(id: postID)?.comments ?? [] }
+
+    @discardableResult public func loadPost(id: String) async -> FeedPost? {
+        while isActive, !Task.isCancelled {
+            let revision = stateRevision
+            do {
+                let value = try await repository.post(id: id)
+                guard isActive, !Task.isCancelled else { return nil }
+                // A remote adapter may complete an older read after a local
+                // reaction/comment. Read again before replacing canonical data.
+                guard revision == stateRevision else { continue }
+                cachedPosts[id] = value; selectedPost = value
+                return value
+            } catch {
+                guard isActive, !Task.isCancelled else { return nil }
+                if revision != stateRevision { continue }
+                errorMessage = message(error)
+                return nil
+            }
+        }
+        return nil
+    }
+
+    public func perform(_ action: FeedAction) async {
+        _ = await mutate { [self] in
+            let previousCount = posts.count
+            let result = try await repository.perform(action)
+            guard isActive, !Task.isCancelled else { return }
+            stateRevision += 1; snapshot = result
+            defer { if isActive { contentRevision += 1 } }
+            // Most mutations change one canonical post. Re-reading every
+            // previously visited detail made each reaction grow with history.
+            if let id = affectedPostID(action, snapshot: result) {
+                let value = try await repository.post(id: id)
+                guard isActive, !Task.isCancelled else { return }
+                cachedPosts[id] = value
+            }
+            switch action {
+            case .setFollowing, .setFollowingCommunity:
+                for id in cachedPosts.keys {
+                    guard var value = cachedPosts[id] else { continue }
+                    value.isFollowingAuthor = preferences.followedAuthorIDs.contains(value.author.id)
+                    value.isFollowingCommunity = value.community.map { preferences.followedCommunityIDs.contains($0.id) } == true
+                    cachedPosts[id] = value
+                }
+            default: break
+            }
+            if let id = selectedPost?.id { selectedPost = cachedPosts[id] }
+            let retainedCount = max(previousCount, posts.count)
+            posts = posts.compactMap { cachedPosts[$0.id] }.filter { visible($0) }
+            if needsMembershipReload(action) {
+                // Keep the loaded reading window and stable scroll anchor.
+                // Only explicit query changes/new-post application start over.
+                await refresh(maintainingCount: retainedCount)
+            }
+            switch action {
+            case .report: noticeMessage = "Жалоба сохранена в локальном журнале."
+            case .resolveReport: noticeMessage = "Локальное решение сохранено."
+            case .appealReport: noticeMessage = "Обжалование сохранено локально."
+            case .grantRole, .revokeRole: noticeMessage = "Локальные права обновлены."
+            default: break
+            }
+        }
+    }
+
+    private func affectedPostID(_ action: FeedAction, snapshot: FeedAccountSnapshot) -> String? {
+        switch action {
+        case let .setLike(id, _), let .setSaved(id, _), let .addComment(id, _),
+             let .acceptAnswer(id, _), let .setCuratorPick(id, _),
+             let .updatePost(id, _, _, _), let .deleteOwnPost(id): return id
+        case let .setCollectionPost(_, id, _): return id
+        case let .resolveReport(id, _, _): return snapshot.reports.first { $0.id == id }?.postID
+        default: return nil
+        }
+    }
+
+    private func needsMembershipReload(_ action: FeedAction) -> Bool {
+        switch action {
+        case .setFollowing, .setFollowingCommunity: return mode == .subscriptions
+        case .setHidden, .setNotInterested, .setBlocked, .setInterests,
+             .deleteOwnPost, .resolveReport: return true
+        case .updatePost: return !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        default: return false
+        }
+    }
+
+    public func toggleLike(_ post: FeedPost) async { await perform(.setLike(postID: post.id, value: !post.isLiked)) }
+    public func toggleSave(_ post: FeedPost) async { await perform(.setSaved(postID: post.id, value: !post.isSaved)) }
+    public func toggleFollow(_ post: FeedPost) async { await perform(.setFollowing(authorID: post.author.id, value: !post.isFollowingAuthor)) }
+    public func setHidden(_ post: FeedPost, value: Bool) async { await perform(.setHidden(postID: post.id, value: value)) }
+    public func setNotInterested(_ post: FeedPost, value: Bool) async { await perform(.setNotInterested(postID: post.id, value: value)) }
+    public func setBlocked(authorID: String, value: Bool) async { await perform(.setBlocked(authorID: authorID, value: value)) }
+    public func addComment(postID: String, body: String) async { await perform(.addComment(postID: postID, body: body)) }
+    public func acceptAnswer(postID: String, commentID: String?) async { await perform(.acceptAnswer(postID: postID, commentID: commentID)) }
+
+    @discardableResult public func saveDraft(_ value: FeedDraft) async -> Bool {
+        let saveID = UUID(); draftSaveID = saveID
+        let liveDraft = draft
+        return await mutate { [self] in
+            try await repository.saveDraft(value)
+            guard isActive, !Task.isCancelled else { return }
+            stateRevision += 1
+            if draftSaveID == saveID, draft == liveDraft { draft = value }
+            snapshot.draft = value
+        }
+    }
+
+    @discardableResult public func publish(_ value: FeedDraft) async -> Bool {
+        await mutate { [self] in
+            let post = try await repository.publish(value)
+            guard isActive, !Task.isCancelled else { return }
+            stateRevision += 1; cachedPosts[post.id] = post; selectedPost = post
+            draft = FeedDraft(); snapshot.draft = draft
+            noticeMessage = "Публикация сохранена локально."
+            contentRevision += 1
+            await refresh(maintainingCount: posts.count)
+        }
+    }
+    @discardableResult public func publishDraft() async -> Bool { await publish(draft) }
+
+    public func importPhoto(data: Data, width: Int, height: Int) async -> FeedMedia? {
+        guard isActive, !Task.isCancelled else { return nil }
+        return await mediaOperation { [self] in
+            do {
+                try Task.checkCancellation()
+                guard isActive else { return nil }
+                let media = try await repository.importPhoto(data: data, width: width, height: height)
+                guard isActive, !Task.isCancelled else {
+                    let repository = repository
+                    // Cleanup is uncancelled but remains part of this tracked
+                    // operation, so account teardown also joins its disk work.
+                    let cleanup = Task { try? await repository.discardUnreferencedMedia(media) }
+                    await cleanup.value
+                    return nil
+                }
+                return media
+            } catch { if isActive, !Task.isCancelled { errorMessage = message(error) }; return nil }
+        }
+    }
+    public func mediaURL(_ media: FeedMedia) async -> URL? {
+        guard isActive else { return nil }
+        let url = try? await repository.mediaURL(media)
+        return isActive && !Task.isCancelled ? url : nil
+    }
+    public func discardPhoto(_ media: FeedMedia) async {
+        // A late UI callback cannot create a new writer after the account's
+        // barrier. Cold-load recovery reclaims any remaining staged orphan.
+        guard isActive, !Task.isCancelled else { return }
+        await mediaOperation { [self] in
+            guard isActive, !Task.isCancelled else { return }
+            do { try await repository.discardUnreferencedMedia(media) }
+            catch { if isActive, !Task.isCancelled { errorMessage = message(error) } }
+        }
+    }
+
+    public func collectionPosts(_ collectionID: String?) async -> [FeedPost] {
+        guard isActive else { return [] }
+        let revision = stateRevision
+        var result: [FeedPost] = []; var cursor: FeedCursor?
+        do {
+            repeat {
+                let page = try await repository.page(
+                    query: FeedQuery(savedOnly: true, collectionID: collectionID), cursor: cursor, limit: 100)
+                guard isActive, !Task.isCancelled else { return [] }
+                guard revision == stateRevision else { return await collectionPosts(collectionID) }
+                result.append(contentsOf: page.items); cursor = page.nextCursor
+            } while cursor != nil
+            cache(result)
+            return deduplicated(result)
+        } catch { if isActive { errorMessage = message(error) }; return [] }
+    }
+
+    public func canCurate(_ post: FeedPost) -> Bool { permits(.curator, communityID: post.community?.id, category: post.category) }
+    public func canModerate(_ post: FeedPost) -> Bool { permits(.moderator, communityID: post.community?.id, category: post.category) }
+    public func canAcceptAnswer(_ post: FeedPost) -> Bool {
+        post.kind == .question && (post.author.id == context.userID || canModerate(post))
+    }
+    public func canPublish(to community: FeedCommunity?, category: FeedCategory? = nil) -> Bool {
+        guard storageMode == .local, isActive else { return false }
+        guard let community else { return true }
+        return permits(.editor, communityID: community.id, category: category)
+    }
+    public func permits(_ role: FeedRole, communityID: String? = nil, category: FeedCategory? = nil) -> Bool {
+        storageMode == .local && isActive && (context.permits(role, communityID: communityID, category: category)
+            || snapshot.roleGrants.contains {
+                $0.userID == context.userID && ($0.assignment.role == role || $0.assignment.role == .administrator
+                    || ($0.assignment.role == .owner && role != .administrator))
+                    && ($0.assignment.communityID == nil || $0.assignment.communityID == communityID)
+                    && ($0.assignment.category == nil || $0.assignment.category == category)
+            })
+    }
+    public func dismissMessages() { errorMessage = nil; noticeMessage = nil }
+
+    private var query: FeedQuery { FeedQuery(mode: mode, category: category, search: searchText) }
+    private func current(_ token: UUID) -> Bool { isActive && !Task.isCancelled && generation == token }
+    private func scheduleQuery(debounce: Bool = false) {
+        guard isActive else { return }
+        generation = UUID(); queryTask?.cancel(); scrollAnchorID = nil
+        queryTask = Task { [weak self] in
+            if debounce {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            await self?.refresh()
+        }
+    }
+    private func cache(_ values: [FeedPost]) { for post in values { cachedPosts[post.id] = post } }
+    private func deduplicated(_ values: [FeedPost]) -> [FeedPost] {
+        var ids = Set<String>(); return values.filter { ids.insert($0.id).inserted }
+    }
+    private func visible(_ post: FeedPost) -> Bool {
+        !post.isRemoved && !preferences.hiddenPostIDs.contains(post.id)
+            && !preferences.notInterestedPostIDs.contains(post.id)
+            && !preferences.blockedAuthorIDs.contains(post.author.id)
+            && (mode != .subscriptions || preferences.followedAuthorIDs.contains(post.author.id)
+                || post.community.map { preferences.followedCommunityIDs.contains($0.id) } == true)
+    }
+    private func mediaOperation<Value: Sendable>(
+        _ operation: @escaping @MainActor () async -> Value
+    ) async -> Value {
+        let id = UUID()
+        let worker = Task { @MainActor in await operation() }
+        let completion = Task { _ = await worker.value }
+        mediaTasks[id] = completion
+        mediaCancellations[id] = { worker.cancel() }
+        defer { mediaTasks[id] = nil; mediaCancellations[id] = nil }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private func mutate(_ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
+        guard isActive, storageMode == .local else { errorMessage = FeedError.unavailable.localizedDescription; return false }
+        let previous = mutationTask
+        let id = UUID(); mutationID = id
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            guard let self, self.isActive, !Task.isCancelled else { return false }
+            self.isWorking = true; self.errorMessage = nil
+            defer { self.isWorking = false }
+            do {
+                try Task.checkCancellation()
+                try await operation()
+                return self.isActive && !Task.isCancelled
+            } catch {
+                if self.isActive, !Task.isCancelled { self.errorMessage = self.message(error) }
+                return false
+            }
+        }
+        mutationTask = task
+        mutationTasks[id] = task
+        let success = await task.value
+        mutationTasks[id] = nil
+        if mutationID == id { mutationTask = nil }
+        return success
+    }
+    private func message(_ error: any Error) -> String {
+        (error as? FeedError)?.localizedDescription ?? FeedError.storage.localizedDescription
+    }
+}

@@ -28,6 +28,7 @@ let package = Package(
         .library(name: "NexusCommunities", targets: ["NexusCommunities"]),
         .library(name: "NexusProfile", targets: ["NexusProfile"]),
         .library(name: "NexusStories", targets: ["NexusStories"]),
+        .library(name: "NexusFeed", targets: ["NexusFeed"]),
         .library(name: "NexusAppFeature", targets: ["NexusAppFeature"]),
     ],
     targets: [
@@ -154,9 +155,14 @@ let package = Package(
                 "NexusAuth", "NexusChatList", "NexusMessaging",
                 "NexusE2EE", "NexusSettings", "NexusCalls",
                 "NexusCommunities", "NexusProfile", "NexusStories",
-                "NexusLocalization",
+                "NexusLocalization", "NexusFeed",
             ]
         ),
+        .target(
+            name: "NexusFeed",
+            dependencies: ["NexusDesignSystem"]
+        ),
+        .testTarget(name: "NexusFeedTests", dependencies: ["NexusFeed"]),
         .testTarget(name: "NexusCoreTests", dependencies: ["NexusCore"]),
         .testTarget(name: "NexusDomainTests", dependencies: ["NexusDomain"]),
         .testTarget(
@@ -252,7 +258,7 @@ let package = Package(
                 "NexusSecurity", "NexusAuth", "NexusCalls", "NexusChatList",
                 "NexusCommunities", "NexusCore", "NexusLocalization",
                 "NexusMessaging", "NexusPersistence", "NexusProfile",
-                "NexusStories",
+                "NexusStories", "NexusFeed",
             ]
         ),
     ],

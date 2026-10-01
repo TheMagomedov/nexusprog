@@ -322,6 +322,24 @@ public final class MessagingStore {
         }
     }
 
+    /// A share opens an editable draft and never sends on the user's behalf.
+    /// Hydrate first so a persisted draft cannot overwrite the shared excerpt.
+    @discardableResult
+    public func prepareSharedDraft(_ text: String) async -> Bool {
+        guard !isRevoked, sendPolicy.allowsPlaintext else { return false }
+        start()
+        await bootstrapTask?.value
+        guard !Task.isCancelled, !isRevoked, draftHydrated,
+              sendPolicy.allowsPlaintext else { return false }
+        let shared = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !shared.isEmpty else { return false }
+        let combined = draft.isEmpty ? shared : draft + "\n\n" + shared
+        guard combined.unicodeScalars.count <= MessagingLimits.maximumTextUnicodeScalars
+        else { return false }
+        draft = combined
+        return true
+    }
+
     /// Binds presentation-only work to the visible conversation without
     /// coupling durable draft/outbox ownership to a SwiftUI view lifetime.
     public func activatePresentation() {

@@ -7,6 +7,23 @@ import Testing
 
 @Suite("App navigation restoration")
 struct AppNavigationRestorationTests {
+    @Test("Old Status and Contacts locations migrate to Chats where stories now live")
+    func legacyStatusMovesToChats() throws {
+        let accountID = AccountID("migration-account")
+        let current = try #require(makeRecord(accountID: accountID, tab: .feed, now: now))
+        for oldTab in ["status", "contacts"] {
+            var payload = try #require(JSONSerialization.jsonObject(with: current.payload) as? [String: Any])
+            payload["last_tab"] = oldTab
+            let legacy = DurableAppNavigationRestorationRecord(
+                accountID: accountID, schemaVersion: current.schemaVersion,
+                savedAtMilliseconds: current.savedAtMilliseconds,
+                payload: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes])
+            )
+            let restored = AppNavigationRestorationCodec.decode(legacy, expectedAccountID: accountID, now: now)
+            #expect(restored?.draft.lastTab == .chats)
+        }
+    }
+
     private let now = Date(timeIntervalSince1970: 1_786_377_600)
 
     @Test("Canonical v1 round-trips only the allowlisted content fields")
@@ -152,7 +169,7 @@ struct AppNavigationRestorationTests {
         let accountID = AccountID("account-a")
         let current = try #require(makeRecord(
             accountID: accountID,
-            tab: .status,
+            tab: .feed,
             now: now
         ))
         let unknownVersion = DurableAppNavigationRestorationRecord(
@@ -406,7 +423,7 @@ struct AppNavigationRestorationTests {
             persistencePermit: permit
         ))
         controller.schedule(
-            .tabOnly(.status),
+            .tabOnly(.feed),
             cache: cache,
             persistenceLane: lane
         )
@@ -446,7 +463,7 @@ struct AppNavigationRestorationTests {
             persistencePermit: firstPermit
         ))
         controller.schedule(
-            .tabOnly(.status),
+            .tabOnly(.feed),
             cache: cache,
             persistenceLane: lane
         )
@@ -577,7 +594,7 @@ struct AppNavigationRestorationTests {
 
         let writer = Task { @MainActor in
             await controller.replaceImmediately(
-                .tabOnly(.status),
+                .tabOnly(.feed),
                 cache: cache,
                 persistenceLane: lane
             )

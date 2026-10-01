@@ -141,6 +141,7 @@ public struct ChatListView: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var storyCaptionLineHeight: CGFloat = 14
     @Bindable private var store: ChatListStore
     private let onOpenChat: (ChatSummary) -> Void
     private let onOpenGlobalSearchResult:
@@ -150,6 +151,7 @@ public struct ChatListView: View {
     private let onCreateStory: (() -> Void)?
     private let onDismissSearch: (() -> Void)?
     private let header: AnyView?
+    private let allowsAutomaticStoryLaunch: Bool
     private let allowsHiddenChats: Bool
     private let initiallyPresentsSearch: Bool
     private let navigationTransitionNamespace: Namespace.ID?
@@ -178,6 +180,7 @@ public struct ChatListView: View {
     public init(
         store: ChatListStore,
         header: AnyView? = nil,
+        allowsAutomaticStoryLaunch: Bool = false,
         allowsHiddenChats: Bool = false,
         initiallyPresentsSearch: Bool = false,
         navigationTransitionNamespace: Namespace.ID? = nil,
@@ -191,6 +194,7 @@ public struct ChatListView: View {
     ) {
         self.store = store
         self.header = header
+        self.allowsAutomaticStoryLaunch = allowsAutomaticStoryLaunch
         self.allowsHiddenChats = allowsHiddenChats
         self.initiallyPresentsSearch = initiallyPresentsSearch
         self.navigationTransitionNamespace = navigationTransitionNamespace
@@ -388,70 +392,13 @@ public struct ChatListView: View {
                     trailingHeaderControls
                 }
 
-                HStack(spacing: ChatListFigmaMetrics.compactStoriesTitleSpacing) {
-                    if shouldRenderStories, let header {
-                        header
-                            .environment(
-                                \.nexusTopChromeSlotPresentation,
-                                .compact
-                            )
-                            .environment(
-                                \.nexusTopChromeSlotIsActive,
-                                storyVisualExpansionProgress
-                                    < ChatListFigmaMetrics
-                                        .storyProjectionActivationProgress
-                            )
-                            .frame(
-                                width: ChatListFigmaMetrics.compactStoriesWidth,
-                                height: ChatListFigmaMetrics.compactStoriesHeight
-                            )
-                            .clipped()
-                            .opacity(storyCompactOpacity)
-                            .scaleEffect(
-                                1 - ((1 - storyCompactOpacity) * 0.12),
-                                anchor: .center
-                            )
-                            .allowsHitTesting(
-                                storyVisualExpansionProgress
-                                    < ChatListFigmaMetrics
-                                        .storyProjectionActivationProgress
-                            )
-                            .accessibilityHidden(
-                                storyVisualExpansionProgress
-                                    >= ChatListFigmaMetrics
-                                        .storyProjectionActivationProgress
-                            )
-                            .accessibilityIdentifier(
-                                storyVisualExpansionProgress
-                                    < ChatListFigmaMetrics
-                                        .storyProjectionActivationProgress
-                                    ? "chat-list-stories-compact"
-                                    : "chat-list-stories-compact-inactive"
-                            )
-                    }
-                    Text(isEditingChats && !selectedChatIDs.isEmpty
-                        ? "Выбрано \(selectedChatIDs.count)"
-                        : store.scope.title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(NexusColor.textPrimary)
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
-                        .animation(
-                            reduceMotion ? nil : NexusMotion.quick,
-                            value: selectedChatIDs.count
-                        )
-                        .offset(
-                            x: shouldRenderStories
-                                ? -ChatListFigmaMetrics
-                                    .compactTitleCenteringTravel
-                                    * storyVisualExpansionProgress
-                                : 0
-                        )
-                        .allowsHitTesting(false)
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("chat-list-title")
+                if shouldRenderStories {
+                    storyRailToggle
+                        .padding(.horizontal, 76)
+                } else {
+                    chatListTitle
+                        .padding(.horizontal, 76)
                 }
-                .accessibilityElement(children: .contain)
             }
             .frame(height: ChatListFigmaMetrics.titleBarHeight)
             .padding(.horizontal, ChatListFigmaMetrics.horizontalInset)
@@ -479,7 +426,8 @@ public struct ChatListView: View {
                     .frame(
                         height: ChatListFigmaMetrics.resolvedExpandedStoriesHeight(
                             usesAccessibilityTextSize:
-                                dynamicTypeSize.isAccessibilitySize
+                                dynamicTypeSize.isAccessibilitySize,
+                            captionLineHeight: storyCaptionLineHeight
                         )
                             * storyVisualExpansionProgress
                             + ChatListFigmaMetrics.storyLaunchStretch
@@ -506,6 +454,7 @@ public struct ChatListView: View {
                             < ChatListFigmaMetrics
                                 .storyProjectionActivationProgress
                     )
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(
                         storyVisualExpansionProgress
                             >= ChatListFigmaMetrics
@@ -533,6 +482,75 @@ public struct ChatListView: View {
             NexusTopChromeStoryLaunchAvailabilityPreferenceKey.self
         ) { isAvailable in
             canAutoLaunchFirstStory = isAvailable
+        }
+    }
+
+    private var chatListTitle: some View {
+        Text(isEditingChats && !selectedChatIDs.isEmpty
+            ? "Выбрано \(selectedChatIDs.count)"
+            : store.scope.title)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(NexusColor.textPrimary)
+            .lineLimit(1)
+            .contentTransition(.numericText())
+            .animation(
+                reduceMotion ? nil : NexusMotion.quick,
+                value: selectedChatIDs.count
+            )
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("chat-list-title")
+    }
+
+    private var storyRailToggle: some View {
+        Button(action: toggleStoryRail) {
+            HStack(spacing: ChatListFigmaMetrics.compactStoriesTitleSpacing) {
+                if let header {
+                    header
+                        .environment(\.nexusTopChromeSlotPresentation, .compact)
+                        .environment(
+                            \.nexusTopChromeSlotIsActive,
+                            storyVisualExpansionProgress
+                                < ChatListFigmaMetrics.storyProjectionActivationProgress
+                        )
+                        .frame(
+                            width: ChatListFigmaMetrics.compactStoriesWidth,
+                            height: ChatListFigmaMetrics.compactStoriesHeight
+                        )
+                        .frame(
+                            width: ChatListFigmaMetrics.compactStoriesWidth
+                                * (1 - storyVisualExpansionProgress),
+                            alignment: .leading
+                        )
+                        .clipped()
+                        .opacity(storyCompactOpacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                chatListTitle
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .rotationEffect(.degrees(180 * storyVisualExpansionProgress))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: ChatListFigmaMetrics.headerControlTouchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .foregroundStyle(NexusColor.textPrimary)
+        .accessibilityLabel(isStoryRailExpanded ? "Скрыть истории" : "Показать истории")
+        .accessibilityValue(isStoryRailExpanded ? "Раскрыто" : "Свёрнуто")
+        .accessibilityHint("Меняет размер панели историй над чатами")
+        .accessibilityIdentifier("chat-list-stories-toggle")
+    }
+
+    private func toggleStoryRail() {
+        guard storyGestureIsEnabled else { return }
+        storyPullPeakProgress = 0
+        storyLaunchPeakProgress = 0
+        withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+            isStoryRailExpanded.toggle()
+            storyPullProgress = isStoryRailExpanded ? 1 : 0
+            storyLaunchProgress = 0
         }
     }
 
@@ -716,7 +734,7 @@ public struct ChatListView: View {
     }
 
     private func updateStoryRail(_ offset: CGFloat) {
-        guard header != nil, !isSearchPresented else { return }
+        guard storyGestureIsEnabled else { return }
         // Keep both directions interactive. Pulling down grows the rail from
         // zero; once open, scrolling into the list removes the same height
         // continuously instead of waiting for a threshold and snapping shut.
@@ -724,12 +742,12 @@ public struct ChatListView: View {
             for: offset,
             restingExpanded: isStoryRailExpanded
         )
-        let launchProgress = canAutoLaunchFirstStory
-            ? ChatListStoryRailPolicy.firstStoryLaunchProgress(
-                for: offset,
-                restingExpanded: isStoryRailExpanded
-            )
-            : 0
+        let launchProgress = ChatListStoryRailPolicy.automaticLaunchProgress(
+            for: offset,
+            restingExpanded: isStoryRailExpanded,
+            allowsAutomaticLaunch: allowsAutomaticStoryLaunch,
+            hasLaunchableStory: canAutoLaunchFirstStory
+        )
         storyPullProgress = progress
         storyLaunchProgress = launchProgress
         if !isStoryRailExpanded {
@@ -742,7 +760,7 @@ public struct ChatListView: View {
     }
 
     private func settleStoryRail(_ offset: CGFloat) {
-        guard header != nil, !isSearchPresented else { return }
+        guard storyGestureIsEnabled else { return }
         let currentProgress = ChatListStoryRailPolicy.progress(
             for: offset,
             restingExpanded: isStoryRailExpanded
@@ -756,7 +774,7 @@ public struct ChatListView: View {
             progress: releaseProgress,
             wasExpanded: isStoryRailExpanded
         )
-        let launchProgress = canAutoLaunchFirstStory
+        let launchProgress = allowsAutomaticStoryLaunch && canAutoLaunchFirstStory
             ? max(
                 ChatListStoryRailPolicy.firstStoryLaunchProgress(
                     for: offset,
@@ -847,14 +865,12 @@ public struct ChatListView: View {
         header != nil
             && store.scope == .inbox
             && !isSearchPresented
+            && !isEditingChats
             && store.searchQuery.isEmpty
     }
 
     private var storyGestureIsEnabled: Bool {
-        header != nil
-            && store.scope == .inbox
-            && !isSearchPresented
-            && !isEditingChats
+        shouldRenderStories
     }
 
     private var shouldShowFilters: Bool {
@@ -1115,7 +1131,8 @@ public struct ChatListView: View {
                     )
                     .frame(height: ChatListFigmaMetrics.resolvedSearchFavoritesHeight(
                         usesAccessibilityTextSize:
-                            dynamicTypeSize.isAccessibilitySize
+                            dynamicTypeSize.isAccessibilitySize,
+                        captionLineHeight: storyCaptionLineHeight
                     ))
                     .clipped()
                     .listRowInsets(EdgeInsets())
@@ -2302,15 +2319,23 @@ enum ChatListFigmaMetrics {
     static let searchRecentLimit = 7
 
     static func resolvedExpandedStoriesHeight(
-        usesAccessibilityTextSize: Bool
+        usesAccessibilityTextSize: Bool,
+        captionLineHeight: CGFloat = 0
     ) -> CGFloat {
-        usesAccessibilityTextSize ? 132 : expandedStoriesHeight
+        let baseHeight: CGFloat = usesAccessibilityTextSize ? 132 : expandedStoriesHeight
+        let captionLines: CGFloat = usesAccessibilityTextSize ? 2 : 1
+        let contentHeight = 60 + 3 + captionLines * max(0, captionLineHeight) + 10
+        return max(baseHeight, contentHeight)
     }
 
     static func resolvedSearchFavoritesHeight(
-        usesAccessibilityTextSize: Bool
+        usesAccessibilityTextSize: Bool,
+        captionLineHeight: CGFloat = 0
     ) -> CGFloat {
-        usesAccessibilityTextSize ? 132 : searchFavoritesHeight
+        let baseHeight: CGFloat = usesAccessibilityTextSize ? 132 : searchFavoritesHeight
+        let captionLines: CGFloat = usesAccessibilityTextSize ? 2 : 1
+        let contentHeight = 60 + 3 + captionLines * max(0, captionLineHeight) + 10
+        return max(baseHeight, contentHeight)
     }
 
     static let rowHeight: CGFloat = 78

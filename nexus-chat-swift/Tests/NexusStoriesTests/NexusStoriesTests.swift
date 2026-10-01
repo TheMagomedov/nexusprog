@@ -634,6 +634,22 @@ struct NexusStoriesTests {
         ) == 114)
     }
 
+    @Test("Story rail fits the scaled caption instead of clipping at its base height")
+    func storyRailFitsLargeCaption() {
+        let lineHeight: CGFloat = 42
+        let contentHeight: CGFloat = 60 + 3 + 2 * lineHeight + 10
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: true,
+            emphasisProgress: 0,
+            captionLineHeight: lineHeight
+        ) >= contentHeight)
+        #expect(StoryRailPresentationPolicy.expandedRailHeight(
+            usesAccessibilityTextSize: true,
+            emphasisProgress: 1,
+            captionLineHeight: lineHeight
+        ) >= contentHeight + 30)
+    }
+
     @Test("Story preview autoplay follows Reduce Motion")
     func storyPreviewMotionPolicy() {
         #expect(StoryMediaMotionPolicy.shouldAutoplayPreview(

@@ -10,7 +10,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         app.launch()
         dismissNotificationPermissionIfNeeded()
 
-        let chatsTitle = app.staticTexts["chat-list-title"]
+        let chatsTitle = app.buttons["chat-list-stories-toggle"]
         XCTAssertTrue(
             chatsTitle.waitForExistence(timeout: 10),
             "Deterministic preview must open the Chats screen"
@@ -73,7 +73,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         )
     }
 
-    func testStatusTabShowsFixturesAndReturnsToInteractiveChats() {
+    func testFeedTabShowsFixturesAndReturnsToInteractiveChats() {
         continueAfterFailure = false
         let app = makePreviewApplication()
         app.launch()
@@ -81,19 +81,13 @@ final class NexusChatListSmokeUITests: XCTestCase {
 
         let alexandra = row(id: "preview-alexandra", in: app)
         XCTAssertTrue(alexandra.waitForExistence(timeout: 10))
-        let status = app.buttons["Статус"]
-        XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(status.isHittable)
-        status.tap()
-
-        let ownCard = identifiedElement("status-own-card", in: app)
-        let peer = app.buttons["status-row-preview-16bit-team"]
-        XCTAssertTrue(ownCard.waitForExistence(timeout: 8))
-        XCTAssertTrue(peer.waitForExistence(timeout: 8))
-        assertInsideWindow(ownCard, in: app)
-        assertInsideWindow(peer, in: app)
-        XCTAssertTrue(peer.isHittable)
-        XCTAssertTrue(app.buttons["Статус с фото или видео"].isHittable)
+        let feed = app.buttons["Лента"].firstMatch
+        XCTAssertTrue(feed.waitForExistence(timeout: 5))
+        XCTAssertTrue(feed.isHittable)
+        feed.tap()
+        let post = app.buttons["feed-post-open-local-post-001"]
+        XCTAssertTrue(post.waitForExistence(timeout: 8))
+        XCTAssertTrue(post.isHittable)
 
         let chats = app.buttons["Чаты"]
         XCTAssertTrue(chats.waitForExistence(timeout: 5))

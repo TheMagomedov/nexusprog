@@ -307,6 +307,68 @@ final class ChatListPresentationTests: XCTestCase {
         ))
     }
 
+    func testDefaultStoryPullOnlyRevealsRailEvenBeyondLegacyLaunchThreshold() {
+        for wasExpanded in [false, true] {
+            let progress = ChatListStoryRailPolicy.progress(
+                for: -1_000,
+                restingExpanded: wasExpanded
+            )
+            XCTAssertTrue(ChatListStoryRailPolicy.shouldSettleExpanded(
+                progress: progress,
+                wasExpanded: wasExpanded
+            ))
+            let launchProgress = ChatListStoryRailPolicy.automaticLaunchProgress(
+                for: -1_000,
+                restingExpanded: wasExpanded,
+                hasLaunchableStory: true
+            )
+            XCTAssertEqual(launchProgress, 0)
+            XCTAssertFalse(ChatListStoryRailPolicy.shouldLaunchFirstStory(
+                progress: launchProgress
+            ))
+        }
+    }
+
+    func testStorySlotsFitTwoScaledCaptionLinesWithoutClipping() {
+        let scaledLineHeight: CGFloat = 42
+        let requiredHeight: CGFloat = 60 + 3 + 2 * scaledLineHeight + 10
+        XCTAssertGreaterThanOrEqual(
+            ChatListFigmaMetrics.resolvedExpandedStoriesHeight(
+                usesAccessibilityTextSize: true,
+                captionLineHeight: scaledLineHeight
+            ),
+            requiredHeight
+        )
+        XCTAssertGreaterThanOrEqual(
+            ChatListFigmaMetrics.resolvedSearchFavoritesHeight(
+                usesAccessibilityTextSize: true,
+                captionLineHeight: scaledLineHeight
+            ),
+            requiredHeight
+        )
+    }
+
+    func testAutomaticStoryLaunchRequiresOptInAndAvailableStory() {
+        XCTAssertEqual(ChatListStoryRailPolicy.automaticLaunchProgress(
+            for: -1_000,
+            restingExpanded: false,
+            allowsAutomaticLaunch: true,
+            hasLaunchableStory: false
+        ), 0)
+        XCTAssertEqual(ChatListStoryRailPolicy.automaticLaunchProgress(
+            for: -1_000,
+            restingExpanded: false,
+            allowsAutomaticLaunch: true,
+            hasLaunchableStory: true
+        ), 1)
+        XCTAssertEqual(ChatListStoryRailPolicy.automaticLaunchProgress(
+            for: -ChatListStoryRailPolicy.fullExpansionDistance,
+            restingExpanded: false,
+            allowsAutomaticLaunch: true,
+            hasLaunchableStory: true
+        ), 0, "Even opted-in launch must wait until reveal is complete")
+    }
+
     func testStrongStoryPullHasASeparateViewerLaunchStage() {
         let expansion = ChatListStoryRailPolicy.fullExpansionDistance
         let launch = ChatListStoryRailPolicy.firstStoryLaunchDistance

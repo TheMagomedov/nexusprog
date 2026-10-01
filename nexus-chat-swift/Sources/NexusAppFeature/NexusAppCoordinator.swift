@@ -7,6 +7,7 @@ import NexusCore
 import NexusDesignSystem
 import NexusDomain
 import NexusE2EE
+import NexusFeed
 import NexusLocalization
 import NexusMessaging
 import NexusNetworking
@@ -801,6 +802,7 @@ public final class NexusAppCoordinator {
     private var notificationSettingsStores:
         [AccountID: NotificationSettingsStore] = [:]
     private var storyStores: [AccountID: NexusStoriesStore] = [:]
+    private var feedStores: [AccountID: NexusFeedStore] = [:]
     #if DEBUG
     private let developmentPreviewMessagePersistence =
         DevelopmentPreviewMessagePersistence()
@@ -1045,7 +1047,10 @@ public final class NexusAppCoordinator {
         for store in communityStores.values { store.cancel() }
         for store in profileStores.values { store.cancel() }
         for store in notificationSettingsStores.values { store.cancel() }
+        for store in storyStores.values { store.revoke() }
         storyStores.removeAll()
+        for store in feedStores.values { store.revoke() }
+        feedStores.removeAll()
         realtimeRefreshQueue.cancelAll()
         for task in accountPersistenceTasks.values { task.cancel() }
         accountPersistenceTasks.removeAll()
@@ -2010,15 +2015,76 @@ public final class NexusAppCoordinator {
         return store
     }
 
+    /// Until a feed server contract is deployed, only the isolated simulator
+    /// workspace can publish. Authenticated production sessions fail closed.
+    public func feedStore(for profile: UserProfile) -> NexusFeedStore {
+        let accountID = AccountID(profile.userID.rawValue)
+        if let existing = feedStores[accountID] { return existing }
+        let repository: any FeedRepository
+        #if DEBUG
+        if isDevelopmentPreview, let root = developmentContentRoot {
+            let context = FeedContext(
+                accountID: accountID.rawValue,
+                userID: profile.userID.rawValue,
+                displayName: profile.displayName,
+                roles: [.init(role: .administrator)]
+            )
+            repository = LocalFeedRepository(
+                context: context,
+                directoryURL: root.appendingPathComponent("feed", isDirectory: true),
+                seedPosts: FeedFixtures.posts()
+            )
+        } else {
+            repository = FeedUnavailableRepository(context: FeedContext(
+                accountID: accountID.rawValue, userID: profile.userID.rawValue,
+                displayName: profile.displayName
+            ))
+        }
+        #else
+        repository = FeedUnavailableRepository(context: FeedContext(
+            accountID: accountID.rawValue, userID: profile.userID.rawValue,
+            displayName: profile.displayName
+        ))
+        #endif
+        let store = NexusFeedStore(repository: repository)
+        feedStores[accountID] = store
+        return store
+    }
+
+    #if DEBUG
+    private var developmentContentRoot: URL? {
+        #if targetEnvironment(simulator)
+        let process = ProcessInfo.processInfo
+        guard isDevelopmentPreview,
+              process.arguments.contains("--nexus-ui-preview"),
+              process.arguments.contains("--nexus-ui-auth-signed-out"),
+              process.environment["NEXUS_UI_TEST_PREVIEW"] == "1",
+              process.environment["NEXUS_UI_TEST_AUTH_MODE"] == "signed-out",
+              let rawID = process.environment["NEXUS_UI_TEST_AUTH_RUN_ID"],
+              let runID = UUID(uuidString: rawID) else { return nil }
+        return FileManager.default.temporaryDirectory.appendingPathComponent(
+            "NexusUIAuth-" + runID.uuidString.lowercased(), isDirectory: true
+        )
+        #else
+        return nil
+        #endif
+    }
+    #endif
+
     public func storiesStore(for userID: UserID) -> NexusStoriesStore {
         let accountID = AccountID(userID.rawValue)
         if let existing = storyStores[accountID] { return existing }
         let api: any NexusStoriesAPI
         #if DEBUG
         if isDevelopmentPreview {
-            api = DevelopmentPreviewStoriesAPI(
-                currentUserID: userID.rawValue
-            )
+            if developmentLocalMessagingLab != nil, let root = developmentContentRoot {
+                api = DevelopmentLocalStoriesAPI(
+                    currentUserID: userID.rawValue,
+                    storageURL: root.appendingPathComponent("local-stories.json")
+                )
+            } else {
+                api = DevelopmentPreviewStoriesAPI(currentUserID: userID.rawValue)
+            }
         } else {
             let scopedClient = AccountScopedHTTPClient(
                 base: client,
@@ -3511,7 +3577,10 @@ public final class NexusAppCoordinator {
         profileStoreLocaleGenerations.removeAll()
         for store in notificationSettingsStores.values { store.cancel() }
         notificationSettingsStores.removeAll()
+        for store in storyStores.values { store.revoke() }
         storyStores.removeAll()
+        for store in feedStores.values { store.revoke() }
+        feedStores.removeAll()
     }
 
     /// Strong account-exit boundary. Every cancellation happens before the
@@ -3558,6 +3627,10 @@ public final class NexusAppCoordinator {
             $0.beginCancellationBarrier()
         } + notificationSettingsStores.values.map {
             $0.beginCancellationBarrier()
+        } + storyStores.values.map {
+            $0.beginRevocationBarrier()
+        } + feedStores.values.map {
+            $0.beginRevocationBarrier()
         }
 
         chatListStores.removeAll()
@@ -3571,9 +3644,8 @@ public final class NexusAppCoordinator {
         profileStores.removeAll()
         profileStoreLocaleGenerations.removeAll()
         notificationSettingsStores.removeAll()
-        // Story operations own no native persistence. Realtime/background
-        // callers which can advance the checkpoint are joined below.
         storyStores.removeAll()
+        feedStores.removeAll()
 
         let backgroundNotificationProcessor = backgroundNotificationProcessor
         return Task { @MainActor in

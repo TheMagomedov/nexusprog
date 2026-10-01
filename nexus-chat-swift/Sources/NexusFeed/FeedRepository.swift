@@ -1,0 +1,58 @@
+import Foundation
+
+public enum FeedStorageMode: Equatable, Sendable { case local, unavailable }
+public enum FeedAction: Sendable {
+    case setLike(postID: String, value: Bool)
+    case setSaved(postID: String, value: Bool)
+    case setFollowing(authorID: String, value: Bool)
+    case setFollowingCommunity(communityID: String, value: Bool)
+    case updatePost(postID: String, title: String, body: String, tags: [String])
+    case deleteOwnPost(postID: String)
+    case setHidden(postID: String, value: Bool)
+    case setNotInterested(postID: String, value: Bool)
+    case setBlocked(authorID: String, value: Bool)
+    case setInterests(Set<FeedCategory>)
+    case addComment(postID: String, body: String)
+    case acceptAnswer(postID: String, commentID: String?)
+    case createCollection(name: String)
+    case renameCollection(id: String, name: String)
+    case deleteCollection(id: String)
+    case setCollectionPost(collectionID: String, postID: String, included: Bool)
+    case setCuratorPick(postID: String, value: Bool)
+    case report(postID: String, reason: FeedReportReason, note: String)
+    case resolveReport(id: String, decision: FeedModerationDecision, note: String)
+    case appealReport(id: String, note: String)
+    case grantRole(userID: String, role: FeedRole, communityID: String?, category: FeedCategory? = nil)
+    case revokeRole(grantID: String)
+}
+
+/// Server adapters must enforce the same identity, mutation and permission
+/// boundaries. There is deliberately no speculative HTTP endpoint here.
+public protocol FeedRepository: Sendable {
+    var context: FeedContext { get }
+    var storageMode: FeedStorageMode { get }
+    func loadSnapshot() async throws -> FeedAccountSnapshot
+    func page(query: FeedQuery, cursor: FeedCursor?, limit: Int) async throws -> FeedPage
+    func post(id: String) async throws -> FeedPost
+    func perform(_ action: FeedAction) async throws -> FeedAccountSnapshot
+    func saveDraft(_ draft: FeedDraft) async throws
+    func publish(_ draft: FeedDraft) async throws -> FeedPost
+    func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia
+    func mediaURL(_ media: FeedMedia) async throws -> URL
+    func discardUnreferencedMedia(_ media: FeedMedia) async throws
+}
+
+public struct FeedUnavailableRepository: FeedRepository {
+    public let context: FeedContext
+    public let storageMode: FeedStorageMode = .unavailable
+    public init(context: FeedContext) { self.context = context }
+    public func loadSnapshot() async throws -> FeedAccountSnapshot { throw FeedError.unavailable }
+    public func page(query: FeedQuery, cursor: FeedCursor?, limit: Int) async throws -> FeedPage { throw FeedError.unavailable }
+    public func post(id: String) async throws -> FeedPost { throw FeedError.unavailable }
+    public func perform(_ action: FeedAction) async throws -> FeedAccountSnapshot { throw FeedError.unavailable }
+    public func saveDraft(_ draft: FeedDraft) async throws { throw FeedError.unavailable }
+    public func publish(_ draft: FeedDraft) async throws -> FeedPost { throw FeedError.unavailable }
+    public func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia { throw FeedError.unavailable }
+    public func mediaURL(_ media: FeedMedia) async throws -> URL { throw FeedError.unavailable }
+    public func discardUnreferencedMedia(_ media: FeedMedia) async throws { throw FeedError.unavailable }
+}

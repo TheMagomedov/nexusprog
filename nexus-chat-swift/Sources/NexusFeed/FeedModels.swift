@@ -1,0 +1,331 @@
+import Foundation
+
+public enum FeedMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case forYou, subscriptions
+    public var id: String { rawValue }
+    public var title: String { self == .forYou ? "Для вас" : "Подписки" }
+}
+
+public enum FeedCategory: String, CaseIterable, Codable, Sendable, Identifiable {
+    case technology, design, life, questions
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .technology: "Технологии"
+        case .design: "Дизайн"
+        case .life: "Жизнь"
+        case .questions: "Вопросы"
+        }
+    }
+}
+
+public enum FeedPostKind: String, CaseIterable, Codable, Sendable, Identifiable {
+    case text, photoCarousel, question
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .text: "Заметка"
+        case .photoCarousel: "Фото"
+        case .question: "Вопрос"
+        }
+    }
+}
+
+public enum FeedRole: String, Codable, Sendable { case editor, owner, curator, moderator, administrator }
+public struct FeedRoleAssignment: Codable, Equatable, Sendable {
+    public let role: FeedRole
+    public let communityID: String?
+    public let category: FeedCategory?
+    public init(role: FeedRole, communityID: String? = nil, category: FeedCategory? = nil) {
+        self.role = role; self.communityID = communityID; self.category = category
+    }
+}
+public struct FeedAccessGrant: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let userID: String
+    public let assignment: FeedRoleAssignment
+    public init(id: String = UUID().uuidString, userID: String, assignment: FeedRoleAssignment) {
+        self.id = id; self.userID = userID; self.assignment = assignment
+    }
+}
+
+public struct FeedContext: Equatable, Sendable {
+    public let accountID: String
+    public let userID: String
+    public let displayName: String
+    public let roles: [FeedRoleAssignment]
+    public init(accountID: String, userID: String, displayName: String,
+                roles: [FeedRoleAssignment] = []) {
+        self.accountID = accountID; self.userID = userID
+        self.displayName = displayName; self.roles = roles
+    }
+    public func permits(_ role: FeedRole, communityID: String?, category: FeedCategory? = nil) -> Bool {
+        roles.contains {
+            ($0.role == role || $0.role == .administrator || ($0.role == .owner && role != .administrator))
+                && ($0.communityID == nil || $0.communityID == communityID)
+                && ($0.category == nil || $0.category == category)
+        }
+    }
+}
+
+public struct FeedAuthor: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public let subtitle: String?
+    public init(id: String, name: String, subtitle: String? = nil) {
+        self.id = id; self.name = name; self.subtitle = subtitle
+    }
+}
+
+public struct FeedCommunity: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+    public init(id: String, name: String) { self.id = id; self.name = name }
+}
+
+/// References an owned file inside this account's media directory, never a
+/// remote URL or an arbitrary picker/security-scoped source path.
+public struct FeedMedia: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let relativePath: String
+    public let width: Int
+    public let height: Int
+    public let byteCount: Int
+    public init(id: String, relativePath: String, width: Int, height: Int, byteCount: Int) {
+        self.id = id; self.relativePath = relativePath
+        self.width = width; self.height = height; self.byteCount = byteCount
+    }
+}
+
+public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let postID: String
+    public let author: FeedAuthor
+    public let body: String
+    public let createdAt: Date
+    public init(id: String = UUID().uuidString, postID: String, author: FeedAuthor,
+                body: String, createdAt: Date = Date()) {
+        self.id = id; self.postID = postID; self.author = author
+        self.body = body; self.createdAt = createdAt
+    }
+}
+
+public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let author: FeedAuthor
+    public let community: FeedCommunity?
+    public var kind: FeedPostKind
+    public var category: FeedCategory
+    public var title: String
+    public var body: String
+    public var tags: [String]
+    public var media: [FeedMedia]
+    public let createdAt: Date
+    public var editedAt: Date?
+    public var deletedAt: Date?
+    public var likeCount: Int
+    public var isLiked: Bool
+    public var isSaved: Bool
+    public var isFollowingAuthor: Bool
+    public var isFollowingCommunity: Bool
+    public var comments: [FeedComment]
+    public var acceptedAnswerID: String?
+    public var isCuratorPick: Bool
+    public var isRemoved: Bool
+    public let isIllustrative: Bool
+    public var commentCount: Int { comments.count }
+
+    public init(id: String = UUID().uuidString, author: FeedAuthor,
+                community: FeedCommunity? = nil, kind: FeedPostKind = .text,
+                category: FeedCategory, title: String = "", body: String,
+                tags: [String] = [], media: [FeedMedia] = [], createdAt: Date = Date(),
+                likeCount: Int = 0, comments: [FeedComment] = [],
+                acceptedAnswerID: String? = nil, isCuratorPick: Bool = false,
+                isIllustrative: Bool = false) {
+        self.id = id; self.author = author; self.community = community
+        self.kind = kind; self.category = category; self.title = title
+        self.body = body; self.tags = tags; self.media = media; self.createdAt = createdAt
+        self.likeCount = likeCount; self.comments = comments
+        self.acceptedAnswerID = acceptedAnswerID; self.isCuratorPick = isCuratorPick
+        self.isIllustrative = isIllustrative
+        isLiked = false; isSaved = false; isFollowingAuthor = false; isFollowingCommunity = false; isRemoved = false
+        editedAt = nil; deletedAt = nil
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, author, community, kind, category, title, body, tags, media, createdAt, editedAt, deletedAt
+        case likeCount, isLiked, isSaved, isFollowingAuthor, isFollowingCommunity, comments
+        case acceptedAnswerID, isCuratorPick, isRemoved, isIllustrative
+    }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        author = try c.decode(FeedAuthor.self, forKey: .author)
+        community = try c.decodeIfPresent(FeedCommunity.self, forKey: .community)
+        kind = try c.decode(FeedPostKind.self, forKey: .kind)
+        category = try c.decode(FeedCategory.self, forKey: .category)
+        title = try c.decode(String.self, forKey: .title)
+        body = try c.decode(String.self, forKey: .body)
+        tags = try c.decode([String].self, forKey: .tags)
+        media = try c.decode([FeedMedia].self, forKey: .media)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        editedAt = try c.decodeIfPresent(Date.self, forKey: .editedAt)
+        deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
+        likeCount = try c.decode(Int.self, forKey: .likeCount)
+        isLiked = try c.decode(Bool.self, forKey: .isLiked)
+        isSaved = try c.decode(Bool.self, forKey: .isSaved)
+        isFollowingAuthor = try c.decode(Bool.self, forKey: .isFollowingAuthor)
+        isFollowingCommunity = try c.decodeIfPresent(Bool.self, forKey: .isFollowingCommunity) ?? false
+        comments = try c.decode([FeedComment].self, forKey: .comments)
+        acceptedAnswerID = try c.decodeIfPresent(String.self, forKey: .acceptedAnswerID)
+        isCuratorPick = try c.decode(Bool.self, forKey: .isCuratorPick)
+        isRemoved = try c.decode(Bool.self, forKey: .isRemoved)
+        isIllustrative = try c.decode(Bool.self, forKey: .isIllustrative)
+    }
+}
+
+public struct FeedDraft: Codable, Equatable, Sendable {
+    public var id: String
+    public var kind: FeedPostKind
+    public var category: FeedCategory
+    public var title: String
+    public var body: String
+    public var tags: [String]
+    public var media: [FeedMedia]
+    public var community: FeedCommunity?
+    public init(id: String = UUID().uuidString, kind: FeedPostKind = .text,
+                category: FeedCategory = .technology, title: String = "", body: String = "",
+                tags: [String] = [], media: [FeedMedia] = [], community: FeedCommunity? = nil) {
+        self.id = id; self.kind = kind; self.category = category; self.title = title
+        self.body = body; self.tags = tags; self.media = media; self.community = community
+    }
+    public var isEmpty: Bool {
+        body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && title.isEmpty && media.isEmpty
+    }
+}
+
+public struct FeedCollection: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public var name: String
+    public var postIDs: [String]
+    public init(id: String = UUID().uuidString, name: String, postIDs: [String] = []) {
+        self.id = id; self.name = name; self.postIDs = postIDs
+    }
+}
+
+public enum FeedReportReason: String, CaseIterable, Codable, Sendable, Identifiable {
+    case spam, harassment, unsafe, misinformation, other
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .spam: "Спам"
+        case .harassment: "Оскорбления"
+        case .unsafe: "Опасный контент"
+        case .misinformation: "Недостоверная информация"
+        case .other: "Другое"
+        }
+    }
+}
+public enum FeedReportStatus: String, Codable, Sendable { case open, dismissed, removed, appealed, restored }
+public enum FeedModerationDecision: String, CaseIterable, Sendable {
+    case dismiss, remove, restore
+    public var title: String {
+        switch self { case .dismiss: "Отклонить жалобу"; case .remove: "Скрыть публикацию"; case .restore: "Восстановить" }
+    }
+}
+public struct FeedReport: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let postID: String
+    public let reporterID: String
+    public let reason: FeedReportReason
+    public let note: String
+    public let createdAt: Date
+    public var status: FeedReportStatus
+    public var resolutionNote: String?
+    public var appealNote: String?
+}
+public struct FeedAuditEntry: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let postID: String
+    public let reportID: String?
+    public let actorID: String
+    public let action: String
+    public let note: String
+    public let createdAt: Date
+}
+
+public struct FeedPreferences: Codable, Equatable, Sendable {
+    public var interests: Set<FeedCategory> = []
+    public var followedAuthorIDs: Set<String> = []
+    public var followedCommunityIDs: Set<String> = []
+    public var hiddenPostIDs: Set<String> = []
+    public var notInterestedPostIDs: Set<String> = []
+    public var blockedAuthorIDs: Set<String> = []
+    public init() {}
+    private enum CodingKeys: String, CodingKey {
+        case interests, followedAuthorIDs, followedCommunityIDs, hiddenPostIDs, notInterestedPostIDs, blockedAuthorIDs
+    }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        interests = try c.decodeIfPresent(Set<FeedCategory>.self, forKey: .interests) ?? []
+        followedAuthorIDs = try c.decodeIfPresent(Set<String>.self, forKey: .followedAuthorIDs) ?? []
+        followedCommunityIDs = try c.decodeIfPresent(Set<String>.self, forKey: .followedCommunityIDs) ?? []
+        hiddenPostIDs = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenPostIDs) ?? []
+        notInterestedPostIDs = try c.decodeIfPresent(Set<String>.self, forKey: .notInterestedPostIDs) ?? []
+        blockedAuthorIDs = try c.decodeIfPresent(Set<String>.self, forKey: .blockedAuthorIDs) ?? []
+    }
+}
+public struct FeedAccountSnapshot: Codable, Equatable, Sendable {
+    public var preferences: FeedPreferences
+    public var collections: [FeedCollection]
+    public var reports: [FeedReport]
+    public var audit: [FeedAuditEntry]
+    public var draft: FeedDraft
+    public var roleGrants: [FeedAccessGrant]
+    public init(preferences: FeedPreferences = FeedPreferences(), collections: [FeedCollection] = [],
+                reports: [FeedReport] = [], audit: [FeedAuditEntry] = [], draft: FeedDraft = FeedDraft(),
+                roleGrants: [FeedAccessGrant] = []) {
+        self.preferences = preferences; self.collections = collections
+        self.reports = reports; self.audit = audit; self.draft = draft
+        self.roleGrants = roleGrants
+    }
+}
+
+public struct FeedQuery: Codable, Equatable, Sendable {
+    public var mode: FeedMode
+    public var category: FeedCategory?
+    public var search: String
+    public var savedOnly: Bool
+    public var collectionID: String?
+    public var curatorPicksOnly: Bool
+    public init(mode: FeedMode = .forYou, category: FeedCategory? = nil, search: String = "",
+                savedOnly: Bool = false, collectionID: String? = nil, curatorPicksOnly: Bool = false) {
+        self.mode = mode; self.category = category; self.search = search
+        self.savedOnly = savedOnly; self.collectionID = collectionID; self.curatorPicksOnly = curatorPicksOnly
+    }
+}
+public struct FeedCursor: Codable, Equatable, Sendable {
+    public let value: String
+    public init(_ value: String) { self.value = value }
+}
+public struct FeedPage: Equatable, Sendable {
+    public let items: [FeedPost]
+    public let nextCursor: FeedCursor?
+    public init(items: [FeedPost], nextCursor: FeedCursor?) { self.items = items; self.nextCursor = nextCursor }
+}
+
+public enum FeedError: Error, Equatable, LocalizedError, Sendable {
+    case unavailable, invalidInput(String), permissionDenied, notFound, staleCursor, storage, corruptStorage
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable: "Лента пока недоступна. Серверный сервис не подключён."
+        case .invalidInput(let message): message
+        case .permissionDenied: "Для этого действия недостаточно прав."
+        case .notFound: "Публикация или подборка недоступна."
+        case .staleCursor: "Лента изменилась. Обновите её, чтобы продолжить."
+        case .storage: "Не удалось сохранить изменения. Повторите попытку."
+        case .corruptStorage: "Локальные данные ленты не удалось прочитать. Они сохранены для восстановления."
+        }
+    }
+}

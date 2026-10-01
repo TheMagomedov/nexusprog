@@ -248,7 +248,7 @@ required. Open Simulator yourself to view the running app.
 ```
 
 The default screen is `chats`. Use `--screen` to open `chat`, `long-chat`,
-`settings`, `status`, `calls`, or `search` directly. `long-chat` opens the
+`settings`, `feed`, `status`, `calls`, or `search` directly. `long-chat` opens the
 conversation with the large-history fixture.
 
 The [local iOS review](Docs/audit/LOCAL_IOS_REVIEW_2026-09-30.md) records the
@@ -278,12 +278,38 @@ The latter validates recovery against a deduplicating simulated server; actual
 server idempotency still requires integration testing. This mode is compiled
 only for Debug and composed only under the full isolated simulator gate.
 
-Normal visual fixtures remain memory-only. The lab covers messaging, not every
-product service or real iOS background transfers. Other resources or services
+Default chat/story visual fixtures remain memory-only; Feed uses the isolated
+run's local files. These labs do not cover every product service or real iOS
+background transfers. Other resources or services
 may still attempt network requests; preview stubs are not a universal network
 deny. Use unit/integration tests and an approved backend environment for those
 checks. SQL benchmarks can be reproduced with
 `NEXUS_HISTORY_BENCHMARK=1 swift test --filter MessageHistoryBenchmarkTests`.
+
+### Local Feed and Stories
+
+```sh
+./scripts/run_local_simulator.zsh --screen feed --local-session 7F168C25-A7BA-4CCD-A304-0896D56F040B
+./scripts/run_local_simulator.zsh --screen status --local-session 7F168C25-A7BA-4CCD-A304-0896D56F040B --skip-build
+```
+
+Reuse the same UUID on the same simulator to inspect saved content after a
+process restart. A fresh UUID starts a separate lab; deleting the app or its
+sandbox removes these files. `--network` controls the messaging transport only.
+
+Feed supports local drafts, text/photos/questions, comments and accepted answers,
+likes, saved collections, independent author/community subscriptions, own edits
+and deletion, plus scoped curation/moderation and an audit trail. Stories support
+local text/photo/video publishing, expiry/archive, reactions and deletion;
+local story replies are unavailable. Illustrative seed authors are demo data.
+
+File/media persistence is account-bound and uses atomic manifests. Writable labs
+require DEBUG, Simulator and the complete isolated preview/signed-out gates.
+Production Feed uses `FeedUnavailableRepository`; no Feed server is simulated
+as a production service. `FeedRepository` is the future backend adapter contract,
+without invented endpoints. A real server must enforce identity, author ownership,
+category/community role scopes, moderation and audience permissions; local demo
+administrator rights and UI checks do not establish remote authorization.
 
 ## Project map
 

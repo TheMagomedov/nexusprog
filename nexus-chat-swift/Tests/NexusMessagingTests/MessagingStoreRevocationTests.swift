@@ -7,6 +7,47 @@ import Testing
 @Suite("Messaging store authorization generation")
 @MainActor
 struct MessagingStoreRevocationTests {
+    @Test("Feed share stages a draft, preserves existing text and never enqueues")
+    func feedShareIsOnlyAnEditableDraft() async {
+        let repository = RevocationRecordingMessagingRepository()
+        let store = MessagingStore(repository: repository, sendPolicy: .allowed)
+        #expect(await store.prepareSharedDraft("Первый пост"))
+        store.draft = "Мой прежний черновик"
+        #expect(await store.prepareSharedDraft("Публикация из ленты"))
+        #expect(store.draft == "Мой прежний черновик\n\nПубликация из ленты")
+        #expect(await repository.counts().enqueue == 0)
+        #expect(await repository.counts().submit == 0)
+        store.revoke()
+    }
+
+    @Test("Revocation while hydrating a shared draft cancels staging")
+    func feedShareHonorsRevocationDuringBootstrap() async {
+        let repository = RevocationRecordingMessagingRepository(controlledBootstrap: true)
+        let store = MessagingStore(repository: repository, sendPolicy: .allowed)
+        let share = Task { await store.prepareSharedDraft("Публикация") }
+        await repository.waitForBootstrapCount(1)
+        store.revoke()
+        await repository.resumeBootstrap(messages: [])
+        #expect(await share.value == false)
+        #expect(store.draft.isEmpty)
+        #expect(await repository.counts().enqueue == 0)
+    }
+
+    @Test("Feed sharing rejects read-only destinations and preserves oversized drafts")
+    func feedShareChecksPermissionAndLength() async {
+        let repository = RevocationRecordingMessagingRepository()
+        let denied = MessagingStore(repository: repository, sendPolicy: .unverifiedChatKind)
+        #expect(await denied.prepareSharedDraft("Публикация") == false)
+        #expect(await repository.counts().bootstrap == 0)
+        let store = MessagingStore(repository: repository, sendPolicy: .allowed)
+        #expect(await store.prepareSharedDraft("Начало"))
+        let existing = String(repeating: "я", count: MessagingLimits.maximumTextUnicodeScalars)
+        store.draft = existing
+        #expect(await store.prepareSharedDraft("Ещё") == false)
+        #expect(store.draft == existing)
+        store.revoke()
+    }
+
     @Test("one-scalar search stays local and never reaches the remote endpoint")
     func oneScalarSearchStaysLocal() async {
         let repository = RevocationRecordingMessagingRepository(

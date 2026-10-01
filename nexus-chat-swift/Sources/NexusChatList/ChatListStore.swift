@@ -47,6 +47,7 @@ public final class ChatListStore {
     @ObservationIgnored private let globalUserSearch:
         (any GlobalUserSearchRemoteSource)?
     @ObservationIgnored private let clock: any NexusClock
+    @ObservationIgnored private let authoritativeRefreshHandler: (@MainActor () -> Void)?
     @ObservationIgnored private let pageLimit: Int
     @ObservationIgnored private let globalSearchLimit: Int
     @ObservationIgnored private let globalUserSearchLimit: Int
@@ -72,7 +73,8 @@ public final class ChatListStore {
         globalSearchDebounce: Duration = .milliseconds(280),
         mutationPolicy: ChatListMutationPolicy = .verifiedLegacyContracts,
         managementStore: ChatManagementStore? = nil,
-        clock: any NexusClock = SystemNexusClock()
+        clock: any NexusClock = SystemNexusClock(),
+        authoritativeRefreshHandler: (@MainActor () -> Void)? = nil
     ) {
         self.accountID = accountID
         self.repository = repository
@@ -95,6 +97,7 @@ public final class ChatListStore {
         self.mutationPolicy = mutationPolicy
         self.managementStore = managementStore
         self.clock = clock
+        self.authoritativeRefreshHandler = authoritativeRefreshHandler
     }
 
     deinit {
@@ -538,6 +541,7 @@ public final class ChatListStore {
             }
             guard isCurrent(expectedGeneration) else { return }
             authoritativeLoadGeneration = expectedGeneration
+            authoritativeRefreshHandler?()
         } catch {
             guard !Self.isCancellation(error), isCurrent(expectedGeneration)
             else { return }

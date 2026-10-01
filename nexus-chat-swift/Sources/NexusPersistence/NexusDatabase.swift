@@ -121,10 +121,12 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
     }
 }
 
-public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
+public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
     OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache
 {
+    static let currentSchemaVersion: Int32 = 12
+
     private struct StoredRealtimeCheckpoint {
         let appliedCursor: Int64?
         let pendingScopesData: Data
@@ -937,15 +939,17 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
             """
             INSERT INTO messages(
                 account_id, chat_id, stable_id, server_id, client_id,
-                sequence, created_at, version, tombstone, payload
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                sequence, created_at, version, tombstone, payload,
+                outbox_pending
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(account_id, chat_id, stable_id) DO UPDATE SET
                 server_id = COALESCE(excluded.server_id, messages.server_id),
                 sequence = COALESCE(excluded.sequence, messages.sequence),
                 created_at = excluded.created_at,
                 version = excluded.version,
                 tombstone = excluded.tombstone,
-                payload = excluded.payload
+                payload = excluded.payload,
+                outbox_pending = excluded.outbox_pending
             WHERE excluded.version >= messages.version
             """,
             bindings: [
@@ -959,8 +963,35 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 .integer(message.version),
                 .integer(message.deliveryState == .deleted ? 1 : 0),
                 .blob(payload),
+                .integer(Self.isPendingOutboxMessage(message) ? 1 : 0),
             ]
         )
+        if !Self.isPendingOutboxMessage(message) {
+            try clearCompletedOutboxRetry(
+                accountID: message.accountID,
+                chatID: message.chatID,
+                clientMessageID: message.clientMessageID
+            )
+        }
+    }
+
+    private static func isPendingOutboxMessage(_ message: Message) -> Bool {
+        message.isOutgoing
+            && (message.deliveryState == .queued
+                || message.deliveryState == .submitting)
+    }
+
+    // Shared with plan/benchmark tests so they exercise the production SQL.
+    static func messagePageSQL(hasCursor: Bool) -> String {
+        let cursorClause = hasCursor
+            ? "AND COALESCE(sequence, 9223372036854775807) < ?" : ""
+        return """
+            SELECT payload FROM messages
+            WHERE account_id = ? AND chat_id = ? \(cursorClause)
+            ORDER BY COALESCE(sequence, 9223372036854775807) DESC,
+                     created_at DESC, stable_id DESC
+            LIMIT ?
+            """
     }
 
     public func messages(
@@ -972,25 +1003,197 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
         var bindings: [DatabaseValue] = [
             .text(accountID.rawValue), .text(chatID.rawValue),
         ]
-        let cursorClause: String
         if let beforeSequence {
-            cursorClause = "AND COALESCE(sequence, 9223372036854775807) < ?"
             bindings.append(.integer(beforeSequence))
-        } else {
-            cursorClause = ""
         }
         bindings.append(.integer(Int64(max(1, min(limit, 500)))))
         let rows = try blobs(
-            """
-            SELECT payload FROM messages
-            WHERE account_id = ? AND chat_id = ? \(cursorClause)
-            ORDER BY COALESCE(sequence, 9223372036854775807) DESC,
-                     created_at DESC, stable_id DESC
-            LIMIT ?
-            """,
+            Self.messagePageSQL(hasCursor: beforeSequence != nil),
             bindings: bindings
         )
         return try rows.reversed().map { try decode(Message.self, from: $0) }
+    }
+
+    static let pendingOutboxSQL = """
+        SELECT m.payload FROM messages m
+        LEFT JOIN message_outbox_retries r
+          ON r.account_id = m.account_id AND r.chat_id = m.chat_id
+         AND r.client_id = m.client_id
+        WHERE m.account_id = ? AND m.chat_id = ? AND m.outbox_pending = 1
+          AND (r.next_attempt_at IS NULL OR r.next_attempt_at <= ?)
+        ORDER BY m.created_at, m.client_id
+        LIMIT ?
+        """
+
+    public func pendingOutboxMessages(
+        accountID: AccountID,
+        chatID: ChatID,
+        dueAt: Date,
+        limit: Int
+    ) throws -> [Message] {
+        try withAccountWritePermit(accountID, denied: []) {
+            try blobs(
+                Self.pendingOutboxSQL,
+                bindings: [
+                    .text(accountID.rawValue), .text(chatID.rawValue),
+                    .double(dueAt.timeIntervalSince1970),
+                    .integer(Int64(max(1, min(limit, 500)))),
+                ]
+            ).map { try decode(Message.self, from: $0) }
+        }
+    }
+
+    public func pendingOutboxChatIDs(accountID: AccountID) throws -> [ChatID] {
+        try withAccountWritePermit(accountID, denied: []) {
+            try strings(
+                """
+                SELECT DISTINCT chat_id FROM messages
+                WHERE account_id = ? AND outbox_pending = 1
+                ORDER BY chat_id
+                """,
+                bindings: [.text(accountID.rawValue)]
+            ).map { ChatID($0) }
+        }
+    }
+
+    public func nextOutboxRetryAt(
+        accountID: AccountID,
+        chatID: ChatID
+    ) throws -> Date? {
+        try outboxRetryDeadline(accountID: accountID, chatID: chatID, latest: false)
+    }
+
+    public func outboxCooldownUntil(
+        accountID: AccountID,
+        chatID: ChatID
+    ) throws -> Date? {
+        try outboxRetryDeadline(accountID: accountID, chatID: chatID, latest: true)
+    }
+
+    private func outboxRetryDeadline(
+        accountID: AccountID,
+        chatID: ChatID,
+        latest: Bool
+    ) throws -> Date? {
+        let aggregate = latest ? "MAX" : "MIN"
+        return try withAccountWritePermit(accountID, denied: nil) {
+            try scalar(
+                """
+                SELECT \(aggregate)(r.next_attempt_at) FROM message_outbox_retries r
+                JOIN messages m
+                  ON m.account_id = r.account_id AND m.chat_id = r.chat_id
+                 AND m.client_id = r.client_id
+                WHERE m.account_id = ? AND m.chat_id = ?
+                  AND m.outbox_pending = 1
+                """,
+                bindings: [.text(accountID.rawValue), .text(chatID.rawValue)]
+            ) { statement in
+                sqlite3_column_type(statement, 0) == SQLITE_NULL ? nil
+                    : Date(timeIntervalSince1970: sqlite3_column_double(statement, 0))
+            }
+        }
+    }
+
+    public func outboxRetryState(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientMessageID: ClientMessageID
+    ) throws -> MessageOutboxRetryState? {
+        try withAccountWritePermit(accountID, denied: nil) {
+            try scalar(
+                """
+                SELECT attempt_count, next_attempt_at
+                FROM message_outbox_retries
+                WHERE account_id = ? AND chat_id = ? AND client_id = ?
+                """,
+                bindings: [
+                    .text(accountID.rawValue), .text(chatID.rawValue),
+                    .text(clientMessageID.rawValue),
+                ]
+            ) { statement in
+                MessageOutboxRetryState(
+                    accountID: accountID,
+                    chatID: chatID,
+                    clientMessageID: clientMessageID,
+                    attemptCount: Int(sqlite3_column_int64(statement, 0)),
+                    nextAttemptAt: Date(
+                        timeIntervalSince1970: sqlite3_column_double(statement, 1)
+                    )
+                )
+            }
+        }
+    }
+
+    public func saveOutboxRetryState(_ state: MessageOutboxRetryState) throws {
+        guard state.attemptCount >= 0,
+              state.nextAttemptAt.timeIntervalSince1970.isFinite
+        else { throw DatabaseError.decode }
+        try withAccountWritePermit(state.accountID, denied: ()) {
+            try execute(
+                """
+                INSERT INTO message_outbox_retries(
+                    account_id, chat_id, client_id, attempt_count, next_attempt_at
+                )
+                SELECT account_id, chat_id, client_id, ?, ? FROM messages
+                WHERE account_id = ? AND chat_id = ? AND client_id = ?
+                  AND outbox_pending = 1
+                ON CONFLICT(account_id, chat_id, client_id) DO UPDATE SET
+                    attempt_count = excluded.attempt_count,
+                    next_attempt_at = excluded.next_attempt_at
+                """,
+                bindings: [
+                    .integer(Int64(state.attemptCount)),
+                    .double(state.nextAttemptAt.timeIntervalSince1970),
+                    .text(state.accountID.rawValue), .text(state.chatID.rawValue),
+                    .text(state.clientMessageID.rawValue),
+                ]
+            )
+        }
+    }
+
+    public func clearOutboxRetryState(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientMessageID: ClientMessageID
+    ) throws {
+        try withAccountWritePermit(accountID, denied: ()) {
+            try execute(
+                """
+                DELETE FROM message_outbox_retries
+                WHERE account_id = ? AND chat_id = ? AND client_id = ?
+                """,
+                bindings: [
+                    .text(accountID.rawValue), .text(chatID.rawValue),
+                    .text(clientMessageID.rawValue),
+                ]
+            )
+        }
+    }
+
+    private func clearCompletedOutboxRetry(
+        accountID: AccountID,
+        chatID: ChatID,
+        clientMessageID: ClientMessageID
+    ) throws {
+        // Inspect the committed projection: a stale upsert must not clear a
+        // newer pending row's backoff. Message deletion is covered by its FK.
+        try execute(
+            """
+            DELETE FROM message_outbox_retries
+            WHERE account_id = ? AND chat_id = ? AND client_id = ?
+              AND EXISTS (
+                  SELECT 1 FROM messages m
+                  WHERE m.account_id = message_outbox_retries.account_id
+                    AND m.chat_id = message_outbox_retries.chat_id
+                    AND m.client_id = message_outbox_retries.client_id
+                    AND m.outbox_pending = 0
+              )
+            """,
+            bindings: [
+                .text(accountID.rawValue), .text(chatID.rawValue),
+                .text(clientMessageID.rawValue),
+            ]
+        )
     }
 
     public func stageOrdinaryAttachment(
@@ -1494,7 +1697,7 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                     """
                     UPDATE messages
                     SET server_id = ?, sequence = ?, version = ?, tombstone = 0,
-                        payload = ?
+                        payload = ?, outbox_pending = 0
                     WHERE account_id = ? AND chat_id = ? AND client_id = ?
                       AND version <= ?
                     """,
@@ -1506,6 +1709,11 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                         .text(accountID.rawValue), .text(chatID.rawValue),
                         .text(clientMessageID.rawValue), .integer(version),
                     ]
+                )
+                try clearCompletedOutboxRetry(
+                    accountID: accountID,
+                    chatID: chatID,
+                    clientMessageID: clientMessageID
                 )
             }
         }
@@ -1538,7 +1746,7 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 try execute(
                     """
                     UPDATE messages
-                    SET tombstone = 1, version = ?, payload = ?
+                    SET tombstone = 1, version = ?, payload = ?, outbox_pending = 0
                     WHERE account_id = ? AND chat_id = ? AND server_id = ?
                       AND version <= ?
                     """,
@@ -1547,6 +1755,11 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                         .text(accountID.rawValue), .text(chatID.rawValue),
                         .text(messageID.rawValue), .integer(version),
                     ]
+                )
+                try clearCompletedOutboxRetry(
+                    accountID: accountID,
+                    chatID: chatID,
+                    clientMessageID: message.clientMessageID
                 )
             }
         }
@@ -3702,7 +3915,7 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
 
     private static func migrate(_ db: OpaquePointer) throws {
         var version = pragmaVersion(db)
-        guard version <= 10 else {
+        guard version <= currentSchemaVersion else {
             throw DatabaseError.unsupportedSchema(version)
         }
         if version < 1 {
@@ -4112,6 +4325,136 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
                 throw error
             }
         }
+        if version < 11 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                // Keep the exact null-sequence ordering used by history:
+                // optimistic rows sort after sequenced messages in the UI.
+                // The old raw-sequence index required sorting the whole chat
+                // before LIMIT, including when loading a deep cursor page.
+                try execute(db, """
+                    CREATE INDEX IF NOT EXISTS messages_history_page
+                    ON messages(
+                        account_id, chat_id,
+                        COALESCE(sequence, 9223372036854775807) DESC,
+                        created_at DESC, stable_id DESC
+                    );
+                    DROP INDEX IF EXISTS messages_page;
+                    PRAGMA user_version = 11;
+                    """)
+                try execute(db, "COMMIT")
+                version = 11
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 12 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                if !tableHasColumn(db, table: "messages", column: "outbox_pending") {
+                    try execute(db, """
+                        ALTER TABLE messages ADD COLUMN outbox_pending INTEGER
+                            NOT NULL DEFAULT 0 CHECK(outbox_pending IN (0, 1))
+                        """)
+                }
+                try backfillPendingOutbox(db)
+                try execute(db, """
+                    CREATE INDEX IF NOT EXISTS messages_outbox_pending
+                    ON messages(account_id, chat_id, created_at, client_id)
+                    WHERE outbox_pending = 1;
+                    CREATE TABLE IF NOT EXISTS message_outbox_retries(
+                        account_id TEXT NOT NULL,
+                        chat_id TEXT NOT NULL,
+                        client_id TEXT NOT NULL,
+                        attempt_count INTEGER NOT NULL CHECK(attempt_count >= 0),
+                        next_attempt_at REAL NOT NULL,
+                        PRIMARY KEY(account_id, chat_id, client_id),
+                        FOREIGN KEY(account_id, chat_id, client_id)
+                            REFERENCES messages(account_id, chat_id, client_id)
+                            ON DELETE CASCADE
+                    ) WITHOUT ROWID;
+                    PRAGMA user_version = 12;
+                    """)
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+    }
+
+    private static func backfillPendingOutbox(_ db: OpaquePointer) throws {
+        // Decode only the two existing payload fields. This avoids depending
+        // on SQLite JSON extensions and does not retain history in memory.
+        struct Projection: Decodable {
+            let isOutgoing: Bool
+            let deliveryState: MessageDeliveryState
+        }
+        try execute(db, "UPDATE messages SET outbox_pending = 0 WHERE outbox_pending <> 0")
+        let selectSQL = "SELECT account_id, chat_id, stable_id, payload FROM messages"
+        let updateSQL = """
+            UPDATE messages SET outbox_pending = ?
+            WHERE account_id = ? AND chat_id = ? AND stable_id = ?
+            """
+        func prepare(_ sql: String) throws -> OpaquePointer {
+            var statement: OpaquePointer?
+            let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+            guard status == SQLITE_OK, let statement else {
+                throw DatabaseError.prepare(
+                    code: status,
+                    message: String(cString: sqlite3_errmsg(db))
+                )
+            }
+            return statement
+        }
+        let select = try prepare(selectSQL)
+        defer { sqlite3_finalize(select) }
+        let update = try prepare(updateSQL)
+        defer { sqlite3_finalize(update) }
+        let decoder = JSONDecoder()
+        while true {
+            let step = sqlite3_step(select)
+            if step == SQLITE_DONE { return }
+            guard step == SQLITE_ROW else { throw DatabaseError.decode }
+            let payload: Data
+            if let bytes = sqlite3_column_blob(select, 3) {
+                payload = Data(bytes: bytes, count: Int(sqlite3_column_bytes(select, 3)))
+            } else {
+                payload = Data()
+            }
+            // An unreadable historical payload must not prevent opening the
+            // whole account or become an automatically sendable row. Preserve
+            // its bytes and leave it outside the outbox projection.
+            let projection = try? decoder.decode(Projection.self, from: payload)
+            let pending = projection?.isOutgoing == true
+                && (projection?.deliveryState == .queued
+                    || projection?.deliveryState == .submitting)
+            guard pending else { continue }
+            sqlite3_reset(update)
+            sqlite3_clear_bindings(update)
+            var status = sqlite3_bind_int(update, 1, 1)
+            for column in 0..<3 {
+                guard let text = sqlite3_column_text(select, Int32(column)) else {
+                    throw DatabaseError.decode
+                }
+                let bindStatus = sqlite3_bind_text(
+                    update, Int32(column + 2),
+                    UnsafeRawPointer(text).assumingMemoryBound(to: CChar.self),
+                    -1, nexusSQLiteTransient
+                )
+                if bindStatus != SQLITE_OK { status = bindStatus }
+            }
+            guard status == SQLITE_OK else { throw DatabaseError.bind(code: status) }
+            let updateStatus = sqlite3_step(update)
+            guard updateStatus == SQLITE_DONE else {
+                throw DatabaseError.execute(
+                    code: updateStatus,
+                    message: String(cString: sqlite3_errmsg(db)),
+                    sql: updateSQL
+                )
+            }
+        }
     }
 
     private static func pragmaVersion(_ db: OpaquePointer) -> Int32 {
@@ -4132,13 +4475,13 @@ public actor NexusDatabase: ChatCache, MessageCache, ComposerDraftStore,
     ) -> Bool {
         // Callers pass only compile-time schema identifiers. Keeping the
         // allowlist here prevents this helper from becoming dynamic SQL.
-        guard table == "realtime_state",
-              column == "reconciliation_revision"
+        guard (table == "realtime_state" && column == "reconciliation_revision")
+                || (table == "messages" && column == "outbox_pending")
         else { return false }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(
             db,
-            "PRAGMA table_info(realtime_state)",
+            "PRAGMA table_info(\(table))",
             -1,
             &statement,
             nil

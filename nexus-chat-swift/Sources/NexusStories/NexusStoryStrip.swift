@@ -1016,7 +1016,12 @@ extension StoryPublishingCapabilities {
 struct NexusStoryComposer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .title) private var storyTextSize: CGFloat = 28
+    @FocusState private var focusedField: ComposerField?
     @Bindable var store: NexusStoriesStore
+
+    private enum ComposerField: Hashable { case text, caption }
 
     @State private var mode: StoryComposerMode
     @State private var text = ""
@@ -1048,32 +1053,42 @@ struct NexusStoryComposer: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if mode == .text {
-                    textComposer
-                } else {
-                    mediaComposer
+            ScrollView {
+                VStack(spacing: NexusSpacing.md) {
+                    modePicker
+                    Group {
+                        if mode == .text {
+                            textComposer
+                        } else {
+                            mediaComposer
+                        }
+                    }
+                    .id(mode)
+                    .transition(
+                        NexusMotion.presentationTransition(reduceMotion: reduceMotion)
+                    )
                 }
+                .frame(maxWidth: 620)
+                .padding(NexusSpacing.md)
+                .frame(maxWidth: .infinity)
             }
-            .id(mode)
-            .transition(
-                NexusMotion.presentationTransition(reduceMotion: reduceMotion)
-            )
+            .scrollDismissesKeyboard(.interactively)
             .animation(
                 NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
                 value: mode
             )
-            .safeAreaInset(edge: .bottom) { publishingFooter }
-            .navigationTitle("Новая история")
-            .storyInlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Отмена") { dismiss() }
-                        .disabled(store.isPublishing)
-                }
-            }
+            .safeAreaInset(edge: .top, spacing: 0) { composerHeader }
+            .safeAreaInset(edge: .bottom, spacing: 0) { publishingFooter }
+            .background { NexusFormBackground() }
+            #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
         }
+        .tint(NexusColor.electricBlue)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("story-composer")
         .interactiveDismissDisabled(store.isPublishing)
+        .onChange(of: mode) { _, _ in focusedField = nil }
         .onChange(of: store.message) { _, value in
             guard store.messageIsError else { return }
             localMessage = value
@@ -1088,45 +1103,122 @@ struct NexusStoryComposer: View {
         }
     }
 
+    private var composerHeader: some View {
+        HStack(spacing: NexusSpacing.sm) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Новая история")
+                    .font(.title2.bold())
+                    .foregroundStyle(NexusColor.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Исчезнет через 24 часа")
+                    .font(.footnote)
+                    .foregroundStyle(NexusColor.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+
+            if focusedField != nil {
+                Button { focusedField = nil } label: {
+                    NexusLiquidOrb {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(NexusColor.textPrimary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                }
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel("Скрыть клавиатуру")
+                .accessibilityIdentifier("story-composer-dismiss-keyboard")
+            }
+
+            Button { dismiss() } label: {
+                NexusLiquidOrb {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+            }
+            .buttonStyle(NexusLiquidPressStyle())
+            .disabled(store.isPublishing)
+            .accessibilityLabel("Отмена")
+            .accessibilityIdentifier("story-composer-cancel")
+        }
+        .padding(.horizontal, NexusSpacing.md)
+        .padding(.top, NexusSpacing.md)
+        .padding(.bottom, NexusSpacing.xs)
+    }
+
     @ViewBuilder
     private var modePicker: some View {
         if store.publishingCapabilities.availableComposerModes.count > 1 {
-            Picker("Тип истории", selection: $mode) {
-                ForEach(store.publishingCapabilities.availableComposerModes) { item in
-                    Text(item.title).tag(item)
+            NexusLiquidPanel(cornerRadius: NexusRadius.control) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 4))
+                    : AnyLayout(HStackLayout(spacing: 4))
+                layout {
+                    ForEach(store.publishingCapabilities.availableComposerModes) { item in
+                        Button { mode = item } label: {
+                            Text(item.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(NexusColor.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, NexusSpacing.xs)
+                                .padding(.vertical, NexusSpacing.xs)
+                                .frame(minHeight: NexusControlMetric.minimumTouch)
+                                .background(
+                                    Color.primary.opacity(mode == item ? 0.09 : 0),
+                                    in: RoundedRectangle(cornerRadius: NexusRadius.compact)
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(NexusLiquidPressStyle())
+                        .accessibilityAddTraits(mode == item ? .isSelected : [])
+                        .accessibilityIdentifier("story-composer-mode-\(item.rawValue)")
+                    }
                 }
+                .padding(4)
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, NexusSpacing.md)
-            .padding(.top, NexusSpacing.sm)
-            .accessibilityLabel("Тип истории")
         }
     }
 
     private var textComposer: some View {
-        ZStack {
-            Color(hex: color).ignoresSafeArea()
-            VStack(spacing: NexusSpacing.md) {
-                modePicker
+        VStack(alignment: .leading, spacing: NexusSpacing.md) {
+            ZStack {
+                Color(hex: color)
                 TextEditor(text: $text)
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .font(.system(size: storyTextSize, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
+                    .tint(.white)
                     .multilineTextAlignment(.center)
                     .scrollContentBackground(.hidden)
                     .padding(NexusSpacing.md)
-                    .frame(maxWidth: 620, minHeight: 250)
+                    .focused($focusedField, equals: .text)
                     .overlay {
                         if text.isEmpty {
                             Text("Что нового?")
-                                .font(.system(size: 28, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.55))
+                                .font(.system(size: storyTextSize, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.8))
                                 .allowsHitTesting(false)
+                                .accessibilityHidden(true)
                         }
                     }
+                    .accessibilityLabel("Текст истории")
+                    .accessibilityIdentifier("story-composer-text")
                     .onChange(of: text) { _, value in
                         if value.count > 512 { text = String(value.prefix(512)) }
                     }
+            }
+            .frame(height: max(260, storyTextSize * 8))
+            .clipShape(RoundedRectangle(cornerRadius: NexusRadius.panel))
 
+            VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+                Text("Цвет фона")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NexusColor.textSecondary)
                 HStack(spacing: NexusSpacing.sm) {
                     ForEach(colors, id: \.self) { value in
                         Button {
@@ -1144,8 +1236,13 @@ struct NexusStoryComposer: View {
                                 .frame(width: 32, height: 32)
                                 .scaleEffect(color == value ? 1.08 : 1)
                                 .overlay(
-                                    Circle().stroke(.white, lineWidth: color == value ? 3 : 1)
+                                    Circle().stroke(
+                                        Color.primary.opacity(color == value ? 0.8 : 0.2),
+                                        lineWidth: color == value ? 3 : 1
+                                    )
                                 )
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(NexusLiquidPressStyle())
                         .accessibilityLabel(
@@ -1160,130 +1257,147 @@ struct NexusStoryComposer: View {
                         .accessibilityAddTraits(
                             color == value ? .isSelected : []
                         )
+                        .accessibilityIdentifier("story-composer-color-\(value.dropFirst())")
                     }
                 }
-                Spacer(minLength: 72)
             }
         }
     }
 
     private var mediaComposer: some View {
-        VStack(spacing: 0) {
-            modePicker
-            Group {
-                #if canImport(PhotosUI)
-                if isPreparingMedia {
-                    ProgressView("Подготавливаем медиа").tint(NexusColor.loadingIndicator)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(.opacity)
-                } else if let preparedMedia {
-                    mediaPreview(preparedMedia)
-                        .transition(
-                            NexusMotion.presentationTransition(
-                                reduceMotion: reduceMotion
-                            )
+        Group {
+            #if canImport(PhotosUI)
+            if isPreparingMedia {
+                NexusLiquidPanel {
+                    ProgressView("Подготавливаем медиа")
+                        .tint(NexusColor.loadingIndicator)
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: 280)
+                }
+                .transition(.opacity)
+            } else if let preparedMedia {
+                mediaPreview(preparedMedia)
+                    .transition(
+                        NexusMotion.presentationTransition(
+                            reduceMotion: reduceMotion
                         )
-                } else {
-                    PhotosPicker(
-                        selection: $pickerItem,
-                        matching: .any(of: [.images, .videos]),
-                        photoLibrary: .shared()
-                    ) {
+                    )
+            } else {
+                PhotosPicker(
+                    selection: $pickerItem,
+                    matching: .any(of: [.images, .videos]),
+                    photoLibrary: .shared()
+                ) {
+                    NexusLiquidPanel {
                         VStack(spacing: NexusSpacing.md) {
                             StoryComposerEmptyArtwork()
 
                             Text("Выбрать фото или видео")
                                 .font(.headline)
+                                .foregroundStyle(NexusColor.textPrimary)
                             Text("Будет опубликован только выбранный файл")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .font(.subheadline)
+                                .foregroundStyle(NexusColor.textSecondary)
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(NexusSpacing.lg)
+                        .frame(maxWidth: .infinity, minHeight: 300)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(NexusLiquidPressStyle())
-                    .accessibilityLabel("Выбрать фото или видео")
-                    .accessibilityHint("Открывает медиатеку для новой истории")
-                    .accessibilityIdentifier("story-composer-empty")
-                    .onChange(of: pickerItem) { _, item in
-                        guard let item else { return }
-                        prepare(item)
-                    }
                 }
-                #else
-                ContentUnavailableView(
-                    "Медиатека недоступна",
-                    systemImage: "photo.badge.exclamationmark",
-                    description: Text("На этом устройстве нельзя выбрать медиа")
-                )
-                #endif
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel("Выбрать фото или видео")
+                .accessibilityHint("Открывает медиатеку для новой истории")
+                .accessibilityIdentifier("story-composer-empty")
+                .onChange(of: pickerItem) { _, item in
+                    guard let item else { return }
+                    prepare(item)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #else
+            ContentUnavailableView(
+                "Медиатека недоступна",
+                systemImage: "photo.badge.exclamationmark",
+                description: Text("На этом устройстве нельзя выбрать медиа")
+            )
+            #endif
         }
-        .background(Color.black.opacity(0.94))
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder
     private func mediaPreview(_ media: PreparedStoryMedia) -> some View {
-        ZStack(alignment: .topTrailing) {
-            if media.kind == .image {
-                if let previewURL = media.previewFileURL,
-                   let image = platformImage(at: previewURL)
-                {
-                    image
-                        .resizable()
-                        .scaledToFit()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        VStack(spacing: NexusSpacing.sm) {
+            ZStack(alignment: .topTrailing) {
+                if media.kind == .image {
+                    if let previewURL = media.previewFileURL,
+                       let image = platformImage(at: previewURL)
+                    {
+                        image
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        Label(
+                            "Не удалось подготовить предпросмотр",
+                            systemImage: "photo.badge.exclamationmark"
+                        )
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    }
                 } else {
-                    Label(
-                        "Не удалось подготовить предпросмотр",
-                        systemImage: "photo.badge.exclamationmark"
-                    )
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                }
-            } else {
-                #if canImport(AVKit)
-                LocalStoryVideoPreview(url: media.fileURL)
-                #else
-                Label("Видео готово", systemImage: "play.rectangle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                #endif
-            }
-
-            Button {
-                media.removeTemporaryFile()
-                withAnimation(
-                    NexusMotion.resolved(.standard, reduceMotion: reduceMotion)
-                ) {
-                    preparedMedia = nil
-                    #if canImport(PhotosUI)
-                    pickerItem = nil
+                    #if canImport(AVKit)
+                    LocalStoryVideoPreview(url: media.fileURL)
+                    #else
+                    Label("Видео готово", systemImage: "play.rectangle.fill")
+                        .font(.headline)
+                        .foregroundStyle(.white)
                     #endif
                 }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
-                    .background(.black.opacity(0.55), in: Circle())
-            }
-            .buttonStyle(NexusLiquidPressStyle())
-            .padding(NexusSpacing.md)
-            .accessibilityLabel("Выбрать другое медиа")
-        }
-        .safeAreaInset(edge: .bottom) {
-            TextField("Добавить подпись", text: $caption, axis: .vertical)
-                .lineLimit(1...3)
-                .padding(.horizontal, NexusSpacing.md)
-                .frame(minHeight: 48)
-                .background(.ultraThinMaterial, in: .rect(cornerRadius: 22))
-                .padding(.horizontal, NexusSpacing.md)
-                .padding(.bottom, NexusSpacing.xs)
-                .onChange(of: caption) { _, value in
-                    if value.count > 512 { caption = String(value.prefix(512)) }
+
+                Button {
+                    media.removeTemporaryFile()
+                    withAnimation(
+                        NexusMotion.resolved(.standard, reduceMotion: reduceMotion)
+                    ) {
+                        preparedMedia = nil
+                        #if canImport(PhotosUI)
+                        pickerItem = nil
+                        #endif
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .contentShape(Circle())
                 }
+                .buttonStyle(NexusLiquidPressStyle())
+                .padding(NexusSpacing.md)
+                .accessibilityLabel("Выбрать другое медиа")
+                .accessibilityIdentifier("story-composer-remove-media")
+            }
+            .frame(height: 360)
+            .frame(maxWidth: .infinity)
+            .background(.black)
+            .clipShape(RoundedRectangle(cornerRadius: NexusRadius.panel))
+
+            NexusLiquidPanel(cornerRadius: NexusRadius.control) {
+                TextField("Добавить подпись", text: $caption, axis: .vertical)
+                    .font(.body)
+                    .foregroundStyle(NexusColor.textPrimary)
+                    .lineLimit(1...4)
+                    .focused($focusedField, equals: .caption)
+                    .padding(.horizontal, NexusSpacing.md)
+                    .padding(.vertical, NexusSpacing.sm)
+                    .frame(minHeight: NexusControlMetric.regularHeight)
+                    .accessibilityIdentifier("story-composer-caption")
+                    .onChange(of: caption) { _, value in
+                        if value.count > 512 { caption = String(value.prefix(512)) }
+                    }
+            }
         }
     }
 
@@ -1292,9 +1406,11 @@ struct NexusStoryComposer: View {
             if let message = localMessage {
                 Text(message)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(NexusColor.textPrimary)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.updatesFrequently)
+                    .accessibilityIdentifier("story-composer-error")
                     .transition(
                         reduceMotion
                             ? .identity
@@ -1302,39 +1418,67 @@ struct NexusStoryComposer: View {
                     )
             }
 
-            HStack(spacing: NexusSpacing.sm) {
-                Picker("Кто увидит", selection: $audience) {
-                    Text("Контакты").tag(StoryAudience.contacts)
-                    Text("Все").tag(StoryAudience.everyone)
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(spacing: NexusSpacing.sm))
+                : AnyLayout(HStackLayout(spacing: NexusSpacing.sm))
+            layout {
+                Menu {
+                    Picker("Кто увидит", selection: $audience) {
+                        Text("Контакты").tag(StoryAudience.contacts)
+                        Text("Все").tag(StoryAudience.everyone)
+                    }
+                } label: {
+                    NexusLiquidCapsule {
+                        HStack(spacing: NexusSpacing.xs) {
+                            Image(systemName: audience == .contacts ? "person.2" : "globe")
+                            Text(audience == .contacts ? "Контакты" : "Все")
+                                .fixedSize(horizontal: false, vertical: true)
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(NexusColor.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, NexusSpacing.md)
+                        .padding(.vertical, NexusSpacing.xs)
+                        .frame(minHeight: NexusControlMetric.regularHeight)
+                        .contentShape(Rectangle())
+                    }
                 }
-                .pickerStyle(.menu)
-                .tint(.primary)
-
-                Spacer(minLength: 0)
+                .buttonStyle(NexusLiquidPressStyle())
+                .accessibilityLabel("Кто увидит историю")
+                .accessibilityValue(audience == .contacts ? "Контакты" : "Все")
+                .accessibilityIdentifier("story-composer-audience")
 
                 Button(action: publish) {
                     HStack(spacing: 7) {
                         if store.isPublishing {
-                            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
+                            ProgressView().tint(.white).controlSize(.small)
                         } else {
                             Image(systemName: "paperplane.fill")
                         }
                         Text(store.isPublishing ? "Публикуем" : "Опубликовать")
                             .font(.subheadline.bold())
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, NexusSpacing.md)
-                    .frame(minHeight: 42)
+                    .padding(.vertical, NexusSpacing.xs)
+                    .frame(minHeight: NexusControlMetric.regularHeight)
                     .background(NexusColor.electricBlue, in: Capsule())
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(NexusLiquidPressStyle())
                 .disabled(!canPublish || store.isPublishing)
                 .opacity(canPublish ? 1 : 0.45)
+                .accessibilityIdentifier("story-composer-publish")
             }
         }
+        .frame(maxWidth: 620)
         .padding(.horizontal, NexusSpacing.md)
         .padding(.vertical, NexusSpacing.sm)
-        .background(.ultraThinMaterial)
+        .frame(maxWidth: .infinity)
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: localMessage
@@ -1455,7 +1599,7 @@ private struct StoryComposerEmptyArtwork: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             Circle()
-                .fill(Color.white.opacity(0.075))
+                .fill(NexusColor.electricBlue.opacity(0.08))
                 .overlay {
                     Circle()
                         .stroke(
@@ -1474,19 +1618,22 @@ private struct StoryComposerEmptyArtwork: View {
             Image(systemName: "photo.on.rectangle.angled")
                 .font(.system(size: 54, weight: .medium))
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, NexusColor.electricBlue)
+                .foregroundStyle(NexusColor.electricBlue, NexusColor.cyan)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Image(systemName: "plus")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(NexusColor.electricBlue, in: Circle())
-                .overlay {
-                    Circle().stroke(Color.white.opacity(0.30), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
-                .offset(x: -3, y: -3)
+            // Keep this decorative mark white in both appearances, independent
+            // of the surrounding PhotosPicker's native symbol presentation.
+            ZStack {
+                Circle().fill(NexusColor.electricBlue)
+                Capsule().fill(.white).frame(width: 14, height: 3)
+                Capsule().fill(.white).frame(width: 3, height: 14)
+            }
+            .frame(width: 34, height: 34)
+            .overlay {
+                Circle().stroke(Color.white.opacity(0.30), lineWidth: 1)
+            }
+            .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+            .offset(x: -3, y: -3)
         }
         .frame(width: 144, height: 144)
         .shadow(

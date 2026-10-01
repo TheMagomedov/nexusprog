@@ -60,20 +60,13 @@ public struct NexusCommunitiesView: View {
         )
       }
     }
-    .navigationDestination(
-      isPresented: Binding(
-        get: { routedContactID != nil },
-        set: { if !$0 { routedContactID = nil } }
+    .navigationDestination(item: $routedContactID) { userID in
+      ContactDetailView(
+        store: store,
+        userID: userID,
+        callAction: callAction,
+        messageAction: messageAction
       )
-    ) {
-      if let userID = routedContactID {
-        ContactDetailView(
-          store: store,
-          userID: userID,
-          callAction: callAction,
-          messageAction: messageAction
-        )
-      }
     }
     .sheet(item: $presentedSheet) { sheet in
       switch sheet {
@@ -907,7 +900,14 @@ private struct ContactDetailView: View {
       )
       .padding(NexusContactProfileMetric.horizontalInset)
       .padding(.top, safeAreaTop + NexusSpacing.lg)
-    } else if store.detailErrors[userID] == nil {
+    } else if let message = store.detailErrors[userID] {
+      CommunitiesErrorView(
+        message: message,
+        retry: { store.loadContactDetail(id: userID) }
+      )
+      .padding(NexusContactProfileMetric.horizontalInset)
+      .padding(.top, safeAreaTop + NexusSpacing.lg)
+    } else {
       CommunitiesStatusView(
         systemImage: "person.crop.circle.badge.questionmark",
         title: "Контакт недоступен",
@@ -1797,68 +1797,161 @@ private struct ContactReportView: View {
 
   @State private var reason = ""
   @State private var isSubmitting = false
+  @State private var selectedDetent: PresentationDetent = .medium
+  @ScaledMetric(relativeTo: .body) private var editorHeight: CGFloat = 112
   @FocusState private var reasonIsFocused: Bool
 
   var body: some View {
     NavigationStack {
       ZStack {
-        canvas.ignoresSafeArea()
-        ScrollView {
-          VStack(alignment: .leading, spacing: NexusSpacing.lg) {
-            reportHeader
-
-            if let message = store.errorMessage {
-              CommunitiesFeedbackBanner(
-                message: message,
-                tone: .error,
-                dismiss: store.dismissMessages
-              )
-            }
-
-            VStack(alignment: .leading, spacing: NexusSpacing.sm) {
-              reportReasonField
-              reportGuidance
-            }
-
-            NexusGlassButton(
-              prominence: .prominent,
-              isLoading: isSubmitting
-            ) {
-              submit()
-            } label: {
-              Label("Отправить жалобу", systemImage: "paperplane.fill")
-            }
-            .disabled(!canSubmit || isSubmitting)
-            .accessibilityIdentifier("contact-report-submit")
-          }
-          .frame(maxWidth: 620)
-          .frame(maxWidth: .infinity)
-          .padding(.horizontal, NexusSpacing.md)
-          .padding(.top, NexusSpacing.md)
-          .padding(.bottom, NexusSpacing.xl)
+        NexusFormBackground()
+        VStack(spacing: 0) {
+          navigationHeader
+          reportContent
+            .frame(minHeight: 0)
+            .clipped()
+          submitButton
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, NexusSpacing.md)
+            .padding(.vertical, NexusSpacing.sm)
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDismissesKeyboard(.interactively)
-        .accessibilityIdentifier("contact-report-scroll")
       }
-      .navigationTitle("Пожаловаться")
-      .modifier(CommunitiesInlineNavigationTitle())
       .tint(NexusColor.electricBlue)
+      #if os(iOS)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Отмена") { dismiss() }
-            .disabled(isSubmitting)
+        ToolbarItemGroup(placement: .keyboard) {
+          Spacer()
+          Button("Готово") { reasonIsFocused = false }
+            .frame(minHeight: NexusControlMetric.minimumTouch)
+            .accessibilityIdentifier("contact-report-keyboard-done")
         }
       }
+      .toolbar(.hidden, for: .navigationBar)
+      #endif
       .interactiveDismissDisabled(isSubmitting)
     }
-    .presentationDetents([.medium, .large])
+    .presentationDetents(
+      dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large],
+      selection: $selectedDetent
+    )
     .presentationDragIndicator(.visible)
+    .presentationBackground(.clear)
     #if os(iOS)
     .presentationCornerRadius(NexusRadius.panel)
     #endif
     .accessibilityIdentifier("contact-report-sheet")
+    .onChange(of: reasonIsFocused) { _, focused in
+      if focused { selectedDetent = .large }
+    }
+    .onChange(of: dynamicTypeSize, initial: true) { _, size in
+      if size.isAccessibilitySize { selectedDetent = .large }
+    }
+  }
+
+  private var reportContent: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: NexusSpacing.md) {
+        reportHeader
+
+        if let message = store.errorMessage {
+          CommunitiesFeedbackBanner(
+            message: message,
+            tone: .error,
+            dismiss: store.dismissMessages
+          )
+        }
+
+        reportReasonField
+        privacyGuidance
+      }
+      .frame(maxWidth: 620)
+      .frame(maxWidth: .infinity)
+      .padding(.horizontal, NexusSpacing.md)
+      .padding(.top, NexusSpacing.sm)
+      .padding(.bottom, NexusSpacing.md)
+    }
+    .scrollIndicators(.hidden)
+    .scrollBounceBehavior(.basedOnSize)
+    .scrollDismissesKeyboard(.interactively)
+    .accessibilityIdentifier("contact-report-scroll")
+  }
+
+  private var navigationHeader: some View {
+    HStack(alignment: .center, spacing: NexusSpacing.sm) {
+      Text("Пожаловаться")
+        .font(.headline)
+        .foregroundStyle(NexusColor.textPrimary)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityAddTraits(.isHeader)
+
+      Spacer(minLength: 0)
+
+      Button { dismiss() } label: {
+        NexusLiquidCapsule {
+          Group {
+            if dynamicTypeSize.isAccessibilitySize {
+              Image(systemName: "xmark")
+                .font(.system(size: 18, weight: .semibold))
+            } else {
+              Text("Отмена")
+                .font(.body.weight(.semibold))
+                .padding(.horizontal, NexusSpacing.md)
+            }
+          }
+            .frame(minWidth: NexusControlMetric.iconButton,
+                   minHeight: NexusControlMetric.iconButton)
+            .contentShape(Capsule())
+        }
+      }
+      .buttonStyle(NexusLiquidPressStyle())
+      .fixedSize(horizontal: true, vertical: false)
+      .disabled(isSubmitting)
+      .accessibilityLabel("Отмена")
+      .accessibilityIdentifier("contact-report-cancel")
+    }
+    .frame(maxWidth: 620)
+    .frame(maxWidth: .infinity)
+    .padding(.horizontal, NexusSpacing.md)
+    .padding(.top, NexusSpacing.sm)
+    .padding(.bottom, NexusSpacing.xs)
+  }
+
+  private var submitButton: some View {
+    Button {
+      submit()
+    } label: {
+      NexusLiquidCapsule {
+        ZStack {
+          HStack(spacing: NexusSpacing.xs) {
+            if !dynamicTypeSize.isAccessibilitySize {
+              Image(systemName: "paperplane.fill")
+                .accessibilityHidden(true)
+            }
+            Text("Отправить жалобу")
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          .opacity(isSubmitting ? 0 : 1)
+          if isSubmitting {
+            ProgressView()
+              .tint(.white)
+          }
+        }
+        .font(.headline)
+        .multilineTextAlignment(.center)
+        .foregroundStyle(canSubmit ? Color.white : NexusColor.textSecondary)
+        .padding(.horizontal, NexusSpacing.md)
+        .padding(.vertical, NexusSpacing.sm)
+        .frame(maxWidth: .infinity, minHeight: NexusControlMetric.regularHeight)
+        .background(canSubmit ? NexusColor.electricBlue : Color.clear, in: Capsule())
+        .contentShape(Capsule())
+      }
+    }
+    .buttonStyle(NexusLiquidPressStyle())
+    .disabled(!canSubmit || isSubmitting)
+    .accessibilityLabel("Отправить жалобу")
+    .accessibilityValue(isSubmitting ? "Отправляется" : "")
+    .accessibilityIdentifier("contact-report-submit")
   }
 
   private var reportHeader: some View {
@@ -1880,12 +1973,12 @@ private struct ContactReportView: View {
 
       VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
         Text("Жалоба на \(displayName)")
-          .font(.title3.weight(.semibold))
+          .font(.headline)
           .foregroundStyle(NexusColor.textPrimary)
-          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+          .fixedSize(horizontal: false, vertical: true)
 
         Text("Опишите, что произошло. Жалоба будет отправлена модераторам.")
-          .font(.subheadline)
+          .font(.footnote)
           .foregroundStyle(NexusColor.textSecondary)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -1899,34 +1992,37 @@ private struct ContactReportView: View {
       cornerRadius: 22,
       isInteractive: true
     ) {
-      ZStack(alignment: .topLeading) {
-        if reason.isEmpty {
-          Text("Опишите причину жалобы")
-            .font(.body)
-            .foregroundStyle(Color.secondary.opacity(0.72))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 8)
-            .allowsHitTesting(false)
-        }
+      VStack(alignment: .leading, spacing: NexusSpacing.xs) {
+        Text("Причина жалобы")
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(NexusColor.textPrimary)
+          .accessibilityHidden(true)
 
-        configuredReasonEditor
+        ZStack(alignment: .topLeading) {
+          if reason.isEmpty {
+            Text("Опишите причину жалобы")
+              .font(.body)
+              .foregroundStyle(NexusColor.textSecondary)
+              .padding(.horizontal, 5)
+              .padding(.vertical, 8)
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
+          }
+
+          configuredReasonEditor
+        }
+        // TextEditor has no intrinsic height inside a ScrollView. Bound the
+        // editing area while keeping its native scroll and Dynamic Type.
+        .frame(height: min(editorHeight, 240))
+
+        characterCounter
+          .frame(maxWidth: .infinity, alignment: .trailing)
       }
       .padding(NexusSpacing.sm)
-      .frame(
-        minHeight: dynamicTypeSize.isAccessibilitySize ? 176 : 146,
-        alignment: .topLeading
-      )
       .contentShape(
         RoundedRectangle(cornerRadius: 22, style: .continuous)
       )
       .onTapGesture { reasonIsFocused = true }
-    }
-    .onChange(of: reason) { _, value in
-      if value.count > CommunityReportReason.maximumLength {
-        reason = String(
-          value.prefix(CommunityReportReason.maximumLength)
-        )
-      }
     }
   }
 
@@ -1940,7 +2036,14 @@ private struct ContactReportView: View {
   }
 
   private var baseReasonEditor: some View {
-    TextEditor(text: $reason)
+    TextEditor(text: Binding(
+      get: { reason },
+      set: { proposed in
+        // Constrain the value before publishing state. Correcting it in
+        // onChange can lose the last correction during rapid native edits.
+        reason = String(proposed.prefix(CommunityReportReason.maximumLength))
+      }
+    ))
       .font(.body)
       .scrollContentBackground(.hidden)
       .focused($reasonIsFocused)
@@ -1949,22 +2052,6 @@ private struct ContactReportView: View {
         "Опишите нарушение, не указывая пароли и секретные данные"
       )
       .accessibilityIdentifier("contact-report-reason-field")
-  }
-
-  private var reportGuidance: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(spacing: NexusSpacing.sm) {
-        privacyGuidance
-        Spacer(minLength: NexusSpacing.sm)
-        characterCounter
-      }
-
-      VStack(alignment: .leading, spacing: NexusSpacing.xs) {
-        privacyGuidance
-        characterCounter
-          .frame(maxWidth: .infinity, alignment: .trailing)
-      }
-    }
   }
 
   private var privacyGuidance: some View {
@@ -1980,21 +2067,12 @@ private struct ContactReportView: View {
   private var characterCounter: some View {
     Text("\(reason.count)/\(CommunityReportReason.maximumLength)")
       .font(.caption.monospacedDigit())
-      .foregroundStyle(
-        reason.count >= CommunityReportReason.maximumLength
-          ? NexusColor.warning : NexusColor.textSecondary
-      )
+      .foregroundStyle(NexusColor.textSecondary)
       .contentTransition(.numericText())
       .accessibilityLabel(
         "Введено \(reason.count) из \(CommunityReportReason.maximumLength) символов"
       )
       .accessibilityIdentifier("contact-report-counter")
-  }
-
-  private var canvas: Color {
-    colorScheme == .dark
-      ? NexusColor.ink
-      : Color(red: 0.965, green: 0.972, blue: 0.985)
   }
 
   private var canSubmit: Bool {

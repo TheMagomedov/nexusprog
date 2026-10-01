@@ -186,7 +186,7 @@ struct AppNavigationRestorationPersistenceTests {
         #expect(try await reopened.appNavigationRestoration(
             accountID: accountID
         )?.payload == Data("migrated-route".utf8))
-        #expect(try rawUserVersion(at: fixture.path) == 10)
+        #expect(try rawUserVersion(at: fixture.path) == NexusDatabase.currentSchemaVersion)
     }
 
     @Test("SQLite enforces account, version, timestamp and payload bounds")

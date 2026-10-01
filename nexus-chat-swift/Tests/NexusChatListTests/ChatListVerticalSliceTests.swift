@@ -90,13 +90,16 @@ final class ChatListStoreTests: XCTestCase {
             refreshed: [:],
             refreshError: .offline
         )
+        var authoritativeCallbacks = 0
         let store = ChatListStore(
             accountID: accountID,
-            repository: repository
+            repository: repository,
+            authoritativeRefreshHandler: { authoritativeCallbacks += 1 }
         )
 
         let reconciled = await store.reconcileAuthoritatively()
         XCTAssertFalse(reconciled)
+        XCTAssertEqual(authoritativeCallbacks, 0, "Cached membership must not wake account senders")
         XCTAssertEqual(store.dataOrigin, .cache)
     }
 
@@ -107,16 +110,19 @@ final class ChatListStoreTests: XCTestCase {
             id: "remote",
             title: "Remote"
         )
+        var authoritativeCallbacks = 0
         let store = ChatListStore(
             accountID: accountID,
             repository: StubChatListRepository(
                 cached: [:],
                 refreshed: [.inbox: [remote]]
-            )
+            ),
+            authoritativeRefreshHandler: { authoritativeCallbacks += 1 }
         )
 
         let reconciled = await store.reconcileAuthoritatively()
         XCTAssertTrue(reconciled)
+        XCTAssertEqual(authoritativeCallbacks, 1)
         XCTAssertEqual(store.chats.map(\.chatID), [ChatID("remote")])
         XCTAssertEqual(store.dataOrigin, .remote)
     }

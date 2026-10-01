@@ -461,8 +461,8 @@ private struct ConversationReplyPresentation {
     let targetMessageID: String?
 }
 
-/// Floating controls own their glass surfaces. The timeline and wallpaper
-/// stay clear instead of acquiring a second, full-width shaded surface.
+/// Disable the native opaque edge scrim; the timeline applies its own narrow
+/// fade matched to the floating header and measured composer.
 private struct ConversationScrollEdgeStyle: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -678,6 +678,10 @@ public struct NexusConversationView: View {
 
     @State private var mediaPlaybackCoordinator = MediaPlaybackCoordinator()
     @State private var pendingAttachment: PendingFileAttachment?
+    @State private var inspectedAttachment: PendingFileAttachment?
+#if DEBUG && targetEnvironment(simulator)
+    @State private var hasInstalledPreviewAttachment = false
+#endif
     @State private var attachmentPreparation = ComposerAttachmentPreparation()
     @State private var showsFileImporter = false
     @State private var showsAttachmentPicker = false
@@ -989,6 +993,7 @@ public struct NexusConversationView: View {
             messageHaptics.prepare()
             seedTimelineMotionIfPossible()
             store.activatePresentation()
+            installPreviewAttachmentIfRequested()
             markVisibleIncomingRead(timelineMessageFrames)
             if accessoryMachine.surface == .attachment {
                 showsAttachmentPicker = true
@@ -1036,6 +1041,7 @@ public struct NexusConversationView: View {
             reconcileTimelineMotion(with: identifiers)
         }
         .onChange(of: store.phase) { _, phase in
+            installPreviewAttachmentIfRequested()
             guard phase == .empty, store.messages.isEmpty else { return }
             hasSeededTimelineMotion = true
         }
@@ -1123,15 +1129,19 @@ public struct NexusConversationView: View {
                     showsVideoNoteRecorder = true
                 }
             )
-            .presentationDetents([
-                .height(NexusConversationMetric.attachmentInspectorHeight),
-                .medium,
-            ])
+            .presentationDetents(dynamicTypeSize.isAccessibilitySize
+                ? [.large]
+                : [.height(NexusConversationMetric.attachmentInspectorHeight),
+                   .medium, .large])
             .presentationDragIndicator(.visible)
 #if os(iOS)
             .presentationCornerRadius(NexusConversationMetric.emojiPanelRadius)
             .presentationBackground(.clear)
 #endif
+        }
+        .sheet(item: $inspectedAttachment) { attachment in
+            SelectedAttachmentInspectionSheet(attachment: attachment, copy: copy)
+                .presentationDetents([.large])
         }
         .sheet(isPresented: $showsVoiceRecorder) {
             VoiceRecordingSheet(copy: copy) { draft in
@@ -2491,6 +2501,11 @@ public struct NexusConversationView: View {
                 // Keep scrolling messages out of the status area. Wallpaper
                 // and floating controls remain independent of this clipping.
                 .clipped()
+                .modifier(ConversationTimelineEdgeFade(
+                    viewportHeight: timelineViewportHeight,
+                    topClearance: timelineTopClearance,
+                    bottomClearance: timelineBottomClearance
+                ))
                 .scrollDismissesKeyboard(.interactively)
                 .modifier(ConversationTimelineScrollAnchor())
                 .onPreferenceChange(
@@ -3246,6 +3261,7 @@ public struct NexusConversationView: View {
     private var conversationIsLocallyObscured: Bool {
         !conversationHostIsVisible
             || showsAttachmentPicker
+            || inspectedAttachment != nil
             || showsVoiceRecorder
             || showsVideoNoteRecorder
             || editingMessage != nil
@@ -3545,9 +3561,17 @@ public struct NexusConversationView: View {
             alignment: .leading,
             spacing: NexusConversationMetric.writeBarAccessorySpacing
         ) {
+            ConversationOutboxStatus(
+                notice: .resolve(connectivity: store.connectivity, outbox: store.outbox),
+                copy: copy
+            )
+            .padding(.horizontal, NexusConversationMetric.writeBarHorizontalInset)
+
             if let pendingAttachment {
                 PendingAttachmentRow(
                     attachment: pendingAttachment,
+                    isPreparing: attachmentPreparation.owns(pendingAttachment.id),
+                    inspect: inspectPendingAttachment,
                     remove: discardPendingAttachment,
                     copy: copy
                 )
@@ -4822,6 +4846,33 @@ public struct NexusConversationView: View {
         }
     }
 
+    private func installPreviewAttachmentIfRequested() {
+#if DEBUG && targetEnvironment(simulator)
+        guard !hasInstalledPreviewAttachment, pendingAttachment == nil,
+              store.phase == .ready || store.phase == .empty
+        else { return }
+        hasInstalledPreviewAttachment = true
+        do {
+            guard let attachment = try SelectedAttachmentPreviewFixture.makeIfRequested() else {
+                return
+            }
+            installPendingAttachment(attachment)
+            store.draft = "Подпись к вложению"
+        } catch {
+            store.presentLocalError(AttachmentDraftStager.errorCopy(error))
+        }
+#endif
+    }
+
+    private func inspectPendingAttachment() {
+        guard let pendingAttachment,
+              !attachmentPreparation.owns(pendingAttachment.id)
+        else { return }
+        isComposerFocused = false
+        mediaPlaybackCoordinator.stopAll()
+        inspectedAttachment = pendingAttachment
+    }
+
     private func discardPendingAttachment() {
         guard let pendingAttachment else { return }
         attachmentPreparation.selectionRemoved(
@@ -5270,27 +5321,18 @@ private struct ConversationUnreadSeparator: View {
     let copy: (String, String) -> String
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             separatorLine
-            Text(copy(
-                "Непрочитанные · \(count)",
-                "Unread · \(count)"
-            ))
-            .font(.caption2.monospacedDigit().weight(.bold))
-            .foregroundStyle(NexusColor.unreadBadgeText)
-            .padding(.horizontal, 9)
-            .frame(minHeight: 26)
-            .background(
-                NexusColor.unreadBadge,
-                in: Capsule(style: .continuous)
-            )
-            .overlay {
-                Capsule(style: .continuous)
-                    .stroke(
-                        NexusColor.unreadBadge.opacity(0.72),
-                        lineWidth: 0.5
-                    )
+            NexusLiquidCapsule {
+                Text(copy("Непрочитанные · \(count)", "Unread · \(count)"))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(NexusColor.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
             }
+            .layoutPriority(1)
             separatorLine
         }
         .padding(.horizontal, 14)
@@ -5301,7 +5343,7 @@ private struct ConversationUnreadSeparator: View {
 
     private var separatorLine: some View {
         Capsule(style: .continuous)
-            .fill(NexusColor.unreadBadge.opacity(0.72))
+            .fill(NexusColor.textSecondary.opacity(0.25))
             .frame(maxWidth: .infinity)
             .frame(height: 1)
     }
@@ -7250,297 +7292,6 @@ private struct ConversationHighlightedSearchText: View {
     }
 }
 
-private struct ForwardMessageSheet: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    @Bindable var store: MessagingStore
-    let copy: (String, String) -> String
-
-    @State private var forwardingTargetID: ChatID?
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                canvas.ignoresSafeArea()
-                content
-            }
-            .accessibilityIdentifier("forward-message-sheet")
-            .navigationTitle(copy("Переслать", "Forward"))
-#if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-#endif
-            .searchable(
-                text: $store.forwardSearchQuery,
-                prompt: copy("Поиск чата", "Search chats")
-            )
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(copy("Отмена", "Cancel"), action: store.cancelForward)
-                        .disabled(store.isForwarding)
-                }
-            }
-            .onChange(of: store.isForwarding) { _, isForwarding in
-                guard !isForwarding else { return }
-                withAnimation(
-                    NexusMotion.resolved(
-                        .quick,
-                        reduceMotion: reduceMotion
-                    )
-                ) {
-                    forwardingTargetID = nil
-                }
-            }
-        }
-        .tint(NexusColor.electricBlue)
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if store.isLoadingForwardTargets {
-            VStack(spacing: NexusSpacing.sm) {
-                ProgressView().tint(NexusColor.loadingIndicator)
-                    .controlSize(.regular)
-                    .tint(NexusColor.loadingIndicator)
-                Text(copy("Загружаем чаты…", "Loading chats…"))
-                    .font(.subheadline)
-                    .foregroundStyle(NexusColor.textSecondary)
-            }
-        } else if store.visibleForwardTargets.isEmpty {
-            ContentUnavailableView {
-                Label(
-                    emptyTitle,
-                    systemImage: store.errorMessage == nil
-                        ? "paperplane" : "wifi.exclamationmark"
-                )
-            } description: {
-                Text(emptyDescription)
-            } actions: {
-                if store.forwardSearchQuery.isEmpty {
-                    Button(
-                        copy("Повторить", "Retry"),
-                        action: store.reloadForwardTargets
-                    )
-                    .disabled(store.isForwarding)
-                }
-            }
-        } else {
-            List {
-                if let errorMessage = store.errorMessage {
-                    forwardingErrorNotice(errorMessage)
-                }
-
-                ForEach(store.visibleForwardTargets) { target in
-                    forwardTargetButton(target)
-                }
-            }
-            .listStyle(.plain)
-            .environment(\.defaultMinListRowHeight, 0)
-            .scrollContentBackground(.hidden)
-            .contentMargins(.top, 4, for: .scrollContent)
-        }
-    }
-
-    private func forwardTargetButton(
-        _ target: MessagingForwardTarget
-    ) -> some View {
-        Button {
-            guard !store.isForwarding else { return }
-            withAnimation(
-                NexusMotion.resolved(.quick, reduceMotion: reduceMotion)
-            ) {
-                forwardingTargetID = target.id
-            }
-            store.forward(to: target)
-        } label: {
-            HStack(spacing: 10) {
-                targetAvatar(target)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(target.title)
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(NexusColor.textPrimary)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                    Text(kindTitle(target.kind))
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(NexusColor.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                ZStack {
-                    if store.isForwarding,
-                       forwardingTargetID == target.id
-                    {
-                        ProgressView().tint(NexusColor.loadingIndicator)
-                            .controlSize(.small)
-                            .tint(NexusColor.loadingIndicator)
-                            .transition(.opacity.combined(
-                                with: .scale(scale: 0.86)
-                            ))
-                    } else {
-                        Image(systemName: "paperplane")
-                            .font(.system(size: 16, weight: .semibold))
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(NexusColor.electricBlue)
-                            .transition(.opacity.combined(
-                                with: .scale(scale: 0.86)
-                            ))
-                    }
-                }
-                .frame(
-                    width: NexusControlMetric.minimumTouch,
-                    height: NexusControlMetric.minimumTouch
-                )
-                .accessibilityHidden(true)
-            }
-            .padding(.leading, NexusSpacing.md)
-            .padding(.trailing, NexusSpacing.sm)
-            .frame(
-                minHeight: dynamicTypeSize.isAccessibilitySize ? 64 : 52
-            )
-            .contentShape(Rectangle())
-            .overlay(alignment: .bottomLeading) {
-                Rectangle()
-                    .fill(NexusColor.separator)
-                    .frame(height: 0.5)
-                    .padding(.leading, 68)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .opacity(
-                store.isForwarding
-                    && forwardingTargetID != target.id ? 0.46 : 1
-            )
-        }
-        .buttonStyle(ForwardTargetRowPressStyle())
-        .disabled(store.isForwarding)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .accessibilityIdentifier(
-            "forward-target-\(target.chatID.rawValue)"
-        )
-        .accessibilityValue(
-            store.isForwarding && forwardingTargetID == target.id
-                ? copy("Отправляется", "Sending") : ""
-        )
-    }
-
-    private func targetAvatar(
-        _ target: MessagingForwardTarget
-    ) -> some View {
-        ZStack {
-            Circle()
-                .fill(NexusColor.electricBlue.opacity(
-                    colorScheme == .dark ? 0.16 : 0.10
-                ))
-            Image(systemName: icon(for: target.kind))
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(NexusColor.electricBlue)
-        }
-        .frame(width: 42, height: 42)
-        .accessibilityHidden(true)
-    }
-
-    private func forwardingErrorNotice(_ message: String) -> some View {
-        Label {
-            Text(message)
-                .font(.footnote)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: "exclamationmark.triangle.fill")
-        }
-        .foregroundStyle(NexusColor.danger)
-        .padding(.horizontal, NexusSpacing.sm)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            NexusColor.danger.opacity(0.09),
-            in: RoundedRectangle(
-                cornerRadius: NexusRadius.compact,
-                style: .continuous
-            )
-        )
-        .listRowInsets(EdgeInsets(
-            top: NexusSpacing.xs,
-            leading: NexusSpacing.md,
-            bottom: NexusSpacing.xs,
-            trailing: NexusSpacing.md
-        ))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .accessibilityIdentifier("forward-message-error")
-    }
-
-    private var emptyTitle: String {
-        if store.errorMessage != nil {
-            return copy("Не удалось загрузить чаты", "Unable to load chats")
-        }
-        return store.forwardSearchQuery.isEmpty
-            ? copy("Нет доступных чатов", "No available chats")
-            : copy("Ничего не найдено", "No results")
-    }
-
-    private var emptyDescription: String {
-        if let errorMessage = store.errorMessage {
-            return errorMessage
-        }
-        if !store.forwardSearchQuery.isEmpty {
-            return copy(
-                "Попробуйте изменить запрос.",
-                "Try a different search."
-            )
-        }
-        return copy(
-            "Секретные и недоступные для публикации чаты скрыты.",
-            "Secret and read-only chats are hidden."
-        )
-    }
-
-    private var canvas: Color {
-        colorScheme == .dark ? .black : .white
-    }
-
-    private func icon(for kind: ChatKind) -> String {
-        switch kind {
-        case .personal: "person.fill"
-        case .group: "person.2.fill"
-        case .channel: "megaphone.fill"
-        case .saved: "bookmark.fill"
-        default: "bubble.left.fill"
-        }
-    }
-
-    private func kindTitle(_ kind: ChatKind) -> String {
-        switch kind {
-        case .personal: copy("Личный чат", "Private chat")
-        case .group: copy("Группа", "Group")
-        case .channel: copy("Канал", "Channel")
-        case .saved: copy("Избранное", "Saved messages")
-        default: copy("Чат", "Chat")
-        }
-    }
-}
-
-private struct ForwardTargetRowPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.78 : 1)
-            .background(Color.primary.opacity(
-                configuration.isPressed ? 0.045 : 0
-            ))
-            .animation(
-                NexusLiquidMotion.press(reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
-    }
-}
-
 private struct StructuredMessageContent: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -9008,239 +8759,6 @@ private enum EmojiCategory: String, CaseIterable, Identifiable {
             .split(whereSeparator: { $0.isWhitespace })
             .map(String.init)
             .filter { seen.insert($0).inserted }
-    }
-}
-
-private struct AttachmentPickerSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
-    let capabilities: MessagingCapabilityPolicy
-    let copy: (String, String) -> String
-    let choosePhoto: () -> Void
-    let chooseDocument: () -> Void
-    let chooseVoice: () -> Void
-    let chooseVideoNote: () -> Void
-
-    var body: some View {
-        ZStack {
-            sheetBackground.ignoresSafeArea()
-
-            VStack(spacing: 14) {
-                attachmentHeader
-                    .nexusStaggeredEntrance(index: 0, offset: 7)
-
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 10),
-                        GridItem(.flexible(), spacing: 10),
-                    ],
-                    spacing: 10
-                ) {
-#if canImport(PhotosUI)
-                    if capabilities.allows(.photo)
-                        || capabilities.allows(.video)
-                    {
-                        attachmentAction(
-                            title: copy("Фото и видео", "Photos & videos"),
-                            subtitle: copy("Медиатека", "Photo library"),
-                            systemName: "photo.on.rectangle.angled",
-                            action: choosePhoto
-                        )
-                        .accessibilityHint(copy(
-                            "Открывает системный выбор без доступа ко всей медиатеке",
-                            "Opens the system picker without reading the whole library"
-                        ))
-                    }
-#endif
-                    if capabilities.allows(.document) {
-                        attachmentAction(
-                            title: copy("Файл", "File"),
-                            subtitle: copy("Документ", "Document"),
-                            systemName: "doc.fill",
-                            action: chooseDocument
-                        )
-                    }
-                    if capabilities.allows(.voice) {
-                        attachmentAction(
-                            title: copy("Голос", "Voice"),
-                            subtitle: copy("Записать", "Record"),
-                            systemName: "waveform",
-                            action: chooseVoice
-                        )
-                    }
-                    if capabilities.allows(.videoNote) {
-                        attachmentAction(
-                            title: copy("Кружок", "Video note"),
-                            subtitle: copy("Камера", "Camera"),
-                            systemName: "video.fill",
-                            action: chooseVideoNote
-                        )
-                    }
-                }
-                .nexusStaggeredEntrance(index: 1, offset: 9)
-                .padding(.horizontal, 18)
-
-                Label(
-                    copy(
-                        "Вы отправляете только выбранный файл",
-                        "Only the file you choose is shared"
-                    ),
-                    systemImage: "lock.shield"
-                )
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(NexusColor.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 22)
-                .nexusStaggeredEntrance(index: 2, offset: 7)
-
-                Spacer(minLength: 8)
-            }
-            .padding(.top, 4)
-            .padding(.bottom, 12)
-        }
-    }
-
-    @ViewBuilder
-    private var sheetBackground: some View {
-        if reduceTransparency {
-            colorScheme == .dark
-                ? Color(red: 0.08, green: 0.09, blue: 0.10)
-                : Color(red: 0.97, green: 0.97, blue: 0.98)
-        } else {
-            Color.clear
-        }
-    }
-
-    private var attachmentHeader: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(copy("Вложения", "Attachments"))
-                    .font(.system(size: 20, weight: .bold))
-                Text(copy(
-                    "Что отправить в чат?",
-                    "What would you like to send?"
-                ))
-                .font(.system(size: 13))
-                .foregroundStyle(NexusColor.textSecondary)
-            }
-
-            Spacer(minLength: 0)
-
-            Button(action: dismiss.callAsFunction) {
-                NexusLiquidOrb {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(NexusColor.textPrimary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-            }
-            .buttonStyle(NexusLiquidPressStyle())
-            .accessibilityLabel(copy("Закрыть", "Close"))
-        }
-        .padding(.horizontal, 18)
-        .frame(height: NexusConversationMetric.attachmentHeaderHeight)
-    }
-
-    private func attachmentAction(
-        title: String,
-        subtitle: String,
-        systemName: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            NexusLiquidPanel(cornerRadius: 24) {
-                HStack(spacing: 12) {
-                    Image(systemName: systemName)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(NexusColor.textPrimary)
-                        .frame(width: 44, height: 44)
-                        .background(
-                            Color.primary.opacity(0.09),
-                            in: RoundedRectangle(
-                                cornerRadius: 15,
-                                style: .continuous
-                            )
-                        )
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(NexusColor.textPrimary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-                        Text(subtitle)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(NexusColor.textSecondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity)
-                .frame(height: NexusConversationMetric.attachmentActionHeight)
-                .contentShape(Rectangle())
-            }
-        }
-        .buttonStyle(NexusLiquidPressStyle())
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title), \(subtitle)")
-    }
-}
-
-private struct PendingAttachmentRow: View {
-    let attachment: PendingFileAttachment
-    let remove: () -> Void
-    let copy: (String, String) -> String
-
-    var body: some View {
-        HStack(spacing: NexusSpacing.sm) {
-            Image(systemName: icon)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(NexusColor.cyan)
-                .frame(width: 38, height: 38)
-                .background(NexusColor.electricBlue.opacity(0.14), in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(attachment.fileName)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                Text(ByteCountFormatter.string(
-                    fromByteCount: attachment.byteCount,
-                    countStyle: .file
-                ))
-                .font(.caption)
-                .foregroundStyle(NexusColor.textSecondary)
-            }
-            Spacer(minLength: 0)
-            Button(action: remove) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title3)
-                    .symbolRenderingMode(.hierarchical)
-                    .frame(
-                        width: NexusControlMetric.minimumTouch,
-                        height: NexusControlMetric.minimumTouch
-                    )
-                    .contentShape(Circle())
-            }
-            .buttonStyle(NexusLiquidPressStyle())
-            .accessibilityLabel(copy("Убрать вложение", "Remove attachment"))
-        }
-        .padding(NexusSpacing.xs)
-        .background(Color.primary.opacity(0.055), in: RoundedRectangle(
-            cornerRadius: NexusRadius.compact,
-            style: .continuous
-        ))
-    }
-
-    private var icon: String {
-        switch attachment.kind {
-        case .photo: "photo.fill"
-        case .video, .videoNote: "video.fill"
-        case .document: "doc.fill"
-        case .voice: "waveform"
-        }
     }
 }
 
@@ -13436,44 +12954,12 @@ private enum NativePhotoLibrarySaver {
 }
 
 #if canImport(QuickLook) && canImport(UIKit)
-private struct OrdinaryDocumentPreviewSheet: UIViewControllerRepresentable {
+private struct OrdinaryDocumentPreviewSheet: View {
     let document: OrdinaryDocumentPreview
     let copy: (String, String) -> String
 
-    func makeCoordinator() -> Coordinator { Coordinator(url: document.url) }
-
-    func makeUIViewController(context: Context) -> QLPreviewController {
-        let controller = QLPreviewController()
-        controller.dataSource = context.coordinator
-        controller.navigationItem.title = copy("Документ", "Document")
-        return controller
-    }
-
-    func updateUIViewController(
-        _ controller: QLPreviewController,
-        context: Context
-    ) {
-        context.coordinator.url = document.url
-        controller.reloadData()
-    }
-
-    final class Coordinator: NSObject, QLPreviewControllerDataSource {
-        var url: URL
-        init(url: URL) { self.url = url }
-        func numberOfPreviewItems(
-            in controller: QLPreviewController
-        ) -> Int {
-            _ = controller
-            return 1
-        }
-        func previewController(
-            _ controller: QLPreviewController,
-            previewItemAt index: Int
-        ) -> QLPreviewItem {
-            _ = controller
-            _ = index
-            return url as NSURL
-        }
+    var body: some View {
+        LocalAttachmentFilePreview(url: document.url, title: copy("Документ", "Document"))
     }
 }
 #else

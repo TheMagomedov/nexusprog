@@ -19,7 +19,6 @@ enum ProfileEditorMetrics {
 }
 
 public struct ProfileEditorView: View {
-  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   private let dismiss: () -> Void
@@ -37,7 +36,7 @@ public struct ProfileEditorView: View {
 
   public var body: some View {
     ZStack {
-      editorBackground.ignoresSafeArea()
+      NexusFormBackground()
       VStack(spacing: 0) {
         editorNavigationBar
         ScrollView {
@@ -55,6 +54,7 @@ public struct ProfileEditorView: View {
           .padding(.bottom, 36)
         }
         .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("profile-editor-scroll")
       }
     }
     .modifier(ProfileEditorNavigationBarVisibility())
@@ -85,7 +85,7 @@ public struct ProfileEditorView: View {
           ViewThatFits(in: .horizontal) {
             editorNavigationActions(minimumSpacing: 12)
             VStack(spacing: 8) {
-              editorNavigationButton("Отмена", action: cancel)
+              editorCancelButton
               editorDoneButton
             }
             .frame(maxWidth: .infinity)
@@ -116,16 +116,22 @@ public struct ProfileEditorView: View {
 
   private func editorNavigationActions(minimumSpacing: CGFloat) -> some View {
     HStack(spacing: 12) {
-      editorNavigationButton("Отмена", action: cancel)
+      editorCancelButton
       Spacer(minLength: minimumSpacing)
       editorDoneButton
     }
+  }
+
+  private var editorCancelButton: some View {
+    editorNavigationButton("Отмена", action: cancel)
+      .accessibilityIdentifier("profile-editor-cancel")
   }
 
   private var editorDoneButton: some View {
     editorNavigationButton("Готово", action: saveAndDismiss)
       .disabled(!canSaveProfile)
       .opacity(canSaveProfile ? 1 : 0.48)
+      .accessibilityIdentifier("profile-editor-done")
   }
 
   private var canSaveProfile: Bool {
@@ -153,9 +159,12 @@ public struct ProfileEditorView: View {
           .padding(.horizontal, 16)
           .frame(
             minWidth: ProfileEditorMetrics.navigationButtonMinWidth,
-            minHeight: NexusControlMetric.minimumTouch
+            minHeight: NexusControlMetric.iconButton
           )
       }
+      .contentShape(Capsule())
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(title)
     }
     .buttonStyle(NexusLiquidPressStyle())
   }
@@ -213,32 +222,34 @@ public struct ProfileEditorView: View {
   }
 
   private var nameAndBioGroup: some View {
-    NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
-      VStack(spacing: 0) {
-        ProfileEditorTextRow(
-          title: "Имя",
-          systemImage: "person.fill",
-          text: $store.displayNameDraft,
-          kind: .displayName
-        )
-        .disabled(!store.capabilities.displayNameEditing.isAvailable)
-        ProfileEditorDivider()
-        ProfileEditorTextRow(
-          title: "О себе",
-          systemImage: "text.alignleft",
-          text: $store.bioDraft,
-          kind: .standard,
-          axis: .vertical
-        )
+    VStack(alignment: .leading, spacing: 8) {
+      NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
+        VStack(spacing: 0) {
+          ProfileEditorTextRow(
+            title: "Имя",
+            systemImage: "person.fill",
+            text: $store.displayNameDraft,
+            kind: .displayName,
+            accessibilityIdentifier: "profile-editor-name"
+          )
+          .disabled(!store.capabilities.displayNameEditing.isAvailable)
+          ProfileEditorDivider()
+          ProfileEditorTextRow(
+            title: "О себе",
+            systemImage: "text.alignleft",
+            text: $store.bioDraft,
+            kind: .standard,
+            axis: .vertical,
+            accessibilityIdentifier: "profile-editor-bio"
+          )
+        }
       }
-    }
-    .overlay(alignment: .bottomLeading) {
       if let reason = store.capabilities.displayNameEditing.unavailableReason {
         Text(reason)
-          .font(.caption2)
-          .foregroundStyle(NexusColor.warning)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
           .padding(.horizontal, 18)
-          .offset(y: 19)
       }
     }
   }
@@ -250,7 +261,8 @@ public struct ProfileEditorView: View {
           title: "Имя пользователя",
           systemImage: "at",
           text: $store.usernameDraft,
-          kind: .username
+          kind: .username,
+          accessibilityIdentifier: "profile-editor-username"
         )
         if let email = store.profile?.email, !email.isEmpty {
           ProfileEditorDivider()
@@ -259,6 +271,7 @@ public struct ProfileEditorView: View {
             value: email,
             systemImage: "envelope.fill"
           )
+          .accessibilityIdentifier("profile-editor-email")
         }
       }
     }
@@ -271,14 +284,20 @@ public struct ProfileEditorView: View {
           title: "Статус",
           systemImage: "face.smiling.fill",
           text: $store.statusDraft,
-          kind: .standard
+          kind: .standard,
+          accessibilityIdentifier: "profile-editor-status"
         )
       }
-      HStack {
+      let layout = dynamicTypeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+      layout {
         Text("Пустое поле удалит статус")
-        Spacer()
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
         Text("\(store.statusDraft.count)/\(ProfileInputPolicy.maximumStatusLength)")
           .monospacedDigit()
+          .fixedSize()
           .foregroundStyle(
             store.statusDraft.count > ProfileInputPolicy.maximumStatusLength
               ? NexusColor.danger : .secondary
@@ -288,12 +307,6 @@ public struct ProfileEditorView: View {
       .foregroundStyle(.secondary)
       .padding(.horizontal, 16)
     }
-  }
-
-  private var editorBackground: Color {
-    colorScheme == .dark
-      ? NexusColor.ink
-      : Color(red: 0.96, green: 0.97, blue: 0.99)
   }
 
   private func cancel() {
@@ -424,21 +437,37 @@ private struct ProfileEditorTextRow: View {
   @Binding var text: String
   let kind: NexusInputKind
   var axis: Axis = .horizontal
+  let accessibilityIdentifier: String
 
   var body: some View {
-    HStack(alignment: axis == .vertical ? .top : .center, spacing: 13) {
+    HStack(alignment: .top, spacing: 13) {
       Image(systemName: systemImage)
         .font(.system(size: 17, weight: .medium))
         .foregroundStyle(NexusColor.electricBlue)
         .frame(width: 24)
-        .padding(.top, axis == .vertical ? 3 : 0)
+        .padding(.top, 3)
         .accessibilityHidden(true)
-      configuredField
-        .lineLimit(axis == .vertical ? 4 : 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      VStack(alignment: .leading, spacing: 5) {
+        Text(title)
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityHidden(true)
+        configuredField
+          .font(.body)
+          .lineLimit(axis == .vertical ? 4 : 1)
+          .frame(
+            maxWidth: .infinity,
+            minHeight: NexusControlMetric.minimumTouch,
+            alignment: .leading
+          )
+          .contentShape(Rectangle())
+          .accessibilityLabel(title)
+          .accessibilityIdentifier(accessibilityIdentifier)
+      }
     }
     .padding(.horizontal, 18)
-    .padding(.vertical, 8)
+    .padding(.vertical, 12)
     .frame(minHeight: ProfileEditorMetrics.rowMinHeight)
   }
 
@@ -482,21 +511,27 @@ private struct ProfileEditorReadOnlyRow: View {
   let systemImage: String
 
   var body: some View {
-    HStack(spacing: 13) {
+    HStack(alignment: .top, spacing: 13) {
       Image(systemName: systemImage)
         .font(.system(size: 17, weight: .medium))
         .foregroundStyle(NexusColor.electricBlue)
         .frame(width: 24)
+        .padding(.top, 3)
         .accessibilityHidden(true)
-      Text(title)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      Text(value)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.72)
+      VStack(alignment: .leading, spacing: 5) {
+        Text(title)
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+        Text(value)
+          .font(.body)
+          .fixedSize(horizontal: false, vertical: true)
+          .textSelection(.enabled)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .font(.body)
     .padding(.horizontal, 18)
+    .padding(.vertical, 14)
     .frame(minHeight: ProfileEditorMetrics.rowMinHeight)
     .accessibilityElement(children: .combine)
   }
@@ -512,6 +547,7 @@ private struct ProfileEditorDivider: View {
 }
 
 public struct ActiveSessionsView: View {
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   @State private var confirmsRevokeOthers = false
 
@@ -561,7 +597,7 @@ public struct ActiveSessionsView: View {
       if store.sessions.isEmpty {
         ProfileStatusPanel(
           title: "Активных сессий нет",
-          message: "Сервер вернул пустой список устройств",
+          message: "Здесь появятся устройства, на которых выполнен вход в Nexus",
           systemImage: "laptopcomputer.slash"
         )
       } else {
@@ -585,6 +621,7 @@ public struct ActiveSessionsView: View {
                 }
                 Spacer()
               }
+              .frame(minHeight: NexusControlMetric.minimumTouch)
             }
             .disabled(store.isRevokingOtherSessions)
           }
@@ -605,7 +642,10 @@ public struct ActiveSessionsView: View {
   }
 
   private func sessionRow(_ session: ActiveSession) -> some View {
-    HStack(spacing: NexusSpacing.sm) {
+    HStack(
+      alignment: dynamicTypeSize.isAccessibilitySize ? .top : .center,
+      spacing: NexusSpacing.sm
+    ) {
       let tint = session.isCurrent ? NexusColor.success : NexusColor.cyan
       Image(systemName: sessionIcon(session.deviceType))
         .font(.headline.weight(.semibold))
@@ -626,44 +666,47 @@ public struct ActiveSessionsView: View {
             ? "Неизвестное устройство" : session.deviceName
         )
         .font(.body.weight(.semibold))
-        .lineLimit(2)
+        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+        .fixedSize(horizontal: false, vertical: true)
         Text(sessionSubtitle(session))
           .font(.caption)
           .foregroundStyle(.secondary)
-          .lineLimit(2)
+          .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+          .fixedSize(horizontal: false, vertical: true)
         if !session.ipAddress.isEmpty {
           Text(session.ipAddress)
             .font(.caption2.monospaced())
             .foregroundStyle(.tertiary)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if session.isCurrent && dynamicTypeSize.isAccessibilitySize {
+          currentSessionBadge
         }
       }
       .accessibilityElement(children: .combine)
 
       Spacer(minLength: NexusSpacing.xs)
 
-      if session.isCurrent {
-        Text("Текущая")
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(NexusColor.success)
-          .padding(.horizontal, 8)
-          .frame(minHeight: 28)
-          .background(NexusColor.success.opacity(0.12), in: Capsule())
-      } else {
+      if session.isCurrent && !dynamicTypeSize.isAccessibilitySize {
+        currentSessionBadge
+      } else if !session.isCurrent {
         Button(role: .destructive) {
           store.revokeSession(session)
         } label: {
-          if store.revokingSessionIDs.contains(session.id) {
-            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
-          } else {
-            Image(systemName: "xmark.shield.fill")
+          Group {
+            if store.revokingSessionIDs.contains(session.id) {
+              ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
+            } else {
+              Image(systemName: "xmark.shield.fill")
+            }
           }
+          .frame(
+            minWidth: NexusControlMetric.minimumTouch,
+            minHeight: NexusControlMetric.minimumTouch
+          )
+          .contentShape(Rectangle())
         }
         .buttonStyle(.bordered)
-        .frame(
-          minWidth: NexusControlMetric.minimumTouch,
-          minHeight: NexusControlMetric.minimumTouch
-        )
         .disabled(store.revokingSessionIDs.contains(session.id))
         .accessibilityLabel("Завершить сессию")
         .accessibilityHint(session.deviceName)
@@ -672,6 +715,16 @@ public struct ActiveSessionsView: View {
     .padding(.horizontal, NexusSpacing.xs)
     .padding(.vertical, 8)
     .frame(minHeight: 68)
+  }
+
+  private var currentSessionBadge: some View {
+    Text("Текущая")
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(NexusColor.success)
+      .padding(.horizontal, 8)
+      .padding(.vertical, 4)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(NexusColor.success.opacity(0.12), in: Capsule())
   }
 
   private func sessionSubtitle(_ session: ActiveSession) -> String {
@@ -734,6 +787,7 @@ public struct ActiveSessionsView: View {
 }
 
 public struct PrivacySettingsView: View {
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   @State private var confirmsReset = false
 
@@ -771,7 +825,7 @@ public struct PrivacySettingsView: View {
     case .idle, .loading:
       ProfileStatusPanel(
         title: "Загружаем приватность",
-        message: "Получаем серверные настройки",
+        message: "Обновляем настройки доступа к вашим данным",
         systemImage: "hand.raised.fill",
         showsProgress: true
       )
@@ -851,18 +905,31 @@ public struct PrivacySettingsView: View {
             )
           )
           .accessibilityHidden(true)
-        Text(category.title)
-          .font(.system(size: 17, weight: .regular))
-          .foregroundStyle(.primary)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(category.title)
+            .font(.body)
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+          if dynamicTypeSize.isAccessibilitySize {
+            Text(settings[category].title)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
         Spacer(minLength: NexusSpacing.sm)
-        Text(settings[category].title)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+        if !dynamicTypeSize.isAccessibilitySize {
+          Text(settings[category].title)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.trailing)
+        }
       }
+      .frame(minHeight: 50)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .frame(minHeight: 50)
     .accessibilityElement(children: .combine)
     .accessibilityHint("Изменяет видимость")
   }
@@ -1509,7 +1576,7 @@ public struct ProfileDataSettingsView: View {
       Section {
         ProfileInlineNotice(
           message:
-            "Nexus удаляет только данные, которые явно передал владелец хранилища. Документы пользователя не считаются кэшем автоматически.",
+            "Можно очистить доступные категории данных. Документы и медиа не удаляются автоматически.",
           tint: NexusColor.warning,
           systemImage: "externaldrive.badge.shield.half.filled"
         )
@@ -1528,7 +1595,7 @@ public struct ProfileDataSettingsView: View {
       Button("Отмена", role: .cancel) {}
       Button("Очистить", role: .destructive, action: store.clearAllData)
     } message: {
-      Text("Будут удалены только категории, помеченные владельцами как очищаемые.")
+      Text("Будут удалены данные из всех доступных для очистки категорий.")
     }
   }
 
@@ -1538,7 +1605,7 @@ public struct ProfileDataSettingsView: View {
     case .idle, .loading:
       ProfileStatusPanel(
         title: "Считаем объём",
-        message: "Запрашиваем размеры у владельцев хранилищ",
+        message: "Проверяем, сколько места занимают данные Nexus",
         systemImage: "internaldrive",
         showsProgress: true
       )
@@ -1606,11 +1673,18 @@ public struct ProfileDataSettingsView: View {
         Button(role: .destructive) {
           store.clearData(item.category)
         } label: {
-          if store.clearingDataCategories.contains(item.category) {
-            ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
-          } else {
-            Image(systemName: "trash")
+          Group {
+            if store.clearingDataCategories.contains(item.category) {
+              ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
+            } else {
+              Image(systemName: "trash")
+            }
           }
+          .frame(
+            minWidth: NexusControlMetric.minimumTouch,
+            minHeight: NexusControlMetric.minimumTouch
+          )
+          .contentShape(Rectangle())
         }
         .buttonStyle(.bordered)
         .accessibilityLabel("Очистить \(item.category.title)")

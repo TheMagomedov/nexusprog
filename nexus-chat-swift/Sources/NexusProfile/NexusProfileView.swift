@@ -605,8 +605,9 @@ public struct ProfileSettingsRow: View {
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
         Text(title)
-          .font(.system(size: 17, weight: .regular))
+          .font(.body)
           .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
         // The reference settings list is deliberately one-line at regular
         // Dynamic Type sizes. Keep the explanatory copy available when the
         // user needs the larger accessibility layout instead of making every
@@ -615,7 +616,7 @@ public struct ProfileSettingsRow: View {
           Text(subtitle)
             .font(.caption)
             .foregroundStyle(.secondary)
-            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
         }
         if dynamicTypeSize.isAccessibilitySize, let value {
           Text(value)
@@ -657,8 +658,13 @@ extension View {
   func profileGroupedListStyle() -> some View {
     #if os(iOS)
       listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .background { NexusFormBackground() }
     #else
       listStyle(.inset)
+        .scrollContentBackground(.hidden)
+        .background { NexusFormBackground() }
     #endif
   }
 
@@ -971,27 +977,8 @@ private struct ProfileSectionSurface<Content: View>: View {
   }
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    content
-      .background(ProfileSurfaceColor(), in: shape)
-      .overlay(shape.stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
-  }
-}
-
-private struct ProfileSurfaceColor: ShapeStyle {
-  func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-    let color: Color
-    if environment.colorScheme == .dark {
-      color =
-        environment.colorSchemeContrast == .increased
-        ? NexusColor.ink
-        : NexusColor.inkElevated
-    } else {
-      color =
-        environment.colorSchemeContrast == .increased
-        ? .white
-        : Color(red: 0.965, green: 0.975, blue: 0.99)
+    NexusLiquidPanel(cornerRadius: cornerRadius) {
+      content
     }
-    return color.resolve(in: environment)
   }
 }

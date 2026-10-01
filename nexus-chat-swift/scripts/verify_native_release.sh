@@ -735,7 +735,9 @@ run_swift_checks() {
   local ui_test_marker
   for ui_test_marker in \
     'NEXUS_UI_TEST_' \
-    '--nexus-ui-'
+    '--nexus-ui-' \
+    '--nexus-local-lab' \
+    'NEXUS_LOCAL_NETWORK'
   do
     if grep -aF -- "$ui_test_marker" \
       "$release_app/$app_executable_name" >/dev/null

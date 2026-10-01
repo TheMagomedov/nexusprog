@@ -4,8 +4,8 @@ import NexusDomain
 import NexusNetworking
 import NexusPersistence
 
-/// Account-scoped offline-first coordinator. Until a dedicated persistence
-/// outbox contract exists, queued messages themselves are the durable outbox.
+/// Conversation-scoped offline-first coordinator. Pending rows remain the
+/// durable outbox authority; retry metadata never replaces their stable IDs.
 public actor MessagingRepository: MessagingRepositoryProtocol {
     private let context: MessagingContext
     public nonisolated let messagingContext: MessagingContext?
@@ -111,6 +111,94 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         return try await cachedPage(
             beforeSequence: beforeSequence,
             limit: limit
+        )
+    }
+
+    public func recoverOutbox(dueAt: Date, limit: Int) async throws
+        -> MessagingOutboxRecovery
+    {
+        guard context.sendPolicy.allowsPlaintext,
+              let outbox = cache as? any MessageOutboxCache
+        else { return MessagingOutboxRecovery(messages: []) }
+        try Task.checkCancellation()
+        let batchSize = max(1, min(limit, 500))
+        let pending = try await outbox.pendingOutboxMessages(
+            accountID: context.accountID,
+            chatID: context.chatID,
+            dueAt: dueAt,
+            limit: batchSize
+        )
+        try Task.checkCancellation()
+        let recovered = try await recoverOrdinaryAttachments(
+            cachedMessages: pending,
+            clientMessageIDs: Set(pending.map(\.clientMessageID))
+        )
+        let recoveredByID = Dictionary(
+            recovered.messages.map { ($0.clientMessageID, $0) },
+            uniquingKeysWith: { _, last in last }
+        )
+        let messages = pending.map { original in
+            var message = recoveredByID[original.clientMessageID] ?? original
+            if message.deliveryState == .submitting {
+                // A process-local submission cannot survive process death.
+                // Special-media reconciliation markers remain untouched.
+                message.deliveryState = .queued
+            }
+            if case .media = message.content,
+               message.pendingSpecialMedia == nil,
+               recovered.drafts[message.clientMessageID] == nil {
+                // No owned file can be reconstructed. Keep a visible failed
+                // row for manual recovery; do not spin on a missing resource.
+                message.deliveryState = .failed
+            }
+            return message
+        }
+        try Task.checkCancellation()
+        if !messages.isEmpty { try await cache.upsert(messages) }
+        return MessagingOutboxRecovery(
+            messages: messages,
+            pendingAttachmentDrafts: recovered.drafts,
+            hasMore: pending.count == batchSize
+        )
+    }
+
+    public func outboxRetryState(for clientMessageID: ClientMessageID) async throws
+        -> MessageOutboxRetryState?
+    {
+        try await (cache as? any MessageOutboxCache)?.outboxRetryState(
+            accountID: context.accountID,
+            chatID: context.chatID,
+            clientMessageID: clientMessageID
+        )
+    }
+
+    public func saveOutboxRetryState(_ state: MessageOutboxRetryState) async throws {
+        guard state.accountID == context.accountID,
+              state.chatID == context.chatID
+        else { throw NexusError.invariantViolation("Чужая очередь отправки") }
+        try Task.checkCancellation()
+        try await (cache as? any MessageOutboxCache)?.saveOutboxRetryState(state)
+    }
+
+    public func clearOutboxRetryState(for clientMessageID: ClientMessageID) async throws {
+        try await (cache as? any MessageOutboxCache)?.clearOutboxRetryState(
+            accountID: context.accountID,
+            chatID: context.chatID,
+            clientMessageID: clientMessageID
+        )
+    }
+
+    public func nextOutboxRetryAt() async throws -> Date? {
+        try await (cache as? any MessageOutboxCache)?.nextOutboxRetryAt(
+            accountID: context.accountID,
+            chatID: context.chatID
+        )
+    }
+
+    public func outboxCooldownUntil() async throws -> Date? {
+        try await (cache as? any MessageOutboxCache)?.outboxCooldownUntil(
+            accountID: context.accountID,
+            chatID: context.chatID
         )
     }
 
@@ -402,6 +490,9 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
     }
 
     public func submit(_ message: Message) async -> MessageSubmissionResult {
+        guard !Task.isCancelled else {
+            return .queued(withState(message, .queued), reason: .cancelled)
+        }
         if message.pendingSpecialMedia != nil {
             return await submitSpecialMedia(message)
         }
@@ -422,7 +513,9 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
 
         let submitting = withState(message, .submitting)
         do {
+            try Task.checkCancellation()
             try await cache.upsert([submitting])
+            try Task.checkCancellation()
             var receipt: Message
             if let replyToMessageID = message.replyToMessageID {
                 receipt = try await remote.sendReply(
@@ -485,6 +578,9 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         _ message: Message,
         draft: MessagingAttachmentDraft
     ) async -> MessageSubmissionResult {
+        guard !Task.isCancelled else {
+            return .queued(withState(message, .queued), reason: .cancelled)
+        }
         guard message.accountID == context.accountID,
               message.chatID == context.chatID,
               message.senderID == context.currentUserID,
@@ -532,7 +628,9 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                 )
             }
             let submitting = withState(message, .submitting)
+            try Task.checkCancellation()
             try await cache.upsert([submitting])
+            try Task.checkCancellation()
             retryBase = submitting
             remoteAttemptStarted = true
             var receipt = try await remote.sendAttachment(
@@ -1099,7 +1197,9 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
 
             // This write is the crash boundary: after it succeeds every
             // restart reconciles the client ID before another POST.
+            try Task.checkCancellation()
             try await cache.upsert([submitting])
+            try Task.checkCancellation()
             retryBase = submitting
 
             let receipt: Message
@@ -1110,6 +1210,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                     clientMessageID: message.clientMessageID
                 )
             {
+                try Task.checkCancellation()
                 receipt = try await specialMediaRemote
                     .committedMessageProjection(
                         conversation: specialMediaConversation,
@@ -1154,6 +1255,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         clientMessageID: ClientMessageID,
         remote: any SpecialMediaRemoteAPI
     ) async throws -> Message {
+        try Task.checkCancellation()
         switch pending.kind {
         case .gif:
             guard let token = pending.gifSelectionToken else {
@@ -1344,7 +1446,8 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
     }
 
     private func recoverOrdinaryAttachments(
-        cachedMessages: [Message]
+        cachedMessages: [Message],
+        clientMessageIDs: Set<ClientMessageID>? = nil
     ) async throws -> (
         messages: [Message],
         drafts: [ClientMessageID: MessagingAttachmentDraft]
@@ -1361,6 +1464,10 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         var messages: [Message] = []
         var drafts: [ClientMessageID: MessagingAttachmentDraft] = [:]
         for record in records {
+            if let clientMessageIDs, !clientMessageIDs.contains(record.clientMessageID) {
+                continue
+            }
+            try Task.checkCancellation()
             let persisted = record.persistedMessage
                 ?? cached[record.clientMessageID]
             if let current = persisted,

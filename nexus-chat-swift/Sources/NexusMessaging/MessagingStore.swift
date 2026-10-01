@@ -1,6 +1,7 @@
 import Foundation
 import NexusCore
 import NexusDomain
+import NexusPersistence
 import Observation
 
 public enum MessagingLoadPhase: Equatable, Sendable {
@@ -159,6 +160,8 @@ public final class MessagingStore {
         (@MainActor @Sendable () -> Void)?
     @ObservationIgnored private let pageSize: Int
     @ObservationIgnored private let draftDebounce: Duration
+    @ObservationIgnored private let outboxClock: any NexusClock
+    @ObservationIgnored private let outboxRetryPolicy: MessagingOutboxRetryPolicy
     @ObservationIgnored private var nextCursor: PageCursor?
     @ObservationIgnored private var nextCachedBeforeSequence: Int64?
     @ObservationIgnored private var hasRemotePaginationBoundary = false
@@ -175,6 +178,13 @@ public final class MessagingStore {
     @ObservationIgnored private var enqueueTask: Task<Void, Never>?
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
     @ObservationIgnored private var outboxTask: Task<Void, Never>?
+    @ObservationIgnored private var outboxRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var outboxGeneration = UUID()
+    @ObservationIgnored private var outboxNeedsRecovery = false
+    @ObservationIgnored private var outboxAwaitingAuthorization = false
+    @ObservationIgnored private var outboxResumeNotBefore: Date?
+    @ObservationIgnored private var outboxRetryStates:
+        [ClientMessageID: MessageOutboxRetryState] = [:]
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var searchGeneration = UUID()
     @ObservationIgnored private var readTask: Task<Void, Never>?
@@ -230,6 +240,8 @@ public final class MessagingStore {
         sendPolicy: MessagingSendPolicy = .allowed,
         pageSize: Int = 100,
         draftDebounce: Duration = .milliseconds(350),
+        outboxClock: any NexusClock = SystemNexusClock(),
+        outboxRetryPolicy: MessagingOutboxRetryPolicy = MessagingOutboxRetryPolicy(),
         presentationActivationHandler:
             (@MainActor @Sendable () -> Void)? = nil
     ) {
@@ -241,6 +253,8 @@ public final class MessagingStore {
         self.sendPolicy = sendPolicy
         self.pageSize = max(1, min(pageSize, 200))
         self.draftDebounce = draftDebounce
+        self.outboxClock = outboxClock
+        self.outboxRetryPolicy = outboxRetryPolicy
     }
 
     deinit {
@@ -250,6 +264,7 @@ public final class MessagingStore {
         enqueueTask?.cancel()
         draftSaveTask?.cancel()
         outboxTask?.cancel()
+        outboxRetryTask?.cancel()
         searchTask?.cancel()
         readTask?.cancel()
         readRetryTask?.cancel()
@@ -377,6 +392,10 @@ public final class MessagingStore {
             && enqueueTask == nil
             && draftSaveTask == nil
             && outboxTask == nil
+            && outboxRetryTask == nil
+            && !outboxNeedsRecovery
+            && !outboxAwaitingAuthorization
+            && outboxRetryStates.isEmpty
             && readTask == nil
             && readRetryTask == nil
             && pendingReadTarget == nil
@@ -1916,7 +1935,7 @@ public final class MessagingStore {
     public func beginRevocationBarrier() -> Task<Void, Never> {
         var tasks = [
             bootstrapTask, refreshTask, earlierTask, enqueueTask,
-            draftSaveTask, outboxTask, searchTask, readTask, readRetryTask,
+            draftSaveTask, outboxTask, outboxRetryTask, searchTask, readTask, readRetryTask,
             forwardTargetsTask, forwardTask, senderDirectoryTask,
         ].compactMap { $0 }
         tasks.append(contentsOf: actionTasks.values)
@@ -1935,6 +1954,7 @@ public final class MessagingStore {
     }
 
     public func cancelAllTasks() {
+        outboxGeneration = UUID()
         refreshGeneration = UUID()
         earlierGeneration = UUID()
         searchGeneration = UUID()
@@ -1952,6 +1972,13 @@ public final class MessagingStore {
         enqueueTask?.cancel()
         draftSaveTask?.cancel()
         outboxTask?.cancel()
+        outboxTask = nil
+        outboxRetryTask?.cancel()
+        outboxRetryTask = nil
+        outboxNeedsRecovery = false
+        outboxAwaitingAuthorization = false
+        outboxResumeNotBefore = nil
+        outboxRetryStates.removeAll()
         searchTask?.cancel()
         readTask?.cancel()
         readRetryTask?.cancel()
@@ -2128,9 +2155,21 @@ public final class MessagingStore {
     }
 
     private func enqueueDurableOutbox() {
+        resumeOutbox()
+    }
+
+    /// Wake durable sending after sign-in, foreground, or reconnect without
+    /// opening the conversation or fetching its history. A wake interrupts a
+    /// sleeping timer, but never bypasses a persisted retry deadline.
+    public func resumeOutbox() {
         guard !isRevoked, sendPolicy.allowsPlaintext else { return }
+        outboxAwaitingAuthorization = false
+        outboxNeedsRecovery = true
+        outboxRetryTask?.cancel()
+        outboxRetryTask = nil
         for index in messages.indices where messages[index].isOutgoing {
             var message = messages[index]
+            guard activeSubmissionID != message.clientMessageID else { continue }
             let recoveredAmbiguousSpecialMedia =
                 message.deliveryState == .submitting
                 && message.pendingSpecialMedia?.attemptState
@@ -2172,27 +2211,104 @@ public final class MessagingStore {
 
     private func startOutboxWorker() {
         guard !isRevoked, sendPolicy.allowsPlaintext,
-              outboxTask == nil, !submissionQueue.isEmpty
+              !outboxAwaitingAuthorization,
+              outboxTask == nil,
+              !submissionQueue.isEmpty || outboxNeedsRecovery
         else { return }
+        if let deadline = outboxResumeNotBefore, deadline > outboxClock.now {
+            scheduleOutboxWake(at: deadline, generation: outboxGeneration)
+            return
+        }
+        outboxResumeNotBefore = nil
+        outboxRetryTask?.cancel()
+        outboxRetryTask = nil
         isFlushingOutbox = true
         let repository = repository
+        let generation = outboxGeneration
         outboxTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self, !self.isRevoked,
-                      self.sendPolicy.allowsPlaintext,
-                      !self.submissionQueue.isEmpty
+            var recoveryFailed = false
+            do {
+                // A new store must respect the previous process's connection
+                // cooldown too, rather than immediately trying every other
+                // pending row after the first offline or rate-limit failure.
+                let deadline = try await repository.outboxCooldownUntil()
+                guard let self, self.permitsOutboxWork(generation) else { return }
+                if let deadline, deadline > self.outboxClock.now {
+                    self.outboxResumeNotBefore = deadline
+                    self.isFlushingOutbox = false
+                    self.outboxTask = nil
+                    self.scheduleOutboxWake(at: deadline, generation: generation)
+                    return
+                }
+            } catch {
+                guard let self, self.permitsOutboxWork(generation) else { return }
+                self.errorMessage = Self.copy(for: error)
+                recoveryFailed = true
+            }
+            while !Task.isCancelled && !recoveryFailed {
+                guard let self, self.permitsOutboxWork(generation)
                 else { break }
+                if self.submissionQueue.isEmpty {
+                    guard self.outboxNeedsRecovery else { break }
+                    self.outboxNeedsRecovery = false
+                    do {
+                        let recovered = try await repository.recoverOutbox(
+                            dueAt: self.outboxClock.now,
+                            limit: 100
+                        )
+                        guard self.permitsOutboxWork(generation) else { return }
+                        for (id, draft) in recovered.pendingAttachmentDrafts {
+                            self.attachmentDrafts[id] = draft
+                        }
+                        for message in recovered.messages {
+                            self.replace(message)
+                            if message.isOutgoing, message.deliveryState == .queued {
+                                self.appendSubmission(message.clientMessageID)
+                            }
+                        }
+                        self.outboxNeedsRecovery = recovered.hasMore
+                        if self.submissionQueue.isEmpty {
+                            if recovered.hasMore { continue }
+                            break
+                        }
+                    } catch {
+                        guard self.permitsOutboxWork(generation) else { return }
+                        self.errorMessage = Self.copy(for: error)
+                        recoveryFailed = true
+                        break
+                    }
+                }
                 let id = self.submissionQueue.removeFirst()
                 self.activeSubmissionID = id
-                guard let message = self.messages.first(where: {
-                    $0.clientMessageID == id
-                }) else {
+                let previousRetry: MessageOutboxRetryState?
+                do {
+                    if let cached = self.outboxRetryStates[id] {
+                        previousRetry = cached
+                    } else {
+                        previousRetry = try await repository.outboxRetryState(for: id)
+                    }
+                } catch {
+                    guard self.permitsOutboxWork(generation) else { return }
+                    self.errorMessage = Self.copy(for: error)
                     self.activeSubmissionID = nil
+                    recoveryFailed = true
+                    break
+                }
+                guard self.permitsOutboxWork(generation) else { return }
+                guard let message = self.message(clientMessageID: id),
+                      message.isOutgoing,
+                      message.deliveryState == .queued
+                        || message.deliveryState == .submitting
+                        || message.deliveryState == .failed
+                else {
+                    self.activeSubmissionID = nil
+                    self.outboxRetryStates.removeValue(forKey: id)
                     continue
                 }
-                guard !self.isRevoked else {
+                if let previousRetry, previousRetry.nextAttemptAt > self.outboxClock.now {
+                    self.outboxRetryStates[id] = previousRetry
                     self.activeSubmissionID = nil
-                    break
+                    continue
                 }
                 self.replace(self.withState(message, .submitting))
                 let result: MessageSubmissionResult
@@ -2204,36 +2320,117 @@ public final class MessagingStore {
                 } else {
                     result = await repository.submit(message)
                 }
-                guard !Task.isCancelled else {
-                    self.activeSubmissionID = nil
-                    break
-                }
+                guard self.permitsOutboxWork(generation) else { return }
                 switch result {
                 case let .accepted(receipt):
                     self.replace(receipt)
+                    self.outboxRetryStates.removeValue(forKey: id)
+                    try? await repository.clearOutboxRetryState(for: id)
+                    guard self.permitsOutboxWork(generation) else { return }
                     if let draft = self.attachmentDrafts.removeValue(forKey: id) {
                         Self.removeOwnedTemporaryFile(for: draft)
                     }
                     self.connectivity = .online
+                    // Drain the next database batch, even if the conversation
+                    // was never opened or its first history refresh failed.
+                    self.outboxNeedsRecovery = true
                 case let .queued(queued, reason):
                     self.replace(queued)
                     self.errorMessage = Self.copy(for: reason)
                     if Self.isOffline(reason) { self.connectivity = .offline }
-                    break
+                    let attempt = min(1_000_000, max(0, previousRetry?.attemptCount ?? 0)) + 1
+                    let retry = MessageOutboxRetryState(
+                        accountID: queued.accountID,
+                        chatID: queued.chatID,
+                        clientMessageID: id,
+                        attemptCount: attempt,
+                        nextAttemptAt: self.outboxRetryPolicy.nextAttemptAt(
+                            now: self.outboxClock.now,
+                            attemptCount: attempt,
+                            reason: reason
+                        )
+                    )
+                    // Retain an in-process deadline even if persistence fails.
+                    // An I/O error must not create a hot retry loop.
+                    self.outboxRetryStates[id] = retry
+                    self.outboxResumeNotBefore = retry.nextAttemptAt
+                    do {
+                        try await repository.saveOutboxRetryState(retry)
+                    } catch {
+                        guard self.permitsOutboxWork(generation) else { return }
+                        self.errorMessage = Self.copy(for: error)
+                    }
+                    guard self.permitsOutboxWork(generation) else { return }
+                    if reason == .unauthenticated || reason == .forbidden {
+                        self.outboxAwaitingAuthorization = true
+                    }
                 case let .rejected(failed, reason):
                     self.replace(failed)
+                    self.outboxRetryStates.removeValue(forKey: id)
+                    try? await repository.clearOutboxRetryState(for: id)
+                    guard self.permitsOutboxWork(generation) else { return }
                     if let draft = self.attachmentDrafts.removeValue(forKey: id) {
                         Self.removeOwnedTemporaryFile(for: draft)
                     }
                     self.errorMessage = Self.copy(for: reason)
                 }
                 self.activeSubmissionID = nil
+                // A transport failure is also a signal about the connection.
+                // Do not fan it out into an immediate attempt for every queued
+                // row. Subsequent rows can progress after this bounded pause.
                 if case .queued = result { break }
             }
-            guard let self else { return }
+            guard let self, self.permitsOutboxWork(generation) else { return }
+            self.outboxRetryStates = self.outboxRetryStates.filter { id, _ in
+                guard let message = self.message(clientMessageID: id) else { return false }
+                return message.deliveryState == .queued || message.deliveryState == .submitting
+            }
+            var nextAttempt = self.outboxRetryStates.values.map(\.nextAttemptAt).min()
+            do {
+                if let persisted = try await repository.nextOutboxRetryAt() {
+                    nextAttempt = min(nextAttempt ?? persisted, persisted)
+                }
+            } catch {
+                recoveryFailed = true
+            }
+            guard self.permitsOutboxWork(generation) else { return }
             self.activeSubmissionID = nil
             self.isFlushingOutbox = false
             self.outboxTask = nil
+            guard !self.outboxAwaitingAuthorization else { return }
+            if recoveryFailed {
+                let recoveryDate = self.outboxRetryPolicy.nextAttemptAt(
+                    now: self.outboxClock.now, attemptCount: 1, reason: .storage
+                )
+                // Inability to read durable state is not permission to send.
+                self.outboxResumeNotBefore = recoveryDate
+                self.scheduleOutboxWake(at: recoveryDate, generation: generation)
+            } else if !self.submissionQueue.isEmpty || self.outboxNeedsRecovery {
+                self.startOutboxWorker()
+            } else if let nextAttempt {
+                self.scheduleOutboxWake(at: nextAttempt, generation: generation)
+            }
+        }
+    }
+
+    private func permitsOutboxWork(_ generation: UUID) -> Bool {
+        !Task.isCancelled && !isRevoked && sendPolicy.allowsPlaintext
+            && outboxGeneration == generation
+    }
+
+    private func scheduleOutboxWake(at date: Date, generation: UUID) {
+        guard permitsOutboxWork(generation), !outboxAwaitingAuthorization else { return }
+        outboxRetryTask?.cancel()
+        let clock = outboxClock
+        // Bound individual sleeps; a long Retry-After is checked again after
+        // waking and never converted to a shorter network retry deadline.
+        let delay = min(86_400, max(0.05, date.timeIntervalSince(clock.now)))
+        outboxRetryTask = Task { [weak self] in
+            do { try await clock.sleep(for: .seconds(delay)) }
+            catch { return }
+            guard let self, self.permitsOutboxWork(generation) else { return }
+            self.outboxRetryTask = nil
+            self.resumeOutbox()
         }
     }
 

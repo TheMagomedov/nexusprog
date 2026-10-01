@@ -115,9 +115,12 @@ private actor WebRTCPeerConnectionHandle: CallPeerConnection {
     private let videoBridge: NexusCallVideoTrackBridge
     private var audioTrack: RTCAudioTrack?
     private var videoTrack: RTCVideoTrack?
-    private var videoCapturer: RTCCameraVideoCapturer?
+    private var cameraCapture: CallCameraCaptureLifecycle?
+    private var videoControlRevision: UInt64 = 0
     private var tracksAdded = false
+    private var isAddingTracks = false
     private var isClosed = false
+    private var closeTask: Task<Void, Never>?
 
     init(
         peer: RTCPeerConnection,
@@ -138,6 +141,9 @@ private actor WebRTCPeerConnectionHandle: CallPeerConnection {
     func addLocalTracks(video: Bool) async throws {
         guard !isClosed else { throw WebRTCPeerError.localTrackFailed }
         guard !tracksAdded else { return }
+        guard !isAddingTracks else { throw WebRTCPeerError.localTrackFailed }
+        isAddingTracks = true
+        defer { isAddingTracks = false }
 
         let source = factory.audioSource(with: nil)
         let audio = factory.audioTrack(with: source, trackId: "nexus-audio")
@@ -150,22 +156,51 @@ private actor WebRTCPeerConnectionHandle: CallPeerConnection {
             guard await Self.cameraAccessGranted() else {
                 throw WebRTCPeerError.cameraPermissionDenied
             }
+            guard !isClosed, !Task.isCancelled else {
+                throw WebRTCPeerError.localTrackFailed
+            }
             let videoSource = factory.videoSource()
             let track = factory.videoTrack(
                 with: videoSource,
                 trackId: "nexus-video"
             )
+            track.isEnabled = false
             guard peer.add(track, streamIds: ["nexus-call"]) != nil else {
                 throw WebRTCPeerError.localTrackFailed
             }
-            let capturer = RTCCameraVideoCapturer(delegate: videoSource)
-            try await Self.startFrontCamera(capturer)
+            let driver = WebRTCCameraCaptureDriver(
+                capturer: RTCCameraVideoCapturer(delegate: videoSource)
+            )
+            let capture = CallCameraCaptureLifecycle(
+                start: { try await driver.start() },
+                stop: { await driver.stop() }
+            )
+            // Publish ownership before suspending: close/off must be able to
+            // stop a start that has not completed its platform callback yet.
             videoTrack = track
-            videoCapturer = capturer
+            cameraCapture = capture
+            videoControlRevision &+= 1
+            let revision = videoControlRevision
+            let started = await capture.setEnabled(true, ownerRevision: revision)
+            guard !isClosed, !Task.isCancelled else {
+                track.isEnabled = false
+                await capture.close()
+                throw WebRTCPeerError.localTrackFailed
+            }
+            if videoControlRevision == revision {
+                guard started else { throw WebRTCPeerError.cameraUnavailable }
+                track.isEnabled = true
+            }
             let reference = NexusRTCVideoTrackReference(track)
             await MainActor.run { [videoBridge, peerRoute] in
                 videoBridge.publishLocal(reference, peerRoute: peerRoute)
             }
+        }
+        guard !isClosed, !Task.isCancelled else {
+            videoControlRevision &+= 1
+            videoTrack?.isEnabled = false
+            await cameraCapture?.close()
+            throw WebRTCPeerError.localTrackFailed
         }
         tracksAdded = true
     }
@@ -278,26 +313,50 @@ private actor WebRTCPeerConnectionHandle: CallPeerConnection {
     }
 
     func setVideoEnabled(_ enabled: Bool) async -> Bool {
-        guard !isClosed, let videoTrack else { return false }
+        guard !isClosed, let videoTrack, let cameraCapture else { return false }
+        videoControlRevision &+= 1
+        let revision = videoControlRevision
+        // Stop outgoing frames immediately, including while an earlier start
+        // is suspended. Re-enable only after the latest start is confirmed.
+        if !enabled { videoTrack.isEnabled = false }
+        let applied = await cameraCapture.setEnabled(enabled, ownerRevision: revision)
+        guard !isClosed, videoControlRevision == revision else { return false }
+        if Task.isCancelled {
+            // Cancellation can arrive after the lifecycle returned success
+            // but before this actor resumes. Stop the hardware as well as the
+            // track; a later request may still supersede this cleanup safely.
+            videoTrack.isEnabled = false
+            _ = await cameraCapture.setEnabled(false, ownerRevision: revision)
+            return false
+        }
+        guard applied else {
+            videoTrack.isEnabled = false
+            return false
+        }
         videoTrack.isEnabled = enabled
         return videoTrack.isEnabled == enabled
     }
 
     func close() async {
-        guard !isClosed else { return }
-        isClosed = true
-        if let videoCapturer {
-            await withCheckedContinuation { continuation in
-                videoCapturer.stopCapture {
-                    continuation.resume()
-                }
-            }
+        if let closeTask {
+            await closeTask.value
+            return
         }
+        isClosed = true
+        videoControlRevision &+= 1
+        videoTrack?.isEnabled = false
+        let task = Task { await finishClosing() }
+        closeTask = task
+        await task.value
+    }
+
+    private func finishClosing() async {
+        await cameraCapture?.close()
         peer.close()
         peer.delegate = nil
         audioTrack = nil
         videoTrack = nil
-        videoCapturer = nil
+        cameraCapture = nil
         await MainActor.run { [videoBridge, peerRoute] in
             videoBridge.clear(peerRoute: peerRoute)
         }
@@ -312,9 +371,24 @@ private actor WebRTCPeerConnectionHandle: CallPeerConnection {
         }
     }
 
-    private static func startFrontCamera(
-        _ capturer: RTCCameraVideoCapturer
-    ) async throws {
+}
+
+/// The lifecycle above is the sole caller and serializes every start/stop.
+/// WebRTC performs the actual AVCaptureSession work on its capture queue.
+private final class WebRTCCameraCaptureDriver: @unchecked Sendable {
+    private let capturer: RTCCameraVideoCapturer
+
+    init(capturer: RTCCameraVideoCapturer) {
+        self.capturer = capturer
+    }
+
+    func stop() async {
+        await withCheckedContinuation { continuation in
+            capturer.stopCapture { continuation.resume() }
+        }
+    }
+
+    func start() async throws {
         let devices = RTCCameraVideoCapturer.captureDevices()
         guard let device = devices.first(where: { $0.position == .front })
             ?? devices.first

@@ -204,10 +204,14 @@ public struct NexusAppRootView: View {
             coordinator.reconcileStartupWarning(
                 for: coordinator.authStore.route
             )
+            coordinator.resumePendingOutbox()
             await coordinator.synchronizeNotificationSession()
             async let realtime: Void = coordinator.synchronizeRealtimeSession()
             async let calls: Void = coordinator.synchronizeCallSession()
             _ = await (realtime, calls)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { coordinator.resumePendingOutbox() }
         }
         #if os(iOS)
         .fullScreenCover(

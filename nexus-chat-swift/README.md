@@ -144,9 +144,10 @@ Implemented in the current native targets:
   reason API declarations and conservative non-tracking app-functionality data
   categories. This is an implementation artifact, not legal approval of
   retention, processing purposes or the App Store privacy label.
-- Debug preview data is available only to XCUI tests that provide both the
-  `--nexus-ui-preview` launch argument and the isolated
-  `NEXUS_UI_TEST_PREVIEW=1` environment gate; normal Debug and Release launches
+- Debug preview data is available under the isolated simulator preview gates:
+  the preview launch argument/environment, signed-out auth mode and a valid
+  session UUID. Both XCUI tests and the local launcher provide these gates;
+  normal Debug and Release launches
   use real authentication, persistence and network services. The production
   settings/search/community surfaces omit unsupported interactive rows instead
   of routing to generic “unavailable” alerts, and the final Release binary
@@ -255,15 +256,34 @@ verified UI fixes, remaining local work, and backend integration checks.
 
 Builds reuse `.build/ci-derived-data` and `.build/ci-source-packages`;
 `--skip-build` installs the existing Debug artifact and does not incorporate
-later source changes. Every launch combines the preview gates with the existing
-signed-out test gates and a fresh run UUID, isolating the startup database and
-credential vault from the ordinary account. It does not erase simulator data.
+later source changes. By default each launch combines the preview gates with
+the existing signed-out test gates and a fresh run UUID, isolating the startup
+database and credential vault from the ordinary account. It does not erase
+simulator data.
 
-The UI fixtures are memory-only and support only part of the product. This is
-not a durable offline test harness, and successful preview navigation proves
-nothing about server integration. Service stubs are not a universal network
-deny: some resources or services may still attempt network requests. Use the
-unit/integration tests and an approved backend environment for those checks.
+To test durable sending, opt into a persistent local messaging session and reuse
+its UUID across launches:
+
+```sh
+./scripts/run_local_simulator.zsh --screen chat --local-session 7F168C25-A7BA-4CCD-A304-0896D56F040B --network offline
+./scripts/run_local_simulator.zsh --screen chats --local-session 7F168C25-A7BA-4CCD-A304-0896D56F040B --network online --skip-build
+```
+
+The local messaging lab uses the real repository/SQLite outbox and a simulated
+transport. Text, replies, files and client IDs survive process restarts. Network
+modes: `online`, `offline`, `slow` (900 ms), `reconnect` (offline for 6 seconds),
+and `lost-response` (accept durably, then report timeout for the first send of
+each new client message ID).
+The latter validates recovery against a deduplicating simulated server; actual
+server idempotency still requires integration testing. This mode is compiled
+only for Debug and composed only under the full isolated simulator gate.
+
+Normal visual fixtures remain memory-only. The lab covers messaging, not every
+product service or real iOS background transfers. Other resources or services
+may still attempt network requests; preview stubs are not a universal network
+deny. Use unit/integration tests and an approved backend environment for those
+checks. SQL benchmarks can be reproduced with
+`NEXUS_HISTORY_BENCHMARK=1 swift test --filter MessageHistoryBenchmarkTests`.
 
 ## Project map
 

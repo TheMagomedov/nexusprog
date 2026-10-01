@@ -121,7 +121,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         XCTAssertTrue(create.isHittable)
         create.tap()
 
-        let composer = app.navigationBars["Новая история"]
+        let composer = identifiedElement("story-composer", in: app)
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         let emptyComposer = identifiedElement("story-composer-empty", in: app)
         XCTAssertTrue(emptyComposer.waitForExistence(timeout: 5))
@@ -723,6 +723,109 @@ final class NexusChatListSmokeUITests: XCTestCase {
         attachScreenshot(of: app, named: "Older conversation position survives keyboard reopening")
     }
 
+    func testOfflineMessageSurvivesRelaunchAndAutomaticallySends() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(additionalArguments: [
+            "--nexus-ui-preview-chat", "--nexus-local-lab",
+        ])
+        app.launchEnvironment["NEXUS_LOCAL_NETWORK"] = "offline"
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        let text = "Сохранено без сети и отправлено после перезапуска"
+        field.typeText(text)
+        app.buttons["composer-send-button"].tap()
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 8))
+        let queued = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "В очереди")).firstMatch
+        XCTAssertTrue(queued.waitForExistence(timeout: 8))
+        attachScreenshot(of: app, named: "Durable message queued offline")
+        app.terminate()
+        // Keep the same isolated run ID and SQLite database across processes.
+        app.launchEnvironment["NEXUS_LOCAL_NETWORK"] = "online"
+        app.launch()
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 15))
+        let accepted = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Отправлено")).firstMatch
+        XCTAssertTrue(accepted.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).count, 1)
+        XCTAssertFalse(app.buttons["message-retry-button"].exists)
+        attachScreenshot(of: app, named: "Restored offline message accepted exactly once")
+    }
+
+    func testLostResponseRetriesWithoutDuplicatingMessage() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(additionalArguments: [
+            "--nexus-ui-preview-chat", "--nexus-local-lab",
+        ])
+        app.launchEnvironment["NEXUS_LOCAL_NETWORK"] = "lost-response"
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        let text = "Потерянный ответ не создаёт дубль"
+        field.typeText(text)
+        app.buttons["composer-send-button"].tap()
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 8))
+        let accepted = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Отправлено")).firstMatch
+        XCTAssertTrue(accepted.waitForExistence(timeout: 20))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).count, 1)
+        attachScreenshot(of: app, named: "Automatic retry reconciles a lost response")
+    }
+
+    func testKeyboardPreservesPositionInsideTallMessage() {
+        continueAfterFailure = false
+        let app = makePreviewApplication(additionalArguments: [
+            "--nexus-ui-preview-chat", "--nexus-ui-preview-tall-chat",
+        ])
+        app.launch()
+        dismissNotificationPermissionIfNeeded()
+        let message = app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Большое сообщение."
+        )).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        let viewport = app.windows.firstMatch
+        let window = viewport.frame
+        let field = identifiedElement("message-composer-field", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let top = app.buttons["Назад"].frame.maxY + 60
+        let bottom = identifiedElement("message-composer-bar", in: app).frame.minY - 60
+        // The accessibility scroll frame extends behind floating controls.
+        // Drag only through visible message content, away from the header,
+        // composer and jump button; do not reposition the 90-paragraph row
+        // through its offscreen accessibility centre.
+        let upper = viewport.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.midX, dy: top))
+        let lower = viewport.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.midX, dy: bottom))
+        for _ in 0..<8 {
+            if message.frame.minY < -200 && message.frame.maxY > window.maxY + 300 { break }
+            let towardEnd = message.frame.minY >= -200
+            let start = towardEnd ? lower : upper
+            let end = towardEnd ? upper : lower
+            start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .slow,
+                        thenHoldForDuration: 0.1)
+        }
+        attachScreenshot(of: app, named: "Reading inside tall message before keyboard")
+        let before = message.frame
+        XCTAssertGreaterThan(before.height, window.height * 2)
+        XCTAssertLessThan(before.minY, -200, "The reading position must be inside the tall bubble")
+        XCTAssertGreaterThan(before.maxY, window.maxY + 300, "The timeline must be away from its bottom")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let stable = NSPredicate { _, _ in abs(message.frame.minY - before.minY) < 24 }
+        expectation(for: stable, evaluatedWith: message)
+        waitForExpectations(timeout: 5)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Keyboard preserves paragraph inside tall message"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testComposerPreservesDraftAcrossEmojiAndAttachmentReturn() {
         continueAfterFailure = false
         let app = makePreviewApplication(
@@ -1274,7 +1377,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
             )
         }
         XCTAssertTrue(
-            app.searchFields["Поиск чата"].waitForExistence(timeout: 3),
+            app.textFields["forward-chat-search"].waitForExistence(timeout: 3),
             "Forward picker must keep chat search available"
         )
 
@@ -1692,6 +1795,9 @@ final class NexusChatListSmokeUITests: XCTestCase {
         assertComposerInsideViewport(in: app, file: file, line: line)
         let bar = identifiedElement("message-composer-bar", in: app)
         let geometry = {
+            guard keyboard.exists, bar.exists else {
+                return "keyboardPresent=\(keyboard.exists) composerPresent=\(bar.exists)"
+            }
             let surface = self.identifiedElement("message-composer-surface", in: app)
             let field = self.identifiedElement("message-composer-field", in: app)
             let attachment = self.identifiedElement("composer-attachment-button", in: app)
@@ -1704,6 +1810,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         print("Composer geometry before settling: \(geometry())")
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
+                guard app.keyboards.firstMatch.exists, bar.exists else { return false }
                 let gap = self.softwareKeyboardTop(in: app) - bar.frame.maxY
                 return gap >= -2 && gap <= 24
             },
@@ -1726,7 +1833,12 @@ final class NexusChatListSmokeUITests: XCTestCase {
     }
 
     private func softwareKeyboardTop(in app: XCUIApplication) -> CGFloat {
-        let keyboardFrame = app.keyboards.firstMatch.frame
+        let keyboard = app.keyboards.firstMatch
+        // Keyboard accessibility nodes can be replaced during input-mode
+        // transitions. Wait for the new node without accepting a hidden
+        // keyboard or throwing from an intermediate snapshot query.
+        guard keyboard.exists else { return .infinity }
+        let keyboardFrame = keyboard.frame
         let assistant = app.otherElements["SystemInputAssistantView"].firstMatch
         // iOS 26 exposes QuickType as a sibling of Keyboard: the measured
         // key plane starts at y583, while its 44pt assistant starts at y539.

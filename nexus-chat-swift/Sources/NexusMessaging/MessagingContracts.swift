@@ -1,6 +1,7 @@
 import Foundation
 import NexusCore
 import NexusDomain
+import NexusPersistence
 
 public struct MessagingContext: Equatable, Sendable {
     public let accountID: AccountID
@@ -921,6 +922,13 @@ public enum MessageSubmissionResult: Equatable, Sendable {
 
 public protocol MessagingRepositoryProtocol: Sendable {
     var messagingContext: MessagingContext? { get }
+    func recoverOutbox(dueAt: Date, limit: Int) async throws -> MessagingOutboxRecovery
+    func outboxRetryState(for clientMessageID: ClientMessageID) async throws
+        -> MessageOutboxRetryState?
+    func saveOutboxRetryState(_ state: MessageOutboxRetryState) async throws
+    func clearOutboxRetryState(for clientMessageID: ClientMessageID) async throws
+    func nextOutboxRetryAt() async throws -> Date?
+    func outboxCooldownUntil() async throws -> Date?
     func bootstrap(limit: Int) async throws -> MessagingBootstrap
     func cachedMessages(beforeSequence: Int64, limit: Int) async throws
         -> MessagingCachedPage
@@ -1009,6 +1017,20 @@ public protocol MessagingRepositoryProtocol: Sendable {
 
 public extension MessagingRepositoryProtocol {
     var messagingContext: MessagingContext? { nil }
+    func recoverOutbox(dueAt: Date, limit: Int) async throws -> MessagingOutboxRecovery {
+        MessagingOutboxRecovery(messages: [])
+    }
+
+    func outboxRetryState(for clientMessageID: ClientMessageID) async throws
+        -> MessageOutboxRetryState?
+    { nil }
+
+    func saveOutboxRetryState(_ state: MessageOutboxRetryState) async throws {}
+    func clearOutboxRetryState(for clientMessageID: ClientMessageID) async throws {}
+    func nextOutboxRetryAt() async throws -> Date? { nil }
+    func outboxCooldownUntil() async throws -> Date? {
+        try await nextOutboxRetryAt()
+    }
     func cachedMessages(beforeSequence: Int64, limit: Int) async throws
         -> MessagingCachedPage
     {

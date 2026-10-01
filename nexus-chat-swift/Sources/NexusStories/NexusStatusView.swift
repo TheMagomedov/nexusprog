@@ -19,9 +19,8 @@ public struct NexusStatusView: View {
     private let currentUser: StoryOwnerSummary
 
     @State private var selection: NexusStatusSelection?
-    @State private var showsComposer = false
     @State private var showsArchive = false
-    @State private var composerMode: StoryComposerMode = .media
+    @State private var composerMode: StoryComposerMode?
 
     public init(
         store: NexusStoriesStore,
@@ -390,8 +389,9 @@ public struct NexusStatusView: View {
     }
 
     private func openComposer(_ requestedMode: StoryComposerMode) {
+        // The mode is the presentation item, so the first sheet cannot
+        // capture an older mode before a separate presentation flag changes.
         composerMode = requestedMode
-        showsComposer = true
     }
 
     private func statusSubtitle(_ group: StoryGroup) -> String {
@@ -440,10 +440,10 @@ public struct NexusStatusView: View {
                 NexusStoryViewer(store: store, groupID: value.id)
                     .presentationBackground(.clear)
             }
-            .sheet(isPresented: $showsComposer) {
+            .sheet(item: $composerMode) { mode in
                 NexusStoryComposer(
                     store: store,
-                    initialMode: composerMode
+                    initialMode: mode
                 )
             }
             .sheet(isPresented: $showsArchive) {
@@ -456,10 +456,10 @@ public struct NexusStatusView: View {
             .sheet(item: $selection) { value in
                 NexusStoryViewer(store: store, groupID: value.id)
             }
-            .sheet(isPresented: $showsComposer) {
+            .sheet(item: $composerMode) { mode in
                 NexusStoryComposer(
                     store: store,
-                    initialMode: composerMode
+                    initialMode: mode
                 )
             }
             .sheet(isPresented: $showsArchive) {

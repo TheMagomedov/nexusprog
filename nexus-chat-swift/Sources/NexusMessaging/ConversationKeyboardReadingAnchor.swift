@@ -33,14 +33,19 @@ struct ConversationKeyboardReadingAnchor: Equatable {
         guard let (id, frame) = first else { return nil }
         return Self(
             messageID: id,
-            top: max(visibleTop, frame.minY),
+            // A tall bubble can start above the viewport. Keep that negative
+            // offset so keyboard changes preserve the paragraph being read.
+            top: frame.minY,
             rowHeight: frame.height
         )
     }
 
     func normalizedAnchor(in viewportHeight: CGFloat) -> CGFloat {
         let availableHeight = viewportHeight - rowHeight
-        guard availableHeight.isFinite, availableHeight > 0, top.isFinite else {
+        guard viewportHeight.isFinite, viewportHeight > 0,
+              rowHeight.isFinite, rowHeight > 0,
+              availableHeight.isFinite, abs(availableHeight) > 0.001,
+              top.isFinite else {
             return 0
         }
         return min(1, max(0, top / availableHeight))

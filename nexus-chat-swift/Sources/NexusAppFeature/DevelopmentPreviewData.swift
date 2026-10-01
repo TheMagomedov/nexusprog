@@ -307,6 +307,7 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
     /// selected by this fixture's launch configuration.
     private var usesIsolatedLongChatFixture: Bool {
         usesIsolatedFixture("--nexus-ui-preview-long-chat")
+            || usesIsolatedFixture("--nexus-ui-preview-tall-chat")
     }
 
     private var usesIsolatedMessageControlsFixture: Bool {
@@ -400,8 +401,12 @@ actor DevelopmentPreviewMessagingAPI: MessagingRemoteAPIProtocol {
                 senderID: isOutgoing ? context.currentUserID : peer,
                 senderDisplayName: isOutgoing ? nil : "Александра",
                 content: .text(
-                    "История \(ordinal). Сообщение для проверки сохранения "
-                        + "позиции при открытии клавиатуры."
+                    number == 60 && usesIsolatedFixture("--nexus-ui-preview-tall-chat")
+                        ? "Большое сообщение.\n" + (1...90).map {
+                            "Абзац \($0). Проверяем сохранение места чтения длинного сообщения."
+                        }.joined(separator: "\n")
+                        : "История \(ordinal). Сообщение для проверки сохранения "
+                            + "позиции при открытии клавиатуры."
                 ),
                 createdAt: start.addingTimeInterval(TimeInterval(number * 60)),
                 sequence: Int64(number),
@@ -543,8 +548,12 @@ actor DevelopmentPreviewCommunitiesAPI: NexusCommunitiesAPI {
     }
 
     func fetchUser(id: String) async throws -> CommunityUser {
-        _ = id
-        throw CommunityContractError.actionNotAllowed
+        // A direct profile route must not depend on the directory having
+        // loaded first. Return the same fixture identity through both paths.
+        guard let user = try await fetchContacts().first(where: { $0.id == id }) else {
+            throw CommunityContractError.invalidIdentifier
+        }
+        return user
     }
 
     func fetchProfilePhotos(userID: String) async throws

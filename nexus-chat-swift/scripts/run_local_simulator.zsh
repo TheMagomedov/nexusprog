@@ -14,10 +14,16 @@ Options:
   --skip-build     Install the existing Debug app from .build/ci-derived-data.
   --screen SCREEN  Open chats (default), chat, long-chat, settings, status,
                    calls, or search.
+  --local-session UUID
+                   Use a persistent, isolated local chat session (reuse UUID to
+                   test a process restart; text, replies and files stay local).
+  --network MODE  With --local-session: online (default), offline, slow,
+                   reconnect (offline for 6 seconds), or lost-response.
   -h, --help       Show this help without building or launching anything.
 
-Each launch uses a fresh signed-out test identity and preview fixtures.
-This UI preview does not verify backend behavior or durable offline recovery.
+Without --local-session each launch uses fresh visual fixtures.
+The local lab uses the real SQLite cache/outbox with a simulated transport;
+it does not verify server behavior or iOS background execution.
 USAGE
 }
 
@@ -36,11 +42,30 @@ requested_udid=""
 skip_build=0
 preview_screen="chats"
 preview_screen_selected=0
+local_session=""
+network_mode="online"
 while (( $# > 0 )); do
   case "$1" in
     --skip-build)
       skip_build=1
       shift
+      ;;
+    --local-session)
+      (( $# >= 2 )) || argument_error "Missing UUID for --local-session"
+      [[ -z "$local_session" ]] || argument_error "Specify one local session"
+      local_session="$2"
+      [[ "$local_session" =~ '^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$' ]] \
+        || argument_error "Invalid local session UUID"
+      shift 2
+      ;;
+    --network)
+      (( $# >= 2 )) || argument_error "Missing mode for --network"
+      network_mode="$2"
+      case "$network_mode" in
+        online|offline|slow|reconnect|lost-response) ;;
+        *) argument_error "Invalid network mode: $network_mode" ;;
+      esac
+      shift 2
       ;;
     --udid)
       (( $# >= 2 )) || argument_error "Missing value for --udid"
@@ -72,6 +97,9 @@ while (( $# > 0 )); do
   esac
 done
 
+if [[ -z "$local_session" && "$network_mode" != "online" ]]; then
+  argument_error "--network requires --local-session"
+fi
 preview_destination_arguments=()
 case "$preview_screen" in
   chats) ;;
@@ -159,8 +187,12 @@ fi
 xcrun simctl bootstatus "$simulator_udid" -b
 xcrun simctl install "$simulator_udid" "$app_bundle"
 
-run_id="$(uuidgen)"
+run_id="${local_session:-$(uuidgen)}"
+if [[ -n "$local_session" ]]; then
+  preview_destination_arguments+=(--nexus-local-lab)
+fi
 env \
+  SIMCTL_CHILD_NEXUS_LOCAL_NETWORK="$network_mode" \
   SIMCTL_CHILD_NEXUS_UI_TEST_PREVIEW=1 \
   SIMCTL_CHILD_NEXUS_UI_TEST_AUTH_MODE=signed-out \
   SIMCTL_CHILD_NEXUS_UI_TEST_AUTH_RUN_ID="$run_id" \
@@ -175,4 +207,8 @@ env \
     -AppleLanguages '(ru)' \
     -AppleLocale ru_RU
 
-print -- "Launched isolated $preview_screen UI preview (run $run_id). Open Simulator to inspect it."
+if [[ -n "$local_session" ]]; then
+  print -- "Launched persistent local chat session $run_id (network: $network_mode)."
+else
+  print -- "Launched isolated $preview_screen UI preview (run $run_id). Open Simulator to inspect it."
+fi

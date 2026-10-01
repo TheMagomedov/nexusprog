@@ -10,6 +10,8 @@ public enum NexusInputKind: Sendable {
 
 public struct NexusInputField<Accessory: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     private let title: String
     private let systemImage: String
@@ -38,6 +40,7 @@ public struct NexusInputField<Accessory: View>: View {
                 .frame(width: 22)
                 .accessibilityHidden(true)
             TextField(title, text: text)
+                .foregroundStyle(NexusColor.textPrimary)
                 .autocorrectionDisabled()
                 .modifier(NexusInputBehavior(kind: kind))
                 .frame(minHeight: NexusControlMetric.minimumTouch)
@@ -46,8 +49,7 @@ public struct NexusInputField<Accessory: View>: View {
         .padding(.horizontal, NexusSpacing.md)
         .padding(.vertical, NexusSpacing.xs)
         .background(
-            reduceTransparency
-                ? Color.black.opacity(0.72) : Color.black.opacity(0.20),
+            fieldBackground,
             in: RoundedRectangle(
                 cornerRadius: NexusRadius.control,
                 style: .continuous
@@ -55,8 +57,23 @@ public struct NexusInputField<Accessory: View>: View {
         )
         .overlay {
             RoundedRectangle(cornerRadius: NexusRadius.control, style: .continuous)
-                .stroke(Color.white.opacity(0.13), lineWidth: 1)
+                .stroke(
+                    Color.primary.opacity(contrast == .increased ? 0.35 : 0.13),
+                    lineWidth: 1
+                )
         }
+    }
+
+    private var fieldBackground: Color {
+        if reduceTransparency || contrast == .increased {
+            if colorScheme == .dark {
+                return contrast == .increased ? NexusColor.ink : NexusColor.inkElevated
+            }
+            return contrast == .increased ? .white : Color(white: 0.96)
+        }
+        return colorScheme == .dark
+            ? Color.white.opacity(0.06)
+            : Color.white.opacity(0.74)
     }
 }
 

@@ -804,14 +804,18 @@ public final class NexusAppCoordinator {
     #if DEBUG
     private let developmentPreviewMessagePersistence =
         DevelopmentPreviewMessagePersistence()
+    private var developmentLocalMessagingLab =
+        DevelopmentLocalMessagingLab.configuredForCurrentProcess()
     #endif
     private var startupWarningState = NexusStartupWarningState()
     private var didPresentMainRealtimeRecoveryNotice = false
-    private var realtimeRefreshTasks:
-        [MainRealtimeRefreshKey: Task<Void, Never>] = [:]
-    private var realtimeRefreshGenerations:
-        [MainRealtimeRefreshKey: UUID] = [:]
+    @ObservationIgnored
+    private let realtimeRefreshQueue = RealtimeRefreshQueue<MainRealtimeRefreshKey>()
     private var accountPersistenceTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored
+    private var outboxRecoveryGenerations: [AccountID: UUID] = [:]
+    @ObservationIgnored
+    private var outboxProjectionGenerations: [AccountID: UUID] = [:]
     private var profileProjectionPersistenceTasks:
         [AccountID: Task<Void, Never>] = [:]
     private var profileProjectionPersistenceState =
@@ -1042,11 +1046,11 @@ public final class NexusAppCoordinator {
         for store in profileStores.values { store.cancel() }
         for store in notificationSettingsStores.values { store.cancel() }
         storyStores.removeAll()
-        for task in realtimeRefreshTasks.values { task.cancel() }
-        realtimeRefreshTasks.removeAll()
-        realtimeRefreshGenerations.removeAll()
+        realtimeRefreshQueue.cancelAll()
         for task in accountPersistenceTasks.values { task.cancel() }
         accountPersistenceTasks.removeAll()
+        outboxRecoveryGenerations.removeAll()
+        outboxProjectionGenerations.removeAll()
         resetProfileProjectionPersistenceState()
         replayResetRegistry.removeAll()
         let pushRegistration = pushRegistration
@@ -1145,6 +1149,13 @@ public final class NexusAppCoordinator {
     }
 
     #if DEBUG
+    /// Internal injection for integration tests using an isolated database.
+    /// Runtime activation still uses the full simulator launch gate.
+    func activateDevelopmentPreview(localMessagingLab: DevelopmentLocalMessagingLab) {
+        developmentLocalMessagingLab = localMessagingLab
+        activateDevelopmentPreview()
+    }
+
     public func activateDevelopmentPreview() {
         isDevelopmentPreview = true
         authStore.activateDevelopmentPreview(
@@ -1271,7 +1282,10 @@ public final class NexusAppCoordinator {
             repository: repository,
             globalSearch: globalSearch,
             globalUserSearch: globalUserSearch,
-            managementStore: chatManagement
+            managementStore: chatManagement,
+            authoritativeRefreshHandler: { [weak self] in
+                self?.didRefreshOutboxChatProjection(accountID: accountID)
+            }
         )
         chatListStores[accountID] = store
         resumePendingRealtimeReconciliation(accountID: accountID)
@@ -1355,10 +1369,16 @@ public final class NexusAppCoordinator {
         let draftStore: any ComposerDraftStore
         #if DEBUG
         if isDevelopmentPreview {
-            remote = DevelopmentPreviewMessagingAPI()
             specialMediaAPI = nil
-            messageCache = developmentPreviewMessagePersistence
-            draftStore = developmentPreviewMessagePersistence
+            if let developmentLocalMessagingLab {
+                remote = developmentLocalMessagingLab
+                messageCache = database
+                draftStore = database
+            } else {
+                remote = DevelopmentPreviewMessagingAPI()
+                messageCache = developmentPreviewMessagePersistence
+                draftStore = developmentPreviewMessagePersistence
+            }
         } else {
             remote = LiveMessagingRemoteAPI(
                 client: scopedClient,
@@ -1466,6 +1486,90 @@ public final class NexusAppCoordinator {
         evictInactiveMessagingStores(excluding: key)
         resumePendingRealtimeReconciliation(accountID: accountID)
         return store
+    }
+
+    /// Resume queued work without opening each conversation. A fresh complete
+    /// chat projection supplies current kind/membership before composing senders.
+    public func resumePendingOutbox() {
+        guard case let .authenticated(profile) = authStore.route else { return }
+        scheduleOutboxRecovery(accountID: AccountID(profile.userID.rawValue), refreshChats: true)
+    }
+
+    private func didRefreshOutboxChatProjection(accountID: AccountID) {
+        outboxProjectionGenerations[accountID] = UUID()
+        scheduleOutboxRecovery(accountID: accountID, refreshChats: false)
+    }
+
+    private func scheduleOutboxRecovery(accountID: AccountID, refreshChats: Bool) {
+        guard outboxRecoveryGenerations[accountID] == nil else { return }
+        #if DEBUG
+        // Normal visual fixtures remain disposable and never read the real DB
+        // as their messaging cache. The lab explicitly opts into the isolated DB.
+        guard !isDevelopmentPreview || developmentLocalMessagingLab != nil else { return }
+        #endif
+        let generation = UUID()
+        outboxRecoveryGenerations[accountID] = generation
+        scheduleAccountPersistenceTask { @MainActor [weak self] in
+            guard let self else { return }
+            var projectionChanged = false
+            defer {
+                if self.outboxRecoveryGenerations[accountID] == generation {
+                    self.outboxRecoveryGenerations[accountID] = nil
+                    if projectionChanged {
+                        self.scheduleOutboxRecovery(accountID: accountID, refreshChats: false)
+                    }
+                }
+            }
+            @MainActor func isCurrent() -> Bool {
+                guard !Task.isCancelled,
+                      self.outboxRecoveryGenerations[accountID] == generation,
+                      self.mandatoryUpdateRequirement == nil,
+                      !self.isTerminatingSession, !self.isPrivacyCleanupBlocked,
+                      case let .authenticated(profile) = self.authStore.route
+                else { return false }
+                return profile.userID.rawValue == accountID.rawValue
+            }
+            guard isCurrent() else { return }
+            do {
+                let pending = try await self.database.pendingOutboxChatIDs(accountID: accountID)
+                guard isCurrent(), !pending.isEmpty else { return }
+                let userID = UserID(accountID.rawValue)
+                if refreshChats {
+                    let list = self.chatListStore(for: userID)
+                    let previousProjection = self.outboxProjectionGenerations[accountID]
+                    let refreshed = await list.reconcileAuthoritatively()
+                    guard isCurrent() else { return }
+                    guard refreshed else {
+                        // Another refresh may have superseded ours and already
+                        // published its callback while this discovery was busy.
+                        projectionChanged = self.outboxProjectionGenerations[accountID]
+                            != previousProjection
+                        return
+                    }
+                }
+                let projection = self.outboxProjectionGenerations[accountID]
+                for chatID in pending {
+                    guard isCurrent() else { return }
+                    let chat = try await self.database.chat(accountID: accountID, chatID: chatID)
+                    guard isCurrent() else { return }
+                    guard self.outboxProjectionGenerations[accountID] == projection else {
+                        // A newer authoritative snapshot arrived during the DB
+                        // await. Re-read instead of composing a stale sender.
+                        projectionChanged = true
+                        return
+                    }
+                    guard let chat else {
+                        self.revokeMessagingStore(for: userID, chatID: chatID)
+                        continue
+                    }
+                    let store = self.messagingStore(for: userID, chat: chat)
+                    store.resumeOutbox()
+                }
+            } catch {
+                // The durable queue is retained. A later foreground, reconnect
+                // or successful chat refresh retries discovery without data loss.
+            }
+        }
     }
 
     private func touchMessagingStore(_ key: ConversationKey) {
@@ -2896,6 +3000,7 @@ public final class NexusAppCoordinator {
             // Exact-source recovery prevents realtime readiness from clearing
             // a migration, privacy-cleanup, authentication, or call warning.
             recoverStartupWarning(from: .mainRealtime)
+            scheduleOutboxRecovery(accountID: accountID, refreshChats: true)
         case .recovering:
             presentMainRealtimeRecoveryNotice()
         case .sessionRevoked:
@@ -3378,11 +3483,11 @@ public final class NexusAppCoordinator {
         localeSession.deactivateAccount()
         appLockStartupPrefetch.cancelAll()
         cancelForegroundNotificationReconciliation()
-        for task in realtimeRefreshTasks.values { task.cancel() }
-        realtimeRefreshTasks.removeAll()
-        realtimeRefreshGenerations.removeAll()
+        realtimeRefreshQueue.cancelAll()
         for task in accountPersistenceTasks.values { task.cancel() }
         accountPersistenceTasks.removeAll()
+        outboxRecoveryGenerations.removeAll()
+        outboxProjectionGenerations.removeAll()
         resetProfileProjectionPersistenceState()
         replayResetRegistry.removeAll()
         #if os(iOS)
@@ -3427,13 +3532,12 @@ public final class NexusAppCoordinator {
         let navigationRestorationBarrier =
             navigationRestorationPersistenceLane
                 .beginCancellationBarrier()
-        let realtimeTasks = Array(realtimeRefreshTasks.values)
-        for task in realtimeTasks { task.cancel() }
-        realtimeRefreshTasks.removeAll()
-        realtimeRefreshGenerations.removeAll()
+        let realtimeBarrier = realtimeRefreshQueue.beginCancellationBarrier()
         let persistenceTasks = Array(accountPersistenceTasks.values)
         for task in persistenceTasks { task.cancel() }
         accountPersistenceTasks.removeAll()
+        outboxRecoveryGenerations.removeAll()
+        outboxProjectionGenerations.removeAll()
         resetProfileProjectionPersistenceState()
         replayResetRegistry.removeAll()
         #if os(iOS)
@@ -3475,7 +3579,7 @@ public final class NexusAppCoordinator {
         return Task { @MainActor in
             await appLockStartupPrefetchBarrier.value
             await navigationRestorationBarrier.value
-            for task in realtimeTasks { await task.value }
+            await realtimeBarrier.value
             for task in persistenceTasks { await task.value }
             for barrier in barriers { await barrier.value }
             await foregroundBarrier.value
@@ -3485,7 +3589,7 @@ public final class NexusAppCoordinator {
 
     /// A main-WebSocket frame is only an invalidation signal. The actual chat
     /// and message projections are reloaded through their authenticated REST
-    /// repositories, with a short per-chat debounce to absorb bursts without
+    /// repositories, with a bounded per-chat delay to absorb bursts without
     /// trusting or acknowledging an in-memory payload as durable state.
     private func handleRealtimeContentHint(
         _ hint: MainRealtimeContentHint
@@ -3547,19 +3651,10 @@ public final class NexusAppCoordinator {
             plan: plan,
             chatID: chatID
         )
-        realtimeRefreshTasks[key]?.cancel()
-        let requestID = UUID()
-        realtimeRefreshGenerations[key] = requestID
-        realtimeRefreshTasks[key] = Task { @MainActor [weak self] in
+        realtimeRefreshQueue.enqueue(
+            key: key, attempt: checkpointCASRetryAttempt
+        ) { [weak self] requestID, checkpointCASRetryAttempt in
             guard let self else { return }
-            defer {
-                if self.realtimeRefreshGenerations[key] == requestID {
-                    self.realtimeRefreshTasks[key] = nil
-                    self.realtimeRefreshGenerations[key] = nil
-                }
-            }
-            do { try await Task.sleep(for: .milliseconds(160)) }
-            catch { return }
             guard self.authorizesRealtimeReconciliation(
                 accountID: accountID,
                 sessionID: sessionID,
@@ -3994,7 +4089,7 @@ public final class NexusAppCoordinator {
               !isTerminatingSession,
               !isPrivacyCleanupBlocked,
               accountID.rawValue == sessionID,
-              realtimeRefreshGenerations[key] == requestID,
+              realtimeRefreshQueue.authorizes(key: key, generation: requestID),
               case let .authenticated(current) = authStore.route,
               current.userID.rawValue == sessionID
         else { return false }

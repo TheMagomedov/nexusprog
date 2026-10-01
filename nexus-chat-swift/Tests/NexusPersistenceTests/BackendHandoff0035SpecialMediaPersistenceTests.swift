@@ -484,7 +484,7 @@ private func createVersionFourDatabase(_ path: String) throws {
     var errorMessage: UnsafeMutablePointer<CChar>?
     let result = sqlite3_exec(
         connection,
-        "PRAGMA user_version = 4;",
+        legacySpecialMediaMessagesSchema + "PRAGMA user_version = 4;",
         nil,
         nil,
         &errorMessage
@@ -515,6 +515,7 @@ private func createVersionFiveSpecialMediaDatabase(_ path: String) throws {
     defer { sqlite3_close(connection) }
     let sql = """
         PRAGMA foreign_keys = ON;
+        \(legacySpecialMediaMessagesSchema)
         CREATE TABLE special_media_contexts(
             account_id TEXT NOT NULL PRIMARY KEY,
             chat_id TEXT NOT NULL,
@@ -559,3 +560,23 @@ private func createVersionFiveSpecialMediaDatabase(_ path: String) throws {
         throw DatabaseError.execute(code: result, message: message, sql: sql)
     }
 }
+
+// Versioned fixtures must contain the baseline message table that existed
+// since schema v1; later history/outbox migrations legitimately index it.
+private let legacySpecialMediaMessagesSchema = """
+    CREATE TABLE messages(
+        account_id TEXT NOT NULL,
+        chat_id TEXT NOT NULL,
+        stable_id TEXT NOT NULL,
+        server_id TEXT,
+        client_id TEXT NOT NULL,
+        sequence INTEGER,
+        created_at REAL NOT NULL,
+        version INTEGER NOT NULL DEFAULT 0,
+        tombstone INTEGER NOT NULL DEFAULT 0,
+        payload BLOB NOT NULL,
+        PRIMARY KEY(account_id, chat_id, stable_id),
+        UNIQUE(account_id, chat_id, client_id),
+        UNIQUE(account_id, chat_id, server_id)
+    ) WITHOUT ROWID;
+    """

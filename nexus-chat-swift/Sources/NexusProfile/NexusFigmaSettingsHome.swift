@@ -289,6 +289,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       .transition(
         NexusMotion.presentationTransition(reduceMotion: reduceMotion)
       )
+      // Keep identifiers and actions on the avatar and header controls;
+      // without a container, SwiftUI propagates the hero identifier to them.
+      .accessibilityElement(children: .contain)
       .accessibilityIdentifier("settings.profile.hero")
     } else {
       SettingsProfileLoadingHero(
@@ -793,6 +796,8 @@ private struct SettingsProfileHero: View {
         SettingsHeaderCircle(text: "Изм.")
       }
       .buttonStyle(NexusLiquidPressStyle())
+      .accessibilityLabel("Изменить профиль")
+      .accessibilityIdentifier("settings-profile-edit")
     }
     .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
   }
@@ -1010,6 +1015,9 @@ private struct SettingsHeaderCircle: View {
             minHeight: ProfileSettingsFigmaMetrics.headerOrbSize
           )
       }
+      .contentShape(Capsule())
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(text)
     }
   }
 }

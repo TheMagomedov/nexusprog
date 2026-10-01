@@ -35,7 +35,7 @@ struct ConversationKeyboardReadingAnchorTests {
         }
     }
 
-    @Test("small viewports clamp the anchor and tall media falls back to top")
+    @Test("alignment is bounded for unreachable positions and invalid geometry")
     func boundedAlignment() {
         let belowViewport = ConversationKeyboardReadingAnchor(
             messageID: "row", top: 300, rowHeight: 100
@@ -60,11 +60,26 @@ struct ConversationKeyboardReadingAnchorTests {
             bottomClearance: 0
         )
         #expect(anchor?.messageID == "tall")
-        #expect(anchor?.top == 0)
-        #expect(anchor?.normalizedAnchor(in: 250) == 0)
+        #expect(anchor?.top == -150)
+        for height: CGFloat in [400, 250, 400] {
+            let unit = anchor!.normalizedAnchor(in: height)
+            #expect(abs(unit * (height - 900) - (-150)) < 0.001)
+        }
         #expect(ConversationKeyboardReadingAnchor.capture(
             frames: [:], viewportHeight: 400,
             topClearance: 0, bottomClearance: 0
         ) == nil)
+    }
+
+    @Test("opening and closing the keyboard preserves a paragraph deep inside a tall message")
+    func preservesTallMessageReadingOffset() throws {
+        let anchor = try #require(ConversationKeyboardReadingAnchor.capture(
+            frames: ["long-text": CGRect(x: 0, y: -520, width: 300, height: 1_600)],
+            viewportHeight: 800, topClearance: 80, bottomClearance: 80
+        ))
+        for height: CGFloat in [800, 490, 420, 800] {
+            let restoredTop = anchor.normalizedAnchor(in: height) * (height - 1_600)
+            #expect(abs(restoredTop + 520) < 0.001)
+        }
     }
 }

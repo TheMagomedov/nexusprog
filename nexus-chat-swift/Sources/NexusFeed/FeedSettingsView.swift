@@ -2,6 +2,8 @@ import NexusDesignSystem
 import SwiftUI
 
 struct FeedInterestsView: View {
+    @Environment(\.locale) private var locale
+    private func copy(_ value: String) -> String { FeedInterfaceCopy.text(value, locale: locale) }
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
 
@@ -11,7 +13,7 @@ struct FeedInterestsView: View {
                 NexusFormBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        FeedSectionHeading(title: "Лента под ваш ритм", subtitle: "Выберите интересные темы. Их публикации будут появляться выше, остальные останутся доступны.")
+                        FeedSectionHeading(title: copy("Лента под ваш ритм"), subtitle: copy("Выберите интересные темы. Их публикации будут появляться выше, остальные останутся доступны."))
                         ForEach(FeedCategory.allCases) { category in
                             let selected = store.preferences.interests.contains(category)
                             Button {
@@ -24,7 +26,7 @@ struct FeedInterestsView: View {
                                         Image(systemName: category.feedSymbol)
                                             .font(.title2).foregroundStyle(category.feedAccent)
                                             .frame(width: 44, height: 44)
-                                        Text(category.title).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(copy(category.title)).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                                         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                             .foregroundStyle(selected ? NexusColor.electricBlue : Color.secondary)
                                     }.padding(16).contentShape(Rectangle())
@@ -36,31 +38,33 @@ struct FeedInterestsView: View {
                         }
                         FeedLocalLabel()
                         if !store.preferences.hiddenPostIDs.isEmpty {
-                            restoreButton("Вернуть скрытые публикации", count: store.preferences.hiddenPostIDs.count) {
+                            restoreButton(copy("Вернуть скрытые публикации"), count: store.preferences.hiddenPostIDs.count) {
                                 let ids = store.preferences.hiddenPostIDs
                                 Task { for id in ids { await store.perform(.setHidden(postID: id, value: false)) } }
                             }
                         }
                         if !store.preferences.notInterestedPostIDs.isEmpty {
-                            restoreButton("Сбросить отметки «Не интересно»", count: store.preferences.notInterestedPostIDs.count) {
+                            restoreButton(copy("Сбросить отметки «Не интересно»"), count: store.preferences.notInterestedPostIDs.count) {
                                 let ids = store.preferences.notInterestedPostIDs
                                 Task { for id in ids { await store.perform(.setNotInterested(postID: id, value: false)) } }
                             }
                         }
                         if !store.preferences.blockedAuthorIDs.isEmpty {
-                            restoreButton("Разблокировать авторов", count: store.preferences.blockedAuthorIDs.count) {
+                            restoreButton(copy("Разблокировать авторов"), count: store.preferences.blockedAuthorIDs.count) {
                                 let ids = store.preferences.blockedAuthorIDs
                                 Task { for id in ids { await store.setBlocked(authorID: id, value: false) } }
                             }
                         }
                         if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical, accessibilityIdentifier: "feed-interests-error")
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-interests-error")
                         }
                     }.frame(maxWidth: 640).frame(maxWidth: .infinity).padding(18)
                 }
             }
-            .navigationTitle("Мои интересы").feedInlineTitle()
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Готово") { dismiss() } } }
+            .navigationTitle(copy("Мои интересы")).feedInlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) {
+                Button(copy("Готово")) { dismiss() }.accessibilityIdentifier("feed-interests-done")
+            } }
         }
     }
 
@@ -76,6 +80,8 @@ struct FeedInterestsView: View {
 }
 
 struct FeedReportView: View {
+    @Environment(\.locale) private var locale
+    private func copy(_ value: String) -> String { FeedInterfaceCopy.text(value, locale: locale) }
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
     let post: FeedPost
@@ -89,34 +95,36 @@ struct FeedReportView: View {
                 NexusFormBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
-                        FeedSectionHeading(title: "Что не так с публикацией?", subtitle: "\(post.author.name) · \(post.title.isEmpty ? String(post.body.prefix(90)) : post.title)")
+                        FeedSectionHeading(title: copy("Что не так с публикацией?"), subtitle: "\(post.author.name) · \(post.title.isEmpty ? String(post.body.prefix(90)) : post.title)")
                         NexusLiquidPanel(cornerRadius: 24) {
                             VStack(alignment: .leading, spacing: 14) {
-                                Picker("Причина", selection: $reason) {
-                                    ForEach(FeedReportReason.allCases) { reason in Text(reason.title).tag(reason) }
-                                }
+                                Picker(copy("Причина"), selection: $reason) {
+                                    ForEach(FeedReportReason.allCases) { reason in Text(copy(reason.title)).tag(reason) }
+                                }.accessibilityIdentifier("feed-report-reason")
                                 Divider()
-                                Text("Подробности — по желанию").font(.caption).foregroundStyle(.secondary)
-                                TextField("Расскажите, на что обратить внимание", text: $note, axis: .vertical)
+                                Text(copy("Подробности — по желанию")).font(.caption).foregroundStyle(.secondary)
+                                TextField(copy("Расскажите, на что обратить внимание"), text: $note, axis: .vertical)
                                     .lineLimit(4...10).frame(minHeight: 110, alignment: .topLeading)
                                     .accessibilityIdentifier("feed-report-note")
                                 Text("\(note.count)/1000").font(.caption).monospacedDigit()
                                     .foregroundStyle(note.count > 1_000 ? NexusColor.danger : Color.secondary)
                             }.padding(18)
                         }
-                        Text("Обращение сохранится на этом устройстве. Оно не отправляется службе поддержки.")
+                        Text(copy("Обращение сохранится на этом устройстве. Оно не отправляется службе поддержки."))
                             .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical, accessibilityIdentifier: "feed-report-error")
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-report-error")
                         }
                     }.frame(maxWidth: 640).frame(maxWidth: .infinity).padding(18)
                 }.scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("Жалоба").feedInlineTitle()
+            .navigationTitle(copy("Жалоба")).feedInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() }.disabled(isSubmitting) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(copy("Отмена")) { dismiss() }.disabled(isSubmitting).accessibilityIdentifier("feed-report-cancel")
+                }
                 ToolbarItem(placement: .primaryAction) {
-                    Button(isSubmitting ? "Сохраняем…" : "Сохранить") {
+                    Button(isSubmitting ? copy("Сохраняем…") : copy("Сохранить")) {
                         isSubmitting = true
                         Task {
                             await store.perform(.report(postID: post.id, reason: reason, note: note))
@@ -133,6 +141,8 @@ struct FeedReportView: View {
 }
 
 struct FeedDashboardView: View {
+    @Environment(\.locale) private var locale
+    private func copy(_ value: String) -> String { FeedInterfaceCopy.text(value, locale: locale) }
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
     @State private var tab = DashboardTab.reports
@@ -186,12 +196,12 @@ struct FeedDashboardView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         FeedLocalLabel()
-                        Text("Изменения в этом пространстве действуют только на локальную ленту.")
+                        Text(copy("Изменения в этом пространстве действуют только на локальную ленту."))
                             .font(.footnote).foregroundStyle(.secondary)
                         if availableTabs.count > 1 {
-                            Picker("Раздел", selection: $tab) {
-                                ForEach(availableTabs) { value in Text(value.title).tag(value) }
-                            }.pickerStyle(.menu)
+                            Picker(copy("Раздел"), selection: $tab) {
+                                ForEach(availableTabs) { value in Text(copy(value.title)).tag(value) }
+                            }.pickerStyle(.menu).accessibilityIdentifier("feed-dashboard-section")
                         }
                         switch tab {
                         case .reports: reports
@@ -200,13 +210,15 @@ struct FeedDashboardView: View {
                         case .history: auditHistory
                         }
                         if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical, accessibilityIdentifier: "feed-dashboard-error")
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-dashboard-error")
                         }
                     }.frame(maxWidth: 680).frame(maxWidth: .infinity).padding(18)
                 }.scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("Рабочее пространство").feedInlineTitle()
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
+            .navigationTitle(copy("Рабочее пространство")).feedInlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) {
+                Button(copy("Закрыть")) { dismiss() }.accessibilityIdentifier("feed-dashboard-close")
+            } }
             .onAppear { selectedUserID = authors.first?.id ?? "" }
             .task(id: store.reports.map(\.id)) {
                 for report in store.reports where store.post(id: report.postID) == nil {
@@ -222,9 +234,9 @@ struct FeedDashboardView: View {
 
     private var reports: some View {
         VStack(alignment: .leading, spacing: 14) {
-            FeedSectionHeading(title: "Обращения", subtitle: "Решение и пояснение сохраняются в журнале.")
+            FeedSectionHeading(title: copy("Обращения"), subtitle: copy("Решение и пояснение сохраняются в журнале."))
             if visibleReports.isEmpty {
-                FeedEmptyView(title: "Обращений пока нет", message: "Жалобы на публикации появятся здесь.", symbol: "checkmark.shield")
+                FeedEmptyView(title: copy("Обращений пока нет"), message: copy("Жалобы на публикации появятся здесь."), symbol: "checkmark.shield")
             }
             ForEach(visibleReports) { report in
                 Button {
@@ -233,25 +245,26 @@ struct FeedDashboardView: View {
                     NexusLiquidPanel(cornerRadius: 22) {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(report.reason.title).font(.headline)
+                                Text(copy(report.reason.title)).font(.headline)
                                 Spacer(minLength: 8)
-                                Text(report.status.feedTitle).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(copy(report.status.feedTitle)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("feed-report-status-\(report.id)")
                             }
-                            Text(store.post(id: report.postID)?.title ?? "Публикация")
+                            Text(store.post(id: report.postID)?.title ?? copy("Публикация"))
                                 .font(.subheadline).foregroundStyle(.secondary)
                             if !report.note.isEmpty { Text(report.note).font(.subheadline).lineLimit(3) }
                         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                     }
-                }.buttonStyle(NexusLiquidPressStyle())
+                }.buttonStyle(NexusLiquidPressStyle()).accessibilityIdentifier("feed-report-row-\(report.id)")
             }
         }
     }
 
     private var curatorPicks: some View {
         VStack(alignment: .leading, spacing: 12) {
-            FeedSectionHeading(title: "Выбор редакции", subtitle: "Отмечайте полезные публикации в пределах своих сообществ.")
+            FeedSectionHeading(title: copy("Выбор редакции"), subtitle: copy("Отмечайте полезные публикации в пределах своих сообществ."))
             if !store.posts.contains(where: { store.canCurate($0) }) {
-                Text("В текущей ленте нет публикаций, для которых у вас есть права куратора.")
+                Text(copy("В текущей ленте нет публикаций, для которых у вас есть права куратора."))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             ForEach(store.posts.filter { store.canCurate($0) }) { post in
@@ -271,38 +284,38 @@ struct FeedDashboardView: View {
 
     private var roleControls: some View {
         VStack(alignment: .leading, spacing: 16) {
-            FeedSectionHeading(title: "Роли и области доступа", subtitle: "Редактор публикует от сообщества, куратор выбирает полезное, модератор разбирает обращения. Доступ можно ограничить темой и сообществом.")
+            FeedSectionHeading(title: copy("Роли и области доступа"), subtitle: copy("Редактор публикует от сообщества, куратор выбирает полезное, модератор разбирает обращения. Доступ можно ограничить темой и сообществом."))
             if isAdministrator {
                 NexusLiquidPanel(cornerRadius: 24) {
                     VStack(spacing: 16) {
-                        Picker("Участник", selection: $selectedUserID) {
+                        Picker(copy("Участник"), selection: $selectedUserID) {
                             ForEach(authors) { author in Text(author.name).tag(author.id) }
                         }
-                        Picker("Роль", selection: $selectedRole) {
-                            Text("Редактор").tag(FeedRole.editor)
-                            Text("Владелец сообщества").tag(FeedRole.owner)
-                            Text("Куратор").tag(FeedRole.curator)
-                            Text("Модератор").tag(FeedRole.moderator)
-                            Text("Администратор").tag(FeedRole.administrator)
+                        Picker(copy("Роль"), selection: $selectedRole) {
+                            Text(copy("Редактор")).tag(FeedRole.editor)
+                            Text(copy("Владелец сообщества")).tag(FeedRole.owner)
+                            Text(copy("Куратор")).tag(FeedRole.curator)
+                            Text(copy("Модератор")).tag(FeedRole.moderator)
+                            Text(copy("Администратор")).tag(FeedRole.administrator)
                         }
-                        Picker("Область доступа", selection: $scopeID) {
-                            Text("Вся лента").tag("")
+                        Picker(copy("Область доступа"), selection: $scopeID) {
+                            Text(copy("Вся лента")).tag("")
                             ForEach(communities) { community in Text(community.name).tag(community.id) }
                         }
-                        Picker("Темы", selection: $scopeCategory) {
-                            Text("Все темы").tag(nil as FeedCategory?)
+                        Picker(copy("Темы"), selection: $scopeCategory) {
+                            Text(copy("Все темы")).tag(nil as FeedCategory?)
                             ForEach(FeedCategory.allCases) { category in
-                                Text(category.title).tag(Optional(category))
+                                Text(copy(category.title)).tag(Optional(category))
                             }
                         }
-                        FeedPillButton(title: "Назначить роль", symbol: "person.badge.key", isSelected: true) {
+                        FeedPillButton(title: copy("Назначить роль"), symbol: "person.badge.key", isSelected: true) {
                             Task { await store.perform(.grantRole(userID: selectedUserID, role: selectedRole,
                                                                 communityID: scopeID.isEmpty ? nil : scopeID, category: scopeCategory)) }
                         }.disabled(store.isWorking || selectedUserID.isEmpty || !canGrantSelectedScope)
                         if !canGrantSelectedScope {
                             Text(selectedRole == .owner && scopeID.isEmpty
-                                 ? "Выберите сообщество для владельца."
-                                 : "Выберите тему и сообщество в пределах ваших прав администратора.")
+                                 ? copy("Выберите сообщество для владельца.")
+                                 : copy("Выберите тему и сообщество в пределах ваших прав администратора."))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }.padding(18)
@@ -311,8 +324,8 @@ struct FeedDashboardView: View {
             ForEach(store.snapshot.roleGrants) { grant in
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(authors.first { $0.id == grant.userID }?.name ?? "Участник").font(.headline)
-                        Text("\(grant.assignment.role.feedTitle) · \(scopeTitle(grant.assignment.communityID)) · \(grant.assignment.category?.title ?? "Все темы")")
+                        Text(authors.first { $0.id == grant.userID }?.name ?? copy("Участник")).font(.headline)
+                        Text("\(copy(grant.assignment.role.feedTitle)) · \(scopeTitle(grant.assignment.communityID)) · \(copy(grant.assignment.category?.title ?? "Все темы"))")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -320,27 +333,27 @@ struct FeedDashboardView: View {
                         Button(role: .destructive) {
                             Task { await store.perform(.revokeRole(grantID: grant.id)) }
                         } label: { Image(systemName: "person.badge.minus").frame(width: 48, height: 48) }
-                        .accessibilityLabel("Отозвать роль").disabled(store.isWorking)
+                        .accessibilityLabel(copy("Отозвать роль")).disabled(store.isWorking)
                     }
                 }.padding(16).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
             }
             if !isAdministrator && store.snapshot.roleGrants.isEmpty {
-                Text("Назначать роли может администратор соответствующего сообщества.").foregroundStyle(.secondary)
+                Text(copy("Назначать роли может администратор соответствующего сообщества.")).foregroundStyle(.secondary)
             }
         }
     }
 
     private var auditHistory: some View {
         VStack(alignment: .leading, spacing: 16) {
-            FeedSectionHeading(title: "История решений", subtitle: "Кто и почему изменил публикацию или права доступа.")
+            FeedSectionHeading(title: copy("История решений"), subtitle: copy("Кто и почему изменил публикацию или права доступа."))
             if store.audit.isEmpty {
-                Text("Решений пока нет.").foregroundStyle(.secondary)
+                Text(copy("Решений пока нет.")).foregroundStyle(.secondary)
             }
             ForEach(store.audit.reversed()) { entry in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.action.feedAuditTitle).font(.subheadline.weight(.semibold))
+                    Text(copy(entry.action.feedAuditTitle)).font(.subheadline.weight(.semibold))
                     if !entry.note.isEmpty { Text(auditNote(entry)).font(.subheadline) }
-                    Text(authors.first { $0.id == entry.actorID }?.name ?? "Участник")
+                    Text(authors.first { $0.id == entry.actorID }?.name ?? copy("Участник"))
                         .font(.caption).foregroundStyle(.secondary)
                     Text(entry.createdAt, style: .date).font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -355,7 +368,7 @@ struct FeedDashboardView: View {
                 NexusFormBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        FeedSectionHeading(title: report.reason.title, subtitle: report.note)
+                        FeedSectionHeading(title: copy(report.reason.title), subtitle: report.note)
                         if let resolution = report.resolutionNote { Text(resolution).font(.subheadline).foregroundStyle(.secondary) }
                         let mayModerate = (report.status == .open || report.status == .appealed)
                             && (store.post(id: report.postID).map { store.canModerate($0) } ?? false)
@@ -363,16 +376,19 @@ struct FeedDashboardView: View {
                             && report.appealNote == nil
                             && (report.reporterID == store.context.userID || store.post(id: report.postID)?.author.id == store.context.userID)
                         if mayModerate {
-                            Picker("Решение", selection: $decision) {
+                            Picker(copy("Решение"), selection: $decision) {
                                 ForEach(FeedModerationDecision.allCases.filter { $0 != .restore || report.status == .appealed }, id: \.self) {
-                                    decision in Text(decision.title).tag(decision)
+                                    decision in Text(copy(decision.title)).tag(decision)
                                 }
                             }
                         }
                         if mayModerate || mayAppeal {
-                        TextField(mayModerate ? "Объясните решение" : "Почему решение стоит пересмотреть?", text: $reason, axis: .vertical)
+                        TextField(mayModerate ? copy("Объясните решение") : copy("Почему решение стоит пересмотреть?"), text: $reason, axis: .vertical)
+                            .accessibilityLabel(mayModerate ? copy("Объясните решение") : copy("Почему решение стоит пересмотреть?"))
+                            .accessibilityIdentifier("feed-decision-note")
                             .lineLimit(4...10).padding(16).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                        FeedPillButton(title: mayModerate ? "Сохранить решение" : "Подать апелляцию", symbol: "checkmark", isSelected: true) {
+                        FeedPillButton(title: mayModerate ? copy("Сохранить решение") : copy("Подать апелляцию"), symbol: "checkmark", isSelected: true,
+                                       identifier: "feed-decision-submit") {
                             Task {
                                 if mayModerate {
                                     await store.perform(.resolveReport(id: report.id, decision: decision, note: reason))
@@ -384,38 +400,40 @@ struct FeedDashboardView: View {
                         }.disabled(store.isWorking || reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reason.count > 1_000)
                         } else {
                             Text(report.status == .open || report.status == .appealed
-                                 ? "Обращение ожидает рассмотрения."
-                                 : "Рассмотрение завершено.")
+                                 ? copy("Обращение ожидает рассмотрения.")
+                                 : copy("Рассмотрение завершено."))
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical, accessibilityIdentifier: "feed-decision-error")
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-decision-error")
                         }
                     }.padding(18)
                 }
             }
-            .navigationTitle("Обращение").feedInlineTitle()
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { selectedReport = nil } } }
+            .navigationTitle(copy("Обращение")).feedInlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) {
+                Button(copy("Закрыть")) { selectedReport = nil }.accessibilityIdentifier("feed-decision-close")
+            } }
             .task { _ = await store.loadPost(id: report.postID) }
         }
     }
 
     private func scopeTitle(_ id: String?) -> String {
-        guard let id else { return "Вся лента" }
-        return communities.first { $0.id == id }?.name ?? "Сообщество"
+        guard let id else { return copy("Вся лента") }
+        return communities.first { $0.id == id }?.name ?? copy("Сообщество")
     }
 
     private func auditNote(_ entry: FeedAuditEntry) -> String {
         guard entry.action.hasPrefix("role.") else {
             if entry.action == "report.created", let report = store.reports.first(where: { $0.id == entry.reportID }) {
-                return report.reason.title + (report.note.isEmpty ? "" : ": " + report.note)
+                return copy(report.reason.title) + (report.note.isEmpty ? "" : ": " + report.note)
             }
             return entry.note
         }
         let parts = entry.note.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count >= 2 else { return "Изменены права участника." }
-        let name = authors.first { $0.id == parts[0] }?.name ?? "Участник"
-        let role = FeedRole(rawValue: parts[1])?.feedTitle ?? "Роль"
+        guard parts.count >= 2 else { return copy("Изменены права участника.") }
+        let name = authors.first { $0.id == parts[0] }?.name ?? copy("Участник")
+        let role = copy(FeedRole(rawValue: parts[1])?.feedTitle ?? "Роль")
         return name + " · " + role
     }
 }

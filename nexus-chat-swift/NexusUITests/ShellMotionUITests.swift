@@ -133,6 +133,11 @@ final class ShellMotionUITests: XCTestCase {
             waitForHittable(app.buttons[title])
         }
         XCTAssertFalse(app.buttons["Непрочитанные"].exists)
+        let rowValue = app.buttons["chat-row-preview-alexandra"].value as? String ?? ""
+        XCTAssertTrue(rowValue.contains("Personal chat"))
+        XCTAssertTrue(rowValue.contains("2 unread messages"))
+        XCTAssertTrue(rowValue.contains("Pinned"))
+        XCTAssertFalse(rowValue.contains("Личный чат"))
         let edit = app.buttons["Edit"]
         waitForHittable(edit)
         edit.tap()
@@ -143,6 +148,16 @@ final class ShellMotionUITests: XCTestCase {
         waitForHittable(done)
         XCTAssertFalse(app.buttons["Готово"].exists)
         done.tap()
+        let conversation = app.buttons["chat-row-preview-alexandra"]
+        waitForHittable(conversation)
+        conversation.tap()
+        let back = app.buttons["conversation-back-button"]
+        waitForHittable(back)
+        XCTAssertTrue(app.staticTexts["online"].waitForExistence(timeout: 5),
+                      "Conversation chrome must use the in-app language, not the system language")
+        XCTAssertFalse(app.staticTexts["в сети"].exists)
+        back.tap()
+        waitForHittable(chats)
         let search = app.tabBars.buttons["Search"]
         waitForHittable(search)
         search.tap()
@@ -353,6 +368,27 @@ final class ShellMotionUITests: XCTestCase {
         XCTAssertEqual(row.frame.minY, rowY, accuracy: 8,
                        "A complete collapse/reveal cycle must preserve the inbox position")
         XCTAssertFalse(app.buttons["story-viewer-close"].exists)
+
+        // Entering edit mode used to unmount the horizontal rail and reset its
+        // revealed Create tile. Repeated transitions must retain that position.
+        for _ in 0..<2 {
+            let edit = app.buttons["Изм."]
+            waitForHittable(edit)
+            edit.tap()
+            let done = app.buttons["Готово"]
+            waitForHittable(done)
+            XCTAssertFalse(create.isHittable)
+            done.tap()
+            waitForHittable(create)
+            let restoredAfterEditing = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                abs(create.frame.minX - createX) <= 8
+                    && abs(peer.frame.minX - peerX) <= 8
+                    && abs(row.frame.minY - rowY) <= 8
+                    && app.tabBars.buttons["Чаты"].isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [restoredAfterEditing], timeout: 5), .completed,
+                           "Editing must preserve story and inbox positions and restore the tabs")
+        }
     }
 
     private func launchPreview(screen: String) -> XCUIApplication {

@@ -7,6 +7,69 @@ import Testing
 @MainActor
 @Suite("Account audio playback session")
 struct NexusAudioPlaybackSessionTests {
+    @Test func refreshedMessageMetadataKeepsAudioAndUsesTheNewFailureOwner() {
+        let driver = AudioDriverSpy()
+        let session = NexusAudioPlaybackSession(accountID: AccountID("account"), driver: driver)
+        let initial = item("voice")
+        var oldFailures = 0
+        var newFailures = 0
+        session.play(initial, url: url("voice"), failure: { oldFailures += 1 })
+        driver.onUpdate?(.time(position: 12, duration: 31))
+        session.advancePlaybackRate()
+        let acknowledged = NexusAudioPlaybackItem(
+            destination: .init(
+                accountID: initial.destination.accountID,
+                chatID: initial.destination.chatID,
+                messageID: MessageID("server-assigned-voice"),
+                clientMessageID: initial.destination.clientMessageID,
+                chatTitle: "Renamed conversation"
+            ),
+            assetID: initial.assetID, title: "Updated title", isVoice: true,
+            durationSeconds: 30
+        )
+        session.refreshCurrentItem(acknowledged, failure: { newFailures += 1 })
+        #expect(session.current?.destination == acknowledged.destination)
+        #expect(session.current?.title == "Updated title")
+        #expect(session.isPlaying)
+        #expect(session.positionSeconds == 12)
+        #expect(session.durationSeconds == 31)
+        #expect(session.playbackRate == 1.5)
+        #expect(driver.loadedURLs == [url("voice")])
+        // A different visible bubble must not steal the retained destination.
+        session.refreshCurrentItem(item("other"), failure: { oldFailures += 1 })
+        driver.onUpdate?(.failed)
+        #expect(session.current?.destination == acknowledged.destination)
+        #expect(oldFailures == 0)
+        #expect(newFailures == 1)
+    }
+
+    @Test func bufferingReflectsWaitingAndCannotReturnAfterPauseOrReplacement() {
+        let driver = AudioDriverSpy()
+        let session = NexusAudioPlaybackSession(accountID: AccountID("account"), driver: driver)
+        session.play(item("first"), url: url("first"), failure: {})
+        driver.onUpdate?(.buffering(true))
+        #expect(session.isPlaying && session.isBuffering)
+        driver.onUpdate?(.buffering(false))
+        #expect(session.isPlaying && !session.isBuffering)
+        driver.onUpdate?(.buffering(true))
+        session.pause()
+        driver.onUpdate?(.buffering(true))
+        #expect(!session.isPlaying && !session.isBuffering)
+        session.resume()
+        driver.onUpdate?(.buffering(true))
+        #expect(session.isBuffering)
+        let previousUpdate = driver.onUpdate
+        session.play(item("second"), url: url("second"), failure: {})
+        previousUpdate?(.buffering(true))
+        #expect(!session.isBuffering)
+        driver.onUpdate?(.buffering(true))
+        let revokedUpdate = driver.onUpdate
+        session.revoke()
+        revokedUpdate?(.buffering(true))
+        #expect(!session.isPlaying && !session.isBuffering)
+        #expect(session.current == nil)
+    }
+
     @Test func navigationRetainsAudioAndReopeningUsesTheSamePlayerPosition() {
         let driver = AudioDriverSpy()
         let session = NexusAudioPlaybackSession(accountID: AccountID("account"), driver: driver)

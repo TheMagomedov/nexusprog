@@ -127,7 +127,13 @@ public struct ProfileSearchView: View {
                                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                 }
                                 .foregroundStyle(.primary).padding(16).frame(minHeight: 56)
+                                // The space between the title and chevron is
+                                // part of the row, not a hole in the link.
+                                .contentShape(Rectangle())
                             }
+                            .contentShape(RoundedRectangle(cornerRadius: 22))
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(item.title(locale: locale))
                         }
                         .buttonStyle(NexusLiquidPressStyle())
                         .accessibilityIdentifier("settings-search-\(item.rawValue)")

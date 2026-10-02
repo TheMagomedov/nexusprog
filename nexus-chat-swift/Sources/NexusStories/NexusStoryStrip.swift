@@ -745,15 +745,15 @@ enum StoryRailPresentationPolicy {
         return !hasPrepared || positionID != targetID ? targetID : nil
     }
 
-    /// Reopening a rail/composer preserves a still-visible peer, while the
-    /// add tile and vanished groups safely return to the own-story position.
+    /// Reopening a rail/composer preserves a visible peer or a deliberately
+    /// revealed Create tile. Only vanished groups fall back to the own story.
     static func restoredPosition(
         _ positionID: String?,
         lastVisiblePositionID: String? = nil,
         availableGroupIDs: [String]
     ) -> String {
         guard let positionID = positionID ?? lastVisiblePositionID else { return ownTileID }
-        if positionID == ownTileID { return ownTileID }
+        if positionID == ownTileID || positionID == createTileID { return positionID }
         return availableGroupIDs.contains { peerTileID($0) == positionID }
             ? positionID : ownTileID
     }
@@ -1135,6 +1135,11 @@ extension StoryPublishingCapabilities {
 }
 
 struct NexusStoryComposer: View {
+    @Environment(\.locale) private var locale
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
+    }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1227,11 +1232,11 @@ struct NexusStoryComposer: View {
     private var composerHeader: some View {
         HStack(spacing: NexusSpacing.sm) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Новая история")
+                Text(copy("Новая история", "New story"))
                     .font(.title2.bold())
                     .foregroundStyle(NexusColor.textPrimary)
                     .accessibilityAddTraits(.isHeader)
-                Text("Исчезнет через 24 часа")
+                Text(copy("Исчезнет через 24 часа", "Disappears after 24 hours"))
                     .font(.footnote)
                     .foregroundStyle(NexusColor.textSecondary)
             }
@@ -1249,7 +1254,7 @@ struct NexusStoryComposer: View {
                     }
                 }
                 .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel("Скрыть клавиатуру")
+                .accessibilityLabel(copy("Скрыть клавиатуру", "Hide keyboard"))
                 .accessibilityIdentifier("story-composer-dismiss-keyboard")
             }
 
@@ -1264,7 +1269,7 @@ struct NexusStoryComposer: View {
             }
             .buttonStyle(NexusLiquidPressStyle())
             .disabled(store.isPublishing)
-            .accessibilityLabel("Отмена")
+            .accessibilityLabel(copy("Отмена", "Cancel"))
             .accessibilityIdentifier("story-composer-cancel")
         }
         .padding(.horizontal, NexusSpacing.md)
@@ -1282,7 +1287,7 @@ struct NexusStoryComposer: View {
                 layout {
                     ForEach(store.publishingCapabilities.availableComposerModes) { item in
                         Button { mode = item } label: {
-                            Text(item.title)
+                            Text(item == .media ? copy("Фото и видео", "Photos and videos") : copy("Текст", "Text"))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(NexusColor.textPrimary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1320,14 +1325,14 @@ struct NexusStoryComposer: View {
                     .focused($focusedField, equals: .text)
                     .overlay {
                         if text.isEmpty {
-                            Text("Что нового?")
+                            Text(copy("Что нового?", "What's new?"))
                                 .font(.system(size: storyTextSize, weight: .bold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.8))
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
                     }
-                    .accessibilityLabel("Текст истории")
+                    .accessibilityLabel(copy("Текст истории", "Story text"))
                     .accessibilityIdentifier("story-composer-text")
                     .onChange(of: text) { _, value in
                         if value.count > 512 { text = String(value.prefix(512)) }
@@ -1337,7 +1342,7 @@ struct NexusStoryComposer: View {
             .clipShape(RoundedRectangle(cornerRadius: NexusRadius.panel))
 
             VStack(alignment: .leading, spacing: NexusSpacing.xs) {
-                Text("Цвет фона")
+                Text(copy("Цвет фона", "Background color"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(NexusColor.textSecondary)
                 HStack(spacing: NexusSpacing.sm) {
@@ -1368,11 +1373,11 @@ struct NexusStoryComposer: View {
                         .buttonStyle(NexusLiquidPressStyle())
                         .accessibilityLabel(
                             StoryComposerAccessibilityPolicy
-                                .backgroundColorLabel(hex: value)
+                                .backgroundColorLabel(hex: value, locale: locale)
                         )
                         .accessibilityValue(
                             StoryComposerAccessibilityPolicy.selectionValue(
-                                isSelected: color == value
+                                isSelected: color == value, locale: locale
                             )
                         )
                         .accessibilityAddTraits(
@@ -1390,7 +1395,7 @@ struct NexusStoryComposer: View {
             #if canImport(PhotosUI)
             if isPreparingMedia {
                 NexusLiquidPanel {
-                    ProgressView("Подготавливаем медиа")
+                    ProgressView(copy("Подготавливаем медиа", "Preparing media"))
                         .tint(NexusColor.loadingIndicator)
                         .foregroundStyle(NexusColor.textPrimary)
                         .frame(maxWidth: .infinity, minHeight: 280)
@@ -1413,10 +1418,10 @@ struct NexusStoryComposer: View {
                         VStack(spacing: NexusSpacing.md) {
                             StoryComposerEmptyArtwork()
 
-                            Text("Выбрать фото или видео")
+                            Text(copy("Выбрать фото или видео", "Choose a photo or video"))
                                 .font(.headline)
                                 .foregroundStyle(NexusColor.textPrimary)
-                            Text("Будет опубликован только выбранный файл")
+                            Text(copy("Будет опубликован только выбранный файл", "Only the selected file will be published"))
                                 .font(.subheadline)
                                 .foregroundStyle(NexusColor.textSecondary)
                         }
@@ -1428,8 +1433,8 @@ struct NexusStoryComposer: View {
                     }
                 }
                 .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel("Выбрать фото или видео")
-                .accessibilityHint("Открывает медиатеку для новой истории")
+                .accessibilityLabel(copy("Выбрать фото или видео", "Choose a photo or video"))
+                .accessibilityHint(copy("Открывает медиатеку для новой истории", "Opens your library for a new story"))
                 .accessibilityIdentifier("story-composer-empty")
                 .onChange(of: pickerItem) { _, item in
                     guard let item else { return }
@@ -1438,9 +1443,9 @@ struct NexusStoryComposer: View {
             }
             #else
             ContentUnavailableView(
-                "Медиатека недоступна",
+                copy("Медиатека недоступна", "Photo library unavailable"),
                 systemImage: "photo.badge.exclamationmark",
-                description: Text("На этом устройстве нельзя выбрать медиа")
+                description: Text(copy("На этом устройстве нельзя выбрать медиа", "Media cannot be selected on this device"))
             )
             #endif
         }
@@ -1461,7 +1466,7 @@ struct NexusStoryComposer: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Label(
-                            "Не удалось подготовить предпросмотр",
+                            copy("Не удалось подготовить предпросмотр", "Could not prepare preview"),
                             systemImage: "photo.badge.exclamationmark"
                         )
                         .font(.headline)
@@ -1471,7 +1476,7 @@ struct NexusStoryComposer: View {
                     #if canImport(AVKit)
                     LocalStoryVideoPreview(url: media.fileURL)
                     #else
-                    Label("Видео готово", systemImage: "play.rectangle.fill")
+                    Label(copy("Видео готово", "Video ready"), systemImage: "play.rectangle.fill")
                         .font(.headline)
                         .foregroundStyle(.white)
                     #endif
@@ -1497,7 +1502,7 @@ struct NexusStoryComposer: View {
                 }
                 .buttonStyle(NexusLiquidPressStyle())
                 .padding(NexusSpacing.md)
-                .accessibilityLabel("Выбрать другое медиа")
+                .accessibilityLabel(copy("Выбрать другое медиа", "Choose different media"))
                 .accessibilityIdentifier("story-composer-remove-media")
             }
             .frame(height: 360)
@@ -1506,7 +1511,7 @@ struct NexusStoryComposer: View {
             .clipShape(RoundedRectangle(cornerRadius: NexusRadius.panel))
 
             NexusLiquidPanel(cornerRadius: NexusRadius.control) {
-                TextField("Добавить подпись", text: $caption, axis: .vertical)
+                TextField(copy("Добавить подпись", "Add a caption"), text: $caption, axis: .vertical)
                     .font(.body)
                     .foregroundStyle(NexusColor.textPrimary)
                     .lineLimit(1...4)
@@ -1544,15 +1549,15 @@ struct NexusStoryComposer: View {
                 : AnyLayout(HStackLayout(spacing: NexusSpacing.sm))
             layout {
                 Menu {
-                    Picker("Кто увидит", selection: $audience) {
-                        Text("Контакты").tag(StoryAudience.contacts)
-                        Text("Все").tag(StoryAudience.everyone)
+                    Picker(copy("Кто увидит", "Audience"), selection: $audience) {
+                        Text(copy("Контакты", "Contacts")).tag(StoryAudience.contacts)
+                        Text(copy("Все", "Everyone")).tag(StoryAudience.everyone)
                     }
                 } label: {
                     NexusLiquidCapsule {
                         HStack(spacing: NexusSpacing.xs) {
                             Image(systemName: audience == .contacts ? "person.2" : "globe")
-                            Text(audience == .contacts ? "Контакты" : "Все")
+                            Text(audience == .contacts ? copy("Контакты", "Contacts") : copy("Все", "Everyone"))
                                 .fixedSize(horizontal: false, vertical: true)
                             Image(systemName: "chevron.down")
                                 .font(.caption.weight(.semibold))
@@ -1567,8 +1572,8 @@ struct NexusStoryComposer: View {
                     }
                 }
                 .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel("Кто увидит историю")
-                .accessibilityValue(audience == .contacts ? "Контакты" : "Все")
+                .accessibilityLabel(copy("Кто увидит историю", "Story audience"))
+                .accessibilityValue(audience == .contacts ? copy("Контакты", "Contacts") : copy("Все", "Everyone"))
                 .accessibilityIdentifier("story-composer-audience")
 
                 Button(action: publish) {
@@ -1578,7 +1583,7 @@ struct NexusStoryComposer: View {
                         } else {
                             Image(systemName: "paperplane.fill")
                         }
-                        Text(store.isPublishing ? "Публикуем" : "Опубликовать")
+                        Text(store.isPublishing ? copy("Публикуем", "Publishing") : copy("Опубликовать", "Publish"))
                             .font(.subheadline.bold())
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1630,7 +1635,7 @@ struct NexusStoryComposer: View {
                 let result: StoryItem?
                 if mode == .text {
                     guard store.publishingCapabilities.allowsTextStories else {
-                        localMessage = "Публикация текстовых историй не включена сервером"
+                        localMessage = copy("Публикация текстовых историй не включена сервером", "Text stories are currently unavailable")
                         return
                     }
                     let draft = try StoryCreateDraft.text(
@@ -1657,7 +1662,7 @@ struct NexusStoryComposer: View {
                 }
             } catch {
                 localMessage = (error as? LocalizedError)?.errorDescription
-                    ?? "Не удалось подготовить историю"
+                    ?? copy("Не удалось подготовить историю", "Could not prepare story")
             }
         }
     }
@@ -1699,7 +1704,7 @@ struct NexusStoryComposer: View {
             } catch {
                 guard mediaPreparationID == requestID else { return }
                 localMessage = (error as? LocalizedError)?.errorDescription
-                    ?? "Не удалось открыть выбранный файл"
+                    ?? copy("Не удалось открыть выбранный файл", "Could not open the selected file")
                 pickerItem = nil
             }
             guard mediaPreparationID == requestID else { return }
@@ -1768,6 +1773,11 @@ private struct StoryComposerEmptyArtwork: View {
 
 #if canImport(AVKit)
 private struct LocalStoryVideoPreview: View {
+    @Environment(\.locale) private var locale
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let url: URL
     @State private var player: AVPlayer
@@ -1794,11 +1804,11 @@ private struct LocalStoryVideoPreview: View {
                 player.pause()
                 player.replaceCurrentItem(with: nil)
             }
-            .accessibilityLabel("Предпросмотр выбранного видео")
+            .accessibilityLabel(copy("Предпросмотр выбранного видео", "Selected video preview"))
             .accessibilityHint(
                 reduceMotion
-                    ? "Автовоспроизведение отключено. Используйте элементы управления для запуска видео"
-                    : "Видео воспроизводится автоматически"
+                    ? copy("Автовоспроизведение отключено. Используйте элементы управления для запуска видео", "Autoplay is off. Use the playback controls to start the video")
+                    : copy("Видео воспроизводится автоматически", "Video plays automatically")
             )
     }
 
@@ -1821,22 +1831,28 @@ enum StoryMediaMotionPolicy {
 }
 
 enum StoryComposerAccessibilityPolicy {
-    static func backgroundColorLabel(hex: String) -> String {
-        "Цвет фона: \(backgroundColorName(hex: hex))"
+    static func backgroundColorLabel(hex: String, locale: Locale = Locale(identifier: "ru")) -> String {
+        let name = backgroundColorName(hex: hex, locale: locale)
+        return locale.language.languageCode?.identifier == "ru"
+            ? "Цвет фона: \(name)" : "Background color: \(name)"
     }
 
-    static func selectionValue(isSelected: Bool) -> String {
-        isSelected ? "Выбран" : "Не выбран"
+    static func selectionValue(isSelected: Bool, locale: Locale = Locale(identifier: "ru")) -> String {
+        if locale.language.languageCode?.identifier == "ru" {
+            return isSelected ? "Выбран" : "Не выбран"
+        }
+        return isSelected ? "Selected" : "Not selected"
     }
 
-    private static func backgroundColorName(hex: String) -> String {
+    private static func backgroundColorName(hex: String, locale: Locale) -> String {
+        let isRussian = locale.language.languageCode?.identifier == "ru"
         switch hex.uppercased() {
-        case "#166FD9": "Синий"
-        case "#0D9488": "Бирюзовый"
-        case "#7C3AED": "Фиолетовый"
-        case "#E11D48": "Малиновый"
-        case "#EA580C": "Оранжевый"
-        default: "Пользовательский"
+        case "#166FD9": return isRussian ? "Синий" : "Blue"
+        case "#0D9488": return isRussian ? "Бирюзовый" : "Teal"
+        case "#7C3AED": return isRussian ? "Фиолетовый" : "Purple"
+        case "#E11D48": return isRussian ? "Малиновый" : "Rose"
+        case "#EA580C": return isRussian ? "Оранжевый" : "Orange"
+        default: return isRussian ? "Пользовательский" : "Custom"
         }
     }
 }

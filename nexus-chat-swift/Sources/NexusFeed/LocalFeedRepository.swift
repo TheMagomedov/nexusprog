@@ -339,7 +339,7 @@ public actor LocalFeedRepository: FeedRepository {
               Set(draft.media.map(\.id)).count == draft.media.count,
               (draft.sticker == nil || draft.media.isEmpty),
               draft.voice == nil || (draft.media.isEmpty && draft.sticker == nil) else {
-            throw FeedError.invalidInput("Добавьте до 4 фотографий или один стикер.")
+            throw FeedError.invalidInput("Добавьте до 4 фотографий, один стикер или голосовую запись.")
         }
         for media in draft.media {
             guard ["jpg", "png"].contains(URL(fileURLWithPath: media.relativePath).pathExtension),
@@ -356,7 +356,7 @@ public actor LocalFeedRepository: FeedRepository {
                   document.media.contains(voice.media) else { throw FeedError.permissionDenied }
             _ = try mediaURL(voice.media)
         }
-        if submitting, draft.isEmpty { throw FeedError.invalidInput("Добавьте текст, фотографию или стикер.") }
+        if submitting, draft.isEmpty { throw FeedError.invalidInput("Добавьте текст, фотографию, стикер или голосовую запись.") }
     }
 
     public func publish(_ draft: FeedDraft) throws -> FeedPost {
@@ -407,7 +407,7 @@ public actor LocalFeedRepository: FeedRepository {
               waveform.count <= FeedCommentLimits.maximumWaveformSamples,
               waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
               document.media.reduce(0, { $0 + $1.byteCount }) + data.count <= 256 * 1024 * 1024
-        else { throw FeedError.invalidInput("Voice recording exceeds the local storage limits.") }
+        else { throw FeedError.invalidInput("Голосовая запись превышает ограничения локального хранилища.") }
         let id = UUID().uuidString
         let media = FeedMedia(id: id, relativePath: id + ".m4a", width: 0, height: 0, byteCount: data.count)
         let url = try ownedURL(media)
@@ -420,7 +420,7 @@ public actor LocalFeedRepository: FeedRepository {
                   duration <= FeedCommentLimits.maximumVoiceSeconds + 0.25,
                   audio.fileFormat.channelCount == 1,
                   audio.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC
-            else { throw FeedError.invalidInput("Record up to 2 minutes of mono AAC audio.") }
+            else { throw FeedError.invalidInput("Запишите до 2 минут звука в формате моно AAC.") }
             let voice = FeedCommentVoice(media: media, duration: duration, waveform: waveform)
             document.media.append(media)
             try commit(document)
@@ -429,7 +429,7 @@ public actor LocalFeedRepository: FeedRepository {
             try? FileManager.default.removeItem(at: url)
             if let error = error as? FeedError { throw error }
             if error is CancellationError { throw CancellationError() }
-            throw FeedError.invalidInput("The voice recording could not be read.")
+            throw FeedError.invalidInput("Не удалось прочитать голосовую запись.")
         }
     }
 

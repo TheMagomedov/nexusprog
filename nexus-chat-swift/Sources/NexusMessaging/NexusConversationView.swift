@@ -11762,6 +11762,7 @@ private struct PreparedAudioAttachment: View {
 
     private var isCurrent: Bool { session.isCurrent(item) }
     private var isPlaying: Bool { isCurrent && session.isPlaying }
+    private var isBuffering: Bool { isCurrent && session.isBuffering }
     private var isVoice: Bool { item.isVoice }
     private var title: String { item.title }
     private var playbackRate: Float { isCurrent ? session.playbackRate : 1 }
@@ -11792,8 +11793,11 @@ private struct PreparedAudioAttachment: View {
             reduceMotion ? nil : NexusMotion.quick,
             value: playbackRate
         )
+        .onChange(of: item, initial: true) { _, currentItem in
+            session.refreshCurrentItem(currentItem, failure: failure)
+        }
         .onDisappear {
-            if isSeeking { session.seekChanged(false) }
+            if isSeeking, isCurrent { session.seekChanged(false) }
             isSeeking = false
         }
     }
@@ -11838,6 +11842,7 @@ private struct PreparedAudioAttachment: View {
                 : localized("Воспроизвести", "Play")
         )
         .accessibilityIdentifier("message-audio-play")
+        .accessibilityValue(isBuffering ? localized("Загрузка аудио", "Loading audio") : "")
     }
 
     private var voiceDetails: some View {
@@ -11845,7 +11850,7 @@ private struct PreparedAudioAttachment: View {
             VStack(alignment: .leading, spacing: 0) {
                 seekableWaveform
                     .frame(minHeight: NexusControlMetric.minimumTouch)
-                Text(MessageAudioPresentation.timeLabel(
+                Text(isBuffering ? localized("Загрузка аудио…", "Loading audio…") : MessageAudioPresentation.timeLabel(
                     position: positionSeconds,
                     duration: totalDurationSeconds,
                     isPlaying: isPlaying
@@ -11875,6 +11880,12 @@ private struct PreparedAudioAttachment: View {
             }
 
             seekableWaveform.frame(minHeight: NexusControlMetric.minimumTouch)
+
+            if isBuffering {
+                Text(localized("Загрузка аудио…", "Loading audio…"))
+                    .font(.caption2)
+                    .foregroundStyle(voiceSecondaryColor)
+            }
 
             HStack {
                 Text(Self.format(seconds: positionSeconds))

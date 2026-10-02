@@ -14,6 +14,11 @@ final class ChatListPresentationTests: XCTestCase {
         XCTAssertEqual(ChatListPresentation.chatCount(1, locale: english), "1 chat")
         XCTAssertEqual(ChatListPresentation.chatCount(3, locale: english), "3 chats")
         XCTAssertEqual(ChatListPresentation.chatCount(3, locale: russian), "3 чата")
+        XCTAssertEqual(ChatListPresentation.unreadCount(1, locale: english), "1 unread message")
+        XCTAssertEqual(ChatListPresentation.unreadCount(2, locale: english), "2 unread messages")
+        XCTAssertEqual(ChatListPresentation.unreadCount(-1, locale: english), "No unread messages")
+        XCTAssertEqual(ChatListPresentation.unreadCount(2, locale: russian), "2 непрочитанных сообщения")
+        XCTAssertEqual(ChatListPresentation.kindName(.channel, locale: english), "Channel")
         XCTAssertEqual(ChatListSearchCategory.productionCases, [.chats, .channels, .posts],
                        "Presentation locale must not change the supported search scopes")
     }
@@ -699,6 +704,8 @@ final class ChatListPresentationTests: XCTestCase {
             ),
             "Вчера"
         )
+        XCTAssertEqual(ChatListPresentation.timestamp(yesterday, now: now, calendar: calendar,
+                                                     locale: Locale(identifier: "en_US")), "Yesterday")
         XCTAssertFalse(
             ChatListPresentation.timestamp(
                 threeDaysAgo,

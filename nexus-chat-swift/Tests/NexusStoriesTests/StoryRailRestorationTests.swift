@@ -37,13 +37,17 @@ struct StoryRailRestorationTests {
             availableGroupIDs: ["peer-b", "peer-a"]) == peer)
     }
 
-    @Test("A removed peer and the add-story tile return to an existing own position")
+    @Test("Removed peers fall back while the deliberately revealed create tile stays visible")
     func removedOrCreatePosition() {
         let own = StoryRailPresentationPolicy.ownTileID
         #expect(StoryRailPresentationPolicy.restoredPosition(StoryRailPresentationPolicy.peerTileID("removed"),
             availableGroupIDs: ["peer-a"]) == own)
         #expect(StoryRailPresentationPolicy.restoredPosition(StoryRailPresentationPolicy.createTileID,
-            availableGroupIDs: ["peer-a"]) == own)
+            availableGroupIDs: ["peer-a"]) == StoryRailPresentationPolicy.createTileID)
+        #expect(StoryRailPresentationPolicy.preparationTarget(StoryRailPresentationPolicy.createTileID,
+            availableGroupIDs: ["peer-a"], hasPrepared: true) == nil)
+        #expect(StoryRailPresentationPolicy.restoredPosition(nil, lastVisiblePositionID: StoryRailPresentationPolicy.createTileID,
+            availableGroupIDs: ["peer-a"]) == StoryRailPresentationPolicy.createTileID)
         #expect(StoryRailPresentationPolicy.restoredPosition(nil, availableGroupIDs: []) == own)
         #expect(StoryRailPresentationPolicy.restoredPosition(own, availableGroupIDs: []) == own)
     }

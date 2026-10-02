@@ -3,6 +3,66 @@ import UIKit
 
 @MainActor
 final class ProfileDesignUITests: XCTestCase {
+    func testEnglishPersistsAcrossEditorWallpaperAndPrivacySearchRoutes() {
+        let app = launchProfile(prefersLight: true)
+        let language = app.buttons["settings.language.open"]
+        revealPreference(language, scrollID: "settings-scroll", in: app)
+        language.tap()
+        let english = app.buttons["profile-language-en"]
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        english.tap()
+        XCTAssertTrue(app.navigationBars["Language"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let settings = app.scrollViews["settings-scroll"]
+        for _ in 0..<4 where !app.buttons["settings-profile-edit"].isHittable { settings.swipeDown() }
+        openEditor(in: app)
+        XCTAssertEqual(app.textFields["profile-editor-name"].label, "Name")
+        XCTAssertEqual(app.buttons["profile-editor-cancel"].label, "Cancel")
+        XCTAssertEqual(app.buttons["profile-editor-done"].label, "Done")
+        app.buttons["profile-editor-cancel"].tap()
+        XCTAssertTrue(app.buttons["profile-editor-cancel"].waitForNonExistence(timeout: 5))
+
+        let appearance = app.buttons["settings.appearance.open"]
+        revealPreference(appearance, scrollID: "settings-scroll", in: app)
+        appearance.tap()
+        let wallpaper = app.buttons["appearance.wallpaper.open"]
+        revealPreference(wallpaper, scrollID: "profile-appearance-scroll", in: app)
+        wallpaper.tap()
+        XCTAssertTrue(app.navigationBars["Chat wallpaper"].waitForExistence(timeout: 5))
+        let automatic = app.buttons["profile-background-automatic"]
+        for _ in 0..<4 where !automatic.isHittable { app.swipeUp() }
+        XCTAssertTrue(automatic.isHittable)
+        XCTAssertEqual(automatic.label, "Match theme")
+        XCTAssertGreaterThanOrEqual(automatic.frame.height, 44)
+        attachScreenshot(app, name: "English wallpaper — labelled choices")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+
+        let search = app.tabBars.buttons["Search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        let field = app.textFields["settings-scoped-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("privacy")
+        let privacy = app.buttons["settings-search-privacy"]
+        XCTAssertTrue(privacy.waitForExistence(timeout: 5))
+        XCTAssertTrue(privacy.isHittable)
+        XCTAssertGreaterThanOrEqual(privacy.frame.height, 44)
+        // The padded card edge must activate the same navigation link as
+        // the small title. Do not hide a broken row by tapping its text.
+        privacy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 5)).tap()
+        XCTAssertTrue(app.navigationBars["Privacy"].waitForExistence(timeout: 5))
+        let passcode = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Passcode and Face ID")).firstMatch
+        XCTAssertTrue(passcode.waitForExistence(timeout: 5))
+        XCTAssertTrue(passcode.isHittable)
+        passcode.tap()
+        XCTAssertTrue(app.navigationBars["Passcode"].waitForExistence(timeout: 5))
+        attachScreenshot(app, name: "English settings search — privacy destination")
+    }
+
     func testInAppThemeChangesTheShellAndSurvivesRelaunch() {
         let app = launchProfile(prefersLight: true)
         openAppearance(in: app)

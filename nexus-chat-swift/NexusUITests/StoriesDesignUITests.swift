@@ -2,6 +2,52 @@ import XCTest
 
 @MainActor
 final class StoriesDesignUITests: XCTestCase {
+    func testPersistedEnglishLocalizesStoryComposerAndArchive() {
+        continueAfterFailure = false
+        let app = application(light: true)
+        app.launchArguments.removeAll { $0 == "--nexus-ui-preview-status" }
+        app.launchArguments.append("--nexus-ui-preview-settings")
+        app.launch()
+        dismissNotificationPermission()
+        let settings = app.scrollViews["settings-scroll"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let language = app.buttons["settings.language.open"]
+        for _ in 0..<6 where !language.isHittable { settings.swipeUp() }
+        XCTAssertTrue(language.isHittable)
+        language.tap()
+        let english = app.buttons["profile-language-en"]
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        english.tap()
+        XCTAssertTrue(app.navigationBars["Language"].waitForExistence(timeout: 5))
+
+        // Retain the same account preference suite and the Russian system
+        // locale: the form must follow the language chosen inside Nexus.
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--nexus-ui-preview-settings" }
+        app.launchArguments.append("--nexus-ui-preview-status")
+        app.launch()
+        let create = app.buttons["Text status"]
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        create.tap()
+        XCTAssertTrue(app.staticTexts["New story"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textViews["story-composer-text"].label, "Story text")
+        XCTAssertEqual(app.buttons["story-composer-audience"].value as? String, "Contacts")
+        XCTAssertEqual(app.buttons["story-composer-color-166FD9"].label, "Background color: Blue")
+        let publish = app.buttons["story-composer-publish"]
+        XCTAssertEqual(publish.label, "Publish")
+        XCTAssertFalse(publish.isEnabled)
+        screenshot(app, name: "English story — composer follows the account language")
+        app.buttons["story-composer-cancel"].tap()
+        XCTAssertTrue(identified("story-composer", in: app).waitForNonExistence(timeout: 5))
+        app.buttons["Status actions"].tap()
+        let archive = app.buttons["Status archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        archive.tap()
+        XCTAssertTrue(app.navigationBars["Status archive"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        screenshot(app, name: "English story — archive follows the account language")
+    }
+
     func testMediaStoryFormInLightTheme() {
         verifyEmptyMediaForm(light: true)
     }

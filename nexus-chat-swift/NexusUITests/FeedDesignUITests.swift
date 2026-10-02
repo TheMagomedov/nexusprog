@@ -5,6 +5,123 @@ final class FeedDesignUITests: XCTestCase {
     private let firstPostID = "local-post-001"
     private let firstPostTitle = "Меньше решений на одном экране"
 
+    func testEnglishInterestsAuthorAndLibraryPreserveLocalChoicesAfterRestart() {
+        continueAfterFailure = false
+        let app = application(english: true)
+        launch(app)
+        openInterests(in: app)
+        XCTAssertTrue(app.navigationBars["My interests"].exists)
+        let design = app.buttons["feed-interest-design"]
+        XCTAssertTrue(design.label.contains("Design"))
+        design.tap()
+        assertEventually("An English interest selection must change the persisted preference") { design.isSelected }
+        XCTAssertEqual(app.buttons["feed-interests-done"].label, "Done")
+        app.buttons["feed-interests-done"].tap()
+
+        openFirstCommunity(in: app)
+        XCTAssertTrue(app.navigationBars["Community"].exists)
+        let follow = app.buttons["feed-community-follow"]
+        XCTAssertEqual(follow.label, "Follow community")
+        follow.tap()
+        assertEventually("Community follow must update independently in English") { follow.label == "Following community" }
+        XCTAssertEqual(app.buttons["feed-author-follow"].label, "Follow author")
+        app.buttons["feed-author-close"].tap()
+        assertEventually("Wait for the author sheet to close") { app.buttons["feed-library"].isHittable }
+
+        app.buttons["feed-library"].tap()
+        XCTAssertTrue(app.buttons["feed-library-create"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["feed-library-create"].label, "Create collection")
+        app.buttons["feed-library-create"].tap()
+        let alert = app.alerts["New collection"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        let name = alert.textFields["Name"]
+        name.tap()
+        // Authored names must not be translated, even when they equal a UI key.
+        let collectionName = "Сохранить"
+        name.typeText(collectionName)
+        alert.buttons["Create"].tap()
+        XCTAssertTrue(app.buttons[collectionName].waitForExistence(timeout: 5))
+        screenshot(app, name: "English feed library preserves authored collection names")
+        app.buttons["feed-library-close"].tap()
+
+        app.terminate()
+        launch(app)
+        openInterests(in: app)
+        XCTAssertTrue(design.isSelected)
+        XCTAssertTrue(app.navigationBars["My interests"].exists)
+        app.buttons["feed-interests-done"].tap()
+        openFirstCommunity(in: app)
+        XCTAssertEqual(follow.label, "Following community")
+        XCTAssertEqual(app.buttons["feed-author-follow"].label, "Follow author")
+        app.buttons["feed-author-close"].tap()
+        assertEventually("Wait for the restored author sheet to close") { app.buttons["feed-library"].isHittable }
+        app.buttons["feed-library"].tap()
+        XCTAssertTrue(app.buttons[collectionName].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["feed-library-close"].label, "Close")
+    }
+
+    func testEnglishReportValidationAndModerationKeepAuthoredNotesUntranslated() {
+        continueAfterFailure = false
+        let app = application(light: false, english: true)
+        launch(app)
+        let menu = app.buttons["feed-post-menu-" + firstPostID]
+        reveal(menu, in: app)
+        menu.tap()
+        XCTAssertTrue(app.buttons["Report"].waitForExistence(timeout: 5))
+        app.buttons["Report"].tap()
+        let note = identified("feed-report-note", in: app)
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Report"].exists)
+        XCTAssertTrue(identified("feed-report-reason", in: app).label.contains("Reason"))
+        XCTAssertEqual(app.buttons["feed-report-submit"].label, "Save")
+        let authoredNote = "Сохранить"
+        note.tap()
+        note.typeText(authoredNote)
+        app.buttons["feed-report-submit"].tap()
+        XCTAssertTrue(app.buttons["feed-report-submit"].waitForNonExistence(timeout: 5))
+
+        reveal(menu, in: app)
+        menu.tap()
+        app.buttons["Report"].tap()
+        let submit = app.buttons["feed-report-submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        submit.tap()
+        XCTAssertTrue(app.staticTexts["This report is already awaiting review."].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["feed-report-cancel"].label, "Cancel")
+        app.buttons["feed-report-cancel"].tap()
+
+        assertEventually("Wait for the report sheet to close") { app.buttons["feed-settings"].isHittable }
+        app.buttons["feed-settings"].tap()
+        app.buttons["feed-menu-dashboard"].tap()
+        XCTAssertTrue(app.navigationBars["Workspace"].waitForExistence(timeout: 5))
+        let report = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "feed-report-row-")).firstMatch
+        XCTAssertTrue(report.waitForExistence(timeout: 5))
+        XCTAssertTrue(report.label.contains("Spam") && report.label.contains("New") && report.label.contains(authoredNote))
+        report.tap()
+        let decision = app.textFields["feed-decision-note"]
+        XCTAssertTrue(decision.waitForExistence(timeout: 5))
+        XCTAssertEqual(decision.label, "Explain the decision")
+        let authoredDecision = "Объяснение остаётся без перевода"
+        decision.tap()
+        decision.typeText(authoredDecision)
+        XCTAssertEqual(decision.label, "Explain the decision", "VoiceOver must retain the field purpose after the placeholder disappears")
+        let saveDecision = app.buttons["feed-decision-submit"]
+        reveal(saveDecision, in: app)
+        XCTAssertEqual(saveDecision.label, "Save decision")
+        saveDecision.tap()
+        XCTAssertTrue(saveDecision.waitForNonExistence(timeout: 5))
+        assertEventually("Moderation must change the stored report status") { report.label.contains("Dismissed") }
+        let sections = identified("feed-dashboard-section", in: app)
+        sections.tap()
+        app.buttons["History"].tap()
+        XCTAssertTrue(app.staticTexts["Decision history"].waitForExistence(timeout: 5))
+        let preserved = app.staticTexts[authoredDecision]
+        reveal(preserved, in: app)
+        XCTAssertTrue(preserved.isHittable)
+        XCTAssertTrue(app.staticTexts["Report dismissed"].exists)
+        screenshot(app, name: "English moderation keeps user supplied notes unchanged")
+    }
+
     func testFeedInLightThemeKeepsHeaderAndPostActionsInsideViewport() {
         verifyFeedViewport(light: true)
     }
@@ -866,10 +983,12 @@ final class FeedDesignUITests: XCTestCase {
         screenshot(app, name: light ? "Feed light" : "Feed dark")
     }
 
-    private func application(light: Bool = true, localStories: Bool = false) -> XCUIApplication {
+    private func application(light: Bool = true, localStories: Bool = false, english: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["--nexus-ui-preview", "--nexus-ui-auth-signed-out",
-                               "--nexus-ui-preview-feed", "-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU"]
+                               "--nexus-ui-preview-feed", "-AppleLanguages", english ? "(en)" : "(ru)",
+                               "-AppleLocale", english ? "en_US" : "ru_RU"]
+        if english { app.launchArguments.append("--nexus-ui-auth-language-en") }
         if light { app.launchArguments.append("--nexus-ui-preview-light") }
         if localStories { app.launchArguments.append("--nexus-local-lab") }
         app.launchEnvironment["NEXUS_UI_TEST_PREVIEW"] = "1"

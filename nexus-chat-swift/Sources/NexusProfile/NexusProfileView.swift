@@ -565,6 +565,7 @@ private struct ProfileQuickAction: View {
 }
 
 public struct ProfileSettingsRow: View {
+  @Environment(\.locale) private var locale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   private let title: String
   private let subtitle: String
@@ -646,7 +647,7 @@ public struct ProfileSettingsRow: View {
     .accessibilityElement(children: .combine)
     .accessibilityValue(value ?? "")
     .accessibilityHint(
-      [subtitle, showsChevron ? "Открывает раздел" : ""]
+      [subtitle, showsChevron ? ProfileSettingsCopy.text("Открывает раздел", "Opens settings", locale: locale) : ""]
         .filter { !$0.isEmpty }
         .joined(separator: ". ")
     )
@@ -824,6 +825,7 @@ private struct ProfilePhotoMenu: View {
 }
 
 struct ProfileStatusPanel<Action: View>: View {
+  @Environment(\.locale) private var locale
   let title: String
   let message: String
   let systemImage: String
@@ -857,7 +859,7 @@ struct ProfileStatusPanel<Action: View>: View {
             .foregroundStyle(NexusColor.electricBlue)
         }
         Text(title).font(.title3.bold())
-        Text(message)
+        Text(ProfileSettingsCopy.notice(message, locale: locale))
           .font(.subheadline)
           .foregroundStyle(.secondary)
           .multilineTextAlignment(.center)
@@ -887,7 +889,7 @@ extension ProfileStatusPanel where Action == EmptyView {
   }
 }
 
-extension ProfileStatusPanel where Action == NexusGlassButton<Text> {
+extension ProfileStatusPanel where Action == ProfileRetryButton {
   init(
     title: String,
     message: String,
@@ -899,12 +901,24 @@ extension ProfileStatusPanel where Action == NexusGlassButton<Text> {
       message: message,
       systemImage: systemImage
     ) {
-      NexusGlassButton(action: retry) { Text("Повторить") }
+      ProfileRetryButton(retry: retry)
+    }
+  }
+}
+
+struct ProfileRetryButton: View {
+  @Environment(\.locale) private var locale
+  let retry: () -> Void
+
+  var body: some View {
+    NexusGlassButton(action: retry) {
+      Text(ProfileSettingsCopy.text("Повторить", "Retry", locale: locale))
     }
   }
 }
 
 struct ProfileInlineNotice: View {
+  @Environment(\.locale) private var locale
   let message: String
   let systemImage: String
   private let tone: NexusStatusNoticeTone
@@ -935,7 +949,7 @@ struct ProfileInlineNotice: View {
 
   var body: some View {
     NexusStatusNotice(
-      message: message,
+      message: ProfileSettingsCopy.notice(message, locale: locale),
       systemImage: systemImage,
       tone: tone,
       accessibilityIdentifier: noticeIdentifier
@@ -944,6 +958,7 @@ struct ProfileInlineNotice: View {
 }
 
 struct ProfileMessageBanner: View {
+  @Environment(\.locale) private var locale
   let message: String
   let tint: Color
   let systemImage: String
@@ -952,13 +967,13 @@ struct ProfileMessageBanner: View {
   var body: some View {
     let isSuccess = systemImage == "checkmark.circle.fill"
     NexusStatusNotice(
-      message: message,
+      message: ProfileSettingsCopy.notice(message, locale: locale),
       systemImage: systemImage,
       tone: isSuccess ? .success : .critical,
       accessibilityIdentifier: isSuccess
         ? "profile-feedback-success"
         : "profile-feedback-error",
-      dismissAccessibilityLabel: "Закрыть сообщение",
+      dismissAccessibilityLabel: ProfileSettingsCopy.text("Закрыть сообщение", "Dismiss message", locale: locale),
       dismiss: dismiss
     )
   }

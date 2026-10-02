@@ -385,7 +385,9 @@ public struct ChatListView: View {
     /// those two regions. Keeping all three in one safe-area inset prevents
     /// List from adding section spacing or independently scrolling the slots.
     private var topChrome: some View {
-        VStack(spacing: 0) {
+        let expansionProgress = shouldRenderStories ? storyVisualExpansionProgress : 0
+        let launchProgress = shouldRenderStories ? storyVisualLaunchProgress : 0
+        return VStack(spacing: 0) {
             ZStack {
                 HStack(spacing: 10) {
                     leadingHeaderControl
@@ -404,7 +406,9 @@ public struct ChatListView: View {
             .frame(height: ChatListFigmaMetrics.titleBarHeight)
             .padding(.horizontal, ChatListFigmaMetrics.horizontalInset)
 
-            if shouldRenderStories, let header {
+            // Editing hides this rail without destroying its horizontal
+            // reading position or re-running its load/initial-scroll task.
+            if store.scope == .inbox, let header {
                 header
                     .environment(
                         \.nexusTopChromeSlotPresentation,
@@ -412,13 +416,13 @@ public struct ChatListView: View {
                     )
                     .environment(
                         \.nexusTopChromeSlotIsActive,
-                        storyVisualExpansionProgress
+                        expansionProgress
                             >= ChatListFigmaMetrics
                                 .storyProjectionActivationProgress
                     )
                     .environment(
                         \.nexusTopChromeStoryLaunchProgress,
-                        storyVisualLaunchProgress
+                        launchProgress
                     )
                     .environment(
                         \.nexusTopChromeStoryLaunchRequest,
@@ -430,29 +434,29 @@ public struct ChatListView: View {
                                 dynamicTypeSize.isAccessibilitySize,
                             captionLineHeight: storyCaptionLineHeight
                         )
-                            * storyVisualExpansionProgress
+                            * expansionProgress
                             + ChatListFigmaMetrics.storyLaunchStretch
-                                * storyVisualLaunchProgress,
+                                * launchProgress,
                         alignment: .top
                     )
                     .clipped()
-                    .opacity(storyExpandedOpacity)
+                    .opacity(ChatListStoryRailPolicy.expandedOpacity(for: expansionProgress))
                     // The inset follows the finger; avatar geometry stays
                     // stable instead of also scaling and sliding underneath
                     // the changing clip and native List rubber band.
                     .allowsHitTesting(
-                        storyVisualExpansionProgress
+                        expansionProgress
                             >= ChatListFigmaMetrics
                                 .storyProjectionActivationProgress
                     )
                     .accessibilityHidden(
-                        storyVisualExpansionProgress
+                        expansionProgress
                             < ChatListFigmaMetrics
                                 .storyProjectionActivationProgress
                     )
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(
-                        storyVisualExpansionProgress
+                        expansionProgress
                             >= ChatListFigmaMetrics
                                 .storyProjectionActivationProgress
                             ? "chat-list-stories-expanded"
@@ -1894,7 +1898,7 @@ public struct ChatListView: View {
     private var archiveSubtitle: String {
         let names = visibleArchivedPreview
             .prefix(2)
-            .map(ChatListPresentation.displayTitle)
+            .map { ChatListPresentation.displayTitle(for: $0, locale: locale) }
         return names.isEmpty
             ? copy("Архивированные чаты", "Archived chats")
             : names.joined(separator: ", ")
@@ -1986,7 +1990,7 @@ public struct ChatListView: View {
     private func globalCommunitySubtitle(
         _ result: GlobalSearchChatResult
     ) -> String {
-        let kind = ChatListPresentation.kindName(result.kind)
+        let kind = ChatListPresentation.kindName(result.kind, locale: locale)
         guard !result.preview.isEmpty else { return kind }
         return "\(kind) · \(result.preview)"
     }
@@ -2136,6 +2140,7 @@ public struct ChatListView: View {
 /// `6929:29043`. It intentionally consumes the same server-backed `ChatSummary`
 /// as the main list instead of introducing visual-only contact fixtures.
 private struct ChatListSearchRecentRow: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let chat: ChatSummary
@@ -2147,7 +2152,7 @@ private struct ChatListSearchRecentRow: View {
                 size: ChatListFigmaMetrics.searchRecentAvatarSize
             )
             VStack(alignment: .leading, spacing: 0) {
-                Text(ChatListPresentation.displayTitle(for: chat))
+                Text(ChatListPresentation.displayTitle(for: chat, locale: locale))
                     .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(NexusColor.textPrimary)
                     .lineLimit(1)
@@ -2183,7 +2188,7 @@ private struct ChatListSearchRecentRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            "\(ChatListPresentation.displayTitle(for: chat)). \(subtitle)"
+            "\(ChatListPresentation.displayTitle(for: chat, locale: locale)). \(subtitle)"
         )
         .animation(
             reduceMotion ? nil : NexusMotion.quick,
@@ -2193,8 +2198,8 @@ private struct ChatListSearchRecentRow: View {
 
     private var subtitle: String {
         if let subtitle = chat.subtitle, !subtitle.isEmpty { return subtitle }
-        if chat.kind == .personal, chat.isOnline { return "в сети" }
-        return ChatListPresentation.kindName(chat.kind)
+        if chat.kind == .personal, chat.isOnline { return locale.language.languageCode?.identifier == "en" ? "online" : "в сети" }
+        return ChatListPresentation.kindName(chat.kind, locale: locale)
     }
 }
 
@@ -2546,11 +2551,10 @@ private struct ChatListTabBarVisibilityModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         #if os(iOS)
-        if hidden {
-            content.toolbar(.hidden, for: .tabBar)
-        } else {
-            content
-        }
+        // Keep the native list and its chrome under one structural identity.
+        // Branching between modified and unmodified content recreated the
+        // scroll hosts whenever editing began or ended.
+        content.toolbar(hidden ? .hidden : .automatic, for: .tabBar)
         #else
         content
         #endif
@@ -2859,6 +2863,7 @@ private struct ChatListSearchInputModifier: ViewModifier {
 }
 
 public struct ChatListRow: View {
+    @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let chat: ChatSummary
@@ -2873,7 +2878,7 @@ public struct ChatListRow: View {
             ChatListAvatar(chat: chat)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
-                    Text(ChatListPresentation.displayTitle(for: chat))
+                    Text(ChatListPresentation.displayTitle(for: chat, locale: locale))
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(NexusColor.textPrimary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -2972,7 +2977,7 @@ public struct ChatListRow: View {
     }
 
     private func timestamp(_ date: Date) -> String {
-        ChatListPresentation.timestamp(date)
+        ChatListPresentation.timestamp(date, locale: locale)
     }
 
     @ViewBuilder
@@ -3024,34 +3029,38 @@ public struct ChatListRow: View {
         }
     }
 
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "en" ? english : russian
+    }
+
     private var fallbackSubtitle: String {
         switch chat.kind {
-        case .saved: "Сохранённые сообщения"
-        case .secret: "Защищённый чат"
-        case .group: "Группа"
-        case .channel: "Канал"
-        case .personal: chat.isOnline ? "В сети" : "Личный чат"
-        case .unknown: "Чат"
+        case .saved: copy("Сохранённые сообщения", "Saved messages")
+        case .secret: copy("Защищённый чат", "Protected chat")
+        case .group: copy("Группа", "Group")
+        case .channel: copy("Канал", "Channel")
+        case .personal: chat.isOnline ? copy("В сети", "Online") : copy("Личный чат", "Personal chat")
+        case .unknown: copy("Чат", "Chat")
         }
     }
 
     private var accessibilityValue: String {
         var values = [
-            ChatListPresentation.kindName(chat.kind),
-            ChatListPresentation.unreadCount(chat.unreadCount),
+            ChatListPresentation.kindName(chat.kind, locale: locale),
+            ChatListPresentation.unreadCount(chat.unreadCount, locale: locale),
         ]
         if chat.mentionCount > 0 {
-            values.append("Упоминаний: \(chat.mentionCount)")
+            values.append(copy("Упоминаний: \(chat.mentionCount)", "Mentions: \(chat.mentionCount)"))
         }
-        if chat.isMuted { values.append("Уведомления выключены") }
-        if chat.isPinned { values.append("Закреплён") }
-        if chat.kind == .personal, chat.isOnline { values.append("В сети") }
+        if chat.isMuted { values.append(copy("Уведомления выключены", "Notifications muted")) }
+        if chat.isPinned { values.append(copy("Закреплён", "Pinned")) }
+        if chat.kind == .personal, chat.isOnline { values.append(copy("В сети", "Online")) }
         return values.joined(separator: ". ")
     }
 
     private var accessibilityLabel: String {
         var values = [
-            ChatListPresentation.displayTitle(for: chat),
+            ChatListPresentation.displayTitle(for: chat, locale: locale),
             chat.subtitle ?? fallbackSubtitle,
         ]
         if let date = chat.lastMessageAt { values.append(timestamp(date)) }

@@ -12,6 +12,11 @@ import AppKit
 /// the existing authoritative store; this view only changes their navigation
 /// and presentation so chats no longer own a second status surface.
 public struct NexusStatusView: View {
+    @Environment(\.locale) private var locale
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Bindable private var store: NexusStoriesStore
@@ -47,7 +52,7 @@ public struct NexusStatusView: View {
                 .scrollIndicators(.hidden)
                 .nexusSoftScrollEdges()
             }
-            .navigationTitle("Статус")
+            .navigationTitle(copy("Статус", "Status"))
             .statusNavigationTitleStyle()
             .toolbar { statusToolbar }
             .task {
@@ -91,17 +96,17 @@ public struct NexusStatusView: View {
             .buttonStyle(NexusLiquidPressStyle())
             .accessibilityLabel(
                 store.ownGroup == nil
-                    ? "Добавить статус" : "Открыть мой статус"
+                    ? copy("Добавить статус", "Add status") : copy("Открыть мой статус", "Open my status")
             )
-            .accessibilityHint("Статус исчезнет через 24 часа")
+            .accessibilityHint(copy("Статус исчезнет через 24 часа", "This status disappears after 24 hours"))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("Добавить статус")
+                Text(copy("Добавить статус", "Add status"))
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.86)
-                Text("Исчезает через 24 часа")
+                Text(copy("Исчезает через 24 часа", "Disappears after 24 hours"))
                     .font(.system(size: 14))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -112,14 +117,14 @@ public struct NexusStatusView: View {
 
             statusComposerButton(
                 systemImage: "camera",
-                label: "Статус с фото или видео",
+                label: copy("Статус с фото или видео", "Photo or video status"),
                 mode: .media,
                 showsPlusBadge: true
             )
 
             statusComposerButton(
                 systemImage: "pencil",
-                label: "Текстовый статус",
+                label: copy("Текстовый статус", "Text status"),
                 mode: .text
             )
             .disabled(!store.publishingCapabilities.allowsTextStories)
@@ -175,11 +180,11 @@ public struct NexusStatusView: View {
             let viewed = peerGroups.filter { !$0.hasUnviewed }
 
             if !recent.isEmpty {
-                statusSection(title: "Последние", groups: recent)
+                statusSection(title: copy("Последние", "Recent"), groups: recent)
             }
             if !viewed.isEmpty {
                 statusSection(
-                    title: "Просмотренные обновления",
+                    title: copy("Просмотренные обновления", "Viewed updates"),
                     groups: viewed
                 )
             }
@@ -251,7 +256,7 @@ public struct NexusStatusView: View {
         }
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityLabel(statusAccessibilityLabel(group))
-        .accessibilityHint("Открывает статус")
+        .accessibilityHint(copy("Открывает статус", "Opens status"))
         .accessibilityIdentifier("status-row-\(group.id)")
     }
 
@@ -286,7 +291,7 @@ public struct NexusStatusView: View {
             ProgressView()
                 .tint(NexusColor.loadingIndicator)
                 .controlSize(.regular)
-            Text("Загружаем статусы")
+            Text(copy("Загружаем статусы", "Loading statuses"))
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.secondary)
         }
@@ -297,8 +302,8 @@ public struct NexusStatusView: View {
     private var statusEmpty: some View {
         statusPlaceholder(
             systemImage: "circle.dashed",
-            title: "Новых статусов пока нет",
-            detail: "Здесь появятся обновления ваших контактов"
+            title: copy("Новых статусов пока нет", "No new statuses yet"),
+            detail: copy("Здесь появятся обновления ваших контактов", "Updates from your contacts will appear here")
         )
     }
 
@@ -306,10 +311,10 @@ public struct NexusStatusView: View {
         VStack(spacing: 14) {
             statusPlaceholder(
                 systemImage: "wifi.slash",
-                title: "Статусы сейчас недоступны",
-                detail: "Можно повторить загрузку без обновления жестом"
+                title: copy("Статусы сейчас недоступны", "Statuses unavailable"),
+                detail: copy("Можно повторить загрузку без обновления жестом", "Try loading again")
             )
-            Button("Повторить") {
+            Button(copy("Повторить", "Retry")) {
                 Task { await store.load() }
             }
             .buttonStyle(.bordered)
@@ -350,17 +355,17 @@ public struct NexusStatusView: View {
                 Button {
                     openComposer(.media)
                 } label: {
-                    Label("Новый статус", systemImage: "plus")
+                    Label(copy("Новый статус", "New status"), systemImage: "plus")
                 }
                 Button {
                     Task { await store.load() }
                 } label: {
-                    Label("Обновить", systemImage: "arrow.clockwise")
+                    Label(copy("Обновить", "Refresh"), systemImage: "arrow.clockwise")
                 }
                 Button {
                     showsArchive = true
                 } label: {
-                    Label("Архив статусов", systemImage: "archivebox")
+                    Label(copy("Архив статусов", "Status archive"), systemImage: "archivebox")
                 }
             } label: {
                 NexusLiquidOrb(isInteractive: true) {
@@ -370,7 +375,7 @@ public struct NexusStatusView: View {
                         .frame(width: 44, height: 44)
                 }
             }
-            .accessibilityLabel("Действия статусов")
+            .accessibilityLabel(copy("Действия статусов", "Status actions"))
         }
     }
 
@@ -402,8 +407,8 @@ public struct NexusStatusView: View {
     }
 
     private func statusAccessibilityLabel(_ group: StoryGroup) -> String {
-        let unseen = group.hasUnviewed ? ", есть непросмотренные" : ""
-        return "\(group.displayTitle), статусов: \(group.stories.count)\(unseen)"
+        let unseen = group.hasUnviewed ? copy(", есть непросмотренные", ", has unseen updates") : ""
+        return copy("\(group.displayTitle), статусов: \(group.stories.count)\(unseen)", "\(group.displayTitle), statuses: \(group.stories.count)\(unseen)")
     }
 
     private var canvasBackground: Color {
@@ -468,6 +473,11 @@ public struct NexusStatusView: View {
 }
 
 struct NexusStoryArchiveView: View {
+    @Environment(\.locale) private var locale
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
+    }
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusStoriesStore
 
@@ -475,23 +485,23 @@ struct NexusStoryArchiveView: View {
         Group {
             switch store.archivePhase {
             case .idle, .loading:
-                ProgressView("Загружаем архив…")
+                ProgressView(copy("Загружаем архив…", "Loading archive…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case let .failed(message):
                 ContentUnavailableView {
-                    Label("Архив недоступен", systemImage: "archivebox")
+                    Label(copy("Архив недоступен", "Archive unavailable"), systemImage: "archivebox")
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Повторить") {
+                    Button(copy("Повторить", "Retry")) {
                         Task { await store.loadArchive() }
                     }
                 }
             case .empty:
                 ContentUnavailableView(
-                    "Архив пуст",
+                    copy("Архив пуст", "Archive is empty"),
                     systemImage: "archivebox",
-                    description: Text("Завершённые статусы появятся здесь")
+                    description: Text(copy("Завершённые статусы появятся здесь", "Expired statuses will appear here"))
                 )
             case .content:
                 List(store.archivedStories) { story in
@@ -504,10 +514,7 @@ struct NexusStoryArchiveView: View {
                                 Text(archiveTitle(story))
                                     .font(.body.weight(.semibold))
                                     .lineLimit(2)
-                                Text(story.createdAt.formatted(
-                                    date: .abbreviated,
-                                    time: .shortened
-                                ))
+                                Text(story.createdAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale)))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             }
@@ -526,11 +533,11 @@ struct NexusStoryArchiveView: View {
                 .listStyle(.plain)
             }
         }
-        .navigationTitle("Архив статусов")
+        .navigationTitle(copy("Архив статусов", "Status archive"))
         .storyCompactNavigationTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Готово") { dismiss() }
+                Button(copy("Готово", "Done")) { dismiss() }
             }
         }
         .task {
@@ -565,14 +572,19 @@ struct NexusStoryArchiveView: View {
         ) ?? ""
         if !caption.isEmpty { return caption }
         switch story.mediaKind {
-        case .image: return "Фото"
-        case .video: return "Видео"
-        case .text: return "Текстовый статус"
+        case .image: return copy("Фото", "Photo")
+        case .video: return copy("Видео", "Video")
+        case .text: return copy("Текстовый статус", "Text status")
         }
     }
 }
 
 struct NexusStoryViewersView: View {
+    @Environment(\.locale) private var locale
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
+    }
     @Bindable var store: NexusStoriesStore
     let storyID: String
 
@@ -580,23 +592,23 @@ struct NexusStoryViewersView: View {
         Group {
             switch store.viewerPhaseByStoryID[storyID] ?? .idle {
             case .idle, .loading:
-                ProgressView("Загружаем просмотры…")
+                ProgressView(copy("Загружаем просмотры…", "Loading viewers…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case let .failed(message):
                 ContentUnavailableView {
-                    Label("Просмотры недоступны", systemImage: "eye.slash")
+                    Label(copy("Просмотры недоступны", "Viewers unavailable"), systemImage: "eye.slash")
                 } description: {
                     Text(message)
                 } actions: {
-                    Button("Повторить") {
+                    Button(copy("Повторить", "Retry")) {
                         Task { await store.loadViewers(storyID: storyID) }
                     }
                 }
             case .empty:
                 ContentUnavailableView(
-                    "Пока нет просмотров",
+                    copy("Пока нет просмотров", "No views yet"),
                     systemImage: "eye",
-                    description: Text("Зрители появятся после просмотра статуса")
+                    description: Text(copy("Зрители появятся после просмотра статуса", "People who view this status will appear here"))
                 )
             case .content:
                 List(store.viewersByStoryID[storyID] ?? []) { owner in
@@ -626,7 +638,7 @@ struct NexusStoryViewersView: View {
                 .listStyle(.plain)
             }
         }
-        .navigationTitle("Просмотры")
+        .navigationTitle(copy("Просмотры", "Views"))
         .storyCompactNavigationTitle()
         .task {
             if store.viewerPhaseByStoryID[storyID] == nil {

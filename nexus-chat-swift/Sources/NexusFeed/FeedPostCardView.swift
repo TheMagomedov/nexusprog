@@ -105,7 +105,7 @@ struct FeedPostCardView: View {
                         FeedTimestamp(date: post.createdAt)
                             .font(.caption).foregroundStyle(.secondary)
                         if post.editedAt != nil {
-                            Text("Изменено").font(.caption2).foregroundStyle(.secondary)
+                            Text(FeedInterfaceCopy.text("Изменено", locale: locale)).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -114,8 +114,8 @@ struct FeedPostCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(post.community.map { "\($0.name). Автор: \(post.author.name)" }
-                                 ?? "Автор: \(post.author.name)")
+            .accessibilityLabel(post.community.map { "\($0.name). \(FeedInterfaceCopy.text("Автор", locale: locale)): \(post.author.name)" }
+                                 ?? "\(FeedInterfaceCopy.text("Автор", locale: locale)): \(post.author.name)")
             .accessibilityIdentifier("feed-post-author-\(post.id)")
             Menu {
                 if post.author.id != store.context.userID {
@@ -232,7 +232,9 @@ struct FeedMediaCarouselView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 20))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Открыть фотографию \(index + 1) из \(media.count)")
+                    .accessibilityLabel(locale.language.languageCode?.identifier == "en"
+                                        ? "Open photo \(index + 1) of \(media.count)"
+                                        : "Открыть фотографию \(index + 1) из \(media.count)")
                     .accessibilityHint(FeedInterfaceCopy.text("Показать фотографию целиком", locale: locale))
                     .accessibilityIdentifier("feed-photo-open-\(item.id)")
                 }

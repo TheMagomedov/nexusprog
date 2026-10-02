@@ -92,7 +92,7 @@ struct FeedComposerView: View {
                         Text(copy("Публикация останется в вашей ленте на этом устройстве. Вы сможете поделиться её текстом в чате.", "This post stays in your feed on this device. You can share its text in a chat."))
                             .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         if let message = validationMessage ?? importError ?? store.errorMessage {
-                            NexusStatusNotice(message: message, tone: .critical,
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(message, locale: locale), tone: .critical,
                                               accessibilityIdentifier: "feed-compose-error")
                         }
                         if !store.draft.isEmpty {

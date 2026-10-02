@@ -128,7 +128,8 @@ struct FeedCommentComposerView: View {
                 attachmentMenu
                 NexusLiquidPanel(cornerRadius: 24) {
                     HStack(alignment: .bottom, spacing: 0) {
-                        TextField(copy.text("Комментарий", "Comment"), text: $draft.body, axis: .vertical)
+                        TextField(copy.text("Комментарий", "Comment"), text: $draft.body,
+                                  prompt: Text(copy.text("Комментарий", "Comment")).foregroundStyle(.secondary), axis: .vertical)
                             .font(.body).lineLimit(1...5)
                             .padding(.leading, 15).padding(.vertical, 11)
                             .frame(minHeight: 44)

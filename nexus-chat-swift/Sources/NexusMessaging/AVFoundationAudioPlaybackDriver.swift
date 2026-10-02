@@ -9,6 +9,7 @@ final class AVFoundationAudioPlaybackDriver: AudioPlaybackDriver {
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var itemObservation: NSKeyValueObservation?
+    private var playbackObservation: NSKeyValueObservation?
     private var notifications: [NSObjectProtocol] = []
     private var generation: UInt64 = 0
     private var isVoice = true
@@ -43,6 +44,13 @@ final class AVFoundationAudioPlaybackDriver: AudioPlaybackDriver {
             Task { @MainActor [weak self] in
                 guard let self, self.generation == expectedGeneration else { return }
                 self.onUpdate?(.failed)
+            }
+        }
+        playbackObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+            let isWaiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == expectedGeneration else { return }
+                self.onUpdate?(.buffering(isWaiting))
             }
         }
         observe(.AVPlayerItemDidPlayToEndTime, object: item,
@@ -104,6 +112,7 @@ final class AVFoundationAudioPlaybackDriver: AudioPlaybackDriver {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         itemObservation = nil
+        playbackObservation = nil
         for notification in notifications { NotificationCenter.default.removeObserver(notification) }
         notifications.removeAll()
         player.replaceCurrentItem(with: nil)

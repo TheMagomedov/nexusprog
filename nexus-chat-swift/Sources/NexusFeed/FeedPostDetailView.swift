@@ -51,8 +51,9 @@ struct FeedPostDetailView: View {
                                 FeedEmptyView(title: copy.text("Публикация недоступна", "Post unavailable"), message: copy.text("Возможно, автор её удалил или она скрыта.", "The post may have been removed or hidden."), symbol: "text.bubble")
                             }
                             if let error = store.errorMessage {
-                                NexusStatusNotice(message: error, tone: .critical,
-                                                  accessibilityIdentifier: "feed-detail-error", dismiss: { store.dismissMessages() })
+                                NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical,
+                                                  accessibilityIdentifier: "feed-detail-error",
+                                                  dismissAccessibilityLabel: copy.text("Закрыть сообщение", "Dismiss message"), dismiss: { store.dismissMessages() })
                             }
                         }
                         .frame(maxWidth: 680).frame(maxWidth: .infinity)
@@ -220,6 +221,8 @@ struct FeedPostDetailView: View {
 }
 
 struct FeedAuthorView: View {
+    @Environment(\.locale) private var locale
+    private func copy(_ value: String) -> String { FeedInterfaceCopy.text(value, locale: locale) }
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
     let post: FeedPost
@@ -244,26 +247,26 @@ struct FeedAuthorView: View {
                         VStack(spacing: 14) {
                             FeedAvatarView(name: post.community?.name ?? post.author.name, size: 84, accent: post.category.feedAccent)
                             Text(post.community?.name ?? post.author.name).font(.title2.bold())
-                            Text(post.community == nil ? (post.author.subtitle ?? "Автор в Nexus") : "Сообщество · автор \(post.author.name)")
+                            Text(post.community == nil ? (post.author.subtitle ?? copy("Автор в Nexus")) : copy("Сообщество") + " · " + copy("Автор") + " " + post.author.name)
                                 .font(.subheadline).foregroundStyle(.secondary)
                             FeedLocalLabel()
                             if let community = post.community {
                                 let followingCommunity = store.preferences.followedCommunityIDs.contains(community.id)
-                                FeedPillButton(title: followingCommunity ? "Вы подписаны на сообщество" : "Подписаться на сообщество",
+                                FeedPillButton(title: followingCommunity ? copy("Вы подписаны на сообщество") : copy("Подписаться на сообщество"),
                                                symbol: "person.3", isSelected: !followingCommunity,
                                                identifier: "feed-community-follow") {
                                     Task { await store.perform(.setFollowingCommunity(communityID: community.id, value: !followingCommunity)) }
                                 }.disabled(store.isWorking)
                             }
                             if post.author.id != store.context.userID {
-                                FeedPillButton(title: following ? "Вы подписаны на автора" : "Подписаться на автора",
+                                FeedPillButton(title: following ? copy("Вы подписаны на автора") : copy("Подписаться на автора"),
                                                symbol: following ? "checkmark" : "person.badge.plus", isSelected: !following) {
                                     Task { await store.perform(.setFollowing(authorID: post.author.id, value: !following)) }
                                 }.disabled(store.isWorking)
                                     .accessibilityIdentifier("feed-author-follow")
                             }
                         }.frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 16)
-                        FeedSectionHeading(title: "Публикации", subtitle: "Из вашей текущей ленты")
+                        FeedSectionHeading(title: copy("Публикации"), subtitle: copy("Из вашей текущей ленты"))
                         ForEach(visiblePosts) { entry in
                             FeedPostCardView(store: store, post: entry,
                                              open: { sheet = .post(entry.id) }, author: {}, share: onShare,
@@ -273,26 +276,29 @@ struct FeedAuthorView: View {
                     }.frame(maxWidth: 680).frame(maxWidth: .infinity).padding(16)
                 }
             }
-            .navigationTitle(post.community == nil ? "Автор" : "Сообщество")
+            .navigationTitle(post.community == nil ? copy("Автор") : copy("Сообщество"))
             .feedInlineTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(copy("Закрыть")) { dismiss() }.accessibilityIdentifier("feed-author-close")
+                }
                 if post.author.id != store.context.userID {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
-                            Button("Заблокировать автора", systemImage: "hand.raised", role: .destructive) { confirmsBlock = true }
+                            Button(copy("Заблокировать автора"), systemImage: "hand.raised", role: .destructive) { confirmsBlock = true }
                         } label: {
                             Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).frame(width: 48, height: 48)
                         }
-                        .accessibilityLabel("Действия с автором")
+                        .accessibilityLabel(copy("Действия с автором"))
+                        .accessibilityIdentifier("feed-author-menu")
                     }
                 }
             }
-            .confirmationDialog("Скрыть все публикации автора?", isPresented: $confirmsBlock, titleVisibility: .visible) {
-                Button("Заблокировать", role: .destructive) {
+            .confirmationDialog(copy("Скрыть все публикации автора?"), isPresented: $confirmsBlock, titleVisibility: .visible) {
+                Button(copy("Заблокировать"), role: .destructive) {
                     Task { await store.setBlocked(authorID: post.author.id, value: true); if store.errorMessage == nil { dismiss() } }
                 }
-                Button("Отмена", role: .cancel) {}
+                Button(copy("Отмена"), role: .cancel) {}
             }
             .sheet(item: $sheet) { route in FeedSheetView(route: route, store: store, onShare: onShare) }
         }

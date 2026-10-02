@@ -60,7 +60,7 @@ struct FeedLibraryView: View {
                             }
                         }
                         if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical, accessibilityIdentifier: "feed-library-error")
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-library-error")
                         }
                     }.frame(maxWidth: 680).frame(maxWidth: .infinity).padding(16)
                         .accessibilityElement(children: .contain)
@@ -181,7 +181,7 @@ struct FeedCollectionPickerView: View {
                             }.padding(16)
                         }
                         if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical, accessibilityIdentifier: "feed-collection-error")
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-collection-error")
                         }
                     }.frame(maxWidth: 640).frame(maxWidth: .infinity).padding(16)
                 }.scrollDismissesKeyboard(.interactively)

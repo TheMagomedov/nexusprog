@@ -432,6 +432,12 @@ enum ChatListPresentation {
         )
     }
 
+    static func unreadCount(_ count: Int, locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier == "en" else { return unreadCount(count) }
+        guard count > 0 else { return "No unread messages" }
+        return "\(count) unread message\(count == 1 ? "" : "s")"
+    }
+
     static func kindName(_ kind: ChatKind) -> String {
         switch kind {
         case .personal: "Личный чат"
@@ -443,6 +449,18 @@ enum ChatListPresentation {
         }
     }
 
+    static func kindName(_ kind: ChatKind, locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier == "en" else { return kindName(kind) }
+        switch kind {
+        case .personal: return "Personal chat"
+        case .secret: return "Secret chat"
+        case .group: return "Group"
+        case .channel: return "Channel"
+        case .saved: return "Saved Messages"
+        case .unknown: return "Chat"
+        }
+    }
+
     /// Server titles stay authoritative for normal chats. The saved-chat
     /// system row is the one exception: some deployed list responses still
     /// expose it as a personal/unknown chat named `Saved Messages`, while
@@ -450,6 +468,13 @@ enum ChatListPresentation {
     /// the same reserved system surface and must render consistently.
     static func displayTitle(for chat: ChatSummary) -> String {
         isSavedMessages(chat) ? "Избранное" : chat.title
+    }
+
+    static func displayTitle(for chat: ChatSummary, locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier == "en", isSavedMessages(chat) else {
+            return displayTitle(for: chat)
+        }
+        return "Saved Messages"
     }
 
     static func isSavedMessages(_ chat: ChatSummary) -> Bool {
@@ -482,7 +507,7 @@ enum ChatListPresentation {
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
            calendar.isDate(date, inSameDayAs: yesterday)
         {
-            return "Вчера"
+            return locale.language.languageCode?.identifier == "en" ? "Yesterday" : "Вчера"
         }
         if let weekAgo = calendar.date(byAdding: .day, value: -6, to: now),
            date >= calendar.startOfDay(for: weekAgo), date <= now

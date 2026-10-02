@@ -56,6 +56,7 @@ public struct NexusAudioPlaybackItem: Equatable, Sendable {
 
 enum AudioPlaybackUpdate: Sendable {
     case time(position: Double, duration: Double)
+    case buffering(Bool)
     case ended
     case failed
     case interrupted
@@ -80,6 +81,7 @@ public final class NexusAudioPlaybackSession {
     public let accountID: AccountID
     public private(set) var current: NexusAudioPlaybackItem?
     public private(set) var isPlaying = false
+    public private(set) var isBuffering = false
     public private(set) var positionSeconds = 0.0
     public private(set) var durationSeconds = 0.0
     public private(set) var playbackRate: Float = 1
@@ -145,7 +147,21 @@ public final class NexusAudioPlaybackSession {
             }
             driver.load(url, isVoice: item.isVoice)
         }
+        refreshCurrentItem(item, failure: failure)
         return true
+    }
+
+    /// A sent message can acquire a server ID, a chat can be renamed, and the
+    /// store behind a remounted bubble can change while its audio keeps playing.
+    /// Refresh navigation and failure reporting without touching the AV item.
+    func refreshCurrentItem(
+        _ item: NexusAudioPlaybackItem,
+        failure: @escaping @MainActor () -> Void
+    ) {
+        guard !isRevoked, isCurrent(item) else { return }
+        if current != item { current = item }
+        self.failure = failure
+        if durationSeconds <= 0 { durationSeconds = item.durationSeconds }
     }
 
     public func togglePlayback() {
@@ -168,6 +184,7 @@ public final class NexusAudioPlaybackSession {
     public func pause() {
         driver.pause()
         isPlaying = false
+        isBuffering = false
         coordinator.deactivate(token)
     }
 
@@ -238,6 +255,10 @@ public final class NexusAudioPlaybackSession {
 
     private func receive(_ update: AudioPlaybackUpdate) {
         switch update {
+        case let .buffering(buffering):
+            // A delayed waiting event must not revive loading UI after pause,
+            // interruption or a focus handoff to another feature.
+            isBuffering = isPlaying && buffering
         case let .time(position, duration):
             if duration.isFinite, duration > 0 { durationSeconds = duration }
             if !isSeeking, position.isFinite { positionSeconds = max(0, position) }

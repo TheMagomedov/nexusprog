@@ -150,6 +150,60 @@ final class MediaMessageUITests: XCTestCase {
         app.buttons["audio-mini-close"].tap()
     }
 
+    func testMiniPlayerSupportsLargestAccessibilityTextInEnglishAndDarkTheme() {
+        let app = launch(dark: true, english: true, accessibilityText: true)
+        let play = app.buttons["message-audio-play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 20))
+        XCTAssertTrue(play.isHittable)
+        XCTAssertEqual(play.label, "Play", "The isolated account must have an explicit English app preference")
+        play.tap()
+        XCTAssertTrue(waitUntil { self.elapsedSeconds(in: app) >= 1 })
+        app.buttons["conversation-back-button"].tap()
+
+        let mini = app.otherElements["audio-mini-player"]
+        let miniPlay = app.buttons["audio-mini-play"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 8))
+        XCTAssertEqual(miniPlay.label, "Pause")
+        miniPlay.tap()
+        XCTAssertTrue(waitUntil { miniPlay.label == "Resume playback" })
+        let controls = [miniPlay, app.buttons["audio-mini-open"],
+                        app.buttons["audio-mini-rate"], app.buttons["audio-mini-close"]]
+        for control in controls {
+            XCTAssertTrue(control.isHittable)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44 - 0.01)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44 - 0.01)
+            XCTAssertTrue(app.frame.contains(control.frame))
+        }
+        for index in controls.indices {
+            for otherIndex in controls.indices where otherIndex > index {
+                XCTAssertFalse(controls[index].frame.insetBy(dx: 0.01, dy: 0.01)
+                    .intersects(controls[otherIndex].frame), "Every player action needs a separate hit area")
+            }
+        }
+        let open = controls[1]
+        XCTAssertGreaterThanOrEqual(open.frame.width, mini.frame.width - 30)
+        for action in [controls[0], controls[2], controls[3]] {
+            XCTAssertLessThanOrEqual(open.frame.maxY, action.frame.minY)
+        }
+        let time = app.staticTexts["audio-mini-time"]
+        XCTAssertTrue(time.exists, "Large text must keep playback time on its own visible line")
+        XCTAssertTrue(time.isHittable)
+        XCTAssertEqual(time.label, open.value as? String)
+        XCTAssertTrue(time.label.contains(" / 0:30"))
+        XCTAssertTrue(mini.frame.contains(time.frame))
+        XCTAssertLessThanOrEqual(time.frame.maxY, miniPlay.frame.minY)
+        XCTAssertTrue(controls[1].label.hasPrefix("Open message in"))
+        XCTAssertEqual(controls[2].label, "Playback speed")
+        XCTAssertEqual(controls[3].label, "Close player")
+        assertMiniPlayerIsAboveChatListHeader(in: app, english: true)
+        keepScreenshot(app, name: "Mini-player with maximum accessibility text in English")
+        controls[2].tap()
+        XCTAssertEqual(controls[2].value as? String, "1.5×")
+        controls[3].tap()
+        XCTAssertTrue(mini.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-list-stories-toggle"].isHittable)
+    }
+
     func testCommentRecordingPausesRetainedVoiceAndAllowsExplicitResume() {
         let app = launch()
         let voice = app.buttons["message-audio-play"]
@@ -249,15 +303,16 @@ final class MediaMessageUITests: XCTestCase {
     }
 
     private func assertMiniPlayerIsAboveChatListHeader(
-        in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+        in app: XCUIApplication, english: Bool = false,
+        file: StaticString = #filePath, line: UInt = #line
     ) {
         let mini = app.otherElements["audio-mini-player"]
         // The stories toggle is the real title button. Its child Text may be
         // merged into that button by accessibility, so inspect the control.
         let headerControls = [
             app.buttons["chat-list-stories-toggle"],
-            app.buttons["Изм."],
-            app.buttons["Новое сообщение или контакт"],
+            app.buttons[english ? "Edit" : "Изм."],
+            app.buttons[english ? "New message or contact" : "Новое сообщение или контакт"],
         ]
         for control in headerControls {
             XCTAssertTrue(control.waitForExistence(timeout: 5), file: file, line: line)
@@ -286,13 +341,24 @@ final class MediaMessageUITests: XCTestCase {
         }
     }
 
-    private func launch(dark: Bool = false, unavailable: Bool = false) -> XCUIApplication {
+    private func launch(
+        dark: Bool = false, unavailable: Bool = false,
+        english: Bool = false, accessibilityText: Bool = false
+    ) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
             "--nexus-ui-preview", "--nexus-ui-auth-signed-out", "--nexus-ui-preview-chat",
-            "--nexus-ui-preview-media-messages", "-AppleLanguages", "(ru)", "-AppleLocale", "ru_RU",
+            "--nexus-ui-preview-media-messages", "-AppleLanguages", english ? "(en)" : "(ru)",
+            "-AppleLocale", english ? "en_US" : "ru_RU",
         ]
+        if accessibilityText {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
+        // AppleLanguages sets the process language; the app's profile uses its
+        // own persisted choice. Seed that choice through the existing isolated
+        // bootstrap, just as the other English design scenarios do.
+        if english { app.launchArguments.append("--nexus-ui-auth-language-en") }
         if !dark { app.launchArguments.append("--nexus-ui-preview-light") }
         if unavailable { app.launchArguments.append("--nexus-ui-preview-media-unavailable") }
         app.launchEnvironment["NEXUS_UI_TEST_PREVIEW"] = "1"

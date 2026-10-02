@@ -19,6 +19,11 @@ enum ProfileEditorMetrics {
 }
 
 public struct ProfileEditorView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   private let dismiss: () -> Void
@@ -107,7 +112,7 @@ public struct ProfileEditorView: View {
   }
 
   private var editorTitle: some View {
-    Text("Изменить профиль")
+    Text(copy("Изменить профиль", "Edit profile"))
       .font(.headline)
       .multilineTextAlignment(.center)
       .allowsHitTesting(false)
@@ -123,12 +128,12 @@ public struct ProfileEditorView: View {
   }
 
   private var editorCancelButton: some View {
-    editorNavigationButton("Отмена", action: cancel)
+    editorNavigationButton(copy("Отмена", "Cancel"), action: cancel)
       .accessibilityIdentifier("profile-editor-cancel")
   }
 
   private var editorDoneButton: some View {
-    editorNavigationButton("Готово", action: saveAndDismiss)
+    editorNavigationButton(copy("Готово", "Done"), action: saveAndDismiss)
       .disabled(!canSaveProfile)
       .opacity(canSaveProfile ? 1 : 0.48)
       .accessibilityIdentifier("profile-editor-done")
@@ -196,7 +201,7 @@ public struct ProfileEditorView: View {
               if isImporting {
                 ProgressView().tint(NexusColor.loadingIndicator)
               }
-              Text(isImporting ? "Готовим фотографию…" : "Изменить фотографию")
+              Text(isImporting ? copy("Готовим фотографию…", "Preparing photo…") : copy("Изменить фотографию", "Change photo"))
             }
             .font(.body.weight(.medium))
             .foregroundStyle(NexusColor.electricBlue)
@@ -209,8 +214,8 @@ public struct ProfileEditorView: View {
           importAvatar(item)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Изменить фотографию профиля")
-        .accessibilityValue(isImporting ? "Подготовка фотографии" : "")
+        .accessibilityLabel(copy("Изменить фотографию профиля", "Change profile photo"))
+        .accessibilityValue(isImporting ? copy("Подготовка фотографии", "Preparing photo") : "")
       #else
         ProfileAvatar(
           url: profile.avatarURL,
@@ -226,7 +231,7 @@ public struct ProfileEditorView: View {
       NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
         VStack(spacing: 0) {
           ProfileEditorTextRow(
-            title: "Имя",
+            title: copy("Имя", "Name"),
             systemImage: "person.fill",
             text: $store.displayNameDraft,
             kind: .displayName,
@@ -235,7 +240,7 @@ public struct ProfileEditorView: View {
           .disabled(!store.capabilities.displayNameEditing.isAvailable)
           ProfileEditorDivider()
           ProfileEditorTextRow(
-            title: "О себе",
+            title: copy("О себе", "About"),
             systemImage: "text.alignleft",
             text: $store.bioDraft,
             kind: .standard,
@@ -245,7 +250,7 @@ public struct ProfileEditorView: View {
         }
       }
       if let reason = store.capabilities.displayNameEditing.unavailableReason {
-        Text(reason)
+        Text(ProfileSettingsCopy.notice(reason, locale: locale))
           .font(.caption)
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -258,7 +263,7 @@ public struct ProfileEditorView: View {
     NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
       VStack(spacing: 0) {
         ProfileEditorTextRow(
-          title: "Имя пользователя",
+          title: copy("Имя пользователя", "Username"),
           systemImage: "at",
           text: $store.usernameDraft,
           kind: .username,
@@ -267,7 +272,7 @@ public struct ProfileEditorView: View {
         if let email = store.profile?.email, !email.isEmpty {
           ProfileEditorDivider()
           ProfileEditorReadOnlyRow(
-            title: "Почта для входа",
+            title: copy("Почта для входа", "Sign-in email"),
             value: email,
             systemImage: "envelope.fill"
           )
@@ -281,7 +286,7 @@ public struct ProfileEditorView: View {
     VStack(spacing: 8) {
       NexusLiquidPanel(cornerRadius: ProfileEditorMetrics.groupRadius) {
         ProfileEditorTextRow(
-          title: "Статус",
+          title: copy("Статус", "Status"),
           systemImage: "face.smiling.fill",
           text: $store.statusDraft,
           kind: .standard,
@@ -292,7 +297,7 @@ public struct ProfileEditorView: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
         : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
       layout {
-        Text("Пустое поле удалит статус")
+        Text(copy("Пустое поле удалит статус", "Leave blank to remove your status"))
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
         Text("\(store.statusDraft.count)/\(ProfileInputPolicy.maximumStatusLength)")
@@ -547,6 +552,11 @@ private struct ProfileEditorDivider: View {
 }
 
 public struct ActiveSessionsView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   @State private var confirmsRevokeOthers = false
@@ -561,18 +571,18 @@ public struct ActiveSessionsView: View {
       sessionContent
     }
     .profileGroupedListStyle()
-    .navigationTitle("Устройства")
+    .navigationTitle(copy("Устройства", "Devices"))
     .profileCompactNavigationTitle()
     .task {
       if store.sessionsPhase == .idle { store.loadSessions() }
     }
-    .alert("Завершить другие сессии?", isPresented: $confirmsRevokeOthers) {
-      Button("Отмена", role: .cancel) {}
-      Button("Завершить", role: .destructive) {
+    .alert(copy("Завершить другие сессии?", "End other sessions?"), isPresented: $confirmsRevokeOthers) {
+      Button(copy("Отмена", "Cancel"), role: .cancel) {}
+      Button(copy("Завершить", "End session"), role: .destructive) {
         store.revokeOtherSessions()
       }
     } message: {
-      Text("Доступ останется только у текущего устройства.")
+      Text(copy("Доступ останется только у текущего устройства.", "Only this device will remain signed in."))
     }
   }
 
@@ -581,14 +591,14 @@ public struct ActiveSessionsView: View {
     switch store.sessionsPhase {
     case .idle, .loading:
       ProfileStatusPanel(
-        title: "Проверяем сессии",
-        message: "Получаем список активных устройств",
+        title: copy("Проверяем сессии", "Checking sessions"),
+        message: copy("Получаем список активных устройств", "Loading your signed-in devices"),
         systemImage: "laptopcomputer.and.iphone",
         showsProgress: true
       )
     case .failed(let message):
       ProfileStatusPanel(
-        title: "Сессии недоступны",
+        title: copy("Сессии недоступны", "Sessions unavailable"),
         message: message,
         systemImage: "wifi.exclamationmark",
         retry: store.refreshSessions
@@ -596,18 +606,18 @@ public struct ActiveSessionsView: View {
     case .loaded:
       if store.sessions.isEmpty {
         ProfileStatusPanel(
-          title: "Активных сессий нет",
-          message: "Здесь появятся устройства, на которых выполнен вход в Nexus",
+          title: copy("Активных сессий нет", "No active sessions"),
+          message: copy("Здесь появятся устройства, на которых выполнен вход в Nexus", "Devices signed in to Nexus will appear here"),
           systemImage: "laptopcomputer.slash"
         )
       } else {
         let current = sortedSessions.filter(\.isCurrent)
         let others = sortedSessions.filter { !$0.isCurrent }
         if !current.isEmpty {
-          sessionGroup(title: "Это устройство", sessions: current)
+          sessionGroup(title: copy("Это устройство", "This device"), sessions: current)
         }
         if !others.isEmpty {
-          sessionGroup(title: "Другие сессии", sessions: others)
+          sessionGroup(title: copy("Другие сессии", "Other sessions"), sessions: others)
           Section {
             Button(role: .destructive) {
               confirmsRevokeOthers = true
@@ -617,7 +627,7 @@ public struct ActiveSessionsView: View {
                 if store.isRevokingOtherSessions {
                   ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                 } else {
-                  Text("Завершить другие сессии")
+                  Text(copy("Завершить другие сессии", "End other sessions"))
                 }
                 Spacer()
               }
@@ -663,7 +673,7 @@ public struct ActiveSessionsView: View {
       VStack(alignment: .leading, spacing: 3) {
         Text(
           session.deviceName.isEmpty
-            ? "Неизвестное устройство" : session.deviceName
+            ? copy("Неизвестное устройство", "Unknown device") : session.deviceName
         )
         .font(.body.weight(.semibold))
         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -708,7 +718,7 @@ public struct ActiveSessionsView: View {
         }
         .buttonStyle(.bordered)
         .disabled(store.revokingSessionIDs.contains(session.id))
-        .accessibilityLabel("Завершить сессию")
+        .accessibilityLabel(copy("Завершить сессию", "End session"))
         .accessibilityHint(session.deviceName)
       }
     }
@@ -718,7 +728,7 @@ public struct ActiveSessionsView: View {
   }
 
   private var currentSessionBadge: some View {
-    Text("Текущая")
+    Text(copy("Текущая", "Current"))
       .font(.caption.weight(.semibold))
       .foregroundStyle(NexusColor.success)
       .padding(.horizontal, 8)
@@ -728,7 +738,7 @@ public struct ActiveSessionsView: View {
   }
 
   private func sessionSubtitle(_ session: ActiveSession) -> String {
-    let activity = session.lastActiveAt.map(Self.dateText) ?? "активность не указана"
+    let activity = session.lastActiveAt.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale)) } ?? copy("активность не указана", "last activity unavailable")
     return "\(session.deviceType) • \(activity) • \(notificationTitle(session.notificationStatus))"
   }
 
@@ -773,20 +783,22 @@ public struct ActiveSessionsView: View {
 
   private func notificationTitle(_ status: SessionNotificationStatus) -> String {
     switch status {
-    case .enabled: "Включены"
-    case .browserNotEnabled: "Не включены в браузере"
-    case .permissionDenied: "Запрещены системой"
-    case .tokenUnavailable: "Токен недоступен"
-    case .notEnabled: "Не включены"
+    case .enabled: copy("Включены", "Enabled")
+    case .browserNotEnabled: copy("Не включены в браузере", "Not enabled in browser")
+    case .permissionDenied: copy("Запрещены системой", "Blocked by system")
+    case .tokenUnavailable: copy("Токен недоступен", "Push registration unavailable")
+    case .notEnabled: copy("Не включены", "Not enabled")
     }
   }
 
-  private static func dateText(_ date: Date) -> String {
-    date.formatted(date: .abbreviated, time: .shortened)
-  }
 }
 
 public struct PrivacySettingsView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   @State private var confirmsReset = false
@@ -802,20 +814,20 @@ public struct PrivacySettingsView: View {
       privacyContent
     }
     .profileGroupedListStyle()
-    .navigationTitle("Конфиденциальность")
+    .navigationTitle(copy("Конфиденциальность", "Privacy"))
     .profileCompactNavigationTitle()
     .task {
       if store.privacyPhase == .idle { store.loadPrivacy() }
       if store.blockedUsersPhase == .idle { store.loadBlockedUsers() }
       if store.appLockPhase == .idle { store.loadAppLockState() }
     }
-    .alert("Сбросить настройки?", isPresented: $confirmsReset) {
-      Button("Отмена", role: .cancel) {}
-      Button("Сбросить", role: .destructive) {
+    .alert(copy("Сбросить настройки?", "Reset settings?"), isPresented: $confirmsReset) {
+      Button(copy("Отмена", "Cancel"), role: .cancel) {}
+      Button(copy("Сбросить", "Reset"), role: .destructive) {
         store.updatePrivacy(.reset)
       }
     } message: {
-      Text("Все категории вернутся к значению «Все», дополнительные ограничения выключатся.")
+      Text(copy("Все категории вернутся к значению «Все», дополнительные ограничения выключатся.", "All categories will reset to Everyone and additional restrictions will be disabled."))
     }
   }
 
@@ -824,14 +836,14 @@ public struct PrivacySettingsView: View {
     switch store.privacyPhase {
     case .idle, .loading:
       ProfileStatusPanel(
-        title: "Загружаем приватность",
-        message: "Обновляем настройки доступа к вашим данным",
+        title: copy("Загружаем приватность", "Loading privacy settings"),
+        message: copy("Обновляем настройки доступа к вашим данным", "Updating who can access your information"),
         systemImage: "hand.raised.fill",
         showsProgress: true
       )
     case .failed(let message):
       ProfileStatusPanel(
-        title: "Настройки недоступны",
+        title: copy("Настройки недоступны", "Settings unavailable"),
         message: message,
         systemImage: "lock.trianglebadge.exclamationmark",
         retry: store.loadPrivacy
@@ -840,28 +852,28 @@ public struct PrivacySettingsView: View {
       if let privacy = store.privacy {
         Group {
           privacyCategoryGroup(
-            title: "КТО ВИДИТ МОИ ДАННЫЕ",
+            title: copy("КТО ВИДИТ МОИ ДАННЫЕ", "WHO CAN SEE MY INFORMATION"),
             categories: [.lastSeen, .profilePhoto, .bio, .status],
             settings: privacy
           )
 
           privacyCategoryGroup(
-            title: "ОБЩЕНИЕ",
+            title: copy("ОБЩЕНИЕ", "COMMUNICATION"),
             categories: [.calls, .groups, .readReceipts],
             settings: privacy
           )
 
-          Section("Дополнительно") {
+          Section(copy("Дополнительно", "Additional settings")) {
             privacyToggle(
-              title: "Скрывать мой онлайн",
-              subtitle: "Не показывать текущую активность",
+              title: copy("Скрывать мой онлайн", "Hide online status"),
+              subtitle: copy("Не показывать текущую активность", "Hide when you are active"),
               systemImage: "eye.slash.fill",
               isOn: privacy.hideMyOnline,
               change: PrivacyChange.hideMyOnline
             )
             privacyToggle(
-              title: "Блокировать неизвестных",
-              subtitle: "Ограничить обращения не из контактов",
+              title: copy("Блокировать неизвестных", "Block unknown contacts"),
+              subtitle: copy("Ограничить обращения не из контактов", "Limit messages from people outside your contacts"),
               systemImage: "person.crop.circle.badge.xmark",
               isOn: privacy.blockUnknown,
               change: PrivacyChange.blockUnknown
@@ -874,7 +886,7 @@ public struct PrivacySettingsView: View {
             } label: {
               HStack {
                 Spacer()
-                Text("Сбросить настройки")
+                Text(copy("Сбросить настройки", "Reset settings"))
                 Spacer()
               }
             }
@@ -906,12 +918,12 @@ public struct PrivacySettingsView: View {
           )
           .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 4) {
-          Text(category.title)
+          Text(ProfileSettingsCopy.privacyCategory(category, locale: locale))
             .font(.body)
             .foregroundStyle(.primary)
             .fixedSize(horizontal: false, vertical: true)
           if dynamicTypeSize.isAccessibilitySize {
-            Text(settings[category].title)
+            Text(ProfileSettingsCopy.visibility(settings[category], locale: locale))
               .font(.subheadline)
               .foregroundStyle(.secondary)
               .fixedSize(horizontal: false, vertical: true)
@@ -919,7 +931,7 @@ public struct PrivacySettingsView: View {
         }
         Spacer(minLength: NexusSpacing.sm)
         if !dynamicTypeSize.isAccessibilitySize {
-          Text(settings[category].title)
+          Text(ProfileSettingsCopy.visibility(settings[category], locale: locale))
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -931,7 +943,7 @@ public struct PrivacySettingsView: View {
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
-    .accessibilityHint("Изменяет видимость")
+    .accessibilityHint(copy("Изменяет видимость", "Changes visibility"))
   }
 
   private func privacyCategoryGroup(
@@ -987,7 +999,7 @@ public struct PrivacySettingsView: View {
   @ViewBuilder
   private var blockedContent: some View {
     VStack(alignment: .leading, spacing: NexusSpacing.sm) {
-      Text("ЗАБЛОКИРОВАННЫЕ")
+      Text(copy("ЗАБЛОКИРОВАННЫЕ", "BLOCKED PEOPLE"))
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
         .padding(.horizontal, NexusSpacing.xs)
@@ -996,14 +1008,14 @@ public struct PrivacySettingsView: View {
         NexusGlassSurface(cornerRadius: NexusRadius.control) {
           HStack(spacing: NexusSpacing.sm) {
             ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
-            Text("Загружаем список…").font(.subheadline)
+            Text(copy("Загружаем список…", "Loading list…")).font(.subheadline)
             Spacer()
           }
           .padding(NexusSpacing.md)
         }
       case .failed(let message):
         ProfileStatusPanel(
-          title: "Список недоступен",
+          title: copy("Список недоступен", "List unavailable"),
           message: message,
           systemImage: "person.crop.circle.badge.exclamationmark",
           retry: store.loadBlockedUsers
@@ -1011,7 +1023,7 @@ public struct PrivacySettingsView: View {
       case .loaded:
         if store.blockedUsers.isEmpty {
           ProfileInlineNotice(
-            message: "Заблокированных пользователей нет",
+            message: copy("Заблокированных пользователей нет", "No blocked people"),
             tint: NexusColor.success,
             systemImage: "checkmark.shield.fill"
           )
@@ -1032,7 +1044,7 @@ public struct PrivacySettingsView: View {
                       .foregroundStyle(.secondary)
                   }
                   Spacer()
-                  Button("Разблокировать") {
+                  Button(copy("Разблокировать", "Unblock")) {
                     store.unblockUser(user)
                   }
                   .buttonStyle(.bordered)
@@ -1053,13 +1065,13 @@ public struct PrivacySettingsView: View {
   }
 
   private var securityContent: some View {
-    Section("Безопасность") {
+    Section(copy("Безопасность", "Security")) {
       NavigationLink {
         ProfileBlockedUsersView(store: store)
       } label: {
         ProfileSettingsRow(
-          title: "Чёрный список",
-          subtitle: "Кто не может связаться с вами",
+          title: copy("Чёрный список", "Blocked people"),
+          subtitle: copy("Кто не может связаться с вами", "People who cannot contact you"),
           value: blockedValue,
           systemImage: "person.crop.circle.badge.minus",
           tint: NexusColor.danger,
@@ -1070,8 +1082,8 @@ public struct PrivacySettingsView: View {
         ProfileAppLockView(store: store)
       } label: {
         ProfileSettingsRow(
-          title: "Код-пароль и Face ID",
-          subtitle: "Защита доступа к приложению",
+          title: copy("Код-пароль и Face ID", "Passcode and Face ID"),
+          subtitle: copy("Защита доступа к приложению", "Protect access to the app"),
           value: appLockValue,
           systemImage: "lock.fill",
           tint: NexusColor.success,
@@ -1085,7 +1097,7 @@ public struct PrivacySettingsView: View {
   private var blockedValue: String {
     switch store.blockedUsersPhase {
     case .idle, .loading: "…"
-    case .failed: "Недоступно"
+    case .failed: copy("Недоступно", "Unavailable")
     case .loaded: "\(store.blockedUsers.count)"
     }
   }
@@ -1093,8 +1105,8 @@ public struct PrivacySettingsView: View {
   private var appLockValue: String {
     switch store.appLockPhase {
     case .idle, .loading: "…"
-    case .failed: "Недоступно"
-    case .loaded: store.appLockState?.isEnabled == true ? "Вкл." : "Выкл."
+    case .failed: copy("Недоступно", "Unavailable")
+    case .loaded: store.appLockState?.isEnabled == true ? copy("Вкл.", "On") : copy("Выкл.", "Off")
     }
   }
 
@@ -1258,6 +1270,12 @@ public struct ProfileAppearanceView: View {
 }
 
 public struct ProfileChatBackgroundView: View {
+  @Environment(\.locale) private var locale
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage private var selectionRawValue: String
   @AppStorage private var customRevision: Int
@@ -1270,10 +1288,10 @@ public struct ProfileChatBackgroundView: View {
   @State private var importError: String?
   private let accountID: String?
 
-  private let columns = [
-    GridItem(.flexible(), spacing: 12),
-    GridItem(.flexible(), spacing: 12),
-  ]
+  private var columns: [GridItem] {
+    Array(repeating: GridItem(.flexible(), spacing: 12),
+          count: dynamicTypeSize.isAccessibilitySize ? 1 : 2)
+  }
 
   public init(accountID: String? = nil) {
     self.accountID = accountID
@@ -1301,7 +1319,7 @@ public struct ProfileChatBackgroundView: View {
             .stroke(Color.primary.opacity(0.13), lineWidth: 1)
         }
         .overlay(alignment: .bottomLeading) {
-          Label(selection.title, systemImage: "checkmark.circle.fill")
+          Label(ProfileSettingsCopy.background(selection, locale: locale), systemImage: "checkmark.circle.fill")
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
@@ -1331,7 +1349,7 @@ public struct ProfileChatBackgroundView: View {
         .listRowSeparator(.hidden)
       }
 
-      Section("Встроенные фоны") {
+      Section(copy("Встроенные фоны", "Nexus wallpapers")) {
         LazyVGrid(columns: columns, spacing: 12) {
           ForEach(availableSelections) { option in
             backgroundTile(option)
@@ -1344,13 +1362,13 @@ public struct ProfileChatBackgroundView: View {
         #if canImport(PhotosUI)
           PhotosPicker(selection: $gallerySelection, matching: .images) {
             Label(
-              "Выбрать из галереи",
+              copy("Выбрать из галереи", "Choose from Photos"),
               systemImage: "photo.on.rectangle.angled"
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
           }
-          .accessibilityLabel("Выбрать из галереи")
+          .accessibilityLabel(copy("Выбрать из галереи", "Choose from Photos"))
           .accessibilityIdentifier("chat-background-gallery-picker")
           .disabled(isImporting)
           .onChange(of: gallerySelection) { _, item in
@@ -1361,7 +1379,7 @@ public struct ProfileChatBackgroundView: View {
           if isImporting {
             HStack(spacing: 10) {
               ProgressView().tint(NexusColor.loadingIndicator)
-              Text("Импортируем изображение…")
+              Text(copy("Импортируем изображение…", "Importing image…"))
                 .foregroundStyle(.secondary)
             }
           }
@@ -1370,20 +1388,20 @@ public struct ProfileChatBackgroundView: View {
         Button {
           select(.automatic)
         } label: {
-          Label("Менять автоматически по теме", systemImage: "circle.lefthalf.filled")
+          Label(copy("Менять автоматически по теме", "Match the current theme"), systemImage: "circle.lefthalf.filled")
         }
         .disabled(selection == .automatic)
       } footer: {
         Text(
-          "В тёмной теме используется синий фон Nexus, "
-            + "в светлой — светлый рисунок. Фон из галереи "
-            + "хранится только на этом устройстве."
+          copy("Фон по теме меняется вместе с оформлением. Фотография из галереи хранится только на этом устройстве.",
+               "The theme wallpaper follows your appearance. A photo from your library is stored only on this device.")
         )
       }
     }
     .profileGroupedListStyle()
-    .navigationTitle("Фон чатов")
+    .navigationTitle(copy("Фон чатов", "Chat wallpaper"))
     .profileCompactNavigationTitle()
+    .accessibilityIdentifier("profile-background-list")
     .task(id: customRevision) {
       let loaded = await NexusChatBackgroundImageStore.shared.load(
         accountID: accountID
@@ -1414,7 +1432,7 @@ public struct ProfileChatBackgroundView: View {
     Button {
       select(option)
     } label: {
-      ZStack(alignment: .bottomLeading) {
+      VStack(alignment: .leading, spacing: 0) {
         NexusChatBackgroundArtwork(
           selection: option,
           customImageData: customImageData
@@ -1422,28 +1440,25 @@ public struct ProfileChatBackgroundView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 156)
         .clipped()
+        .accessibilityHidden(true)
 
-        LinearGradient(
-          colors: [.clear, .black.opacity(0.62)],
-          startPoint: .center,
-          endPoint: .bottom
-        )
-
-        Text(option.title)
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(.white)
-          .lineLimit(1)
-          .padding(10)
-
-        if selection == option {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.title2)
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, NexusColor.electricBlue)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .padding(8)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text(ProfileSettingsCopy.background(option, locale: locale))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(NexusColor.textPrimary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          if selection == option {
+            Image(systemName: "checkmark.circle.fill")
+              .font(.system(size: 20, weight: .semibold))
+              .foregroundStyle(NexusColor.electricBlue)
+              .accessibilityHidden(true)
+          }
         }
+        .padding(12)
+        .frame(minHeight: NexusControlMetric.minimumTouch)
       }
+      .background(.thinMaterial)
       .clipShape(RoundedRectangle(cornerRadius: 18))
       .overlay {
         RoundedRectangle(cornerRadius: 18)
@@ -1457,8 +1472,9 @@ public struct ProfileChatBackgroundView: View {
       .contentShape(RoundedRectangle(cornerRadius: 18))
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(option.title)
+    .accessibilityLabel(ProfileSettingsCopy.background(option, locale: locale))
     .accessibilityAddTraits(selection == option ? .isSelected : [])
+    .accessibilityIdentifier("profile-background-\(option.rawValue)")
   }
 
   private func select(_ value: NexusChatBackgroundSelection) {
@@ -1615,7 +1631,7 @@ public struct ProfileDataSettingsView: View {
           Image(systemName: "externaldrive.badge.exclamationmark")
             .font(.system(size: 28)).foregroundStyle(NexusColor.warning)
           Text(copy("Данные пока недоступны", "Storage is unavailable")).font(.headline)
-          Text(message).font(.subheadline).foregroundStyle(.secondary)
+          Text(ProfileSettingsCopy.notice(message, locale: locale)).font(.subheadline).foregroundStyle(.secondary)
           Button(copy("Повторить", "Try again"), action: store.loadDataSnapshot)
             .frame(minHeight: 44).buttonStyle(.borderedProminent).tint(NexusColor.electricBlue)
         }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
@@ -1808,6 +1824,11 @@ private struct ProfilePreferenceFeedback: View {
 }
 
 public struct ProfileQRCodeView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Bindable private var store: ProfileStore
 
   public init(store: ProfileStore) {
@@ -1825,7 +1846,7 @@ public struct ProfileQRCodeView: View {
       }
       .scrollIndicators(.hidden)
     }
-    .navigationTitle("QR-код")
+    .navigationTitle(copy("QR-код", "QR code"))
     .profileCompactNavigationTitle()
     .task {
       if store.qrCodePhase == .idle { store.loadQRCode() }
@@ -1837,14 +1858,14 @@ public struct ProfileQRCodeView: View {
     switch store.qrCodePhase {
     case .idle, .loading:
       ProfileStatusPanel(
-        title: "Создаём QR-код",
-        message: "Получаем защищённую ссылку профиля с сервера",
+        title: copy("Создаём QR-код", "Creating QR code"),
+        message: copy("Получаем защищённую ссылку профиля с сервера", "Loading your secure profile link"),
         systemImage: "qrcode",
         showsProgress: true
       )
     case .failed(let message):
       ProfileStatusPanel(
-        title: "QR-код недоступен",
+        title: copy("QR-код недоступен", "QR code unavailable"),
         message: message,
         systemImage: "qrcode",
         retry: store.loadQRCode
@@ -1871,7 +1892,7 @@ public struct ProfileQRCodeView: View {
                     style: .continuous
                   )
                 )
-                .accessibilityLabel("QR-код профиля")
+                .accessibilityLabel(copy("QR-код профиля", "Profile QR code"))
               Text(store.profile?.displayName ?? "Nexus")
                 .font(.title2.bold())
               if let username = store.profile?.username,
@@ -1881,7 +1902,7 @@ public struct ProfileQRCodeView: View {
                   .font(.subheadline.weight(.semibold))
                   .foregroundStyle(NexusColor.cyan)
               }
-              Text("Отсканируйте код, чтобы открыть профиль в Nexus")
+              Text(copy("Отсканируйте код, чтобы открыть профиль в Nexus", "Scan this code to open the profile in Nexus"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -1891,7 +1912,7 @@ public struct ProfileQRCodeView: View {
           }
 
           ShareLink(item: value.value) {
-            Label("Поделиться профилем", systemImage: "square.and.arrow.up")
+            Label(copy("Поделиться профилем", "Share profile"), systemImage: "square.and.arrow.up")
               .frame(maxWidth: .infinity)
               .frame(minHeight: NexusControlMetric.regularHeight)
           }
@@ -1903,7 +1924,7 @@ public struct ProfileQRCodeView: View {
             .foregroundStyle(.secondary)
             .textSelection(.enabled)
             .multilineTextAlignment(.center)
-            .accessibilityLabel("Ссылка профиля")
+            .accessibilityLabel(copy("Ссылка профиля", "Profile link"))
         }
       }
     }
@@ -1911,6 +1932,11 @@ public struct ProfileQRCodeView: View {
 }
 
 public struct ProfileTwoFactorSetupView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Bindable private var store: ProfileStore
   @State private var code = ""
   @State private var revealsSecret = false
@@ -1924,7 +1950,7 @@ public struct ProfileTwoFactorSetupView: View {
       Section {
         Label {
           Text(
-            "После подключения вход потребует шестизначный код из приложения-аутентификатора."
+            copy("После подключения вход потребует шестизначный код из приложения-аутентификатора.", "Once enabled, signing in requires a six-digit code from your authenticator app.")
           )
         } icon: {
           Image(systemName: "checkmark.shield.fill")
@@ -1933,12 +1959,12 @@ public struct ProfileTwoFactorSetupView: View {
       }
 
       if let setup = store.twoFactorSetup {
-        Section("Ключ настройки") {
+        Section(copy("Ключ настройки", "Setup key")) {
           ProfileTOTPQRCodeImage(value: setup.provisioningURL.absoluteString)
             .frame(width: 220, height: 220)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .accessibilityLabel("QR-код для приложения-аутентификатора")
+            .accessibilityLabel(copy("QR-код для приложения-аутентификатора", "QR code for your authenticator app"))
 
           HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(revealsSecret ? setup.secret : String(repeating: "•", count: 16))
@@ -1947,25 +1973,25 @@ public struct ProfileTwoFactorSetupView: View {
               .lineLimit(2)
               .frame(maxWidth: .infinity, alignment: .leading)
               .privacySensitive()
-            Button(revealsSecret ? "Скрыть" : "Показать") {
+            Button(revealsSecret ? copy("Скрыть", "Hide") : copy("Показать", "Show")) {
               revealsSecret.toggle()
             }
             .buttonStyle(.borderless)
           }
 
           Link(destination: setup.provisioningURL) {
-            Label("Открыть в аутентификаторе", systemImage: "arrow.up.forward.app")
+            Label(copy("Открыть в аутентификаторе", "Open in authenticator"), systemImage: "arrow.up.forward.app")
           }
         }
 
-        Section("Подтверждение") {
+        Section(copy("Подтверждение", "Confirmation")) {
           twoFactorCodeField
 
           Button {
             store.enableTwoFactor(code: code)
           } label: {
             HStack {
-              Text("Включить защиту")
+              Text(copy("Включить защиту", "Enable protection"))
               Spacer()
               if store.isTwoFactorMutationRunning {
                 ProgressView().controlSize(.small)
@@ -1983,7 +2009,7 @@ public struct ProfileTwoFactorSetupView: View {
             store.beginTwoFactorSetup()
           } label: {
             HStack {
-              Text("Создать ключ настройки")
+              Text(copy("Создать ключ настройки", "Create setup key"))
               Spacer()
               if store.isTwoFactorMutationRunning {
                 ProgressView().controlSize(.small)
@@ -1993,7 +2019,7 @@ public struct ProfileTwoFactorSetupView: View {
           .disabled(store.isTwoFactorMutationRunning)
         } footer: {
           Text(
-            "Ключ показывается только на этом экране и не сохраняется на устройстве."
+            copy("Ключ показывается только на этом экране и не сохраняется на устройстве.", "The key is only shown on this screen and is not saved on this device.")
           )
         }
       }
@@ -2001,7 +2027,7 @@ public struct ProfileTwoFactorSetupView: View {
       if let message = store.twoFactorMessage {
         Section {
           Label(
-            message,
+            ProfileSettingsCopy.notice(message, locale: locale),
             systemImage: store.twoFactorMessageIsError
               ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
           )
@@ -2010,7 +2036,7 @@ public struct ProfileTwoFactorSetupView: View {
       }
     }
     .profileGroupedListStyle()
-    .navigationTitle("Двухэтапная проверка")
+    .navigationTitle(copy("Двухэтапная проверка", "Two-step verification"))
     .profileCompactNavigationTitle()
     .onDisappear {
       store.discardTwoFactorSetup()
@@ -2022,14 +2048,14 @@ public struct ProfileTwoFactorSetupView: View {
   @ViewBuilder
   private var twoFactorCodeField: some View {
     #if os(iOS)
-      TextField("6-значный код", text: $code)
+      TextField(copy("6-значный код", "6-digit code"), text: $code)
         .keyboardType(.numberPad)
         .textContentType(.oneTimeCode)
         .onChange(of: code) { _, value in
           code = String(value.filter(\.isNumber).prefix(6))
         }
     #else
-      TextField("6-значный код", text: $code)
+      TextField(copy("6-значный код", "6-digit code"), text: $code)
         .onChange(of: code) { _, value in
           code = String(value.filter(\.isNumber).prefix(6))
         }
@@ -2110,6 +2136,7 @@ private struct ProfileQRCodeImage: View {
 }
 
 public struct ProfileSubscriptionsView: View {
+  @Environment(\.locale) private var locale
   @Environment(\.openURL) private var openURL
   @Bindable private var store: ProfileStore
 
@@ -2276,7 +2303,7 @@ public struct ProfileSubscriptionsView: View {
               } else if let reason = store.capabilities
                 .webCheckout.unavailableReason
               {
-                Label(reason, systemImage: "lock.fill")
+                Label(ProfileSettingsCopy.notice(reason, locale: locale), systemImage: "lock.fill")
                   .font(.footnote)
                   .foregroundStyle(.secondary)
               }
@@ -2351,6 +2378,11 @@ public struct ProfileSubscriptionsView: View {
 }
 
 public struct ProfileAppLockView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Bindable private var store: ProfileStore
   @State private var pin = ""
   @State private var confirmation = ""
@@ -2365,7 +2397,7 @@ public struct ProfileAppLockView: View {
       Section {
         ProfileInlineNotice(
           message:
-            "Код-пароль защищает аккаунт, а Face ID или Touch ID можно отдельно включить только на этом устройстве.",
+            copy("Код-пароль защищает аккаунт, а Face ID или Touch ID можно отдельно включить только на этом устройстве.", "A passcode protects your account. Face ID or Touch ID can also be enabled on this device."),
           tint: NexusColor.electricBlue,
           systemImage: "faceid"
         )
@@ -2375,7 +2407,7 @@ public struct ProfileAppLockView: View {
       lockContent
     }
     .profileGroupedListStyle()
-    .navigationTitle("Код-пароль")
+    .navigationTitle(copy("Код-пароль", "Passcode"))
     .profileCompactNavigationTitle()
     .task {
       if store.appLockPhase == .idle { store.loadAppLockState() }
@@ -2399,24 +2431,24 @@ public struct ProfileAppLockView: View {
     switch store.appLockPhase {
     case .idle, .loading:
       ProfileStatusPanel(
-        title: "Проверяем защиту",
-        message: "Получаем состояние код-пароля",
+        title: copy("Проверяем защиту", "Checking protection"),
+        message: copy("Получаем состояние код-пароля", "Loading passcode status"),
         systemImage: "lock.shield.fill",
         showsProgress: true
       )
     case .failed(let message):
       ProfileStatusPanel(
-        title: "Защита недоступна",
+        title: copy("Защита недоступна", "Protection unavailable"),
         message: message,
         systemImage: "lock.trianglebadge.exclamationmark",
         retry: store.loadAppLockState
       )
     case .loaded:
       if let state = store.appLockState {
-        Section("Защита приложения") {
+        Section(copy("Защита приложения", "App protection")) {
           VStack(alignment: .leading, spacing: NexusSpacing.md) {
             Label(
-              state.isEnabled ? "Код-пароль включён" : "Код-пароль выключен",
+              state.isEnabled ? copy("Код-пароль включён", "Passcode enabled") : copy("Код-пароль выключен", "Passcode disabled"),
               systemImage: state.isEnabled ? "lock.fill" : "lock.open.fill"
             )
             .font(.title3.bold())
@@ -2428,7 +2460,7 @@ public struct ProfileAppLockView: View {
               let userID = store.profile?.userID.rawValue
             {
               Toggle(
-                "Face ID / Touch ID на этом устройстве",
+                copy("Face ID / Touch ID на этом устройстве", "Face ID / Touch ID on this device"),
                 isOn: Binding(
                   get: {
                     ProfileAppLockLocalPolicy
@@ -2445,22 +2477,22 @@ public struct ProfileAppLockView: View {
               )
               .tint(NexusColor.electricBlue)
               .accessibilityHint(
-                "Биометрия используется только для локальной разблокировки Nexus"
+                copy("Биометрия используется только для локальной разблокировки Nexus", "Biometrics are only used to unlock Nexus on this device")
               )
             }
 
             pinField(
-              state.isEnabled ? "Текущий код" : "Новый код (4 или 6 цифр)",
+              state.isEnabled ? copy("Текущий код", "Current passcode") : copy("Новый код (4 или 6 цифр)", "New passcode (4 or 6 digits)"),
               text: $pin,
               accessibilityLabel: state.isEnabled
-                ? "Текущий код-пароль" : "Новый код-пароль"
+                ? copy("Текущий код-пароль", "Current passcode") : copy("Новый код-пароль", "New passcode")
             )
 
             if !state.isEnabled {
               pinField(
-                "Повторите код",
+                copy("Повторите код", "Confirm passcode"),
                 text: $confirmation,
-                accessibilityLabel: "Повтор нового код-пароля"
+                accessibilityLabel: copy("Повтор нового код-пароля", "Confirm new passcode")
               )
             }
 
@@ -2468,7 +2500,7 @@ public struct ProfileAppLockView: View {
               Button(role: .destructive) {
                 store.disableAppLock(pin: pin)
               } label: {
-                Label("Отключить код-пароль", systemImage: "lock.open.fill")
+                Label(copy("Отключить код-пароль", "Disable passcode"), systemImage: "lock.open.fill")
                   .frame(maxWidth: .infinity)
                   .frame(minHeight: NexusControlMetric.minimumTouch)
               }
@@ -2481,7 +2513,7 @@ public struct ProfileAppLockView: View {
                 if store.isAppLockMutationRunning {
                   ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
                 } else {
-                  Text("Включить код-пароль")
+                  Text(copy("Включить код-пароль", "Enable passcode"))
                 }
               }
               .buttonStyle(.borderedProminent)
@@ -2548,6 +2580,11 @@ public struct ProfileAppLockView: View {
 }
 
 public struct PrivacyVisibilityPickerView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Bindable private var store: ProfileStore
   private let category: PrivacyCategory
 
@@ -2567,7 +2604,7 @@ public struct PrivacyVisibilityPickerView: View {
       }
       .listRowBackground(Color.clear)
       .listRowSeparator(.hidden)
-      Section("Кто может видеть") {
+      Section(copy("Кто может видеть", "Who can see this")) {
         ForEach(category.allowedValues, id: \.self) { visibility in
           Button {
             store.updatePrivacy(
@@ -2575,7 +2612,7 @@ public struct PrivacyVisibilityPickerView: View {
             )
           } label: {
             HStack {
-              Text(visibility.title)
+              Text(ProfileSettingsCopy.visibility(visibility, locale: locale))
                 .font(.body)
                 .foregroundStyle(.primary)
               Spacer()
@@ -2596,7 +2633,7 @@ public struct PrivacyVisibilityPickerView: View {
           )
           .accessibilityValue(
             store.privacy?[category] == visibility
-              ? "Выбрано" : "Не выбрано"
+              ? copy("Выбрано", "Selected") : copy("Не выбрано", "Not selected")
           )
         }
       }
@@ -2604,7 +2641,7 @@ public struct PrivacyVisibilityPickerView: View {
         Section {
           HStack(spacing: NexusSpacing.sm) {
             ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
-            Text("Сохраняем на сервере…")
+            Text(copy("Сохраняем на сервере…", "Saving changes…"))
               .font(.footnote)
               .foregroundStyle(.secondary)
           }
@@ -2612,24 +2649,29 @@ public struct PrivacyVisibilityPickerView: View {
       }
     }
     .profileGroupedListStyle()
-    .navigationTitle(category.title)
+    .navigationTitle(ProfileSettingsCopy.privacyCategory(category, locale: locale))
     .profileCompactNavigationTitle()
   }
 
   private var explanation: String {
     switch category {
-    case .lastSeen: "Кто увидит время вашей последней активности."
-    case .profilePhoto: "Кто увидит основное фото и историю фотографий профиля."
-    case .bio: "Кто увидит раздел «О себе»."
-    case .status: "Кто увидит ваш текущий статус."
-    case .calls: "Кто сможет звонить вам через Nexus."
-    case .groups: "Кто сможет добавлять вас в группы и чаты."
-    case .readReceipts: "Кто получит подтверждение прочтения сообщений."
+    case .lastSeen: copy("Кто увидит время вашей последней активности.", "Who can see when you were last active.")
+    case .profilePhoto: copy("Кто увидит основное фото и историю фотографий профиля.", "Who can see your current and previous profile photos.")
+    case .bio: copy("Кто увидит раздел «О себе».", "Who can see your About information.")
+    case .status: copy("Кто увидит ваш текущий статус.", "Who can see your current status.")
+    case .calls: copy("Кто сможет звонить вам через Nexus.", "Who can call you on Nexus.")
+    case .groups: copy("Кто сможет добавлять вас в группы и чаты.", "Who can add you to groups and chats.")
+    case .readReceipts: copy("Кто получит подтверждение прочтения сообщений.", "Who can see when you have read a message.")
     }
   }
 }
 
 public struct ProfileBlockedUsersView: View {
+  @Environment(\.locale) private var locale
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
   @Bindable private var store: ProfileStore
 
   public init(store: ProfileStore) {
@@ -2641,7 +2683,7 @@ public struct ProfileBlockedUsersView: View {
       blockedContent
     }
     .profileGroupedListStyle()
-    .navigationTitle("Чёрный список")
+    .navigationTitle(copy("Чёрный список", "Blocked people"))
     .profileCompactNavigationTitle()
     .task {
       if store.blockedUsersPhase == .idle { store.loadBlockedUsers() }
@@ -2653,14 +2695,14 @@ public struct ProfileBlockedUsersView: View {
     switch store.blockedUsersPhase {
     case .idle, .loading:
       ProfileStatusPanel(
-        title: "Загружаем список",
-        message: "Получаем заблокированных пользователей",
+        title: copy("Загружаем список", "Loading list"),
+        message: copy("Получаем заблокированных пользователей", "Loading blocked people"),
         systemImage: "person.crop.circle.badge.minus",
         showsProgress: true
       )
     case .failed(let message):
       ProfileStatusPanel(
-        title: "Список недоступен",
+        title: copy("Список недоступен", "List unavailable"),
         message: message,
         systemImage: "person.crop.circle.badge.exclamationmark",
         retry: store.loadBlockedUsers
@@ -2668,8 +2710,8 @@ public struct ProfileBlockedUsersView: View {
     case .loaded:
       if store.blockedUsers.isEmpty {
         ProfileStatusPanel(
-          title: "Список пуст",
-          message: "Заблокированных пользователей нет",
+          title: copy("Список пуст", "No blocked people"),
+          message: copy("Заблокированных пользователей нет", "No blocked people"),
           systemImage: "checkmark.shield.fill"
         )
       } else {
@@ -2688,7 +2730,7 @@ public struct ProfileBlockedUsersView: View {
                   .foregroundStyle(.secondary)
               }
               Spacer()
-              Button("Разблокировать") {
+              Button(copy("Разблокировать", "Unblock")) {
                 store.unblockUser(user)
               }
               .buttonStyle(.bordered)

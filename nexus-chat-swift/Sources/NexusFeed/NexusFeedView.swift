@@ -48,13 +48,13 @@ public struct NexusFeedView: View {
                         if onCloseSearch == nil { introduction.id("feed-top") }
                         else { Color.clear.frame(height: 0).id("feed-top") }
                         if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical,
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical,
                                               accessibilityIdentifier: "feed-error",
                                               actionTitle: FeedInterfaceCopy.text("Повторить", locale: locale), action: { Task { await store.refresh() } },
                                               dismissAccessibilityLabel: FeedInterfaceCopy.text("Закрыть сообщение", locale: locale), dismiss: { store.dismissMessages() })
                         }
                         if let notice = store.noticeMessage {
-                            NexusStatusNotice(message: notice, tone: .information,
+                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(notice, locale: locale), tone: .information,
                                               accessibilityIdentifier: "feed-notice",
                                               dismissAccessibilityLabel: FeedInterfaceCopy.text("Закрыть сообщение", locale: locale), dismiss: { store.dismissMessages() })
                         }

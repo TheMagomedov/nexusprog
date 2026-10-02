@@ -95,6 +95,7 @@ public struct NexusAppRootView: View {
                             ),
                         audioPlaybackSession: coordinator.audioPlaybackSession(for: profile.userID),
                         isCallPresented: isCallPresented,
+                        isCallCurrentlyPresented: { isCallPresented },
                         conversationStore: { chat in
                             coordinator.messagingStore(
                                 for: profile.userID,
@@ -635,6 +636,7 @@ private struct NexusAuthenticatedShell: View {
         AppNavigationRestorationPersistencePermit?
     let audioPlaybackSession: NexusAudioPlaybackSession
     let isCallPresented: Bool
+    let isCallCurrentlyPresented: @MainActor () -> Bool
     let conversationStore: (ChatSummary) -> MessagingStore
     let revokeConversationStore: (ChatSummary) -> Void
     let callHistoryStore: CallHistoryStore
@@ -752,7 +754,7 @@ private struct NexusAuthenticatedShell: View {
                 set: { if !$0 { pendingRouteNotice = nil } }
             )
         ) {
-            Button("Понятно", role: .cancel) {
+            Button(shellCopy("Понятно", "OK"), role: .cancel) {
                 pendingRouteNotice = nil
             }
         } message: {
@@ -924,14 +926,14 @@ private struct NexusAuthenticatedShell: View {
             NexusCommunitiesView(
                 store: contactsStore,
                 sections: [.contacts],
-                title: "Контакты",
+                title: shellCopy("Контакты", "Contacts"),
                 routedContactID: $routedContactID,
                 callAction: startContactCall,
                 messageAction: openPersonalChat
             )
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") {
+                    Button(shellCopy("Закрыть", "Close")) {
                         showsContactDirectory = false
                     }
                 }
@@ -982,7 +984,10 @@ private struct NexusAuthenticatedShell: View {
 
     private func openAudioMessage(_ destination: NexusAudioPlaybackDestination) {
         guard destination.accountID == AccountID(profile.userID.rawValue),
-              !audioPlaybackSession.isRevoked, appLockGate.phase == .unlocked else { return }
+              !audioPlaybackSession.isRevoked, !isCallCurrentlyPresented(), selectedChatRoute == nil,
+              appLockGate.phase == .unlocked else { return }
+        // Query live call state after suspension: the shell value captured by
+        // this task predates an incoming call or a newly opened conversation.
         Task { @MainActor in
             do {
                 let chat: ChatSummary
@@ -991,18 +996,19 @@ private struct NexusAuthenticatedShell: View {
                 } else {
                     chat = try await authoritativeSearchChat(chatID: destination.chatID.rawValue)
                 }
-                guard !audioPlaybackSession.isRevoked, appLockGate.phase == .unlocked,
+                guard !audioPlaybackSession.isRevoked, !isCallCurrentlyPresented(), selectedChatRoute == nil,
+                      appLockGate.phase == .unlocked,
                       audioPlaybackSession.current?.destination == destination else { return }
                 navigationRestoration.invalidatePendingRestoration()
                 selection = .chats
                 lastContentSelection = .chats
                 selectedChatRoute = SelectedChatRoute(chat: chat, messageID: destination.messageID?.rawValue)
             } catch {
-                guard !audioPlaybackSession.isRevoked, appLockGate.phase == .unlocked,
+                guard !audioPlaybackSession.isRevoked, !isCallCurrentlyPresented(), selectedChatRoute == nil,
+                      appLockGate.phase == .unlocked,
                       audioPlaybackSession.current?.destination == destination else { return }
                 audioPlaybackSession.close()
-                pendingRouteNotice = locale.language.languageCode?.identifier == "en"
-                    ? "This conversation is no longer available." : "Этот чат больше недоступен."
+                pendingRouteNotice = shellCopy("Этот чат больше недоступен.", "This conversation is no longer available.")
             }
         }
     }
@@ -1577,7 +1583,7 @@ private struct NexusAuthenticatedShell: View {
                 NexusCommunitiesView(
                     store: communityDirectoryStore,
                     sections: [.groups, .channels],
-                    title: "Группы и каналы",
+                    title: shellCopy("Группы и каналы", "Groups and Channels"),
                     openCommunityChatAction: openCommunityChat
                 )
             }
@@ -1659,17 +1665,17 @@ private struct NexusAuthenticatedShell: View {
             }
         }
         .alert(
-            "Не удалось открыть профиль",
+            shellCopy("Не удалось открыть профиль", "Unable to Open Profile"),
             isPresented: Binding(
                 get: { conversationProfileError != nil },
                 set: { if !$0 { conversationProfileError = nil } }
             )
         ) {
-            Button("Понятно", role: .cancel) {
+            Button(shellCopy("Понятно", "OK"), role: .cancel) {
                 conversationProfileError = nil
             }
         } message: {
-            Text(conversationProfileError ?? "Попробуйте ещё раз")
+            Text(conversationProfileError ?? shellCopy("Попробуйте ещё раз", "Please try again."))
         }
         #if os(iOS)
         // The navigation route owns visibility, so a fast/cancelled pop does
@@ -1748,7 +1754,7 @@ private struct NexusAuthenticatedShell: View {
                         showsContactDirectory = true
                     } catch {
                         conversationProfileError =
-                            "Профиль собеседника сейчас недоступен. Проверьте соединение и повторите попытку."
+                            shellCopy("Профиль собеседника сейчас недоступен. Проверьте соединение и повторите попытку.", "This profile is unavailable. Check your connection and try again.")
                     }
                 }
             }
@@ -1758,7 +1764,7 @@ private struct NexusAuthenticatedShell: View {
                 let communityID = chat.chatID.rawValue
                 guard isSafeSearchIdentifier(communityID) else {
                     conversationProfileError =
-                        "Профиль сообщества сейчас недоступен: сервер вернул некорректный идентификатор."
+                        shellCopy("Профиль сообщества сейчас недоступен: сервер вернул некорректный идентификатор.", "This community profile is currently unavailable.")
                     return
                 }
                 selectedCommunityProfileID = communityID
@@ -1771,15 +1777,15 @@ private struct NexusAuthenticatedShell: View {
     private func conversationSubtitle(for chat: ChatSummary) -> String? {
         switch chat.kind {
         case .personal:
-            return chat.isOnline ? "в сети" : nil
+            return chat.isOnline ? shellCopy("в сети", "online") : nil
         case .group, .channel:
             guard let community = communityDirectoryStore.knownCommunity(
                 id: chat.chatID.rawValue
             ), let memberCount = community.memberCount, memberCount > 0
             else { return nil }
             return chat.kind == .channel
-                ? "\(memberCount) подписчиков"
-                : "\(memberCount) участников"
+                ? shellCopy("\(memberCount) подписчиков", "\(memberCount) subscriber\(memberCount == 1 ? "" : "s")")
+                : shellCopy("\(memberCount) участников", "\(memberCount) member\(memberCount == 1 ? "" : "s")")
         case .secret, .saved, .unknown:
             return nil
         }
@@ -1939,13 +1945,13 @@ private struct NexusAuthenticatedShell: View {
             selection = .chats
             guard let result = await contactsStore.joinByInvite(code) else {
                 pendingRouteNotice = contactsStore.errorMessage
-                    ?? "Не удалось открыть приглашение."
+                    ?? shellCopy("Не удалось открыть приглашение.", "Unable to open the invitation.")
                 return
             }
             guard case let .joined(community) = result else {
                 if case let .pending(message) = result {
                     pendingRouteNotice = message
-                        ?? "Заявка на вступление отправлена."
+                        ?? shellCopy("Заявка на вступление отправлена.", "Your join request has been sent.")
                 }
                 return
             }
@@ -1956,7 +1962,7 @@ private struct NexusAuthenticatedShell: View {
                 requiredKind: requiredKind
             ) else {
                 pendingRouteNotice =
-                    "Вы присоединились. Чат появится в общем списке после обновления."
+                    shellCopy("Вы присоединились. Чат появится в общем списке после обновления.", "You have joined. The conversation will appear when the chat list refreshes.")
                 return
             }
             selectedChatRoute = SelectedChatRoute(chat: chat)

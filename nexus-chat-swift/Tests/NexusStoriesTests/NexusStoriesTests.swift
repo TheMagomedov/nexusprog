@@ -692,6 +692,19 @@ struct NexusStoriesTests {
                 isSelected: false
             ) == "Не выбран"
         )
+        let english = Locale(identifier: "en_US")
+        #expect(StoryComposerAccessibilityPolicy.backgroundColorLabel(
+            hex: "#166fd9", locale: english
+        ) == "Background color: Blue")
+        #expect(StoryComposerAccessibilityPolicy.backgroundColorLabel(
+            hex: "#000000", locale: english
+        ) == "Background color: Custom")
+        #expect(StoryComposerAccessibilityPolicy.selectionValue(
+            isSelected: true, locale: english
+        ) == "Selected")
+        #expect(StoryComposerAccessibilityPolicy.selectionValue(
+            isSelected: false, locale: english
+        ) == "Not selected")
     }
 
     @Test("Create story reveal is continuous and snaps only near completion")

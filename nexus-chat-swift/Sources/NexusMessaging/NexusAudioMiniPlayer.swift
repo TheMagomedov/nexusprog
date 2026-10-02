@@ -21,72 +21,114 @@ public struct NexusAudioMiniPlayer: View {
     public var body: some View {
         if let item = session.current {
             NexusLiquidPanel(cornerRadius: 21) {
-                HStack(spacing: 2) {
-                    Button { session.togglePlayback() } label: {
-                        Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(NexusColor.textPrimary)
-                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(session.hasPlaybackError)
-                    .accessibilityLabel(session.isPlaying
-                        ? copy("Пауза", "Pause") : copy("Продолжить воспроизведение", "Resume playback"))
-                    .accessibilityIdentifier("audio-mini-play")
-
-                    Button { openMessage(item.destination) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.destination.chatTitle)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(NexusColor.textPrimary)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                            Text(subtitle(for: item))
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(NexusColor.textSecondary)
-                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                            ProgressView(value: progress)
-                                .tint(NexusColor.textPrimary)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.vertical, 5)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(copy("Открыть сообщение в чате", "Open message in")
-                        + " " + item.destination.chatTitle)
-                    .accessibilityValue(timeLabel)
-                    .accessibilityIdentifier("audio-mini-open")
-
-                    Button { session.advancePlaybackRate() } label: {
-                        Text(rateLabel)
-                            .font(.caption.weight(.bold).monospacedDigit())
-                            .foregroundStyle(NexusColor.textPrimary)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(copy("Скорость воспроизведения", "Playback speed"))
-                    .accessibilityValue(rateLabel)
-                    .accessibilityIdentifier("audio-mini-rate")
-
-                    Button { session.close() } label: {
-                        Image(systemName: "xmark")
-                            .font(.body.weight(.semibold))
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 6) {
+                        openButton(for: item)
+                        Text(timeLabel)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(NexusColor.textSecondary)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("audio-mini-time")
+                        playbackProgress
+                        HStack(spacing: 12) {
+                            playButton
+                            Spacer(minLength: 0)
+                            rateButton
+                            Spacer(minLength: 0)
+                            closeButton
+                        }
                     }
-                    .accessibilityLabel(copy("Закрыть плеер", "Close player"))
-                    .accessibilityIdentifier("audio-mini-close")
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                } else {
+                    HStack(spacing: 2) {
+                        playButton
+                        openButton(for: item)
+                        rateButton
+                        closeButton
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
                 }
-                .padding(.horizontal, 5)
-                .padding(.vertical, 4)
             }
             .buttonStyle(NexusLiquidPressStyle())
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("audio-mini-player")
         }
+    }
+
+    private var playButton: some View {
+        Button { session.togglePlayback() } label: {
+            Image(systemName: session.isPlaying ? "pause.fill" : "play.fill")
+                .font(dynamicTypeSize.isAccessibilitySize
+                    ? .system(size: 22, weight: .semibold) : .title3.weight(.semibold))
+                .foregroundStyle(NexusColor.textPrimary)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .disabled(session.hasPlaybackError)
+        .accessibilityLabel(session.isPlaying
+            ? copy("Пауза", "Pause") : copy("Продолжить воспроизведение", "Resume playback"))
+        .accessibilityValue(session.isBuffering ? copy("Загрузка аудио", "Loading audio") : "")
+        .accessibilityIdentifier("audio-mini-play")
+    }
+
+    private func openButton(for item: NexusAudioPlaybackItem) -> some View {
+        Button { openMessage(item.destination) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.destination.chatTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(NexusColor.textPrimary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                Text(subtitle(for: item))
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(NexusColor.textSecondary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                if !dynamicTypeSize.isAccessibilitySize { playbackProgress }
+            }
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(copy("Открыть сообщение в чате", "Open message in")
+            + " " + item.destination.chatTitle)
+        .accessibilityValue(timeLabel)
+        .accessibilityIdentifier("audio-mini-open")
+    }
+
+    private var rateButton: some View {
+        Button { session.advancePlaybackRate() } label: {
+            Text(rateLabel)
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(NexusColor.textPrimary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(copy("Скорость воспроизведения", "Playback speed"))
+        .accessibilityValue(rateLabel)
+        .accessibilityIdentifier("audio-mini-rate")
+    }
+
+    private var closeButton: some View {
+        Button { session.close() } label: {
+            Image(systemName: "xmark")
+                .font(dynamicTypeSize.isAccessibilitySize
+                    ? .system(size: 20, weight: .semibold) : .body.weight(.semibold))
+                .foregroundStyle(NexusColor.textSecondary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(copy("Закрыть плеер", "Close player"))
+        .accessibilityIdentifier("audio-mini-close")
+    }
+
+    private var playbackProgress: some View {
+        ProgressView(value: progress)
+            .tint(NexusColor.textPrimary)
+            .accessibilityHidden(true)
     }
 
     private var progress: Double {
@@ -102,8 +144,11 @@ public struct NexusAudioMiniPlayer: View {
         if session.hasPlaybackError {
             return copy("Не удалось воспроизвести", "Playback unavailable")
         }
+        if session.isBuffering {
+            return copy("Загрузка аудио…", "Loading audio…")
+        }
         let title = item.isVoice ? copy("Голосовое", "Voice message") : item.title
-        return "\(title) · \(timeLabel)"
+        return dynamicTypeSize.isAccessibilitySize ? title : "\(title) · \(timeLabel)"
     }
 
     private var rateLabel: String {

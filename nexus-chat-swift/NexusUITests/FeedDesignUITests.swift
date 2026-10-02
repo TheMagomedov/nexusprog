@@ -135,7 +135,7 @@ final class FeedDesignUITests: XCTestCase {
         XCTAssertTrue(remove.waitForExistence(timeout: 5), "Comment attachments must survive a new process")
         app.buttons["feed-comment-send"].tap()
         assertEventually("Submission clears the saved draft and re-enables an empty composer") {
-            !remove.exists && !app.buttons["feed-comment-send"].isEnabled
+            !remove.exists && app.buttons["feed-comment-microphone"].exists
                 && (field.value as? String) != draft
         }
         let content = identified("feed-detail-content", in: app)
@@ -186,6 +186,121 @@ final class FeedDesignUITests: XCTestCase {
         closeDetail(in: app)
     }
 
+    func testVoiceCommentCanBePreviewedRestoredAndPublished() {
+        continueAfterFailure = false
+        let app = application(light: false)
+        launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        let microphone = app.buttons["feed-comment-microphone"]
+        assertControl(microphone, in: app)
+        microphone.tap()
+        allowCommentMicrophoneIfRequested(in: app)
+        let stop = app.buttons["feed-comment-record-stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        assertEventually("The microphone must record real audio before previewing it") {
+            let elapsed = app.staticTexts["feed-comment-record-elapsed"]
+            return stop.isEnabled && elapsed.exists
+                && !["0:00 / 2:00", "0:01 / 2:00"].contains(elapsed.label)
+        }
+        stop.tap()
+        let preview = identified("feed-comment-selected-voice", in: app)
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        let play = preview.buttons["feed-comment-voice-play"]
+        assertEventually("The saved voice draft must be available for playback") { play.isEnabled && play.isHittable }
+        play.tap()
+        assertEventually("Preview must actually enter audio playback") { play.label == "Пауза" }
+        play.tap()
+        screenshot(app, name: "Glassy comment composer with a recorded voice draft")
+        closeDetail(in: app)
+        app.terminate(); launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 8), "The same account must restore its saved recording")
+        let send = app.buttons["feed-comment-send"]
+        assertEventually("Restored voice must be ready for explicit submission") { send.isEnabled && send.isHittable }
+        send.tap()
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 8))
+        let published = identified("feed-detail-content", in: app).descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "feed-comment-voice-"
+        )).matching(NSPredicate(format: "identifier != %@ AND identifier != %@", "feed-comment-voice-play", "feed-comment-voice-position")).firstMatch
+        reveal(published, in: app)
+        XCTAssertTrue(published.buttons["feed-comment-voice-play"].isEnabled)
+        XCTAssertFalse(identified("feed-detail-error", in: app).exists)
+        screenshot(app, name: "Published local voice comment")
+    }
+
+    func testGlassyCommentComposerKeepsTouchTargetsAndCancelsRecordingWithoutLosingText() {
+        continueAfterFailure = false
+        let app = application()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        launch(app)
+        app.buttons["feed-post-open-" + firstPostID].tap()
+        let attach = app.buttons["feed-comment-attachments"]
+        let expressions = app.buttons["feed-comment-expressions"]
+        let mic = app.buttons["feed-comment-microphone"]
+        for control in [attach, expressions, mic] { assertControl(control, in: app) }
+        let initialControlsBottom = mic.frame.maxY
+        let capsule = identified("feed-comment-input-capsule", in: app)
+        XCTAssertTrue(capsule.frame.contains(expressions.frame), "Emoji belongs inside the input capsule")
+        XCTAssertFalse(attach.frame.intersects(capsule.frame))
+        XCTAssertFalse(mic.frame.intersects(capsule.frame))
+        let field = identified("feed-comment-field", in: app)
+        field.tap(); field.typeText("Текст останется")
+        attach.tap()
+        let record = app.buttons["feed-comment-record-voice"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5)); record.tap()
+        allowCommentMicrophoneIfRequested(in: app)
+        let cancel = app.buttons["feed-comment-record-cancel"]
+        assertControl(cancel, in: app)
+        cancel.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let send = app.buttons["feed-comment-send"]
+        assertEventually("Cancelling recording must dismiss the keyboard and return the composer to its original bottom edge") {
+            let keyboard = app.keyboards.firstMatch
+            let keyboardVisible = keyboard.exists && keyboard.frame.intersects(app.windows.firstMatch.frame)
+            return !keyboardVisible && send.exists && send.isHittable
+                && attach.isHittable && expressions.isHittable
+                && abs(send.frame.maxY - initialControlsBottom) <= 3
+        }
+        for control in [attach, expressions, send] { assertControl(control, in: app) }
+        XCTAssertTrue(capsule.frame.contains(expressions.frame))
+        XCTAssertFalse(attach.frame.intersects(capsule.frame))
+        XCTAssertFalse(send.frame.intersects(capsule.frame))
+        XCTAssertEqual(field.value as? String, "Текст останется")
+        XCTAssertFalse(identified("feed-comment-selected-voice", in: app).exists)
+        XCTAssertFalse(app.buttons["feed-comment-record-stop"].exists)
+        screenshot(app, name: "Accessible comment capsule after recording cancellation")
+        field.tap()
+        let reopenedKeyboard = app.keyboards.firstMatch
+        XCTAssertTrue(reopenedKeyboard.waitForExistence(timeout: 5))
+        assertEventually("Refocusing after cancellation must restore keyboard avoidance") {
+            // iOS exposes predictive suggestions separately from Keyboard.
+            // Measure the real top of both native surfaces, not the first key.
+            let suggestions = app.otherElements.matching(identifier: "SystemInputAssistantView").firstMatch
+            let keyboardTop = suggestions.exists && !suggestions.frame.isEmpty
+                ? min(reopenedKeyboard.frame.minY, suggestions.frame.minY)
+                : reopenedKeyboard.frame.minY
+            return send.frame.maxY <= keyboardTop + 1
+                && send.frame.maxY >= keyboardTop - 24
+                && app.windows.firstMatch.frame.contains(send.frame)
+        }
+        XCTAssertEqual(field.value as? String, "Текст останется")
+        closeDetail(in: app)
+    }
+
+    private func allowCommentMicrophoneIfRequested(in app: XCUIApplication) {
+        for owner in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
+            let alert = owner.alerts.firstMatch
+            guard alert.waitForExistence(timeout: 1) else { continue }
+            let microphone = alert.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "микрофон", "microphone"
+            )).firstMatch
+            guard microphone.exists else { continue }
+            for label in ["Разрешить", "Allow", "OK", "ОК"] where alert.buttons[label].exists {
+                alert.buttons[label].tap(); return
+            }
+        }
+    }
+
     private func chooseCommentSticker(in app: XCUIApplication) {
         let expressions = app.buttons["feed-comment-expressions"]
         assertControl(expressions, in: app)
@@ -204,8 +319,9 @@ final class FeedDesignUITests: XCTestCase {
         let app = application()
         launch(app)
         app.buttons["feed-post-open-" + firstPostID].tap()
+        app.buttons["feed-comment-attachments"].tap()
         let picker = app.buttons["feed-comment-photo-picker"]
-        assertControl(picker, in: app)
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
         picker.tap()
         // The system Photos picker exposes its iOS 26 grid items as images,
         // rather than collection-view cells. Scope the query to that grid.
@@ -816,7 +932,7 @@ final class FeedDesignUITests: XCTestCase {
         field.typeText(text)
         app.buttons["feed-comment-send"].tap()
         assertEventually("Successful comment submission must clear only the submitted text") {
-            (field.value as? String) != text && !app.buttons["feed-comment-send"].isEnabled
+            (field.value as? String) != text && app.buttons["feed-comment-microphone"].exists
         }
         let comment = app.staticTexts[text]
         reveal(comment, in: app)

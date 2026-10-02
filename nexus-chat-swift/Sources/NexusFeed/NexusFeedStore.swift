@@ -15,6 +15,7 @@ public final class NexusFeedStore {
     public private(set) var isLoading = false
     public private(set) var isLoadingMore = false
     public private(set) var isWorking = false
+    public private(set) var isRevoked = false
     public private(set) var errorMessage: String?
     public private(set) var noticeMessage: String?
     public private(set) var newPostsCount = 0
@@ -39,6 +40,8 @@ public final class NexusFeedStore {
     @ObservationIgnored private var commentSaveIDs: [String: UUID] = [:]
     @ObservationIgnored private var mediaTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var mediaCancellations: [UUID: @Sendable () -> Void] = [:]
+    @ObservationIgnored private var searchStore: NexusFeedStore?
+    @ObservationIgnored private weak var searchParent: NexusFeedStore?
 
     public init(repository: any FeedRepository, pageSize: Int = 20) {
         self.repository = repository; self.context = repository.context
@@ -52,6 +55,18 @@ public final class NexusFeedStore {
     public var preferences: FeedPreferences { snapshot.preferences }
     public var audit: [FeedAuditEntry] { snapshot.audit }
 
+    /// Detached search shares account data, but never the main reading query,
+    /// loaded window or scroll position. The account owner retains its lifecycle.
+    public func searchProjection() -> NexusFeedStore {
+        if searchParent != nil { return self }
+        if let searchStore { return searchStore }
+        let child = NexusFeedStore(repository: repository, pageSize: pageSize)
+        child.searchParent = self
+        if !isActive { child.revoke() }
+        searchStore = child
+        return child
+    }
+
     public func start() {
         guard isActive, !hasStarted else { return }
         hasStarted = true
@@ -61,7 +76,8 @@ public final class NexusFeedStore {
     /// Account teardown invalidates UI completions and cancels queued work.
     /// The repository remains permanently scoped to its original account.
     public func revoke() {
-        isActive = false; generation = UUID(); mutationID = UUID()
+        searchStore?.revoke()
+        isRevoked = true; isActive = false; generation = UUID(); mutationID = UUID()
         queryTask?.cancel(); mutationTask?.cancel()
         for task in mutationTasks.values { task.cancel() }
         for cancel in mediaCancellations.values { cancel() }
@@ -78,6 +94,7 @@ public final class NexusFeedStore {
     }
 
     public func beginRevocationBarrier() -> Task<Void, Never> {
+        let searchBarrier = searchStore?.beginRevocationBarrier()
         let query = queryTask
         let mutations = Array(mutationTasks.values)
         let media = Array(mediaTasks.values)
@@ -86,6 +103,7 @@ public final class NexusFeedStore {
             await query?.value
             for task in mutations { _ = await task.value }
             for task in media { await task.value }
+            await searchBarrier?.value
         }
     }
 
@@ -204,36 +222,18 @@ public final class NexusFeedStore {
 
     private func apply(_ action: FeedAction) async -> Bool {
         await mutate { [self] in
-            let previousCount = posts.count
             let result = try await repository.perform(action)
             guard isActive, !Task.isCancelled else { return }
-            stateRevision += 1; snapshot = result
-            defer { if isActive { contentRevision += 1 } }
+            stateRevision += 1; linkedProjection?.stateRevision += 1
             // Most mutations change one canonical post. Re-reading every
             // previously visited detail made each reaction grow with history.
+            var changedPost: FeedPost?
             if let id = affectedPostID(action, snapshot: result) {
-                let value = try await repository.post(id: id)
+                changedPost = try await repository.post(id: id)
                 guard isActive, !Task.isCancelled else { return }
-                cachedPosts[id] = value
             }
-            switch action {
-            case .setFollowing, .setFollowingCommunity:
-                for id in cachedPosts.keys {
-                    guard var value = cachedPosts[id] else { continue }
-                    value.isFollowingAuthor = preferences.followedAuthorIDs.contains(value.author.id)
-                    value.isFollowingCommunity = value.community.map { preferences.followedCommunityIDs.contains($0.id) } == true
-                    cachedPosts[id] = value
-                }
-            default: break
-            }
-            if let id = selectedPost?.id { selectedPost = cachedPosts[id] }
-            let retainedCount = max(previousCount, posts.count)
-            posts = posts.compactMap { cachedPosts[$0.id] }.filter { visible($0) }
-            if needsMembershipReload(action) {
-                // Keep the loaded reading window and stable scroll anchor.
-                // Only explicit query changes/new-post application start over.
-                await refresh(maintainingCount: retainedCount)
-            }
+            await receiveMutation(action, snapshot: result, post: changedPost)
+            await linkedProjection?.receiveMutation(action, snapshot: result, post: changedPost)
             switch action {
             case .report: noticeMessage = "Жалоба сохранена в локальном журнале."
             case .resolveReport: noticeMessage = "Локальное решение сохранено."
@@ -241,6 +241,33 @@ public final class NexusFeedStore {
             case .grantRole, .revokeRole: noticeMessage = "Локальные права обновлены."
             default: break
             }
+        }
+    }
+
+    private var linkedProjection: NexusFeedStore? { searchParent ?? searchStore }
+
+    private func receiveMutation(_ action: FeedAction, snapshot result: FeedAccountSnapshot, post: FeedPost?) async {
+        guard isActive, !Task.isCancelled else { return }
+        stateRevision += 1; snapshot = result
+        defer { if isActive { contentRevision += 1 } }
+        if let post { cachedPosts[post.id] = post }
+        switch action {
+        case .setFollowing, .setFollowingCommunity:
+            for id in cachedPosts.keys {
+                guard var value = cachedPosts[id] else { continue }
+                value.isFollowingAuthor = preferences.followedAuthorIDs.contains(value.author.id)
+                value.isFollowingCommunity = value.community.map { preferences.followedCommunityIDs.contains($0.id) } == true
+                cachedPosts[id] = value
+            }
+        default: break
+        }
+        if let id = selectedPost?.id { selectedPost = cachedPosts[id] }
+        let retainedCount = posts.count
+        posts = posts.compactMap { cachedPosts[$0.id] }.filter { visible($0) }
+        if hasStarted, needsMembershipReload(action) {
+            // A change from search updates canonical data without replacing
+            // this projection's query, loaded page count or reading anchor.
+            await refresh(maintainingCount: retainedCount)
         }
     }
 
@@ -310,6 +337,11 @@ public final class NexusFeedStore {
             stateRevision += 1
             if draftSaveID == saveID, draft == liveDraft { draft = value }
             snapshot.draft = value
+            if let linked = linkedProjection, linked.isActive {
+                linked.stateRevision += 1
+                if linked.draft.isEmpty || linked.draft == linked.snapshot.draft { linked.draft = value }
+                linked.snapshot.draft = value
+            }
         }
     }
 
@@ -317,11 +349,19 @@ public final class NexusFeedStore {
         await mutate { [self] in
             let post = try await repository.publish(value)
             guard isActive, !Task.isCancelled else { return }
-            stateRevision += 1; cachedPosts[post.id] = post; selectedPost = post
+            stateRevision += 1; linkedProjection?.stateRevision += 1
+            cachedPosts[post.id] = post; selectedPost = post
             draft = FeedDraft(); snapshot.draft = draft
             noticeMessage = "Публикация сохранена локально."
             contentRevision += 1
             await refresh(maintainingCount: posts.count)
+            if let linked = linkedProjection, linked.isActive, !Task.isCancelled {
+                linked.cachedPosts[post.id] = post
+                if linked.draft.id == value.id { linked.draft = FeedDraft() }
+                linked.snapshot.draft = FeedDraft()
+                if linked.hasStarted { await linked.refresh(maintainingCount: linked.posts.count) }
+                if linked.isActive { linked.contentRevision += 1 }
+            }
         }
     }
     @discardableResult public func publishDraft() async -> Bool { await publish(draft) }
@@ -342,6 +382,23 @@ public final class NexusFeedStore {
                     return nil
                 }
                 return media
+            } catch { if isActive, !Task.isCancelled { errorMessage = message(error) }; return nil }
+        }
+    }
+    public func importVoice(data: Data, waveform: [Double]) async -> FeedCommentVoice? {
+        guard isActive, !Task.isCancelled else { return nil }
+        return await mediaOperation { [self] in
+            do {
+                try Task.checkCancellation()
+                guard isActive else { return nil }
+                let voice = try await repository.importVoice(data: data, waveform: waveform)
+                guard isActive, !Task.isCancelled else {
+                    let repository = repository
+                    let cleanup = Task { try? await repository.discardUnreferencedMedia(voice.media) }
+                    await cleanup.value
+                    return nil
+                }
+                return voice
             } catch { if isActive, !Task.isCancelled { errorMessage = message(error) }; return nil }
         }
     }
@@ -441,8 +498,12 @@ public final class NexusFeedStore {
 
     private func mutate(_ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
         guard isActive, storageMode == .local else { errorMessage = FeedError.unavailable.localizedDescription; return false }
-        let previous = mutationTask
+        // Both projections write the same account catalogue. Use one queue so
+        // cross-projection completions cannot replay older canonical snapshots.
+        let queueOwner = searchParent ?? self
+        let previous = queueOwner.mutationTask
         let id = UUID(); mutationID = id
+        queueOwner.mutationID = id
         let task = Task { @MainActor [weak self] in
             _ = await previous?.value
             guard let self, self.isActive, !Task.isCancelled else { return false }
@@ -459,9 +520,13 @@ public final class NexusFeedStore {
         }
         mutationTask = task
         mutationTasks[id] = task
+        queueOwner.mutationTask = task
+        queueOwner.mutationTasks[id] = task
         let success = await task.value
         mutationTasks[id] = nil
         if mutationID == id { mutationTask = nil }
+        queueOwner.mutationTasks[id] = nil
+        if queueOwner.mutationID == id { queueOwner.mutationTask = nil }
         return success
     }
     private func message(_ error: any Error) -> String {

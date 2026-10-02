@@ -4,13 +4,16 @@ import SwiftUI
 public struct NexusFeedView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
     @Bindable private var store: NexusFeedStore
+    private let onCloseSearch: (() -> Void)?
     private let onShare: @MainActor (String) -> Void
     @State private var sheet: FeedSheetRoute?
     @State private var pendingShare: String?
 
-    public init(store: NexusFeedStore, onShare: @escaping @MainActor (String) -> Void = { _ in }) {
+    public init(store: NexusFeedStore, onCloseSearch: (() -> Void)? = nil, onShare: @escaping @MainActor (String) -> Void = { _ in }) {
         self.store = store
+        self.onCloseSearch = onCloseSearch
         self.onShare = onShare
     }
 
@@ -18,8 +21,8 @@ public struct NexusFeedView: View {
         ZStack {
             NexusFormBackground()
             if store.storageMode == .unavailable {
-                ContentUnavailableView("Лента пока недоступна", systemImage: "text.bubble",
-                                       description: Text("Попробуйте открыть её позже."))
+                ContentUnavailableView(FeedInterfaceCopy.text("Лента пока недоступна", locale: locale), systemImage: "text.bubble",
+                                       description: Text(FeedInterfaceCopy.text("Попробуйте открыть её позже.", locale: locale)))
                     .accessibilityIdentifier("feed-unavailable")
             } else {
                 feedContent
@@ -42,32 +45,34 @@ public struct NexusFeedView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 18) {
-                        introduction.id("feed-top")
+                        if onCloseSearch == nil { introduction.id("feed-top") }
+                        else { Color.clear.frame(height: 0).id("feed-top") }
                         if let error = store.errorMessage {
                             NexusStatusNotice(message: error, tone: .critical,
                                               accessibilityIdentifier: "feed-error",
-                                              actionTitle: "Повторить", action: { Task { await store.refresh() } },
-                                              dismissAccessibilityLabel: "Закрыть сообщение", dismiss: { store.dismissMessages() })
+                                              actionTitle: FeedInterfaceCopy.text("Повторить", locale: locale), action: { Task { await store.refresh() } },
+                                              dismissAccessibilityLabel: FeedInterfaceCopy.text("Закрыть сообщение", locale: locale), dismiss: { store.dismissMessages() })
                         }
                         if let notice = store.noticeMessage {
                             NexusStatusNotice(message: notice, tone: .information,
                                               accessibilityIdentifier: "feed-notice",
-                                              dismissAccessibilityLabel: "Закрыть сообщение", dismiss: { store.dismissMessages() })
+                                              dismissAccessibilityLabel: FeedInterfaceCopy.text("Закрыть сообщение", locale: locale), dismiss: { store.dismissMessages() })
                         }
                         if store.isLoading && store.posts.isEmpty {
-                            ProgressView("Собираем ленту…").padding(40)
+                            ProgressView(FeedInterfaceCopy.text("Собираем ленту…", locale: locale)).padding(40)
                         } else if store.posts.isEmpty {
                             FeedEmptyView(
-                                title: store.mode == .subscriptions ? "Здесь будут ваши авторы" : "Пока ничего не найдено",
+                                title: store.mode == .subscriptions ? FeedInterfaceCopy.text("Здесь будут ваши авторы", locale: locale) : FeedInterfaceCopy.text("Пока ничего не найдено", locale: locale),
                                 message: store.mode == .subscriptions
-                                    ? "Подпишитесь на автора или сообщество в ленте «Для вас» — их публикации появятся здесь."
-                                    : "Попробуйте другую тему или поисковый запрос.",
-                                symbol: "text.bubble", actionTitle: "Показать всё"
+                                    ? FeedInterfaceCopy.text("Подпишитесь на автора или сообщество в ленте «Для вас» — их публикации появятся здесь.", locale: locale)
+                                    : FeedInterfaceCopy.text("Попробуйте другую тему или поисковый запрос.", locale: locale),
+                                symbol: "text.bubble", actionTitle: FeedInterfaceCopy.text("Показать всё", locale: locale)
                             ) {
                                 store.setMode(.forYou)
                                 store.setCategory(nil)
                                 store.setSearch("")
                             }
+                            .accessibilityIdentifier("feed-empty")
                         } else {
                             ForEach(store.posts) { post in
                                 FeedPostCardView(store: store, post: post,
@@ -94,13 +99,21 @@ public struct NexusFeedView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 112)
                 }
+                .accessibilityIdentifier("feed-scroll")
                 .scrollPosition(id: $store.scrollAnchorID, anchor: .top)
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await store.checkForUpdates() }
-                .safeAreaInset(edge: .top, spacing: 0) { header }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let onCloseSearch {
+                        NexusScopedSearchHeader(title: copy("Поиск в ленте", "Search Feed"),
+                            prompt: copy("Авторы, публикации, темы", "Authors, posts, topics"),
+                            query: Binding(get: { store.searchText }, set: { store.setSearch($0) }),
+                            identifier: "feed-scoped-search", close: onCloseSearch)
+                    } else { header }
+                }
                 .overlay(alignment: .top) {
                     if store.newPostsCount > 0 {
-                        FeedPillButton(title: "Новые публикации · \(store.newPostsCount)",
+                        FeedPillButton(title: "\(copy("Новые публикации", "New posts")) · \(store.newPostsCount)",
                                        symbol: "arrow.up", isSelected: true,
                                        identifier: "feed-new-posts") {
                             Task {
@@ -114,7 +127,6 @@ public struct NexusFeedView: View {
                         .padding(.horizontal, 20)
                     }
                 }
-                .accessibilityIdentifier("feed-scroll")
             }
     }
 
@@ -124,11 +136,11 @@ public struct NexusFeedView: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 : AnyLayout(HStackLayout(spacing: 8))
             layout {
-                Text("Лента").font(.largeTitle.bold()).frame(maxWidth: .infinity, alignment: .leading)
+                Text(FeedInterfaceCopy.text("Лента", locale: locale)).font(.largeTitle.bold()).frame(maxWidth: .infinity, alignment: .leading)
                 headerActions
             }
-            Picker("Лента", selection: Binding(get: { store.mode }, set: { store.setMode($0) })) {
-                ForEach(FeedMode.allCases) { mode in Text(mode.title).tag(mode) }
+            Picker(FeedInterfaceCopy.text("Лента", locale: locale), selection: Binding(get: { store.mode }, set: { store.setMode($0) })) {
+                ForEach(FeedMode.allCases) { mode in Text(FeedInterfaceCopy.text(mode.title, locale: locale)).tag(mode) }
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("feed-mode")
@@ -136,7 +148,7 @@ public struct NexusFeedView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.system(size: 20))
                         .foregroundStyle(.secondary).accessibilityHidden(true)
-                    TextField("Поиск по ленте", text: Binding(get: { store.searchText }, set: { store.setSearch($0) }))
+                    TextField(FeedInterfaceCopy.text("Поиск по ленте", locale: locale), text: Binding(get: { store.searchText }, set: { store.setSearch($0) }))
                         .textFieldStyle(.plain)
                         .autocorrectionDisabled()
                         .frame(minHeight: 48)
@@ -146,7 +158,7 @@ public struct NexusFeedView: View {
                             Image(systemName: "xmark.circle.fill").font(.system(size: 20)).foregroundStyle(.secondary)
                                 .frame(width: 48, height: 48).contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain).accessibilityLabel("Очистить поиск")
+                        .buttonStyle(.plain).accessibilityLabel(FeedInterfaceCopy.text("Очистить поиск", locale: locale))
                     }
                 }.padding(.leading, 16).padding(.trailing, store.searchText.isEmpty ? 16 : 4)
             }
@@ -156,25 +168,29 @@ public struct NexusFeedView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func copy(_ ru: String, _ en: String) -> String {
+        locale.language.languageCode?.identifier == "en" ? en : ru
+    }
+
     private var headerActions: some View {
         NexusLiquidContainer(spacing: 10) {
             HStack(spacing: 10) {
                 NexusLiquidCapsule {
                     HStack(spacing: 0) {
                         Menu {
-                            Button("Мои интересы", systemImage: "slider.horizontal.3") { sheet = .interests }
+                            Button(FeedInterfaceCopy.text("Мои интересы", locale: locale), systemImage: "slider.horizontal.3") { sheet = .interests }
                                 .accessibilityIdentifier("feed-menu-interests")
-                            Button("Мой черновик", systemImage: "square.and.pencil") { sheet = .compose }
+                            Button(FeedInterfaceCopy.text("Мой черновик", locale: locale), systemImage: "square.and.pencil") { sheet = .compose }
                                 .accessibilityIdentifier("feed-menu-draft")
-                            Button("Обновить ленту", systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
-                            Button("Обращения и управление", systemImage: "checkmark.shield") { sheet = .dashboard }
+                            Button(FeedInterfaceCopy.text("Обновить ленту", locale: locale), systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
+                            Button(FeedInterfaceCopy.text("Обращения и управление", locale: locale), systemImage: "checkmark.shield") { sheet = .dashboard }
                                 .accessibilityIdentifier("feed-menu-dashboard")
                         } label: {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 20, weight: .semibold))
                                 .frame(width: 48, height: 48).contentShape(Rectangle())
                         }
-                        .accessibilityLabel("Настройки ленты")
+                        .accessibilityLabel(FeedInterfaceCopy.text("Настройки ленты", locale: locale))
                         .accessibilityIdentifier("feed-settings")
                         Rectangle().fill(.primary.opacity(0.10)).frame(width: 1, height: 20)
                             .accessibilityHidden(true)
@@ -184,21 +200,22 @@ public struct NexusFeedView: View {
                                 .frame(width: 48, height: 48).contentShape(Rectangle())
                         }
                         .buttonStyle(NexusLiquidPressStyle())
-                        .accessibilityLabel("Сохранённое")
+                        .accessibilityLabel(FeedInterfaceCopy.text("Сохранённое", locale: locale))
                         .accessibilityIdentifier("feed-library")
                     }
-                    .foregroundStyle(NexusColor.electricBlue)
+                    .foregroundStyle(Color.primary)
                 }
                 Button { sheet = .compose } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 48, height: 48)
-                        .background(NexusColor.electricBlue.gradient, in: Circle())
-                        .contentShape(Circle())
+                    NexusLiquidOrb(isInteractive: true) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 48, height: 48)
+                    }
+                    .contentShape(Circle())
                 }
                 .buttonStyle(NexusLiquidPressStyle())
-                .accessibilityLabel("Новая публикация")
+                .accessibilityLabel(FeedInterfaceCopy.text("Новая публикация", locale: locale))
                 .accessibilityIdentifier("feed-compose")
                 .disabled(store.storageMode != .local)
             }
@@ -211,7 +228,7 @@ public struct NexusFeedView: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
             layout {
-                Text(store.mode == .forYou ? "Идеи, люди, открытия" : "Ближе к своим")
+                Text(store.mode == .forYou ? FeedInterfaceCopy.text("Идеи, люди, открытия", locale: locale) : FeedInterfaceCopy.text("Ближе к своим", locale: locale))
                     .font(.headline).fixedSize(horizontal: false, vertical: true)
                 if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 if store.storageMode == .local { FeedLocalLabel() }
@@ -221,10 +238,10 @@ public struct NexusFeedView: View {
             } else {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    FeedPillButton(title: "Всё", isSelected: store.category == nil,
+                    FeedPillButton(title: FeedInterfaceCopy.text("Всё", locale: locale), isSelected: store.category == nil,
                                    identifier: "feed-category-all") { store.setCategory(nil) }
                     ForEach(FeedCategory.allCases) { category in
-                        FeedPillButton(title: category.title, symbol: category.feedSymbol,
+                        FeedPillButton(title: FeedInterfaceCopy.text(category.title, locale: locale), symbol: category.feedSymbol,
                                        isSelected: store.category == category,
                                        identifier: "feed-category-\(category.rawValue)") { store.setCategory(category) }
                     }
@@ -236,10 +253,10 @@ public struct NexusFeedView: View {
 
     private var accessibleCategoryMenu: some View {
         Menu {
-            Button("Все темы") { store.setCategory(nil) }
+            Button(FeedInterfaceCopy.text("Все темы", locale: locale)) { store.setCategory(nil) }
                 .accessibilityAddTraits(store.category == nil ? .isSelected : [])
             ForEach(FeedCategory.allCases) { category in
-                Button(category.title) { store.setCategory(category) }
+                Button(FeedInterfaceCopy.text(category.title, locale: locale)) { store.setCategory(category) }
                     .accessibilityAddTraits(store.category == category ? .isSelected : [])
             }
         } label: {
@@ -247,17 +264,17 @@ public struct NexusFeedView: View {
                 HStack(spacing: 12) {
                     Image(systemName: store.category?.feedSymbol ?? "square.grid.2x2")
                         .font(.system(size: 20, weight: .semibold))
-                    Text(store.category?.title ?? "Все темы")
+                    Text(FeedInterfaceCopy.text(store.category?.title ?? "Все темы", locale: locale))
                         .font(.body.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
-                }.foregroundStyle(NexusColor.electricBlue)
+                }.foregroundStyle(Color.primary)
                     .padding(16).frame(minHeight: 52).contentShape(Rectangle())
             }
         }
-        .accessibilityLabel("Тема ленты")
-        .accessibilityValue(store.category?.title ?? "Все темы")
+        .accessibilityLabel(FeedInterfaceCopy.text("Тема ленты", locale: locale))
+        .accessibilityValue(FeedInterfaceCopy.text(store.category?.title ?? "Все темы", locale: locale))
         .accessibilityIdentifier("feed-category-menu")
     }
 }

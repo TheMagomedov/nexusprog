@@ -6,6 +6,10 @@ import PhotosUI
 #endif
 
 struct FeedComposerView: View {
+    @Environment(\.locale) private var locale
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
+    }
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
     @State private var tags = ""
@@ -28,16 +32,16 @@ struct FeedComposerView: View {
     }
 
     private var validationMessage: String? {
-        if store.draft.title.count > 140 { return "Сократите заголовок до 140 символов." }
-        if store.draft.body.count > 8_000 { return "Сократите текст до 8000 символов." }
+        if store.draft.title.count > 140 { return copy("Сократите заголовок до 140 символов.", "Keep the title within 140 characters.") }
+        if store.draft.body.count > 8_000 { return copy("Сократите текст до 8000 символов.", "Keep the text within 8,000 characters.") }
         if store.draft.tags.count > 5 || store.draft.tags.contains(where: { $0.count > 32 }) {
-            return "Добавьте до пяти тегов, не длиннее 32 символов каждый."
+            return copy("Добавьте до пяти тегов, не длиннее 32 символов каждый.", "Add up to five tags, each within 32 characters.")
         }
         if store.draft.kind != .photoCarousel && !store.draft.media.isEmpty {
-            return "Для публикации с фотографиями выберите формат «Фото» или удалите фотографии."
+            return copy("Для публикации с фотографиями выберите формат «Фото» или удалите фотографии.", "Choose the Photos format for a post with photos, or remove the photos.")
         }
         if !store.canPublish(to: store.draft.community, category: store.draft.category) {
-            return "Для этой темы выберите публикацию от своего имени."
+            return copy("Для этой темы выберите публикацию от своего имени.", "Choose your own identity when posting in this topic.")
         }
         return nil
     }
@@ -56,11 +60,11 @@ struct FeedComposerView: View {
                             }
                             Spacer(minLength: 0)
                             if !store.draft.isEmpty {
-                                Text("Черновик").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Text(copy("Черновик", "Draft")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             }
                         }
-                        Picker("Формат", selection: $store.draft.kind) {
-                            ForEach(FeedPostKind.allCases) { kind in Text(kind.title).tag(kind) }
+                        Picker(copy("Формат", "Format"), selection: $store.draft.kind) {
+                            ForEach(FeedPostKind.allCases) { kind in Text(kind == .text ? copy("Заметка", "Note") : kind == .photoCarousel ? copy("Фото", "Photos") : copy("Вопрос", "Question")).tag(kind) }
                         }
                         .pickerStyle(.segmented)
                         .accessibilityIdentifier("feed-compose-kind")
@@ -68,12 +72,12 @@ struct FeedComposerView: View {
                         if store.draft.kind == .photoCarousel || !store.draft.media.isEmpty { mediaSection }
                         NexusLiquidPanel(cornerRadius: 24) {
                             VStack(alignment: .leading, spacing: 14) {
-                                Picker("Тема", selection: $store.draft.category) {
-                                    ForEach(FeedCategory.allCases) { category in Text(category.title).tag(category) }
+                                Picker(copy("Тема", "Topic"), selection: $store.draft.category) {
+                                    ForEach(FeedCategory.allCases) { category in Text(FeedInterfaceCopy.text(category.title, locale: locale)).tag(category) }
                                 }
                                 Divider()
-                                Text("Теги").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                TextField("Например: swift, идеи", text: $tags)
+                                Text(copy("Теги", "Tags")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                TextField(copy("Например: swift, идеи", "For example: swift, ideas"), text: $tags)
                                     .font(.body).frame(minHeight: 48)
                                     .autocorrectionDisabled()
                                     .accessibilityIdentifier("feed-compose-tags")
@@ -85,14 +89,14 @@ struct FeedComposerView: View {
                                 if !communities.isEmpty { communityPicker }
                             }.padding(18)
                         }
-                        Text("Публикация останется в вашей ленте на этом устройстве. Вы сможете поделиться её текстом в чате.")
+                        Text(copy("Публикация останется в вашей ленте на этом устройстве. Вы сможете поделиться её текстом в чате.", "This post stays in your feed on this device. You can share its text in a chat."))
                             .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         if let message = validationMessage ?? importError ?? store.errorMessage {
                             NexusStatusNotice(message: message, tone: .critical,
                                               accessibilityIdentifier: "feed-compose-error")
                         }
                         if !store.draft.isEmpty {
-                            Button("Удалить черновик", role: .destructive) { confirmsDiscard = true }
+                            Button(copy("Удалить черновик", "Delete draft"), role: .destructive) { confirmsDiscard = true }
                                 .frame(maxWidth: .infinity, minHeight: 48)
                                 .disabled(isSaving || isImporting || store.isWorking)
                         }
@@ -101,16 +105,16 @@ struct FeedComposerView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("Публикация")
+            .navigationTitle(copy("Публикация", "Post"))
             .feedInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть", action: saveAndClose)
+                    Button(copy("Закрыть", "Close"), action: saveAndClose)
                         .disabled(isSaving || isImporting || store.isWorking)
                         .accessibilityIdentifier("feed-compose-close")
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button(isSaving ? "Сохраняем…" : "Добавить") { publish() }
+                    Button(isSaving ? copy("Сохраняем…", "Saving…") : copy("Добавить", "Add")) { publish() }
                         .fontWeight(.semibold).disabled(!valid)
                         .accessibilityIdentifier("feed-compose-publish")
                 }
@@ -125,15 +129,15 @@ struct FeedComposerView: View {
                       draft.tags.count <= 5, draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }) else { return }
                 _ = await store.saveDraft(draft)
             }
-            .confirmationDialog("Удалить черновик?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
-                Button("Удалить", role: .destructive) {
+            .confirmationDialog(copy("Удалить черновик?", "Delete draft?"), isPresented: $confirmsDiscard, titleVisibility: .visible) {
+                Button(copy("Удалить", "Delete"), role: .destructive) {
                     isSaving = true
                     Task {
                         if await store.saveDraft(FeedDraft()) { dismiss() }
                         isSaving = false
                     }
                 }
-                Button("Отмена", role: .cancel) {}
+                Button(copy("Отмена", "Cancel"), role: .cancel) {}
             }
             #if canImport(PhotosUI)
             .task(id: importID) { await importPhotos() }
@@ -144,9 +148,9 @@ struct FeedComposerView: View {
     private var contentFields: some View {
         NexusLiquidPanel(cornerRadius: 26) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(store.draft.kind == .question ? "Ваш вопрос" : "Заголовок")
+                Text(store.draft.kind == .question ? copy("Ваш вопрос", "Your question") : copy("Заголовок", "Title"))
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                TextField(store.draft.kind == .question ? "Что хочется узнать?" : "Главная мысль — в одной строке", text: $store.draft.title, axis: .vertical)
+                TextField(store.draft.kind == .question ? copy("Что хочется узнать?", "What would you like to know?") : copy("Главная мысль — в одной строке", "The main idea in one line"), text: $store.draft.title, axis: .vertical)
                     .font(.title3.weight(.semibold)).lineLimit(1...3)
                     .frame(minHeight: 48)
                     .accessibilityIdentifier("feed-compose-title")
@@ -155,15 +159,15 @@ struct FeedComposerView: View {
                         .foregroundStyle(store.draft.title.count > 140 ? NexusColor.danger : Color.secondary)
                 }
                 Divider()
-                Text(store.draft.kind == .question ? "Подробности" : "Текст публикации")
+                Text(store.draft.kind == .question ? copy("Подробности", "Details") : copy("Текст публикации", "Post text"))
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                TextField("Поделитесь тем, что вас вдохновляет…", text: $store.draft.body, axis: .vertical)
+                TextField(copy("Поделитесь тем, что вас вдохновляет…", "Share what inspires you…"), text: $store.draft.body, axis: .vertical)
                     .font(.body).lineLimit(6...18)
                     .frame(minHeight: 150, alignment: .topLeading)
                     .accessibilityIdentifier("feed-compose-body")
                 HStack {
                     if store.draft.kind == .question {
-                        Label("Можно будет принять ответ", systemImage: "checkmark.seal")
+                        Label(copy("Можно будет принять ответ", "You can accept an answer"), systemImage: "checkmark.seal")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
@@ -176,7 +180,7 @@ struct FeedComposerView: View {
 
     private var mediaSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            FeedSectionHeading(title: "Фотографии · \(store.draft.media.count)/6", subtitle: "До шести фотографий. Порядок можно менять стрелками.")
+            FeedSectionHeading(title: copy("Фотографии · \(store.draft.media.count)/6", "Photos · \(store.draft.media.count)/6"), subtitle: copy("До шести фотографий. Порядок можно менять стрелками.", "Up to six photos. Use the arrows to reorder them."))
             if !store.draft.media.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 12) {
@@ -188,15 +192,15 @@ struct FeedComposerView: View {
                                     Button {
                                         movePhoto(id: media.id, offset: -1)
                                     } label: { Image(systemName: "arrow.left").frame(width: 48, height: 48) }
-                                    .disabled(index == 0).accessibilityLabel("Переместить фото влево")
+                                    .disabled(index == 0).accessibilityLabel(copy("Переместить фото влево", "Move photo left"))
                                     Button(role: .destructive) {
                                         store.draft.media.removeAll { $0.id == media.id }
                                     } label: { Image(systemName: "trash").frame(width: 48, height: 48) }
-                                    .accessibilityLabel("Удалить фотографию \(index + 1)")
+                                    .accessibilityLabel(copy("Удалить фотографию \(index + 1)", "Remove photo \(index + 1)"))
                                     Button {
                                         movePhoto(id: media.id, offset: 1)
                                     } label: { Image(systemName: "arrow.right").frame(width: 48, height: 48) }
-                                    .disabled(index == store.draft.media.count - 1).accessibilityLabel("Переместить фото вправо")
+                                    .disabled(index == store.draft.media.count - 1).accessibilityLabel(copy("Переместить фото вправо", "Move photo right"))
                                 }.buttonStyle(.plain).disabled(isImporting || isSaving)
                             }
                         }
@@ -204,7 +208,7 @@ struct FeedComposerView: View {
                 }.scrollIndicators(.hidden)
             }
             #if canImport(PhotosUI)
-            let pickerTitle = isImporting ? "Готовим фотографии…" : "Добавить фотографии"
+            let pickerTitle = isImporting ? copy("Готовим фотографии…", "Preparing photos…") : copy("Добавить фотографии", "Add photos")
             PhotosPicker(selection: $photos, maxSelectionCount: max(1, 6 - store.draft.media.count), matching: .images) {
                 Label(pickerTitle, systemImage: "photo.badge.plus")
                     .font(.body.weight(.medium))
@@ -233,7 +237,7 @@ struct FeedComposerView: View {
     }
 
     private var communityPicker: some View {
-        Picker("Опубликовать от имени", selection: Binding<String>(
+        Picker(copy("Опубликовать от имени", "Post as"), selection: Binding<String>(
             get: { store.draft.community?.id ?? "" },
             set: { id in store.draft.community = communities.first { $0.id == id } }
         )) {
@@ -306,7 +310,7 @@ struct FeedComposerView: View {
         } catch is CancellationError {
         } catch {
             guard !Task.isCancelled, importID == requestID else { return }
-            importError = error.localizedDescription
+            importError = copy(error.localizedDescription, "Couldn’t prepare this photo. Select a JPEG or PNG image within 12 MB and try again.")
         }
     }
     #endif

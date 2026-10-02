@@ -121,6 +121,20 @@ public enum FeedCommentLimits {
     public static let maximumTextLength = 2_000
     public static let maximumPhotoCount = 4
     public static let maximumSavedDrafts = 20
+    public static let maximumVoiceSeconds: Double = 120
+    public static let maximumVoiceBytes = 4 * 1024 * 1024
+    public static let maximumWaveformSamples = 96
+}
+
+/// A bounded recording imported into this account's owned media catalogue.
+public struct FeedCommentVoice: Codable, Equatable, Sendable, Identifiable {
+    public let media: FeedMedia
+    public let duration: Double
+    public let waveform: [Double]
+    public var id: String { media.id }
+    public init(media: FeedMedia, duration: Double, waveform: [Double]) {
+        self.media = media; self.duration = duration; self.waveform = waveform
+    }
 }
 
 public struct FeedCommentDraft: Codable, Equatable, Sendable, Identifiable {
@@ -129,13 +143,15 @@ public struct FeedCommentDraft: Codable, Equatable, Sendable, Identifiable {
     public var body: String
     public var media: [FeedMedia]
     public var sticker: FeedCommentSticker?
+    public var voice: FeedCommentVoice?
     public init(id: String = UUID().uuidString, postID: String, body: String = "",
-                media: [FeedMedia] = [], sticker: FeedCommentSticker? = nil) {
-        self.id = id; self.postID = postID; self.body = body; self.media = media; self.sticker = sticker
+                media: [FeedMedia] = [], sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil) {
+        self.id = id; self.postID = postID; self.body = body; self.media = media; self.sticker = sticker; self.voice = voice
     }
     public var isEmpty: Bool {
-        body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && media.isEmpty && sticker == nil
+        body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && media.isEmpty && sticker == nil && voice == nil
     }
+    var ownedMedia: [FeedMedia] { media + (voice.map { [$0.media] } ?? []) }
 }
 
 public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
@@ -146,13 +162,15 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
     public let createdAt: Date
     public var media: [FeedMedia]
     public let sticker: FeedCommentSticker?
+    public var voice: FeedCommentVoice?
     public init(id: String = UUID().uuidString, postID: String, author: FeedAuthor,
                 body: String, createdAt: Date = Date(), media: [FeedMedia] = [],
-                sticker: FeedCommentSticker? = nil) {
+                sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil) {
         self.id = id; self.postID = postID; self.author = author
-        self.body = body; self.createdAt = createdAt; self.media = media; self.sticker = sticker
+        self.body = body; self.createdAt = createdAt; self.media = media; self.sticker = sticker; self.voice = voice
     }
-    private enum CodingKeys: String, CodingKey { case id, postID, author, body, createdAt, media, sticker }
+    var ownedMedia: [FeedMedia] { media + (voice.map { [$0.media] } ?? []) }
+    private enum CodingKeys: String, CodingKey { case id, postID, author, body, createdAt, media, sticker, voice }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -162,6 +180,7 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         media = try c.decodeIfPresent([FeedMedia].self, forKey: .media) ?? []
         sticker = try c.decodeIfPresent(FeedCommentSticker.self, forKey: .sticker)
+        voice = try c.decodeIfPresent(FeedCommentVoice.self, forKey: .voice)
     }
 }
 

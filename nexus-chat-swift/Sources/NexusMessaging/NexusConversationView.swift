@@ -659,6 +659,7 @@ public struct NexusConversationView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.nexusWillBeginAudioRecording) private var willBeginAudioRecording
     @Environment(\.nexusConversationHostIsVisible)
     private var conversationHostIsVisible
     @ScaledMetric(relativeTo: .body)
@@ -676,7 +677,7 @@ public struct NexusConversationView: View {
     @ScaledMetric(relativeTo: .caption)
     private var scaledPinnedBannerHeight: CGFloat = 51
 
-    @State private var mediaPlaybackCoordinator = MediaPlaybackCoordinator()
+    @State private var localMediaPlaybackCoordinator = MediaPlaybackCoordinator()
     @State private var pendingAttachment: PendingFileAttachment?
     @State private var inspectedAttachment: PendingFileAttachment?
 #if DEBUG && targetEnvironment(simulator)
@@ -776,6 +777,7 @@ public struct NexusConversationView: View {
     private let profileAction: (() -> Void)?
     private let callAction: (@MainActor (Bool) async throws -> Void)?
     private let capabilities: MessagingCapabilityPolicy
+    private let audioPlaybackSession: NexusAudioPlaybackSession?
     private let chatBackgroundAccountID: String?
     private let restorationAnchorChanged:
         @MainActor (ConversationRestorationAnchor?) -> Void
@@ -795,6 +797,7 @@ public struct NexusConversationView: View {
         initialAccessorySurface: ComposerAccessorySurface = .none,
         initiallyPresentsVideoNoteRecorder: Bool = false,
         initialRestorationAnchor: ConversationRestorationAnchor? = nil,
+        audioPlaybackSession: NexusAudioPlaybackSession? = nil,
         restorationAnchorChanged:
             @escaping @MainActor (ConversationRestorationAnchor?) -> Void = {
                 _ in
@@ -820,6 +823,7 @@ public struct NexusConversationView: View {
         self.chatBackgroundAccountID = chatBackgroundAccountID
         self.restorationAnchorChanged = restorationAnchorChanged
         self.capabilities = capabilities
+        self.audioPlaybackSession = audioPlaybackSession
         _accessoryMachine = State(initialValue: ComposerAccessoryStateMachine(
             surface: initialAccessorySurface
         ))
@@ -831,7 +835,11 @@ public struct NexusConversationView: View {
         )
     }
 
-    public var body: some View {
+    private var mediaPlaybackCoordinator: MediaPlaybackCoordinator {
+        audioPlaybackSession?.coordinator ?? localMediaPlaybackCoordinator
+    }
+
+    private var conversationSurface: some View {
         ZStack {
             conversationBackground.ignoresSafeArea()
             ConversationWallpaper(accountID: chatBackgroundAccountID)
@@ -998,6 +1006,11 @@ public struct NexusConversationView: View {
             mediaPlaybackCoordinator
         )
         .environment(\.conversationControlGestureRegions, controlGestureRegions)
+        .environment(\.nexusAudioPlaybackSession, audioPlaybackSession)
+    }
+
+    public var body: some View {
+        conversationSurface
         .onAppear {
             captureScenePhase = scenePhase
             isConversationPresented = true
@@ -1056,6 +1069,15 @@ public struct NexusConversationView: View {
             guard phase == .empty, store.messages.isEmpty else { return }
             hasSeededTimelineMotion = true
         }
+        .onChange(of: store.isRevoked) { _, revoked in
+            guard revoked else { return }
+            // The shell also revokes inaccessible chats while they are closed.
+            if let chatID = store.messages.first?.chatID,
+               audioPlaybackSession?.current?.destination.chatID == chatID
+            {
+                audioPlaybackSession?.close()
+            }
+        }
         .onChange(of: timelineScrollPositionID) { _, _ in
             publishRestorationAnchorIfNeeded()
         }
@@ -1073,7 +1095,11 @@ public struct NexusConversationView: View {
             releaseKeyboardTimelineAnchor()
             initialPositionCommitTask?.cancel()
             initialPositionCommitTask = nil
-            mediaPlaybackCoordinator.stopAll()
+            if let audioPlaybackSession {
+                audioPlaybackSession.conversationDidDisappear()
+            } else {
+                mediaPlaybackCoordinator.stopAll()
+            }
             store.persistDraftNow()
             store.deactivatePresentation()
             discardPendingAttachment()
@@ -1320,6 +1346,7 @@ public struct NexusConversationView: View {
                accessoryMachine.surface == .emojiCompact
             {
                 emojiPicker
+                    .padding(.top, 8)
                     .transition(
                         reduceMotion
                             ? .opacity
@@ -1358,6 +1385,7 @@ public struct NexusConversationView: View {
             } else if store.sendPolicy == .allowed {
                 composer
                 emojiPicker
+                    .padding(.top, 8)
             } else {
                 Spacer(minLength: 0)
                 readOnlyComposerStatus
@@ -2656,25 +2684,12 @@ public struct NexusConversationView: View {
                                 }
                             } label: {
                                 ZStack(alignment: .topTrailing) {
-                                    Image(systemName: "arrow.down")
-                                        .font(.system(
-                                            size: 17,
-                                            weight: .semibold
-                                        ))
-                                        .foregroundStyle(
-                                            NexusColor.textPrimary
-                                        )
-                                        .frame(width: 46, height: 46)
-                                        .background(
-                                            .ultraThinMaterial,
-                                            in: Circle()
-                                        )
-                                        .overlay {
-                                            Circle().stroke(
-                                                Color.primary.opacity(0.10),
-                                                lineWidth: 0.5
-                                            )
-                                        }
+                                    NexusLiquidOrb(isInteractive: true) {
+                                        Image(systemName: "arrow.down")
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundStyle(NexusColor.textPrimary)
+                                            .frame(width: 46, height: 46)
+                                    }
 
                                     if !unseenMessages.isEmpty {
                                         Text(unseenMessages.count > 99
@@ -2859,7 +2874,7 @@ public struct NexusConversationView: View {
             pendingAttachment == nil ? 0 : 60,
             composerVoiceRecorder.isRecording || showsDraftCounter ? 20 : 0,
             accessoryMachine.surface == .emojiCompact
-                ? NexusConversationMetric.emojiCompactHeight : 0,
+                ? NexusConversationMetric.emojiCompactHeight + 8 : 0,
         ]
     }
 
@@ -4630,6 +4645,8 @@ public struct NexusConversationView: View {
             captureDragState.reset()
             captureHaptics.play(.modeChanged)
         case let .beginRecording(mode):
+            willBeginAudioRecording()
+            mediaPlaybackCoordinator.stopAll()
             captureHaptics.play(.holdRecognized)
             switch mode {
             case .voice:
@@ -4637,7 +4654,7 @@ public struct NexusConversationView: View {
                 invalidateVoiceCaptureStart()
                 let generation = voiceCaptureStartGeneration
                 voiceCaptureStartTask = Task { @MainActor in
-                    await composerVoiceRecorder.start()
+                    await composerVoiceRecorder.start(audioFocus: mediaPlaybackCoordinator)
                     guard generation == voiceCaptureStartGeneration else {
                         return
                     }
@@ -5352,22 +5369,21 @@ private struct ConversationRecordingWave: View {
 }
 
 private struct ConversationDateSeparator: View {
+    @Environment(\.locale) private var locale
     let date: Date
     let copy: (String, String) -> String
 
     var body: some View {
-        Text(label)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(NexusColor.textSecondary)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 28)
-            .background(.thinMaterial, in: Capsule(style: .continuous))
-            .overlay {
-                Capsule(style: .continuous)
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityLabel(label)
+        NexusLiquidCapsule {
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(NexusColor.textPrimary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .frame(minHeight: 28)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel(label)
     }
 
     private var label: String {
@@ -5377,7 +5393,7 @@ private struct ConversationDateSeparator: View {
         if Calendar.current.isDateInYesterday(date) {
             return copy("Вчера", "Yesterday")
         }
-        return date.formatted(.dateTime.day().month(.wide))
+        return date.formatted(.dateTime.day().month(.wide).locale(locale))
     }
 }
 
@@ -5611,6 +5627,13 @@ private struct MessageBubble: View {
             named: Text(copy("Действия сообщения", "Message actions")),
             presentContext
         )
+        .environment(\.nexusAudioPlaybackDestination, NexusAudioPlaybackDestination(
+            accountID: message.accountID,
+            chatID: message.chatID,
+            messageID: message.messageID,
+            clientMessageID: message.clientMessageID,
+            chatTitle: conversationTitle
+        ))
         .accessibilityElement(children: .contain)
     }
 
@@ -8852,6 +8875,7 @@ private enum EmojiCategory: String, CaseIterable, Identifiable {
 }
 
 private struct VoiceRecordingSheet: View {
+    @Environment(\.nexusAudioFocus) private var audioFocus
     @State private var recorder = NativeVoiceRecorder()
     @State private var startTask: Task<Void, Never>?
     @State private var startGeneration: UInt64 = 0
@@ -9076,7 +9100,7 @@ private struct VoiceRecordingSheet: View {
         invalidateStart()
         let generation = startGeneration
         startTask = Task { @MainActor in
-            await recorder.start()
+            await recorder.start(audioFocus: audioFocus)
             guard generation == startGeneration else { return }
             startTask = nil
             guard !Task.isCancelled else { return }
@@ -10539,6 +10563,8 @@ private struct MediaAttachmentCard: View {
             switch phase {
             case let .ready(url):
                 NativeAudioAttachment(
+                    assetID: attachment.assetID,
+                    documentRevision: attachment.documentRevision,
                     url: url,
                     waveformSamples: attachment.waveformSamples,
                     duration: attachment.duration,
@@ -10547,9 +10573,12 @@ private struct MediaAttachmentCard: View {
                         ? copy("Голосовое сообщение", "Voice message")
                         : attachment.fileName
                             ?? copy("Аудио", "Audio"),
-                    failure: { store.mediaPlaybackFailed(attachment) }
+                    failure: { [weak store, attachment] in
+                        store?.mediaPlaybackFailed(attachment)
+                    }
                 )
                 .id(url)
+                .disabled(store.isRevoked)
             case .idle, .loading:
                 mediaProgress(title: copy("Готовим аудио…", "Preparing audio…"))
             case let .failed(message):
@@ -11639,48 +11668,47 @@ private struct PreparedVideoNoteAttachment: View {
 }
 
 private struct NativeAudioAttachment: View {
+    @Environment(\.nexusAudioPlaybackSession) private var sharedSession
+    @Environment(\.nexusAudioPlaybackDestination) private var destination
+    @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
+    @Environment(\.locale) private var locale
     @State private var playbackURL: URL?
+    @State private var fallbackSession: NexusAudioPlaybackSession?
     @State private var didFail = false
+    let assetID: AssetID
+    let documentRevision: Int64?
     let url: URL
     let waveformSamples: [Double]
     let duration: Duration?
     let isVoice: Bool
     let title: String
-    let failure: () -> Void
+    let failure: @MainActor () -> Void
 
-    init(
-        url: URL,
-        waveformSamples: [Double],
-        duration: Duration?,
-        isVoice: Bool,
-        title: String,
-        failure: @escaping () -> Void
-    ) {
-        self.url = url
-        self.waveformSamples = waveformSamples
-        self.duration = duration
-        self.isVoice = isVoice
-        self.title = title
-        self.failure = failure
+    private var playbackItem: NexusAudioPlaybackItem? {
+        guard let destination else { return nil }
+        return NexusAudioPlaybackItem(
+            destination: destination, assetID: assetID,
+            documentRevision: documentRevision, title: title, isVoice: isVoice,
+            durationSeconds: duration.map { Double($0.components.seconds) } ?? 0
+        )
     }
 
     var body: some View {
         Group {
-            if let playbackURL {
+            if let playbackURL, let playbackItem,
+               let session = sharedSession ?? fallbackSession
+            {
                 PreparedAudioAttachment(
-                    url: playbackURL,
-                    waveformSamples: waveformSamples,
-                    duration: duration,
-                    isVoice: isVoice,
-                    title: title,
-                    failure: failure
+                    session: session, item: playbackItem, url: playbackURL,
+                    waveformSamples: waveformSamples, failure: failure
                 )
             } else {
                 HStack(spacing: NexusSpacing.sm) {
                     ProgressView().tint(NexusColor.loadingIndicator)
                         .controlSize(.small)
-                        .tint(NexusColor.loadingIndicator)
-                    Text(didFail ? "Аудио недоступно" : "Готовим аудио…")
+                    Text(didFail
+                        ? localized("Аудио недоступно", "Audio unavailable")
+                        : localized("Готовим аудио…", "Preparing audio…"))
                         .font(.caption)
                         .foregroundStyle(NexusColor.textSecondary)
                 }
@@ -11689,6 +11717,13 @@ private struct NativeAudioAttachment: View {
         .task(id: url) {
             playbackURL = nil
             didFail = false
+            if sharedSession == nil, fallbackSession == nil, let destination {
+                fallbackSession = NexusAudioPlaybackSession(
+                    accountID: destination.accountID,
+                    driver: AVFoundationAudioPlaybackDriver(),
+                    coordinator: playbackCoordinator ?? MediaPlaybackCoordinator()
+                )
+            }
             do {
                 playbackURL = try await NexusPlaybackResourceResolver.shared
                     .playbackURL(for: url)
@@ -11700,45 +11735,42 @@ private struct NativeAudioAttachment: View {
                 failure()
             }
         }
+        .onDisappear {
+            // Legacy standalone previews keep their local lifetime. The real
+            // app passes an account session, which survives row/navigation loss.
+            fallbackSession?.close()
+        }
+    }
+
+    private func localized(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
     }
 }
 
 private struct PreparedAudioAttachment: View {
-    @Environment(\.nexusMediaPlaybackCoordinator) private var playbackCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.locale) private var locale
-    @State private var player: AVPlayer
-    @State private var isPlaying = false
-    @State private var positionSeconds = 0.0
-    @State private var measuredDurationSeconds = 0.0
-    @State private var playbackRate: Float = 1
-    @State private var timeObserver: Any?
+    @Bindable var session: NexusAudioPlaybackSession
     @State private var isSeeking = false
-    @State private var playbackToken: MediaPlaybackCoordinator.Token
     @State private var haptics = MessageInteractionHapticEngine()
-    let duration: Duration?
+    let item: NexusAudioPlaybackItem
+    let url: URL
     let waveformSamples: [Double]
-    let isVoice: Bool
-    let title: String
-    let failure: () -> Void
+    let failure: @MainActor () -> Void
 
-    init(
-        url: URL,
-        waveformSamples: [Double],
-        duration: Duration?,
-        isVoice: Bool,
-        title: String,
-        failure: @escaping () -> Void
-    ) {
-        _player = State(initialValue: AVPlayer(url: url))
-        _playbackToken = State(initialValue: MediaPlaybackCoordinator.Token())
-        self.duration = duration
-        self.waveformSamples = waveformSamples
-        self.isVoice = isVoice
-        self.title = title
-        self.failure = failure
+    private var isCurrent: Bool { session.isCurrent(item) }
+    private var isPlaying: Bool { isCurrent && session.isPlaying }
+    private var isVoice: Bool { item.isVoice }
+    private var title: String { item.title }
+    private var playbackRate: Float { isCurrent ? session.playbackRate : 1 }
+    private var positionSeconds: Double {
+        get { isCurrent ? session.positionSeconds : 0 }
+        nonmutating set {
+            guard session.prepare(item, url: url, failure: failure) else { return }
+            session.setSeekPosition(newValue)
+        }
     }
 
     var body: some View {
@@ -11760,33 +11792,9 @@ private struct PreparedAudioAttachment: View {
             reduceMotion ? nil : NexusMotion.quick,
             value: playbackRate
         )
-        .onAppear(perform: beginObserving)
-        .onDisappear(perform: teardownPlayback)
-        .onReceive(NotificationCenter.default.publisher(
-            for: .AVPlayerItemDidPlayToEndTime,
-            object: player.currentItem
-        )) { _ in
-            isPlaying = false
-            positionSeconds = 0
-            player.seek(to: .zero)
-            playbackCoordinator?.deactivate(playbackToken)
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: .AVPlayerItemFailedToPlayToEndTime,
-            object: player.currentItem
-        )) { _ in
-            isPlaying = false
-            playbackCoordinator?.deactivate(playbackToken)
-            failure()
-        }
-        .onReceive(NotificationCenter.default.publisher(
-            for: .AVPlayerItemNewErrorLogEntry,
-            object: player.currentItem
-        )) { _ in
-            guard player.currentItem?.error != nil else { return }
-            isPlaying = false
-            playbackCoordinator?.deactivate(playbackToken)
-            failure()
+        .onDisappear {
+            if isSeeking { session.seekChanged(false) }
+            isSeeking = false
         }
     }
 
@@ -12010,10 +12018,7 @@ private struct PreparedAudioAttachment: View {
     }
 
     private var totalDurationSeconds: Double {
-        if let duration {
-            return max(0, Double(duration.components.seconds))
-        }
-        return measuredDurationSeconds
+        isCurrent ? session.durationSeconds : item.durationSeconds
     }
 
     private var playbackProgress: Double {
@@ -12023,87 +12028,22 @@ private struct PreparedAudioAttachment: View {
 
     private func togglePlayback() {
         if isPlaying {
-            player.pause()
-            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
-                isPlaying = false
-            }
-            playbackCoordinator?.deactivate(playbackToken)
+            session.pause()
         } else {
-            if totalDurationSeconds > 0,
-               positionSeconds >= totalDurationSeconds - 0.05
-            {
-                positionSeconds = 0
-                player.seek(to: .zero)
-            }
-            playbackCoordinator?.activate(playbackToken) {
-                player.pause()
-                withAnimation(reduceMotion ? nil : NexusMotion.quick) {
-                    isPlaying = false
-                }
-            }
-            player.playImmediately(atRate: playbackRate)
-            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
-                isPlaying = true
-            }
+            session.play(item, url: url, failure: failure)
         }
     }
 
     private func advancePlaybackRate() {
-        let available: [Float] = [1, 1.5, 2]
-        let index = available.firstIndex(of: playbackRate) ?? 0
+        guard session.prepare(item, url: url, failure: failure) else { return }
         haptics.play(.navigation)
-        withAnimation(reduceMotion ? nil : NexusMotion.quick) {
-            playbackRate = available[(index + 1) % available.count]
-        }
-        if isPlaying { player.rate = playbackRate }
+        session.advancePlaybackRate()
     }
 
     private func seekChanged(_ editing: Bool) {
+        guard session.prepare(item, url: url, failure: failure) else { return }
         isSeeking = editing
-        guard !editing else { return }
-        player.seek(
-            to: CMTime(seconds: positionSeconds, preferredTimescale: 600),
-            toleranceBefore: .zero,
-            toleranceAfter: .zero
-        )
-    }
-
-    private func beginObserving() {
-        guard timeObserver == nil else { return }
-        if let seconds = player.currentItem?.duration.seconds,
-           seconds.isFinite, seconds > 0
-        {
-            measuredDurationSeconds = seconds
-        }
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
-            queue: .main
-        ) { time in
-            Task { @MainActor in
-                guard !isSeeking else { return }
-                let seconds = time.seconds
-                if seconds.isFinite { positionSeconds = max(0, seconds) }
-                if let itemSeconds = player.currentItem?.duration.seconds,
-                   itemSeconds.isFinite, itemSeconds > 0
-                {
-                    measuredDurationSeconds = itemSeconds
-                }
-            }
-        }
-    }
-
-    private func stopObserving() {
-        guard let timeObserver else { return }
-        player.removeTimeObserver(timeObserver)
-        self.timeObserver = nil
-    }
-
-    private func teardownPlayback() {
-        player.pause()
-        isPlaying = false
-        isSeeking = false
-        playbackCoordinator?.deactivate(playbackToken)
-        stopObserving()
+        session.seekChanged(editing)
     }
 
     private static func rateLabel(_ value: Float) -> String {

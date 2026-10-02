@@ -93,6 +93,8 @@ public struct NexusAppRootView: View {
                             coordinator.navigationRestorationPersistencePermit(
                                 for: profile.userID
                             ),
+                        audioPlaybackSession: coordinator.audioPlaybackSession(for: profile.userID),
+                        isCallPresented: isCallPresented,
                         conversationStore: { chat in
                             coordinator.messagingStore(
                                 for: profile.userID,
@@ -248,11 +250,6 @@ public struct NexusAppRootView: View {
     }
 
     private var rootColorScheme: ColorScheme {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--nexus-ui-preview-light") {
-            return .light
-        }
-        #endif
         return (presentedAppearance ?? coordinator.profileAppearance) == .dark
             ? .dark : .light
     }
@@ -272,16 +269,6 @@ public struct NexusAppRootView: View {
 
     @MainActor
     private func transitionTheme(to appearance: ProfileAppearance) async {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains(
-            "--nexus-ui-preview-light"
-        ) {
-            presentedAppearance = appearance
-            themeTransitionAppearance = nil
-            themeCurtainOpacity = 0
-            return
-        }
-        #endif
 
         guard let current = presentedAppearance else {
             presentedAppearance = appearance
@@ -327,6 +314,14 @@ public struct NexusAppRootView: View {
         }
         guard !Task.isCancelled else { return }
         themeTransitionAppearance = nil
+    }
+
+    private var isCallPresented: Bool {
+        #if os(iOS)
+        coordinator.activeCallPresentation?.isPresented == true
+        #else
+        false
+        #endif
     }
 
     private var rootPresentationKey: NexusRootPresentationKey {
@@ -555,6 +550,17 @@ enum NexusShellTab: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    func title(locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier == "en" else { return title }
+        switch self {
+        case .feed: return "Feed"
+        case .calls: return "Calls"
+        case .chats: return "Chats"
+        case .settings: return "Settings"
+        case .search: return "Search"
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .feed: "rectangle.stack"
@@ -585,6 +591,10 @@ struct NexusShellTabSelectionResult: Equatable, Sendable {
 /// navigation stack. A second selection request closes it back to the exact
 /// content tab that was visible before search.
 enum NexusShellTabSelectionPolicy {
+    static func searchScope(lastContent: NexusShellTab) -> NexusShellTab {
+        lastContent == .search ? .chats : lastContent
+    }
+
     static func resolve(
         current: NexusShellTab,
         lastContent: NexusShellTab,
@@ -610,6 +620,8 @@ enum NexusShellTabSelectionPolicy {
 }
 
 private struct NexusAuthenticatedShell: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
 
     let isDevelopmentPreview: Bool
@@ -621,6 +633,8 @@ private struct NexusAuthenticatedShell: View {
         AppNavigationRestorationPersistenceLane
     let navigationRestorationPersistencePermit:
         AppNavigationRestorationPersistencePermit?
+    let audioPlaybackSession: NexusAudioPlaybackSession
+    let isCallPresented: Bool
     let conversationStore: (ChatSummary) -> MessagingStore
     let revokeConversationStore: (ChatSummary) -> Void
     let callHistoryStore: CallHistoryStore
@@ -703,6 +717,14 @@ private struct NexusAuthenticatedShell: View {
             )
         }
         .tint(NexusColor.textPrimary)
+        .environment(\.nexusAudioFocus, audioPlaybackSession.audioFocus)
+        .environment(\.nexusWillBeginAudioRecording, { audioPlaybackSession.audioFocus.stopAll() })
+        .onChange(of: isCallPresented) { _, presented in
+            if presented { audioPlaybackSession.audioFocus.stopAll() }
+        }
+        .onChange(of: appLockGate.phase) { _, phase in
+            if phase != .unlocked { audioPlaybackSession.audioFocus.stopAll() }
+        }
         .environment(
             \.nexusConversationHostIsVisible,
             appLockGate.phase == .unlocked
@@ -777,7 +799,10 @@ private struct NexusAuthenticatedShell: View {
                 appLockGate.lock()
             }
         }
-        .onChange(of: selection) { _, _ in
+        .onChange(of: selection) { previous, current in
+            if previous == .search, current != .search {
+                chatListStore.searchQuery = ""
+            }
             scheduleNavigationRestorationWrite()
         }
         .onChange(of: selectedChatRoute) { _, _ in
@@ -915,28 +940,70 @@ private struct NexusAuthenticatedShell: View {
     }
 
     private var rootSurface: some View {
-        Group {
-        #if DEBUG
-        if isDevelopmentPreview,
-           ProcessInfo.processInfo.arguments.contains(
-               "--nexus-ui-preview-community-profile"
-           )
-        {
-            NavigationStack {
-                NexusCommunityProfileView(
-                    store: communityDirectoryStore,
-                    communityID: DevelopmentPreviewCommunitiesAPI.communityID
-                )
+        // Reserve real layout height: UIKit-backed tabs can ignore an outer
+        // safe-area inset and otherwise place the chat toolbar under the player.
+        VStack(spacing: 0) {
+            if showsAudioMiniPlayer {
+                NexusAudioMiniPlayer(session: audioPlaybackSession, openMessage: openAudioMessage)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
-        } else if isDevelopmentPreview,
-                  ProcessInfo.processInfo.arguments.contains("--nexus-ui-preview-status") {
-            storyManagement
-        } else {
-            shellTabs
+            Group {
+                #if DEBUG
+                if isDevelopmentPreview,
+                   ProcessInfo.processInfo.arguments.contains(
+                       "--nexus-ui-preview-community-profile"
+                   )
+                {
+                    NavigationStack {
+                        NexusCommunityProfileView(
+                            store: communityDirectoryStore,
+                            communityID: DevelopmentPreviewCommunitiesAPI.communityID
+                        )
+                    }
+                } else if isDevelopmentPreview,
+                          ProcessInfo.processInfo.arguments.contains("--nexus-ui-preview-status") {
+                    storyManagement
+                } else {
+                    shellTabs
+                }
+                #else
+                shellTabs
+                #endif
+            }
         }
-        #else
-        shellTabs
-        #endif
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showsAudioMiniPlayer)
+    }
+
+    private var showsAudioMiniPlayer: Bool {
+        audioPlaybackSession.current != nil && appLockGate.phase == .unlocked
+            && selectedChatRoute == nil && !isCallPresented
+    }
+
+    private func openAudioMessage(_ destination: NexusAudioPlaybackDestination) {
+        guard destination.accountID == AccountID(profile.userID.rawValue),
+              !audioPlaybackSession.isRevoked, appLockGate.phase == .unlocked else { return }
+        Task { @MainActor in
+            do {
+                let chat: ChatSummary
+                if let existing = chatListStore.chats.first(where: { $0.chatID == destination.chatID }) {
+                    chat = existing
+                } else {
+                    chat = try await authoritativeSearchChat(chatID: destination.chatID.rawValue)
+                }
+                guard !audioPlaybackSession.isRevoked, appLockGate.phase == .unlocked,
+                      audioPlaybackSession.current?.destination == destination else { return }
+                navigationRestoration.invalidatePendingRestoration()
+                selection = .chats
+                lastContentSelection = .chats
+                selectedChatRoute = SelectedChatRoute(chat: chat, messageID: destination.messageID?.rawValue)
+            } catch {
+                guard !audioPlaybackSession.isRevoked, appLockGate.phase == .unlocked,
+                      audioPlaybackSession.current?.destination == destination else { return }
+                audioPlaybackSession.close()
+                pendingRouteNotice = locale.language.languageCode?.identifier == "en"
+                    ? "This conversation is no longer available." : "Этот чат больше недоступен."
+            }
         }
     }
 
@@ -1024,11 +1091,34 @@ private struct NexusAuthenticatedShell: View {
         )
     }
 
+    @ViewBuilder
+    private var scopedSearch: some View {
+        switch NexusShellTabSelectionPolicy.searchScope(lastContent: lastContentSelection) {
+        case .feed:
+            NavigationStack {
+                NexusFeedView(store: feedStore.searchProjection(), onCloseSearch: dismissDetachedSearch) { text in
+                    feedShare = FeedSharePayload(text: text)
+                }
+            }
+        case .calls:
+            NavigationStack {
+                CallHistoryView(store: callHistoryStore, onCloseSearch: dismissDetachedSearch, startCall: repeatCall)
+            }
+        case .settings:
+            NavigationStack {
+                ProfileSearchView(store: profileStore, notificationSettingsStore: notificationSettingsStore,
+                                  close: dismissDetachedSearch)
+            }
+        case .chats, .search:
+            chats(initiallyPresentsSearch: true)
+        }
+    }
+
     private var feedTab: some View {
         NavigationStack {
-            NexusFeedView(store: feedStore) { text in
+            NexusFeedView(store: feedStore, onShare: { text in
                 feedShare = FeedSharePayload(text: text)
-            }
+            })
         }
         .modifier(NexusShellTabEntranceModifier(isSelected: selection == .feed))
     }
@@ -1103,7 +1193,7 @@ private struct NexusAuthenticatedShell: View {
             }
 
             Tab(value: NexusShellTab.search, role: .search) {
-                chats(initiallyPresentsSearch: true)
+                scopedSearch.id(lastContentSelection)
             } label: {
                 shellTabLabel(.search)
             }
@@ -1442,6 +1532,7 @@ private struct NexusAuthenticatedShell: View {
             revokeConversationStore(chat)
         }
         selectedChatRoute = refreshed
+
     }
 
     private func chats(
@@ -1527,6 +1618,7 @@ private struct NexusAuthenticatedShell: View {
                             developmentPreviewPresentsVideoNoteRecorder,
                         initialRestorationAnchor:
                             route.restorationAnchor,
+                        audioPlaybackSession: audioPlaybackSession,
                         restorationAnchorChanged: { anchor in
                             updateRestorationAnchor(
                                 anchor,
@@ -1579,6 +1671,11 @@ private struct NexusAuthenticatedShell: View {
         } message: {
             Text(conversationProfileError ?? "Попробуйте ещё раз")
         }
+        #if os(iOS)
+        // The navigation route owns visibility, so a fast/cancelled pop does
+        // not wait for the outgoing screen's toolbar preferences to expire.
+        .toolbar(selectedChatRoute == nil ? .visible : .hidden, for: .tabBar)
+        #endif
         .modifier(NexusShellTabEntranceModifier(isSelected: selection == (initiallyPresentsSearch ? .search : .chats)))
     }
 
@@ -1592,6 +1689,9 @@ private struct NexusAuthenticatedShell: View {
                     lastContent: lastContentSelection,
                     requested: requested
                 )
+                if selection == .search, result.selection != .search {
+                    chatListStore.searchQuery = ""
+                }
                 selection = result.selection
                 lastContentSelection = result.lastContent
             }
@@ -1600,6 +1700,7 @@ private struct NexusAuthenticatedShell: View {
 
     private func dismissDetachedSearch() {
         guard selection == .search else { return }
+        chatListStore.searchQuery = ""
         selection = lastContentSelection == .search
             ? .chats : lastContentSelection
     }
@@ -1862,6 +1963,10 @@ private struct NexusAuthenticatedShell: View {
         }
     }
 
+    private func shellCopy(_ ru: String, _ en: String) -> String {
+        locale.language.languageCode?.identifier == "en" ? en : ru
+    }
+
     private var profileFooter: some View {
         NexusGlassSurface {
             VStack(spacing: 0) {
@@ -1870,7 +1975,7 @@ private struct NexusAuthenticatedShell: View {
                         AccountDeletionView(store: deletionStore)
                     } label: {
                         footerRow(
-                            title: "Удалить аккаунт",
+                            title: shellCopy("Удалить аккаунт", "Delete Account"),
                             icon: "trash.fill",
                             tint: NexusColor.danger
                         )
@@ -1885,29 +1990,29 @@ private struct NexusAuthenticatedShell: View {
                     showsLogoutConfirmation = true
                 } label: {
                     footerRow(
-                        title: "Выйти",
+                        title: shellCopy("Выйти", "Log Out"),
                         icon: "rectangle.portrait.and.arrow.right",
                         tint: NexusColor.cyan
                     )
                 }
                 .buttonStyle(NexusLiquidPressStyle())
                 .accessibilityHint(
-                    "Показывает подтверждение перед выходом из аккаунта"
+                    shellCopy("Показывает подтверждение перед выходом из аккаунта", "Shows a confirmation before logging out")
                 )
             }
             .padding(.horizontal, NexusSpacing.sm)
         }
         .alert(
-            "Выйти из аккаунта?",
+            shellCopy("Выйти из аккаунта?", "Log out?"),
             isPresented: $showsLogoutConfirmation
         ) {
-            Button("Выйти", role: .destructive) {
+            Button(shellCopy("Выйти", "Log Out"), role: .destructive) {
                 navigationRestoration.prepareForAccountRemoval()
                 logout()
             }
-            Button("Отмена", role: .cancel) {}
+            Button(shellCopy("Отмена", "Cancel"), role: .cancel) {}
         } message: {
-            Text("Вы точно хотите выйти из аккаунта на этом устройстве?")
+            Text(shellCopy("Вы точно хотите выйти из аккаунта на этом устройстве?", "Log out of your account on this device?"))
         }
     }
 
@@ -1923,7 +2028,7 @@ private struct NexusAuthenticatedShell: View {
                 .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 11))
             Text(title)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(title == "Удалить аккаунт" ? NexusColor.danger : .primary)
+                .foregroundStyle(title == shellCopy("Удалить аккаунт", "Delete Account") ? NexusColor.danger : .primary)
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
                 .font(.caption.bold())
@@ -1962,6 +2067,7 @@ private struct NexusShellTabEntranceModifier: ViewModifier {
 }
 
 private struct NexusShellTabLabel: View {
+    @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let tab: NexusShellTab
@@ -1970,14 +2076,14 @@ private struct NexusShellTabLabel: View {
 
     var body: some View {
         Label {
-            Text(tab.title)
+            Text(tab.title(locale: locale))
         } icon: {
             tabIcon
         }
         // The native tab must announce its destination even when the custom
         // icon contains a numeric badge. Read that count as its value only.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tab.title)
+        .accessibilityLabel(tab.title(locale: locale))
         .accessibilityValue(
             unreadCount > 0 ? "Непрочитанных: \(unreadCount)" : ""
         )

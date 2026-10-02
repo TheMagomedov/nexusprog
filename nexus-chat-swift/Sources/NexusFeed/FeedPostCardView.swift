@@ -2,6 +2,7 @@ import NexusDesignSystem
 import SwiftUI
 
 struct FeedPostCardView: View {
+    @Environment(\.locale) private var locale
     @Bindable var store: NexusFeedStore
     let post: FeedPost
     var expanded = false
@@ -18,7 +19,7 @@ struct FeedPostCardView: View {
             VStack(alignment: .leading, spacing: 16) {
                 authorRow
                 if post.kind == .question {
-                    Label(post.acceptedAnswerID == nil ? "Вопрос сообществу" : "Ответ найден",
+                    Label(post.acceptedAnswerID == nil ? FeedInterfaceCopy.text("Вопрос сообществу", locale: locale) : FeedInterfaceCopy.text("Ответ найден", locale: locale),
                           systemImage: post.acceptedAnswerID == nil ? "questionmark.bubble.fill" : "checkmark.seal.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(post.acceptedAnswerID == nil ? NexusColor.electricBlue : NexusColor.success)
@@ -36,7 +37,7 @@ struct FeedPostCardView: View {
                                 .lineLimit(expanded ? nil : 5)
                         }
                         if !expanded {
-                            Text("Открыть публикацию").font(.subheadline.weight(.semibold))
+                            Text(FeedInterfaceCopy.text("Открыть публикацию", locale: locale)).font(.subheadline.weight(.semibold))
                                 .foregroundStyle(NexusColor.electricBlue)
                         }
                     }
@@ -63,12 +64,12 @@ struct FeedPostCardView: View {
                     }.scrollIndicators(.hidden)
                 }
                 HStack(spacing: 8) {
-                    Text(post.category.title).font(.caption.weight(.medium))
+                    Text(FeedInterfaceCopy.text(post.category.title, locale: locale)).font(.caption.weight(.medium))
                     if post.isCuratorPick {
-                        Label("Выбор редакции", systemImage: "star.fill").font(.caption)
+                        Label(FeedInterfaceCopy.text("Выбор редакции", locale: locale), systemImage: "star.fill").font(.caption)
                     }
                     Spacer(minLength: 0)
-                    if post.isIllustrative { Text("Пример").font(.caption) }
+                    if post.isIllustrative { Text(FeedInterfaceCopy.text("Пример", locale: locale)).font(.caption) }
                 }
                 .foregroundStyle(.secondary)
                 Divider().overlay(NexusColor.separator)
@@ -78,13 +79,13 @@ struct FeedPostCardView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feed-post-\(post.id)")
-        .confirmationDialog("Удалить публикацию?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
-            Button("Удалить публикацию", role: .destructive) {
+        .confirmationDialog(FeedInterfaceCopy.text("Удалить публикацию?", locale: locale), isPresented: $confirmsDeletion, titleVisibility: .visible) {
+            Button(FeedInterfaceCopy.text("Удалить публикацию", locale: locale), role: .destructive) {
                 Task { await store.perform(.deleteOwnPost(postID: post.id)) }
             }
-            Button("Отмена", role: .cancel) {}
+            Button(FeedInterfaceCopy.text("Отмена", locale: locale), role: .cancel) {}
         } message: {
-            Text("Она исчезнет из ленты и сохранённых подборок.")
+            Text(FeedInterfaceCopy.text("Она исчезнет из ленты и сохранённых подборок.", locale: locale))
         }
     }
 
@@ -118,46 +119,46 @@ struct FeedPostCardView: View {
             .accessibilityIdentifier("feed-post-author-\(post.id)")
             Menu {
                 if post.author.id != store.context.userID {
-                    Button(post.isFollowingAuthor ? "Отписаться от автора" : "Подписаться на автора",
+                    Button(post.isFollowingAuthor ? FeedInterfaceCopy.text("Отписаться от автора", locale: locale) : FeedInterfaceCopy.text("Подписаться на автора", locale: locale),
                            systemImage: post.isFollowingAuthor ? "person.badge.minus" : "person.badge.plus") {
                         Task { await store.toggleFollow(post) }
                     }
                 }
                 if let community = post.community {
                     let following = store.preferences.followedCommunityIDs.contains(community.id)
-                    Button(following ? "Отписаться от сообщества" : "Подписаться на сообщество", systemImage: "person.3") {
+                    Button(following ? FeedInterfaceCopy.text("Отписаться от сообщества", locale: locale) : FeedInterfaceCopy.text("Подписаться на сообщество", locale: locale), systemImage: "person.3") {
                         Task { await store.perform(.setFollowingCommunity(communityID: community.id, value: !following)) }
                     }
                     .accessibilityIdentifier("feed-community-follow-menu-\(community.id)")
                 }
                 if post.author.id == store.context.userID {
                     if let edit {
-                        Button("Изменить публикацию", systemImage: "pencil", action: edit)
+                        Button(FeedInterfaceCopy.text("Изменить публикацию", locale: locale), systemImage: "pencil", action: edit)
                             .accessibilityIdentifier("feed-edit-\(post.id)")
                     }
-                    Button("Удалить публикацию", systemImage: "trash", role: .destructive) { confirmsDeletion = true }
+                    Button(FeedInterfaceCopy.text("Удалить публикацию", locale: locale), systemImage: "trash", role: .destructive) { confirmsDeletion = true }
                         .accessibilityIdentifier("feed-delete-\(post.id)")
                 }
-                Button("В подборку", systemImage: "folder.badge.plus", action: collect)
-                Button("Скрыть публикацию", systemImage: "eye.slash") {
+                Button(FeedInterfaceCopy.text("В подборку", locale: locale), systemImage: "folder.badge.plus", action: collect)
+                Button(FeedInterfaceCopy.text("Скрыть публикацию", locale: locale), systemImage: "eye.slash") {
                     Task { await store.setHidden(post, value: true) }
                 }
-                Button("Мне не интересно", systemImage: "hand.thumbsdown") {
+                Button(FeedInterfaceCopy.text("Мне не интересно", locale: locale), systemImage: "hand.thumbsdown") {
                     Task { await store.setNotInterested(post, value: true) }
                 }
                 if store.canCurate(post) {
-                    Button(post.isCuratorPick ? "Убрать из выбора редакции" : "В выбор редакции", systemImage: "star") {
+                    Button(post.isCuratorPick ? FeedInterfaceCopy.text("Убрать из выбора редакции", locale: locale) : FeedInterfaceCopy.text("В выбор редакции", locale: locale), systemImage: "star") {
                         Task { await store.perform(.setCuratorPick(postID: post.id, value: !post.isCuratorPick)) }
                     }
                 }
-                Button("Пожаловаться", systemImage: "flag", role: .destructive, action: report)
+                Button(FeedInterfaceCopy.text("Пожаловаться", locale: locale), systemImage: "flag", role: .destructive, action: report)
             } label: {
                 Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .frame(width: 48, height: 48)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Действия с публикацией")
+            .accessibilityLabel(FeedInterfaceCopy.text("Действия с публикацией", locale: locale))
             .accessibilityIdentifier("feed-post-menu-\(post.id)")
         }
     }
@@ -165,19 +166,19 @@ struct FeedPostCardView: View {
     private var actionRow: some View {
         HStack(spacing: 4) {
             action(symbol: post.isLiked ? "heart.fill" : "heart",
-                   title: post.isLiked ? "Убрать отметку нравится" : "Нравится",
+                   title: post.isLiked ? FeedInterfaceCopy.text("Убрать отметку нравится", locale: locale) : FeedInterfaceCopy.text("Нравится", locale: locale),
                    count: post.likeCount, active: post.isLiked, identifier: "feed-like-\(post.id)") {
                 Task { await store.toggleLike(post) }
             }
-            action(symbol: "bubble", title: "Комментарии", count: post.commentCount,
+            action(symbol: "bubble", title: FeedInterfaceCopy.text("Комментарии", locale: locale), count: post.commentCount,
                    identifier: "feed-comments-\(post.id)", perform: open)
             Spacer(minLength: 0)
             action(symbol: post.isSaved ? "bookmark.fill" : "bookmark",
-                   title: post.isSaved ? "Убрать из сохранённого" : "Сохранить",
+                   title: post.isSaved ? FeedInterfaceCopy.text("Убрать из сохранённого", locale: locale) : FeedInterfaceCopy.text("Сохранить", locale: locale),
                    active: post.isSaved, identifier: "feed-save-\(post.id)") {
                 Task { await store.toggleSave(post) }
             }
-            action(symbol: "paperplane", title: "Поделиться в чате", identifier: "feed-share-\(post.id)") {
+            action(symbol: "paperplane", title: FeedInterfaceCopy.text("Поделиться в чате", locale: locale), identifier: "feed-share-\(post.id)") {
                 share(post.shareExcerpt)
             }
         }
@@ -203,6 +204,7 @@ struct FeedPostCardView: View {
 }
 
 struct FeedMediaCarouselView: View {
+    @Environment(\.locale) private var locale
     let store: NexusFeedStore
     let media: [FeedMedia]
     let title: String
@@ -231,7 +233,7 @@ struct FeedMediaCarouselView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Открыть фотографию \(index + 1) из \(media.count)")
-                    .accessibilityHint("Показать фотографию целиком")
+                    .accessibilityHint(FeedInterfaceCopy.text("Показать фотографию целиком", locale: locale))
                     .accessibilityIdentifier("feed-photo-open-\(item.id)")
                 }
             }

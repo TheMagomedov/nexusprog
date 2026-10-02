@@ -3,6 +3,21 @@ import XCTest
 @testable import NexusChatList
 
 final class ChatListPresentationTests: XCTestCase {
+    func testPrimaryChatCopyFollowsTheExplicitInAppLocale() {
+        let english = Locale(identifier: "en")
+        let russian = Locale(identifier: "ru")
+        XCTAssertEqual(ChatListScope.inbox.title(locale: english), "Chats")
+        XCTAssertEqual(ChatListScope.inbox.title(locale: russian), "Чаты")
+        XCTAssertEqual(ChatListFilter.unread.title(locale: english), "Unread")
+        XCTAssertEqual(ChatListFilter.unread.compactTitle(locale: russian), "Новые")
+        XCTAssertEqual(ChatListSearchCategory.posts.title(locale: english), "Messages")
+        XCTAssertEqual(ChatListPresentation.chatCount(1, locale: english), "1 chat")
+        XCTAssertEqual(ChatListPresentation.chatCount(3, locale: english), "3 chats")
+        XCTAssertEqual(ChatListPresentation.chatCount(3, locale: russian), "3 чата")
+        XCTAssertEqual(ChatListSearchCategory.productionCases, [.chats, .channels, .posts],
+                       "Presentation locale must not change the supported search scopes")
+    }
+
     func testStructuredFigmaChatListMetricsRemainStable() {
         XCTAssertEqual(ChatListFigmaMetrics.titleBarHeight, 52)
         XCTAssertEqual(ChatListFigmaMetrics.expandedStoriesHeight, 101)
@@ -204,6 +219,25 @@ final class ChatListPresentationTests: XCTestCase {
         )
         XCTAssertEqual(ChatListStoryRailPolicy.expansionProgress(for: -78), 1)
         XCTAssertEqual(ChatListStoryRailPolicy.expansionProgress(for: -200), 1)
+    }
+
+    func testStoryRevealOpacityHasNoDeadZoneOrActivationThresholdJump() {
+        XCTAssertEqual(ChatListStoryRailPolicy.expandedOpacity(for: -1), 0)
+        XCTAssertEqual(ChatListStoryRailPolicy.expandedOpacity(for: 0), 0)
+        XCTAssertEqual(ChatListStoryRailPolicy.expandedOpacity(for: 1), 1)
+        XCTAssertEqual(ChatListStoryRailPolicy.expandedOpacity(for: 2), 1)
+        XCTAssertEqual(ChatListStoryRailPolicy.expandedOpacity(for: .nan), 0)
+        var previous: CGFloat = 0
+        for sample in 1...100 {
+            let opacity = ChatListStoryRailPolicy.expandedOpacity(for: CGFloat(sample) / 100)
+            XCTAssertGreaterThan(opacity, previous)
+            XCTAssertLessThanOrEqual(opacity, 1)
+            previous = opacity
+        }
+        // The interaction threshold must not become an opacity threshold.
+        let before = ChatListStoryRailPolicy.expandedOpacity(for: 0.439)
+        let after = ChatListStoryRailPolicy.expandedOpacity(for: 0.441)
+        XCTAssertLessThan(after - before, 0.004)
     }
 
     func testExpandedStoryRailUsesBoundedContinuousCollapseProgress() {

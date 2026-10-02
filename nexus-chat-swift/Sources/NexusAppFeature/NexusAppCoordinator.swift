@@ -780,6 +780,7 @@ public final class NexusAppCoordinator {
         AppNavigationRestorationPersistenceLane()
     private var chatListStores: [AccountID: ChatListStore] = [:]
     private var messagingStores: [ConversationKey: MessagingStore] = [:]
+    private var audioPlaybackSessions: [UserID: NexusAudioPlaybackSession] = [:]
     @ObservationIgnored
     private var messagingStoreAccess: [ConversationKey: UInt64] = [:]
     @ObservationIgnored
@@ -1030,6 +1031,7 @@ public final class NexusAppCoordinator {
     }
 
     public func cancel() {
+        revokeAudioPlaybackSessions()
         sessionSynchronizationState.invalidateAll()
         appLockStartupPrefetch.cancelAll()
         cancelForegroundNotificationReconciliation()
@@ -1323,6 +1325,9 @@ public final class NexusAppCoordinator {
             // server-authoritative kind/role changes. Cancellation is
             // reversible from that caller's point of view; revocation is not.
             stale.revoke()
+            if audioPlaybackSessions[userID]?.current?.destination.chatID == chatID {
+                audioPlaybackSessions[userID]?.close()
+            }
             messagingStoreContexts.removeValue(forKey: key)
             messagingStoreAccess.removeValue(forKey: key)
         }
@@ -1607,15 +1612,34 @@ public final class NexusAppCoordinator {
         }
     }
 
+    /// One persistent player for the current authenticated account owner.
+    public func audioPlaybackSession(for userID: UserID) -> NexusAudioPlaybackSession {
+        // Selecting another authenticated owner is an immediate privacy/audio
+        // focus boundary, even when account switching does not perform logout.
+        let previousOwners = audioPlaybackSessions.keys.filter { $0 != userID }
+        for previousOwner in previousOwners {
+            audioPlaybackSessions.removeValue(forKey: previousOwner)?.revoke()
+        }
+        if let session = audioPlaybackSessions[userID], !session.isRevoked { return session }
+        let session = NexusAudioPlaybackSession(accountID: AccountID(userID.rawValue))
+        audioPlaybackSessions[userID] = session
+        return session
+    }
+
+    private func revokeAudioPlaybackSessions() {
+        for session in audioPlaybackSessions.values { session.revoke() }
+        audioPlaybackSessions.removeAll()
+    }
+
     /// Revokes a conversation that disappeared from an authoritative complete
-    /// chat-list snapshot. Removing it from the coordinator cache is not enough:
-    /// a mounted destination can retain the old reference.
+    /// chat-list snapshot, including playback retained outside its destination.
     public func revokeMessagingStore(
         for userID: UserID,
         chatID: ChatID
     ) {
         let accountID = AccountID(userID.rawValue)
         let key = ConversationKey(accountID: accountID, chatID: chatID)
+        audioPlaybackSessions[userID]?.revoke(chatID: chatID)
         messagingStores.removeValue(forKey: key)?.revoke()
         messagingStoreContexts.removeValue(forKey: key)
         messagingStoreAccess.removeValue(forKey: key)
@@ -1885,6 +1909,9 @@ public final class NexusAppCoordinator {
                     status: "Доступен"
                 )
             )
+            // Installing fixture data cancels earlier work. Preferences still
+            // use the real isolated store and must load after that reset.
+            store.loadPreferences()
         }
         #endif
         profileStores[accountID] = store
@@ -3546,6 +3573,7 @@ public final class NexusAppCoordinator {
     }
 
     private func stopAndDiscardSessionStores() {
+        revokeAudioPlaybackSessions()
         localeSession.deactivateAccount()
         appLockStartupPrefetch.cancelAll()
         cancelForegroundNotificationReconciliation()
@@ -3589,6 +3617,7 @@ public final class NexusAppCoordinator {
     private func beginStopAndDiscardSessionStoresBarrier()
         -> Task<Void, Never>
     {
+        revokeAudioPlaybackSessions()
         localeSession.deactivateAccount()
         let appLockStartupPrefetchBarrier =
             appLockStartupPrefetch.beginCancellationBarrier()

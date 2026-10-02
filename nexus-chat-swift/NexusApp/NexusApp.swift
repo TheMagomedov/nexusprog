@@ -87,22 +87,30 @@ struct NexusApp: App {
                     ]
                     let uiAuthLanguage = argumentLanguage
                         ?? environmentLanguage
-                    if let uiAuthLanguage,
-                       uiAuthLanguage == "ru" || uiAuthLanguage == "en"
-                    {
-                        // Signed-out localization tests must not inherit the
-                        // app-domain preference left by a preceding RU/EN run.
-                        // This isolated suite and explicit language exist only
-                        // in debug simulator builds; production persistence is
-                        // unchanged.
-                        let suiteName =
-                            "com.nexuscorp.chat.ui-auth-locale.\(uiAuthLanguage)"
+                    if let signedOutTestRunID {
+                        // Preview accounts reuse their fixture user ID. Every
+                        // isolated run needs its own preferences as well as DB;
+                        // otherwise an English/theme test changes the next run.
+                        let suiteName = "com.nexuscorp.chat.ui-preferences.\(signedOutTestRunID.uuidString)"
+                        languagePreferenceSuiteName = suiteName
+                        let defaults = UserDefaults(suiteName: suiteName)
+                        if let uiAuthLanguage, uiAuthLanguage == "ru" || uiAuthLanguage == "en" {
+                            systemPreferredLanguages = [uiAuthLanguage]
+                            defaults?.set(uiAuthLanguage, forKey: "language")
+                        }
+                        if localeTestProcess.arguments.contains("--nexus-ui-preview"),
+                           localeTestProcess.environment["NEXUS_UI_TEST_PREVIEW"] == "1",
+                           defaults?.object(forKey: "theme_dark_nexus-preview-user") == nil {
+                            // Seed a new preview once. Subsequent in-app theme
+                            // changes and relaunches use normal saved settings.
+                            defaults?.set(!localeTestProcess.arguments.contains("--nexus-ui-preview-light"),
+                                          forKey: "theme_dark_nexus-preview-user")
+                        }
+                    } else if let uiAuthLanguage, uiAuthLanguage == "ru" || uiAuthLanguage == "en" {
+                        let suiteName = "com.nexuscorp.chat.ui-auth-locale.\(uiAuthLanguage)"
                         languagePreferenceSuiteName = suiteName
                         systemPreferredLanguages = [uiAuthLanguage]
-                        UserDefaults(suiteName: suiteName)?.set(
-                            uiAuthLanguage,
-                            forKey: "language"
-                        )
+                        UserDefaults(suiteName: suiteName)?.set(uiAuthLanguage, forKey: "language")
                     }
                     #endif
                     #if DEBUG && targetEnvironment(simulator)

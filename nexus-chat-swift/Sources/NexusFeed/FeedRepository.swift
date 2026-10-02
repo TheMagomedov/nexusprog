@@ -41,6 +41,7 @@ public protocol FeedRepository: Sendable {
     func saveCommentDraft(_ draft: FeedCommentDraft) async throws
     func publish(_ draft: FeedDraft) async throws -> FeedPost
     func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia
+    func importVoice(data: Data, waveform: [Double]) async throws -> FeedCommentVoice
     func mediaURL(_ media: FeedMedia) async throws -> URL
     func discardUnreferencedMedia(_ media: FeedMedia) async throws
 }
@@ -58,6 +59,7 @@ public struct FeedUnavailableRepository: FeedRepository {
     public func saveCommentDraft(_ draft: FeedCommentDraft) async throws { throw FeedError.unavailable }
     public func publish(_ draft: FeedDraft) async throws -> FeedPost { throw FeedError.unavailable }
     public func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia { throw FeedError.unavailable }
+    public func importVoice(data: Data, waveform: [Double]) async throws -> FeedCommentVoice { throw FeedError.unavailable }
     public func mediaURL(_ media: FeedMedia) async throws -> URL { throw FeedError.unavailable }
     public func discardUnreferencedMedia(_ media: FeedMedia) async throws { throw FeedError.unavailable }
 }

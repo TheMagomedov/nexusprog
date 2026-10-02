@@ -2,6 +2,8 @@ import NexusDesignSystem
 import SwiftUI
 
 struct FeedPostDetailView: View {
+    @Environment(\.locale) private var locale
+    private var copy: FeedCommentCopy { FeedCommentCopy(locale: locale) }
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
     let postID: String
@@ -26,51 +28,72 @@ struct FeedPostDetailView: View {
         NavigationStack {
             ZStack {
                 NexusFormBackground()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if let post {
-                            FeedPostCardView(store: store, post: post, expanded: true,
-                                             open: { commentFocused = true },
-                                             author: { sheet = .author(post) }, share: shareSavingDraft,
-                                             report: { sheet = .report(post) }, collect: { sheet = .collect(post) },
-                                             edit: { sheet = .edit(post) })
-                            FeedSectionHeading(title: "Обсуждение · \(post.commentCount)",
-                                               subtitle: post.kind == .question ? "Автор вопроса может отметить ответ, который ему помог." : nil)
-                            if post.comments.isEmpty {
-                                Text("Начните разговор — здесь ещё нет комментариев.")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                                    .padding(.vertical, 12)
+                VStack(spacing: 0) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 20) {
+                            if let post {
+                                FeedPostCardView(store: store, post: post, expanded: true,
+                                                 open: { commentFocused = true },
+                                                 author: { sheet = .author(post) }, share: shareSavingDraft,
+                                                 report: { sheet = .report(post) }, collect: { sheet = .collect(post) },
+                                                 edit: { sheet = .edit(post) })
+                                FeedSectionHeading(title: copy.text("Обсуждение · \(post.commentCount)", "Comments · \(post.commentCount)"),
+                                                   subtitle: post.kind == .question ? copy.text("Автор вопроса может отметить ответ, который ему помог.", "The author can accept the answer that helped them.") : nil)
+                                if post.comments.isEmpty {
+                                    Text(copy.text("Начните разговор — здесь ещё нет комментариев.", "Start the conversation — there are no comments yet."))
+                                        .font(.subheadline).foregroundStyle(.secondary)
+                                        .padding(.vertical, 12)
+                                }
+                                ForEach(post.comments) { reply in commentRow(reply, post: post) }
+                            } else if store.isLoading {
+                                ProgressView().frame(maxWidth: .infinity).padding(40)
+                            } else {
+                                FeedEmptyView(title: copy.text("Публикация недоступна", "Post unavailable"), message: copy.text("Возможно, автор её удалил или она скрыта.", "The post may have been removed or hidden."), symbol: "text.bubble")
                             }
-                            ForEach(post.comments) { reply in commentRow(reply, post: post) }
-                        } else if store.isLoading {
-                            ProgressView().frame(maxWidth: .infinity).padding(40)
-                        } else {
-                            FeedEmptyView(title: "Публикация недоступна", message: "Возможно, автор её удалил или она скрыта.", symbol: "text.bubble")
+                            if let error = store.errorMessage {
+                                NexusStatusNotice(message: error, tone: .critical,
+                                                  accessibilityIdentifier: "feed-detail-error", dismiss: { store.dismissMessages() })
+                            }
                         }
-                        if let error = store.errorMessage {
-                            NexusStatusNotice(message: error, tone: .critical,
-                                              accessibilityIdentifier: "feed-detail-error", dismiss: { store.dismissMessages() })
-                        }
+                        .frame(maxWidth: 680).frame(maxWidth: .infinity)
+                        .padding(16)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("feed-detail-content")
                     }
-                    .frame(maxWidth: 680).frame(maxWidth: .infinity)
-                    .padding(16)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("feed-detail-content")
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    .scrollDismissesKeyboard(.interactively)
+                    .nexusSoftScrollEdges()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     if post != nil, let draft = commentDraft {
                         FeedCommentComposerView(store: store, draft: Binding(
                             get: { commentDraft ?? draft }, set: { commentDraft = $0 }
                         ), isBusy: $commentBusy, focused: $commentFocused, inputLocked: isLeaving)
+                        .background {
+                            // Keep post text from showing through the controls,
+                            // especially when large text expands the composer.
+                            NexusFormBackground()
+                                .mask {
+                                    VStack(spacing: 0) {
+                                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                            .frame(height: 20)
+                                        Color.black
+                                    }
+                                }
+                                .padding(.top, -20)
+                                .allowsHitTesting(false)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .navigationTitle(post?.kind == .question ? "Вопрос" : "Публикация")
+            // Recording can dismiss the native keyboard before its hosting
+            // controller clears the avoidance inset. Only the focused editor
+            // reserves that space; the resting composer stays at the bottom.
+            .ignoresSafeArea(commentFocused ? SafeAreaRegions() : .keyboard, edges: .bottom)
+            .navigationTitle(post?.kind == .question ? copy.text("Вопрос", "Question") : copy.text("Публикация", "Post"))
             .feedInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") { closeSavingDraft() }
+                    Button(copy.text("Закрыть", "Close")) { closeSavingDraft() }
                         .disabled(commentBusy)
                         .accessibilityIdentifier("feed-detail-close")
                 }
@@ -89,14 +112,14 @@ struct FeedPostDetailView: View {
                 _ = await store.saveCommentDraft(draft)
             }
             .sheet(item: $sheet) { route in FeedSheetView(route: route, store: store, onShare: shareSavingDraft) }
-            .confirmationDialog("Не удалось сохранить последние изменения", isPresented: $showsSaveFailure, titleVisibility: .visible) {
-                Button("Повторить сохранение") {
+            .confirmationDialog(copy.text("Не удалось сохранить последние изменения", "Couldn’t save your latest changes"), isPresented: $showsSaveFailure, titleVisibility: .visible) {
+                Button(copy.text("Повторить сохранение", "Try saving again")) {
                     if let action = pendingLeave { leaveSavingDraft(action) }
                 }
-                Button("Закрыть без последних изменений", role: .destructive) { leaveWithoutLatestChanges() }
-                Button("Остаться", role: .cancel) { pendingLeave = nil }
+                Button(copy.text("Закрыть без последних изменений", "Close without latest changes"), role: .destructive) { leaveWithoutLatestChanges() }
+                Button(copy.text("Остаться", "Keep editing"), role: .cancel) { pendingLeave = nil }
             } message: {
-                Text("Ранее сохранённый черновик останется. Последние несохранённые изменения будут потеряны.")
+                Text(copy.text("Ранее сохранённый черновик останется. Последние несохранённые изменения будут потеряны.", "Your previously saved draft will remain. The latest unsaved changes will be lost."))
             }
         }
     }
@@ -112,19 +135,23 @@ struct FeedPostDetailView: View {
                 }
                 if !reply.body.isEmpty { Text(reply.body).font(.body).fixedSize(horizontal: false, vertical: true) }
                 if !reply.media.isEmpty {
-                    FeedMediaCarouselView(store: store, media: reply.media, title: "Комментарий", caption: reply.body)
+                    FeedMediaCarouselView(store: store, media: reply.media, title: copy.text("Комментарий", "Comment"), caption: reply.body)
                         .accessibilityIdentifier("feed-comment-photos-\(reply.id)")
+                }
+                if let voice = reply.voice {
+                    FeedCommentVoiceView(store: store, voice: voice)
+                        .accessibilityIdentifier("feed-comment-voice-\(reply.id)")
                 }
                 if let sticker = reply.sticker {
                     FeedCommentStickerView(sticker: sticker, size: 132)
                         .accessibilityIdentifier("feed-comment-sticker-content-\(reply.id)")
                 }
                 if post.acceptedAnswerID == reply.id {
-                    Label("Ответ принят", systemImage: "checkmark.seal.fill")
+                    Label(copy.text("Ответ принят", "Accepted answer"), systemImage: "checkmark.seal.fill")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(NexusColor.success)
                 }
                 if store.canAcceptAnswer(post) {
-                    Button(post.acceptedAnswerID == reply.id ? "Снять отметку" : "Принять ответ") {
+                    Button(post.acceptedAnswerID == reply.id ? copy.text("Снять отметку", "Unmark answer") : copy.text("Принять ответ", "Accept answer")) {
                         Task { await store.acceptAnswer(postID: post.id, commentID: post.acceptedAnswerID == reply.id ? nil : reply.id) }
                     }
                     .font(.subheadline.weight(.semibold))
@@ -171,7 +198,7 @@ struct FeedPostDetailView: View {
     private func leaveWithoutLatestChanges() {
         guard let action = pendingLeave, !isLeaving else { return }
         isLeaving = true; commentBusy = true
-        let attachments = commentDraft?.media ?? []
+        let attachments = commentDraft?.ownedMedia ?? []
         Task {
             // Saved references are protected by the repository. Cleanup of an
             // unsaved import must not remove the last durable draft's photos.

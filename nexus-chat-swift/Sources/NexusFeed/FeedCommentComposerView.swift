@@ -5,6 +5,13 @@ import PhotosUI
 #endif
 
 struct FeedCommentComposerView: View {
+    @Environment(\.nexusWillBeginAudioRecording) private var willBeginAudio
+    @Environment(\.nexusAudioFocus) private var audioFocus
+    @Environment(\.locale) private var locale
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var recorder = FeedCommentRecorder()
+    @State private var showsPhotos = false
+    private var copy: FeedCommentCopy { FeedCommentCopy(locale: locale) }
     @Bindable var store: NexusFeedStore
     @Binding var draft: FeedCommentDraft
     @Binding var isBusy: Bool
@@ -22,63 +29,34 @@ struct FeedCommentComposerView: View {
     #endif
 
     private var canSend: Bool {
-        !draft.isEmpty && draft.body.count <= FeedCommentLimits.maximumTextLength && !isBusy && !store.isWorking
+        !draft.isEmpty && draft.body.count <= FeedCommentLimits.maximumTextLength && !isBusy && !store.isWorking && !store.isRevoked
     }
+
+    private var isCapturing: Bool { recorder.isPreparing || recorder.isRecording }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !draft.media.isEmpty { attachments }
-            if let sticker = draft.sticker { selectedSticker(sticker) }
+            if !recorder.isPreparing && !recorder.isRecording {
+                if !draft.media.isEmpty { attachments }
+                if let sticker = draft.sticker { selectedSticker(sticker) }
+                if let voice = draft.voice { selectedVoice(voice) }
+            }
+            if let failure = recorder.failure {
+                Text(copy.recordingFailure(failure)).font(.caption).foregroundStyle(NexusColor.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("feed-comment-record-error")
+            }
             if let localError {
                 Text(localError).font(.caption).foregroundStyle(NexusColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("feed-comment-local-error")
             }
-            HStack(alignment: .bottom, spacing: 4) {
-                #if canImport(PhotosUI)
-                PhotosPicker(selection: $photos,
-                             maxSelectionCount: max(1, FeedCommentLimits.maximumPhotoCount - draft.media.count),
-                             matching: .images) {
-                    accessorySymbol("photo")
-                }
-                .buttonStyle(.plain)
-                .disabled(isBusy || draft.media.count >= FeedCommentLimits.maximumPhotoCount)
-                .accessibilityLabel("Добавить фотографии к комментарию")
-                .accessibilityIdentifier("feed-comment-photo-picker")
-                .onChange(of: photos) { _, values in if !values.isEmpty { importID = UUID() } }
-                #endif
-                Button { focused.wrappedValue = false; showsExpressions = true } label: {
-                    accessorySymbol("face.smiling")
-                }
-                .buttonStyle(.plain).disabled(isBusy)
-                .accessibilityLabel("Эмодзи и стикеры")
-                .accessibilityIdentifier("feed-comment-expressions")
-                TextField("Комментарий", text: $draft.body, axis: .vertical)
-                    .font(.body).lineLimit(1...5)
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .frame(minHeight: 44)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 20))
-                    .focused(focused).disabled(isSending || inputLocked)
-                    .accessibilityLabel("Написать комментарий")
-                    .accessibilityIdentifier("feed-comment-field")
-                Button(action: send) {
-                    ZStack {
-                        Circle().fill(canSend ? NexusColor.electricBlue : Color.secondary.opacity(0.12))
-                        if isSending { ProgressView().tint(.white) }
-                        else {
-                            Image(systemName: "arrow.up").font(.body.weight(.bold))
-                                .foregroundStyle(canSend ? .white : .secondary)
-                        }
-                    }.frame(width: 44, height: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).disabled(!canSend)
-                .accessibilityLabel("Добавить комментарий")
-                .accessibilityIdentifier("feed-comment-send")
-            }
-            if isBusy && !isSending {
+            if isCapturing { recordingControls }
+            else { inputControls }
+            if isBusy && !isSending && !recorder.isPreparing && !recorder.isRecording {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.small)
-                    Text("Сохраняем вложение…").font(.caption).foregroundStyle(.secondary)
+                    Text(copy.text("Сохраняем…", "Saving…")).font(.caption).foregroundStyle(.secondary)
                 }.accessibilityIdentifier("feed-comment-import-progress")
             }
             if draft.body.count > 1_800 {
@@ -86,15 +64,14 @@ struct FeedCommentComposerView: View {
                     .foregroundStyle(draft.body.count > 2_000 ? NexusColor.danger : Color.secondary)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(maxWidth: 680).frame(maxWidth: .infinity)
-        .background(.regularMaterial)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feed-comment-composer")
         .sheet(isPresented: $showsExpressions, onDismiss: {
             guard let sticker = pendingSticker else { return }
             pendingSticker = nil
-            if draft.media.isEmpty { draft.sticker = sticker }
+            if draft.media.isEmpty && draft.voice == nil { draft.sticker = sticker }
             else { replacementSticker = sticker }
         }) {
             FeedCommentExpressionPicker(onEmoji: { emoji in
@@ -106,29 +83,189 @@ struct FeedCommentComposerView: View {
                 pendingSticker = sticker
             })
         }
-        .confirmationDialog("Заменить фотографии стикером?", isPresented: Binding(
+        .confirmationDialog(copy.text("Заменить вложение стикером?", "Replace the attachment with a sticker?"), isPresented: Binding(
             get: { replacementSticker != nil }, set: { if !$0 { replacementSticker = nil } }
         ), titleVisibility: .visible) {
-            Button("Заменить фотографии") {
+            Button(copy.text("Заменить вложение", "Replace attachment")) {
                 guard let sticker = replacementSticker else { return }
                 replacementSticker = nil
-                var updated = draft; updated.media = []; updated.sticker = sticker
+                var updated = draft; updated.media = []; updated.voice = nil; updated.sticker = sticker
                 saveAttachmentChange(updated)
             }
-            Button("Отмена", role: .cancel) { replacementSticker = nil }
-        } message: { Text("Текст комментария сохранится.") }
+            Button(copy.text("Отмена", "Cancel"), role: .cancel) { replacementSticker = nil }
+        } message: { Text(copy.text("Текст комментария сохранится.", "Your comment text will be kept.")) }
         .sheet(item: $preview) { selected in
             FeedMediaViewerView(store: store, media: draft.media, initialMediaID: selected.id,
-                                title: "Комментарий", caption: draft.body)
+                                title: copy.text("Комментарий", "Comment"), caption: draft.body)
         }
         #if canImport(PhotosUI)
+        .photosPicker(isPresented: $showsPhotos, selection: $photos,
+                      maxSelectionCount: max(1, FeedCommentLimits.maximumPhotoCount - draft.media.count), matching: .images)
+        .onChange(of: photos) { _, values in if !values.isEmpty { importID = UUID() } }
         .task(id: importID) { await importPhotos() }
         #endif
+        .task(id: recorder.completed?.id) {
+            if let recording = recorder.completed { await stageRecording(recording) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background && (recorder.isPreparing || recorder.isRecording) { recorder.cancel(); isBusy = false }
+        }
+        .onChange(of: recorder.failure) { _, failure in
+            if failure != nil, !recorder.isPreparing, !recorder.isRecording, recorder.completed == nil { isBusy = false }
+        }
+        .onChange(of: store.isRevoked) { _, revoked in if revoked { recorder.cancel(); isBusy = false } }
+        .onDisappear { recorder.cancel() }
     }
 
     nonisolated private func accessorySymbol(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.system(size: 21))
             .foregroundStyle(.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+
+    private var inputControls: some View {
+        NexusLiquidContainer(spacing: 8) {
+            HStack(alignment: .bottom, spacing: 8) {
+                attachmentMenu
+                NexusLiquidPanel(cornerRadius: 24) {
+                    HStack(alignment: .bottom, spacing: 0) {
+                        TextField(copy.text("Комментарий", "Comment"), text: $draft.body, axis: .vertical)
+                            .font(.body).lineLimit(1...5)
+                            .padding(.leading, 15).padding(.vertical, 11)
+                            .frame(minHeight: 44)
+                            .focused(focused).disabled(isSending || inputLocked)
+                            .accessibilityLabel(copy.text("Написать комментарий", "Write a comment"))
+                            .accessibilityIdentifier("feed-comment-field")
+                        Button { focused.wrappedValue = false; showsExpressions = true } label: {
+                            accessorySymbol("face.smiling")
+                        }
+                        .buttonStyle(.plain).disabled(isBusy)
+                        .accessibilityLabel(copy.text("Эмодзи и стикеры", "Emoji and stickers"))
+                        .accessibilityIdentifier("feed-comment-expressions")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("feed-comment-input-capsule")
+                if draft.isEmpty && !isSending { microphoneButton }
+                else { sendButton }
+            }
+        }
+    }
+
+    private var attachmentMenu: some View {
+        Menu {
+            #if canImport(PhotosUI)
+            Button { focused.wrappedValue = false; showsPhotos = true } label: {
+                Label(copy.text("Фото", "Photos"), systemImage: "photo.on.rectangle")
+            }
+            .disabled(draft.media.count >= FeedCommentLimits.maximumPhotoCount)
+            .accessibilityIdentifier("feed-comment-photo-picker")
+            #endif
+            Button { startRecording() } label: {
+                Label(copy.text("Записать голос", "Record voice"), systemImage: "mic")
+            }.accessibilityIdentifier("feed-comment-record-voice")
+        } label: {
+            NexusLiquidOrb { accessorySymbol("paperclip") }
+        }
+        .disabled(isBusy || store.isRevoked)
+        .accessibilityLabel(copy.text("Прикрепить к комментарию", "Attach to comment"))
+        .accessibilityIdentifier("feed-comment-attachments")
+    }
+
+    private var microphoneButton: some View {
+        Button { startRecording() } label: { NexusLiquidOrb { accessorySymbol("mic") } }
+            .buttonStyle(.plain).disabled(isBusy || store.isRevoked)
+            .accessibilityLabel(copy.text("Записать голосовой комментарий", "Record voice comment"))
+            .accessibilityIdentifier("feed-comment-microphone")
+    }
+
+    private var sendButton: some View {
+        Button(action: send) {
+            ZStack {
+                Circle().fill(canSend ? NexusColor.electricBlue : Color.secondary.opacity(0.12))
+                if isSending { ProgressView().tint(.white) }
+                else { Image(systemName: "arrow.up").font(.system(size: 21, weight: .bold)).foregroundStyle(canSend ? .white : .secondary) }
+            }.frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!canSend)
+        .accessibilityLabel(copy.text("Добавить комментарий", "Send comment"))
+        .accessibilityIdentifier("feed-comment-send")
+    }
+
+    private var recordingControls: some View {
+        NexusLiquidCapsule {
+            HStack(spacing: 8) {
+                Button { recorder.cancel(); isBusy = false } label: { accessorySymbol("trash") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(copy.text("Отменить запись", "Cancel recording"))
+                    .accessibilityIdentifier("feed-comment-record-cancel")
+                Circle().fill(NexusColor.danger).frame(width: 8, height: 8)
+                    .scaleEffect(recorder.isRecording ? 1 + recorder.level * 0.3 : 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(copy.text(recorder.isPreparing ? "Подготовка…" : "Запись голоса", recorder.isPreparing ? "Preparing…" : "Recording voice"))
+                        .font(.subheadline.weight(.medium))
+                    Text(FeedCommentCopy.duration(recorder.elapsed) + " / 2:00").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("feed-comment-record-elapsed")
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Button { recorder.finish() } label: { accessorySymbol("stop.fill") }
+                    .buttonStyle(.plain).disabled(!recorder.isRecording)
+                    .accessibilityLabel(copy.text("Закончить и прослушать", "Finish and preview"))
+                    .accessibilityIdentifier("feed-comment-record-stop")
+            }.padding(.horizontal, 4).padding(.vertical, 4)
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("feed-comment-recording")
+    }
+
+    private func selectedVoice(_ voice: FeedCommentVoice) -> some View {
+        NexusLiquidPanel(cornerRadius: 20) {
+            HStack(spacing: 4) {
+                FeedCommentVoiceView(store: store, voice: voice)
+                Button {
+                    var updated = draft; updated.voice = nil
+                    saveAttachmentChange(updated)
+                } label: { accessorySymbol("xmark.circle") }
+                .buttonStyle(.plain).disabled(isBusy)
+                .accessibilityLabel(copy.text("Убрать запись", "Remove recording"))
+                .accessibilityIdentifier("feed-comment-voice-remove")
+            }.padding(8)
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("feed-comment-selected-voice")
+    }
+
+    private func startRecording() {
+        guard !isBusy, !store.isRevoked else { return }
+        willBeginAudio()
+        focused.wrappedValue = false; isBusy = true; localError = nil
+        Task {
+            await recorder.start(audioFocus: audioFocus)
+            if !recorder.isRecording && !recorder.isPreparing { isBusy = false }
+        }
+    }
+
+    private func stageRecording(_ recording: FeedCommentRecording) async {
+        let draftID = draft.id
+        defer { recorder.cancel(); isBusy = false }
+        guard !store.isRevoked, !Task.isCancelled else { return }
+        do {
+            let data = try await Task.detached {
+                let bytes = try recording.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard bytes > 0, bytes <= FeedCommentLimits.maximumVoiceBytes else { throw FeedError.storage }
+                return try Data(contentsOf: recording.fileURL)
+            }.value
+            guard !Task.isCancelled, !store.isRevoked else { return }
+            guard let voice = await store.importVoice(data: data, waveform: recording.waveform) else {
+                if !store.isRevoked { localError = copy.text("Не удалось сохранить запись. Попробуйте ещё раз.", "Couldn't save the recording. Try again.") }
+                return
+            }
+            guard !Task.isCancelled, draft.id == draftID else {
+                let cleanup = Task { await store.discardPhoto(voice.media) }; await cleanup.value; return
+            }
+            var updated = draft; updated.media = []; updated.sticker = nil; updated.voice = voice
+            guard await store.saveCommentDraft(updated) else {
+                await store.discardPhoto(voice.media); return
+            }
+            guard !Task.isCancelled, draft.id == draftID else { return }
+            draft.media = []; draft.sticker = nil; draft.voice = voice
+        } catch {
+            if !Task.isCancelled { localError = copy.text("Не удалось сохранить запись. Попробуйте ещё раз.", "Couldn't save the recording. Try again.") }
+        }
     }
 
     private var attachments: some View {
@@ -142,14 +279,14 @@ struct FeedCommentComposerView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Открыть выбранную фотографию")
+                        .accessibilityLabel(copy.text("Открыть выбранную фотографию", "Preview selected photo"))
                         .accessibilityIdentifier("feed-comment-attachment-preview-\(media.id)")
                         Button {
                             var updated = draft; updated.media.removeAll { $0.id == media.id }
                             saveAttachmentChange(updated)
                         } label: { accessorySymbol("xmark.circle") }
                             .buttonStyle(.plain).disabled(isBusy)
-                            .accessibilityLabel("Убрать фотографию")
+                            .accessibilityLabel(copy.text("Убрать фотографию", "Remove photo"))
                             .accessibilityIdentifier("feed-comment-attachment-remove-\(media.id)")
                     }
                 }
@@ -161,14 +298,14 @@ struct FeedCommentComposerView: View {
         HStack(spacing: 10) {
             FeedCommentStickerView(sticker: sticker, size: 68)
                 .accessibilityIdentifier("feed-comment-selected-sticker")
-            Text(sticker.title).font(.subheadline).foregroundStyle(.secondary)
+            Text(copy.sticker(sticker)).font(.subheadline).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             Button {
                 var updated = draft; updated.sticker = nil
                 saveAttachmentChange(updated)
             } label: { accessorySymbol("xmark.circle") }
                 .buttonStyle(.plain).disabled(isBusy)
-                .accessibilityLabel("Убрать стикер")
+                .accessibilityLabel(copy.text("Убрать стикер", "Remove sticker"))
                 .accessibilityIdentifier("feed-comment-sticker-remove")
         }
     }
@@ -180,7 +317,7 @@ struct FeedCommentComposerView: View {
             defer { isBusy = false }
             if await store.saveCommentDraft(updated), draft.id == updated.id, !Task.isCancelled {
                 // Keep any text typed while the file transaction suspended.
-                draft.media = updated.media; draft.sticker = updated.sticker
+                draft.media = updated.media; draft.sticker = updated.sticker; draft.voice = updated.voice
             }
         }
     }
@@ -220,13 +357,13 @@ struct FeedCommentComposerView: View {
                     return
                 }
                 var updated = draft
-                updated.sticker = nil; updated.media.append(media)
+                updated.sticker = nil; updated.voice = nil; updated.media.append(media)
                 guard await store.saveCommentDraft(updated) else {
                     await store.discardPhoto(media)
                     return
                 }
                 guard !Task.isCancelled, importID == operation, draft.id == draftID else { return }
-                draft.media = updated.media; draft.sticker = nil
+                draft.media = updated.media; draft.sticker = nil; draft.voice = nil
             }
         } catch {
             guard !Task.isCancelled, importID == operation else { return }

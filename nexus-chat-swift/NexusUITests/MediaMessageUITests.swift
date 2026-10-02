@@ -67,6 +67,134 @@ final class MediaMessageUITests: XCTestCase {
         let backEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.30))
         backStart.press(forDuration: 0.05, thenDragTo: backEnd)
         XCTAssertTrue(app.buttons["chat-row-preview-alexandra"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.otherElements["audio-mini-player"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["audio-mini-play"].label, "Продолжить воспроизведение")
+        XCTAssertEqual(app.buttons["audio-mini-rate"].value as? String, "2×")
+    }
+
+    func testVoiceContinuesInMiniPlayerAndReopensTheSamePosition() {
+        let app = launch()
+        let play = app.buttons["message-audio-play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 20))
+        play.tap()
+        XCTAssertTrue(waitUntil { self.elapsedSeconds(in: app) >= 1 })
+        app.buttons["conversation-back-button"].tap()
+
+        let mini = app.otherElements["audio-mini-player"]
+        let miniPlay = app.buttons["audio-mini-play"]
+        let miniOpen = app.buttons["audio-mini-open"]
+        let miniRate = app.buttons["audio-mini-rate"]
+        let miniClose = app.buttons["audio-mini-close"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 8))
+        XCTAssertEqual(miniPlay.label, "Пауза")
+        let leavingPosition = elapsedSeconds(miniOpen.value as? String ?? "")
+        XCTAssertTrue(waitUntil {
+            self.elapsedSeconds(miniOpen.value as? String ?? "") > leavingPosition
+        }, "The same AVPlayer must advance after the conversation is destroyed")
+        miniPlay.tap()
+        XCTAssertTrue(waitUntil { miniPlay.label == "Продолжить воспроизведение" })
+        let pausedPosition = elapsedSeconds(miniOpen.value as? String ?? "")
+        XCTAssertGreaterThan(pausedPosition, 0)
+        for control in [miniPlay, miniOpen, miniRate, miniClose] {
+            XCTAssertTrue(control.isHittable)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44 - 0.01)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44 - 0.01)
+            XCTAssertTrue(app.frame.contains(control.frame))
+        }
+        XCTAssertLessThanOrEqual(miniPlay.frame.maxX, miniOpen.frame.minX + 0.01)
+        XCTAssertLessThanOrEqual(miniOpen.frame.maxX, miniRate.frame.minX + 0.01)
+        XCTAssertLessThanOrEqual(miniRate.frame.maxX, miniClose.frame.minX + 0.01)
+        assertMiniPlayerIsAboveChatListHeader(in: app)
+        miniRate.tap()
+        XCTAssertEqual(miniRate.value as? String, "1.5×")
+        keepScreenshot(app, name: "Retained voice in the shell mini-player")
+
+        miniOpen.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        XCTAssertEqual(play.label, "Воспроизвести")
+        XCTAssertEqual(app.buttons["message-audio-rate"].value as? String, "1.5×")
+        XCTAssertEqual(elapsedSeconds(in: app), pausedPosition,
+                       "Reopening must reuse the paused item and its position")
+        play.tap()
+        XCTAssertTrue(waitUntil { self.elapsedSeconds(in: app) > pausedPosition })
+        app.buttons["conversation-back-button"].tap()
+        XCTAssertTrue(mini.waitForExistence(timeout: 8))
+        XCTAssertEqual(miniPlay.label, "Пауза")
+        assertMiniPlayerIsAboveChatListHeader(in: app)
+        miniClose.tap()
+        XCTAssertTrue(mini.waitForNonExistence(timeout: 5))
+        app.buttons["chat-row-preview-alexandra"].tap()
+        XCTAssertTrue(play.waitForExistence(timeout: 8))
+        XCTAssertEqual(play.label, "Воспроизвести")
+        XCTAssertEqual(app.staticTexts["message-audio-duration"].label, "0:30")
+        XCTAssertEqual(app.buttons["message-audio-rate"].value as? String, "1×")
+    }
+
+    func testStartingVideoPausesRetainedVoiceInsteadOfOverlappingIt() {
+        let app = launch(dark: true)
+        let audio = app.buttons["message-audio-play"]
+        let video = app.buttons["message-video-note-play"]
+        XCTAssertTrue(audio.waitForExistence(timeout: 20))
+        XCTAssertTrue(video.waitForExistence(timeout: 10))
+        audio.tap()
+        XCTAssertTrue(waitUntil { self.elapsedSeconds(in: app) > 0 })
+        video.tap()
+        XCTAssertTrue(waitUntil { self.progress(of: video) > 0 })
+        XCTAssertEqual(audio.label, "Воспроизвести")
+        audio.tap()
+        XCTAssertTrue(waitUntil { audio.label == "Пауза" })
+        XCTAssertEqual(video.label, "Воспроизвести видеокружок")
+        app.buttons["conversation-back-button"].tap()
+        XCTAssertTrue(app.otherElements["audio-mini-player"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["audio-mini-play"].label, "Пауза")
+        app.buttons["audio-mini-close"].tap()
+    }
+
+    func testCommentRecordingPausesRetainedVoiceAndAllowsExplicitResume() {
+        let app = launch()
+        let voice = app.buttons["message-audio-play"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 20))
+        voice.tap()
+        XCTAssertTrue(waitUntil { self.elapsedSeconds(in: app) >= 1 })
+        app.buttons["conversation-back-button"].tap()
+        let miniPlay = app.buttons["audio-mini-play"]
+        let miniOpen = app.buttons["audio-mini-open"]
+        XCTAssertTrue(miniPlay.waitForExistence(timeout: 8))
+        XCTAssertEqual(miniPlay.label, "Пауза")
+
+        app.tabBars.buttons["Лента"].tap()
+        let post = app.buttons["feed-post-open-local-post-001"]
+        XCTAssertTrue(post.waitForExistence(timeout: 8))
+        XCTAssertTrue(post.isHittable)
+        post.tap()
+        let microphone = app.buttons["feed-comment-microphone"]
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        microphone.tap()
+        allowMicrophoneIfRequested(in: app)
+        let stop = app.buttons["feed-comment-record-stop"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil {
+            let elapsed = app.staticTexts["feed-comment-record-elapsed"]
+            return stop.isEnabled && elapsed.exists
+                && !["0:00 / 2:00", "0:01 / 2:00"].contains(elapsed.label)
+        }, "The comment must acquire the microphone and record real audio")
+        stop.tap()
+        XCTAssertTrue(app.otherElements["feed-comment-selected-voice"].waitForExistence(timeout: 10))
+        let close = app.buttons["feed-detail-close"]
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+
+        XCTAssertTrue(miniPlay.waitForExistence(timeout: 5))
+        XCTAssertEqual(miniPlay.label, "Продолжить воспроизведение")
+        let pausedPosition = elapsedSeconds(miniOpen.value as? String ?? "")
+        XCTAssertGreaterThan(pausedPosition, 0)
+        XCTAssertLessThan(pausedPosition, 30,
+                          "The recording must interrupt the track before its natural end")
+        miniPlay.tap()
+        XCTAssertTrue(waitUntil {
+            self.elapsedSeconds(miniOpen.value as? String ?? "") > pausedPosition
+        }, "Explicit resume must continue the same retained voice after recording")
+        app.buttons["audio-mini-close"].tap()
     }
 
     func testLocalVideoNotePlaysMutesAndReopensPaused() {
@@ -120,6 +248,44 @@ final class MediaMessageUITests: XCTestCase {
         XCTAssertTrue(waitUntil { self.progress(of: play) > 0 })
     }
 
+    private func assertMiniPlayerIsAboveChatListHeader(
+        in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let mini = app.otherElements["audio-mini-player"]
+        // The stories toggle is the real title button. Its child Text may be
+        // merged into that button by accessibility, so inspect the control.
+        let headerControls = [
+            app.buttons["chat-list-stories-toggle"],
+            app.buttons["Изм."],
+            app.buttons["Новое сообщение или контакт"],
+        ]
+        for control in headerControls {
+            XCTAssertTrue(control.waitForExistence(timeout: 5), file: file, line: line)
+            XCTAssertTrue(control.isHittable, file: file, line: line)
+            XCTAssertTrue(app.frame.contains(control.frame), file: file, line: line)
+            XCTAssertLessThanOrEqual(
+                mini.frame.maxY, control.frame.minY + 0.01,
+                "The mini-player must occupy its own row above the chat title and actions",
+                file: file, line: line
+            )
+        }
+    }
+
+    private func allowMicrophoneIfRequested(in app: XCUIApplication) {
+        for owner in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
+            let alert = owner.alerts.firstMatch
+            guard alert.waitForExistence(timeout: 1) else { continue }
+            let microphone = alert.staticTexts.matching(NSPredicate(
+                format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "микрофон", "microphone"
+            )).firstMatch
+            guard microphone.exists else { continue }
+            for label in ["Разрешить", "Allow", "OK", "ОК"] where alert.buttons[label].exists {
+                alert.buttons[label].tap()
+                return
+            }
+        }
+    }
+
     private func launch(dark: Bool = false, unavailable: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -150,8 +316,11 @@ final class MediaMessageUITests: XCTestCase {
     }
 
     private func elapsedSeconds(in app: XCUIApplication) -> Int {
-        let value = app.staticTexts["message-audio-duration"].label
-            .split(separator: " ").first ?? ""
+        elapsedSeconds(app.staticTexts["message-audio-duration"].label)
+    }
+
+    private func elapsedSeconds(_ label: String) -> Int {
+        let value = label.split(separator: " ").first ?? ""
         let parts = value.split(separator: ":").compactMap { Int($0) }
         return parts.count == 2 ? parts[0] * 60 + parts[1] : -1
     }

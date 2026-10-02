@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 /// A local-only account store. All file I/O stays on this actor; failed writes
 /// leave the previous in-memory and on-disk snapshots intact.
@@ -138,10 +139,12 @@ public actor LocalFeedRepository: FeedRepository {
                 document.posts[i].isRemoved = true
                 document.posts[i].deletedAt = Date()
                 let candidates = document.posts[i].media
-                    + document.posts[i].comments.flatMap(\.media)
-                    + (document.commentDrafts?[id]?.media ?? [])
+                    + document.posts[i].comments.flatMap(\.ownedMedia)
+                    + (document.commentDrafts?[id]?.ownedMedia ?? [])
                 document.posts[i].media = []
-                for c in document.posts[i].comments.indices { document.posts[i].comments[c].media = [] }
+                for c in document.posts[i].comments.indices {
+                    document.posts[i].comments[c].media = []; document.posts[i].comments[c].voice = nil
+                }
                 document.commentDrafts?.removeValue(forKey: id)
                 mediaToDelete = removeUnreferenced(candidates, document: &document)
                 audit(&document, postID: id, action: "post.deleted", note: "")
@@ -285,7 +288,7 @@ public actor LocalFeedRepository: FeedRepository {
         }
         try validateComment(draft, document: document, submitting: false)
         var drafts = document.commentDrafts ?? [:]
-        let previous = drafts[draft.postID]?.media ?? []
+        let previous = drafts[draft.postID]?.ownedMedia ?? []
         if draft.isEmpty {
             drafts.removeValue(forKey: draft.postID)
         } else {
@@ -307,7 +310,7 @@ public actor LocalFeedRepository: FeedRepository {
         if let existing = document.posts.lazy.flatMap(\.comments).first(where: { $0.id == draft.id }) {
             guard existing.postID == draft.postID, existing.author.id == context.userID,
                   existing.body == draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
-                  existing.media == draft.media, existing.sticker == draft.sticker else {
+                  existing.media == draft.media, existing.sticker == draft.sticker, existing.voice == draft.voice else {
                 throw FeedError.invalidInput("Этот комментарий уже отправлен с другим содержимым.")
             }
             return []
@@ -318,10 +321,10 @@ public actor LocalFeedRepository: FeedRepository {
         }
         document.posts[index].comments.append(FeedComment(
             id: draft.id, postID: draft.postID, author: currentAuthor,
-            body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines), media: draft.media, sticker: draft.sticker))
+            body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines), media: draft.media, sticker: draft.sticker, voice: draft.voice))
         var candidates: [FeedMedia] = []
         if document.commentDrafts?[draft.postID]?.id == draft.id {
-            candidates = document.commentDrafts?[draft.postID]?.media ?? []
+            candidates = document.commentDrafts?[draft.postID]?.ownedMedia ?? []
             document.commentDrafts?.removeValue(forKey: draft.postID)
         }
         return removeUnreferenced(candidates, document: &document)
@@ -334,12 +337,24 @@ public actor LocalFeedRepository: FeedRepository {
         _ = try validatedText(draft.body, maximum: FeedCommentLimits.maximumTextLength, required: false)
         guard draft.media.count <= FeedCommentLimits.maximumPhotoCount,
               Set(draft.media.map(\.id)).count == draft.media.count,
-              draft.sticker == nil || draft.media.isEmpty else {
+              (draft.sticker == nil || draft.media.isEmpty),
+              draft.voice == nil || (draft.media.isEmpty && draft.sticker == nil) else {
             throw FeedError.invalidInput("Добавьте до 4 фотографий или один стикер.")
         }
         for media in draft.media {
-            guard document.media.contains(media) else { throw FeedError.permissionDenied }
+            guard ["jpg", "png"].contains(URL(fileURLWithPath: media.relativePath).pathExtension),
+                  document.media.contains(media) else { throw FeedError.permissionDenied }
             _ = try mediaURL(media)
+        }
+        if let voice = draft.voice {
+            guard voice.duration.isFinite, voice.duration > 0,
+                  voice.duration <= FeedCommentLimits.maximumVoiceSeconds + 0.25,
+                  voice.media.byteCount <= FeedCommentLimits.maximumVoiceBytes,
+                  voice.media.relativePath == voice.id + ".m4a",
+                  voice.waveform.count <= FeedCommentLimits.maximumWaveformSamples,
+                  voice.waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
+                  document.media.contains(voice.media) else { throw FeedError.permissionDenied }
+            _ = try mediaURL(voice.media)
         }
         if submitting, draft.isEmpty { throw FeedError.invalidInput("Добавьте текст, фотографию или стикер.") }
     }
@@ -384,6 +399,38 @@ public actor LocalFeedRepository: FeedRepository {
         do { try commit(document) }
         catch { try? FileManager.default.removeItem(at: url); throw error }
         return media
+    }
+
+    public func importVoice(data: Data, waveform: [Double]) throws -> FeedCommentVoice {
+        var document = try load()
+        guard !data.isEmpty, data.count <= FeedCommentLimits.maximumVoiceBytes,
+              waveform.count <= FeedCommentLimits.maximumWaveformSamples,
+              waveform.allSatisfy({ $0.isFinite && (0...1).contains($0) }),
+              document.media.reduce(0, { $0 + $1.byteCount }) + data.count <= 256 * 1024 * 1024
+        else { throw FeedError.invalidInput("Voice recording exceeds the local storage limits.") }
+        let id = UUID().uuidString
+        let media = FeedMedia(id: id, relativePath: id + ".m4a", width: 0, height: 0, byteCount: data.count)
+        let url = try ownedURL(media)
+        do {
+            try data.write(to: url, options: .atomic)
+            // Inspect actual audio, not a caller-supplied duration or MIME hint.
+            let audio = try AVAudioFile(forReading: url)
+            let duration = Double(audio.length) / audio.processingFormat.sampleRate
+            guard duration.isFinite, duration > 0,
+                  duration <= FeedCommentLimits.maximumVoiceSeconds + 0.25,
+                  audio.fileFormat.channelCount == 1,
+                  audio.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC
+            else { throw FeedError.invalidInput("Record up to 2 minutes of mono AAC audio.") }
+            let voice = FeedCommentVoice(media: media, duration: duration, waveform: waveform)
+            document.media.append(media)
+            try commit(document)
+            return voice
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            if let error = error as? FeedError { throw error }
+            if error is CancellationError { throw CancellationError() }
+            throw FeedError.invalidInput("The voice recording could not be read.")
+        }
     }
 
     public func mediaURL(_ media: FeedMedia) throws -> URL {
@@ -434,8 +481,8 @@ public actor LocalFeedRepository: FeedRepository {
                         document.posts[index].media = []
                         releasedTombstoneMedia = true
                     }
-                    for c in document.posts[index].comments.indices where !document.posts[index].comments[c].media.isEmpty {
-                        document.posts[index].comments[c].media = []
+                    for c in document.posts[index].comments.indices where !document.posts[index].comments[c].ownedMedia.isEmpty {
+                        document.posts[index].comments[c].media = []; document.posts[index].comments[c].voice = nil
                         releasedTombstoneMedia = true
                     }
                     if document.commentDrafts?.removeValue(forKey: document.posts[index].id) != nil {
@@ -485,7 +532,7 @@ public actor LocalFeedRepository: FeedRepository {
 
     private func ownedURL(_ media: FeedMedia) throws -> URL {
         guard UUID(uuidString: media.id) != nil,
-              media.relativePath == media.id + ".jpg" || media.relativePath == media.id + ".png"
+              media.relativePath == media.id + ".jpg" || media.relativePath == media.id + ".png" || media.relativePath == media.id + ".m4a"
         else { throw FeedError.permissionDenied }
         let root = directoryURL.appendingPathComponent("media", isDirectory: true).standardizedFileURL
         let url = root.appendingPathComponent(media.relativePath).standardizedFileURL
@@ -504,7 +551,8 @@ public actor LocalFeedRepository: FeedRepository {
               Set(draft.media.map(\.id)).count == draft.media.count
         else { throw FeedError.invalidInput("Не больше 5 тем и 6 фотографий.") }
         for media in draft.media {
-            guard document.media.contains(media) else { throw FeedError.permissionDenied }
+            guard ["jpg", "png"].contains(URL(fileURLWithPath: media.relativePath).pathExtension),
+                  document.media.contains(media) else { throw FeedError.permissionDenied }
             _ = try mediaURL(media)
         }
         if let community = draft.community,
@@ -580,9 +628,9 @@ public actor LocalFeedRepository: FeedRepository {
 
     private func removeUnreferenced(_ candidates: [FeedMedia], document: inout Document) -> [FeedMedia] {
         let referenced = Set(document.posts.flatMap(\.media).map(\.id))
-            .union(document.posts.flatMap(\.comments).flatMap(\.media).map(\.id))
+            .union(document.posts.flatMap(\.comments).flatMap(\.ownedMedia).map(\.id))
             .union(document.snapshot.draft.media.map(\.id))
-            .union((document.commentDrafts ?? [:]).values.flatMap(\.media).map(\.id))
+            .union((document.commentDrafts ?? [:]).values.flatMap(\.ownedMedia).map(\.id))
         let garbage = candidates.filter { !referenced.contains($0.id) && document.media.contains($0) }
         let ids = Set(garbage.map(\.id))
         document.media.removeAll { ids.contains($0.id) }

@@ -5,6 +5,114 @@ import Testing
 @Suite("Feed presentation concurrency", .serialized)
 @MainActor
 struct NexusFeedStoreTests {
+    @Test("Detached search preserves the main query, paginated window and reading position")
+    func searchProjectionKeepsMainWindow() async throws {
+        let fixture = try FeedTestFixture(count: 60); defer { fixture.remove() }
+        let store = NexusFeedStore(repository: fixture.repository(), pageSize: 7)
+        defer { store.revoke() }
+        await store.refresh(); await store.loadMore(); await store.loadMore()
+        let initial = store.posts
+        let anchor = initial[15].id
+        store.scrollAnchorID = anchor
+        let search = store.searchProjection()
+        #expect(search !== store && search === store.searchProjection())
+        search.setSearch("Заметка 3")
+        await search.refresh()
+        #expect(!search.posts.isEmpty && search.posts.allSatisfy { $0.title.contains("Заметка 3") })
+        search.scrollAnchorID = search.posts.last?.id
+        await search.loadMore()
+        #expect(store.mode == .forYou && store.category == nil && store.searchText.isEmpty)
+        #expect(store.posts == initial && store.scrollAnchorID == anchor && store.hasMore)
+        await store.loadMore()
+        #expect(store.posts.count == 28 && Array(store.posts.prefix(21)) == initial)
+        #expect(store.scrollAnchorID == anchor)
+    }
+
+    @Test("Search mutations update main canonical posts without collapsing its reading window")
+    func searchMutationsUpdateMainWindow() async throws {
+        let fixture = try FeedTestFixture(count: 60); defer { fixture.remove() }
+        let repository = HoldingFeedRepository(base: fixture.repository())
+        let store = NexusFeedStore(repository: repository, pageSize: 7)
+        defer { store.revoke() }
+        await store.refresh(); await store.loadMore(); await store.loadMore()
+        let initial = store.posts.map(\.id)
+        let anchor = initial[15]
+        store.scrollAnchorID = anchor
+        let search = store.searchProjection()
+        search.setSearch("Заметка")
+        await search.refresh()
+        let reads = await repository.postReadCount
+        await search.perform(.setLike(postID: anchor, value: true))
+        #expect(await repository.postReadCount == reads + 1)
+        #expect(store.posts.map(\.id) == initial && store.scrollAnchorID == anchor)
+        #expect(store.posts.first { $0.id == anchor }?.isLiked == true)
+        await search.perform(.setHidden(postID: "post-0", value: true))
+        #expect(store.posts.count == 21 && store.scrollAnchorID == anchor)
+        #expect(!store.posts.contains { $0.id == "post-0" } && store.searchText.isEmpty)
+        #expect(store.contentRevision == 2)
+    }
+
+    @Test("Main mutations and publishing keep an already opened search projection current")
+    func mainMutationsUpdateCachedSearch() async throws {
+        let fixture = try FeedTestFixture(count: 24); defer { fixture.remove() }
+        let store = NexusFeedStore(repository: fixture.repository(), pageSize: 7)
+        defer { store.revoke() }
+        await store.refresh()
+        let search = store.searchProjection()
+        search.setSearch("Заметка")
+        await search.refresh(); await search.loadMore()
+        search.scrollAnchorID = "post-8"
+        await store.perform(.setSaved(postID: "post-8", value: true))
+        #expect(search.post(id: "post-8")?.isSaved == true && search.posts.count == 14)
+        #expect(await store.publish(FeedDraft(title: "Заметка новая", body: "Новая публикация")))
+        let publishedID = try #require(store.selectedPost?.id)
+        let reopenedSearch = store.searchProjection()
+        reopenedSearch.start()
+        #expect(reopenedSearch === search && search.searchText == "Заметка")
+        #expect(search.posts.contains { $0.id == publishedID } && search.posts.count == 14)
+        #expect(search.scrollAnchorID == "post-8" && search.contentRevision == 2)
+    }
+
+    @Test("Parent revocation joins a suspended search query and permanently retires retained search views")
+    func parentRevokesSearchQuery() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let repository = HoldingFeedRepository(base: fixture.repository(), holdPage: true)
+        let store = NexusFeedStore(repository: repository)
+        let search = store.searchProjection()
+        search.start()
+        #expect(await eventually { await repository.waitingForPage })
+        let barrier = store.beginRevocationBarrier()
+        var joined = false
+        let join = Task { await barrier.value; joined = true }
+        #expect(store.isRevoked && search.isRevoked && !joined)
+        await repository.releasePage(); await join.value
+        #expect(joined && search.posts.isEmpty && store.posts.isEmpty)
+        await search.refresh()
+        #expect(!(await search.publish(FeedDraft(body: "After account logout"))))
+        #expect(search.posts.isEmpty && store.searchProjection().isRevoked)
+    }
+
+    @Test("Parent account barrier also joins a search import and its orphan cleanup")
+    func parentBarrierJoinsSearchMediaCleanup() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let repository = HoldingFeedRepository(base: fixture.repository(), holdImport: true, holdDiscard: true)
+        let store = NexusFeedStore(repository: repository)
+        let search = store.searchProjection()
+        let importing = Task { await search.importPhoto(data: fixture.jpeg, width: 1, height: 1) }
+        #expect(await eventually { await repository.waitingForImport })
+        let media = try #require(await repository.lastImportedMedia)
+        let file = try await repository.base.mediaURL(media)
+        let barrier = store.beginRevocationBarrier()
+        var joined = false
+        let join = Task { await barrier.value; joined = true }
+        await repository.releaseImport()
+        #expect(await eventually { await repository.waitingForDiscard })
+        #expect(!joined && FileManager.default.fileExists(atPath: file.path))
+        await repository.releaseDiscard(); await join.value
+        #expect(await importing.value == nil)
+        #expect(joined && !FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test("Late results from the previous search cannot replace the selected query")
     func staleSearchCannotWin() async throws {
         let fixture = try FeedTestFixture(); defer { fixture.remove() }
@@ -156,6 +264,29 @@ struct NexusFeedStoreTests {
         #expect(await store.importPhoto(data: fixture.jpeg, width: 1, height: 1) == nil)
     }
 
+    @Test("Voice import revocation waits for orphan cleanup and cannot deliver a recording to a retired account")
+    func voiceRevocationWaitsForCleanup() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let repository = HoldingFeedRepository(base: fixture.repository(), holdImport: true, holdDiscard: true)
+        let store = NexusFeedStore(repository: repository)
+        let bytes = try feedTestVoiceData()
+        let importing = Task { await store.importVoice(data: bytes, waveform: [0.3]) }
+        #expect(await eventually { await repository.waitingForImport })
+        let media = try #require(await repository.lastImportedMedia)
+        let file = try await repository.base.mediaURL(media)
+        let barrier = store.beginRevocationBarrier()
+        #expect(store.isRevoked)
+        var finished = false
+        let joined = Task { await barrier.value; finished = true }
+        await repository.releaseImport()
+        #expect(await eventually { await repository.waitingForDiscard })
+        #expect(!finished && FileManager.default.fileExists(atPath: file.path))
+        await repository.releaseDiscard(); await joined.value
+        #expect(await importing.value == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(await store.importVoice(data: bytes, waveform: []) == nil)
+    }
+
     @Test("Following, editing and curating preserve a later loaded window and a like reads only its affected post")
     func mutationsPreserveWindowAndBoundedReads() async throws {
         let fixture = try FeedTestFixture(count: 60); defer { fixture.remove() }
@@ -276,6 +407,12 @@ private actor HoldingFeedRepository: FeedRepository {
         lastImportedMedia = media
         if holdImport { holdImport = false; await withCheckedContinuation { importGate = $0 } }
         return media
+    }
+    func importVoice(data: Data, waveform: [Double]) async throws -> FeedCommentVoice {
+        let voice = try await base.importVoice(data: data, waveform: waveform)
+        lastImportedMedia = voice.media
+        if holdImport { holdImport = false; await withCheckedContinuation { importGate = $0 } }
+        return voice
     }
     func mediaURL(_ media: FeedMedia) async throws -> URL { try await base.mediaURL(media) }
     func discardUnreferencedMedia(_ media: FeedMedia) async throws {

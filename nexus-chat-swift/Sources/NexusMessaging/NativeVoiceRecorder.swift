@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NexusDesignSystem
 import Observation
 
 struct RecordedVoiceDraft: Sendable {
@@ -24,8 +25,17 @@ final class NativeVoiceRecorder: NSObject, AVAudioRecorderDelegate {
     @ObservationIgnored private var fileURL: URL?
     @ObservationIgnored private var startGeneration: UInt64 = 0
     @ObservationIgnored private var isStoppingIntentionally = false
+    @ObservationIgnored private var ownsAudioSession = false
+    @ObservationIgnored private var audioFocus: NexusAudioFocusCoordinator?
+    @ObservationIgnored private let focusToken = NexusAudioFocusCoordinator.Token()
+    @ObservationIgnored private let permissionRequest: (@MainActor () async -> Bool)?
 
-    func start() async {
+    init(requestPermission: (@MainActor () async -> Bool)? = nil) {
+        self.permissionRequest = requestPermission
+        super.init()
+    }
+
+    func start(audioFocus: NexusAudioFocusCoordinator? = nil) async {
         guard !isPreparing, !isRecording else { return }
         startGeneration &+= 1
         let generation = startGeneration
@@ -34,9 +44,17 @@ final class NativeVoiceRecorder: NSObject, AVAudioRecorderDelegate {
         defer {
             if generation == startGeneration {
                 isPreparing = false
+                if !isRecording { releaseAudioOwnership() }
             }
         }
 
+        self.audioFocus = audioFocus
+        // A call/lock may take focus while permission is suspended. Register
+        // before that suspension so cancellation invalidates this generation.
+        audioFocus?.activate(focusToken) { [weak self] in
+            self?.cancel()
+            self?.errorMessage = "Запись была прервана"
+        }
         let permissionGranted = await requestPermission()
         guard generation == startGeneration, !Task.isCancelled else { return }
         guard permissionGranted else {
@@ -53,6 +71,7 @@ final class NativeVoiceRecorder: NSObject, AVAudioRecorderDelegate {
                 options: [.defaultToSpeaker, .allowBluetoothHFP]
             )
             try session.setActive(true)
+            ownsAudioSession = true
             #endif
 
             let target = try AttachmentDraftStager.makeVoiceDraftURL()
@@ -197,6 +216,7 @@ final class NativeVoiceRecorder: NSObject, AVAudioRecorderDelegate {
     }
 
     private func requestPermission() async -> Bool {
+        if let permissionRequest { return await permissionRequest() }
         #if os(iOS)
         return await withCheckedContinuation { continuation in
             AVAudioApplication.requestRecordPermission { granted in
@@ -250,12 +270,23 @@ final class NativeVoiceRecorder: NSObject, AVAudioRecorderDelegate {
             AttachmentDraftStager.discardOwnedFile(at: fileURL)
         }
         fileURL = nil
+        releaseAudioOwnership()
+    }
+
+    private func releaseAudioOwnership() {
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(
-            false,
-            options: .notifyOthersOnDeactivation
-        )
+        let session = AVAudioSession.sharedInstance()
+        // The system call may already own playAndRecord with another mode.
+        // Cleanup must not deactivate that newer session after interruption.
+        if ownsAudioSession, session.category == .playAndRecord,
+           session.mode == .spokenAudio,
+           session.categoryOptions == [.defaultToSpeaker, .allowBluetoothHFP] {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
         #endif
+        ownsAudioSession = false
+        audioFocus?.deactivate(focusToken)
+        audioFocus = nil
     }
 
     private func normalizedWaveform(_ values: [Double]) -> [Double] {

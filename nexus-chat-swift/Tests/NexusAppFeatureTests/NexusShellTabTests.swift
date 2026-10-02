@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import NexusAppFeature
 
@@ -41,6 +42,15 @@ struct NexusShellTabTests {
         )
         #expect(closed.selection == .chats)
         #expect(closed.lastContent == .chats)
+    }
+
+    @Test("Detached search derives its scope from the visible content tab")
+    func searchUsesTheCurrentTab() {
+        for tab in NexusShellTab.allCases {
+            #expect(NexusShellTabSelectionPolicy.searchScope(lastContent: tab) == tab)
+            #expect(!tab.title(locale: Locale(identifier: "en")).isEmpty)
+        }
+        #expect(NexusShellTabSelectionPolicy.searchScope(lastContent: .search) == .chats)
     }
 
     @Test("Search returns to the exact previously selected content tab")

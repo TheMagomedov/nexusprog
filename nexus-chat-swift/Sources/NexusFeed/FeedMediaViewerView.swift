@@ -4,6 +4,8 @@ import SwiftUI
 /// A separate reading surface preserves the entire photo. Scrolling cards keep
 /// their cropped preview, while this view uses bounded 1,600-pixel thumbnails.
 struct FeedMediaViewerView: View {
+    @Environment(\.locale) private var locale
+    private var copy: FeedCommentCopy { FeedCommentCopy(locale: locale) }
     @Environment(\.dismiss) private var dismiss
     let store: NexusFeedStore
     let media: [FeedMedia]
@@ -39,11 +41,11 @@ struct FeedMediaViewerView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             }
-            .navigationTitle("Фотография")
+            .navigationTitle(copy.text("Фотография", "Photo"))
             .feedInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Закрыть") { dismiss() }
+                    Button(copy.text("Закрыть", "Close")) { dismiss() }
                         .accessibilityIdentifier("feed-photo-close")
                 }
             }
@@ -61,7 +63,7 @@ struct FeedMediaViewerView: View {
                         FeedMediaTileView(store: store, media: item, contentMode: .fit, maximumPixelSize: 1_600)
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Фотография \(index + 1) из \(media.count)")
+                            .accessibilityLabel(copy.text("Фотография \(index + 1) из \(media.count)", "Photo \(index + 1) of \(media.count)"))
                             .accessibilityAddTraits(.isImage)
                             .accessibilityIdentifier("feed-photo-page-\(item.id)")
                             .id(item.id)
@@ -78,16 +80,16 @@ struct FeedMediaViewerView: View {
 
     private var pageControls: some View {
         HStack(spacing: 16) {
-            FeedIconButton(title: "Предыдущая фотография", symbol: "chevron.left", identifier: "feed-photo-previous") {
+            FeedIconButton(title: copy.text("Предыдущая фотография", "Previous photo"), symbol: "chevron.left", identifier: "feed-photo-previous") {
                 moveSelection(by: -1)
             }
             .disabled(selectedIndex == 0)
-            Text("\(selectedIndex + 1) из \(media.count)")
+            Text(copy.text("\(selectedIndex + 1) из \(media.count)", "\(selectedIndex + 1) of \(media.count)"))
                 .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("feed-photo-position")
-            FeedIconButton(title: "Следующая фотография", symbol: "chevron.right", identifier: "feed-photo-next") {
+            FeedIconButton(title: copy.text("Следующая фотография", "Next photo"), symbol: "chevron.right", identifier: "feed-photo-next") {
                 moveSelection(by: 1)
             }
             .disabled(selectedIndex >= media.count - 1)
@@ -105,6 +107,7 @@ struct FeedMediaViewerView: View {
             .textSelection(.enabled)
             .padding(.vertical, 4)
         }
+        .accessibilityLabel(copy.text("Подпись к фотографии", "Photo caption"))
         .accessibilityIdentifier("feed-photo-caption")
     }
 

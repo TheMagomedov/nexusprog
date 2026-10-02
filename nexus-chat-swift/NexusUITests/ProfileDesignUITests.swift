@@ -1,7 +1,101 @@
 import XCTest
+import UIKit
 
 @MainActor
 final class ProfileDesignUITests: XCTestCase {
+    func testInAppThemeChangesTheShellAndSurvivesRelaunch() {
+        let app = launchProfile(prefersLight: true)
+        openAppearance(in: app)
+        assertSelectedAppearance("light", in: app)
+        assertChatCanvas(in: app, isDark: false, stage: "Theme — initial light shell")
+
+        openAppearance(in: app)
+        app.buttons["appearance.theme.dark"].tap()
+        assertSelectedAppearance("dark", in: app)
+        assertChatCanvas(in: app, isDark: true, stage: "Theme — in-app dark shell")
+
+        // Reuse the exact isolated run and its normal preference store. The
+        // original light seed must not overwrite the saved dark selection.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(identified("settings-scroll", in: app).waitForExistence(timeout: 10))
+        openAppearance(in: app)
+        assertSelectedAppearance("dark", in: app)
+        assertChatCanvas(in: app, isDark: true, stage: "Theme — dark persists after relaunch")
+
+        openAppearance(in: app)
+        app.buttons["appearance.theme.light"].tap()
+        assertSelectedAppearance("light", in: app)
+        assertChatCanvas(in: app, isDark: false, stage: "Theme — in-app return to light")
+
+        // An absent light seed would initialize a fresh run to dark. Keeping
+        // this run ID proves the light result comes from saved preferences.
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "--nexus-ui-preview-light" }
+        app.launch()
+        XCTAssertTrue(identified("settings-scroll", in: app).waitForExistence(timeout: 10))
+        openAppearance(in: app)
+        assertSelectedAppearance("light", in: app)
+        assertChatCanvas(in: app, isDark: false, stage: "Theme — light persists after relaunch")
+    }
+
+    func testInAppLanguageChangesTheSettingsHomeAndAppearance() {
+        let app = launchProfile(prefersLight: true)
+        let language = app.buttons["settings.language.open"]
+        revealPreference(language, scrollID: "settings-scroll", in: app)
+        language.tap()
+        let english = app.buttons["profile-language-en"]
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(english.frame.height, 44)
+        english.tap()
+        XCTAssertTrue(app.navigationBars["Language"].waitForExistence(timeout: 5))
+        XCTAssertTrue(english.isSelected)
+        app.navigationBars.buttons.firstMatch.tap()
+
+        XCTAssertTrue(language.waitForExistence(timeout: 5))
+        XCTAssertTrue(language.label.contains("Language"))
+        let appearance = app.buttons["settings.appearance.open"]
+        revealPreference(appearance, scrollID: "settings-scroll", in: app)
+        XCTAssertTrue(appearance.label.contains("Appearance"))
+        appearance.tap()
+        XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 5))
+        let light = app.buttons["appearance.theme.light"]
+        XCTAssertTrue(light.waitForExistence(timeout: 5))
+        XCTAssertTrue(light.label.contains("Light"))
+        XCTAssertGreaterThanOrEqual(light.frame.height, 44)
+        attachScreenshot(app, name: "In-app English — appearance and account settings")
+    }
+
+    func testStorageSummaryAndClearConfirmationAtAccessibilityTextSize() {
+        let app = launchProfile(prefersLight: true, accessibilityText: true)
+        let storage = app.buttons["settings.storage.open"]
+        revealPreference(storage, scrollID: "settings-scroll", in: app)
+        storage.tap()
+        let total = identified("profile-storage-total", in: app)
+        XCTAssertTrue(total.waitForExistence(timeout: 5))
+        assertInsideWindow(total, in: app)
+        let initialTotal = total.label
+        XCTAssertFalse(initialTotal.isEmpty)
+        let category = identified("profile-storage-category-messageCache", in: app)
+        revealPreference(category, scrollID: "profile-storage-scroll", in: app)
+        XCTAssertTrue(category.label.contains("Кэш сообщений"))
+        assertInsideWindow(category, in: app)
+        let clear = app.buttons["profile-storage-clear-messageCache"]
+        XCTAssertTrue(clear.isHittable)
+        XCTAssertGreaterThanOrEqual(clear.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+
+        let clearAll = app.buttons["profile-storage-clear-all"]
+        revealPreference(clearAll, scrollID: "profile-storage-scroll", in: app)
+        clearAll.tap()
+        let confirmation = app.alerts["Очистить доступные категории?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Отмена"].tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(total.label, initialTotal, "Cancelling must preserve the measured snapshot")
+        attachScreenshot(app, name: "Storage categories — accessible controls and cancelled cleanup")
+    }
+
     func testProfileEditorKeepsFieldLabelsAndCancelDiscardsChanges() {
         let app = launchProfile(prefersLight: true)
         openEditor(in: app)
@@ -129,6 +223,82 @@ final class ProfileDesignUITests: XCTestCase {
         XCTAssertTrue(app.buttons["profile-editor-cancel"].waitForExistence(timeout: 5))
     }
 
+    private func openAppearance(in app: XCUIApplication) {
+        let appearance = app.buttons["settings.appearance.open"]
+        revealPreference(appearance, scrollID: "settings-scroll", in: app)
+        appearance.tap()
+        XCTAssertTrue(app.navigationBars["Оформление"].waitForExistence(timeout: 5))
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true AND enabled == true"),
+            object: app.buttons["appearance.theme.dark"]
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+    }
+
+    private func assertSelectedAppearance(_ value: String, in app: XCUIApplication) {
+        let selected = app.buttons["appearance.theme.\(value)"]
+        let settled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND isSelected == true AND enabled == true"),
+            object: selected
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+        XCTAssertFalse(app.buttons["appearance.theme.\(value == "dark" ? "light" : "dark")"].isSelected)
+    }
+
+    /// Verify the rendered palette outside Appearance. Selection flags alone
+    /// would still pass if that screen locally forced its own color scheme.
+    private func assertChatCanvas(in app: XCUIApplication, isDark: Bool, stage: String) {
+        app.navigationBars.buttons.firstMatch.tap()
+        let chats = app.tabBars.buttons["Чаты"]
+        XCTAssertTrue(chats.waitForExistence(timeout: 5))
+        XCTAssertTrue(chats.isHittable)
+        chats.tap()
+        XCTAssertTrue(app.buttons["chat-row-preview-alexandra"].waitForExistence(timeout: 8))
+        var measured: Double?
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            measured = self.chatCanvasLuminance(in: app)
+            guard let measured else { return false }
+            return isDark ? measured < 0.35 : measured > 0.75
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 6), .completed,
+                       "The actual chat canvas must use the selected \(isDark ? "dark" : "light") palette; luminance=\(String(describing: measured))")
+        attachScreenshot(app, name: stage)
+        app.tabBars.buttons["Настройки"].tap()
+        XCTAssertTrue(identified("settings-scroll", in: app).waitForExistence(timeout: 5))
+    }
+
+    private func chatCanvasLuminance(in app: XCUIApplication) -> Double? {
+        guard let image = app.screenshot().image.cgImage,
+              app.frame.width > 0, app.frame.height > 0 else { return nil }
+        let scaleX = CGFloat(image.width) / app.frame.width
+        let scaleY = CGFloat(image.height) / app.frame.height
+        // The unadorned 3...9pt leading gutter is outside row text, avatars
+        // and glass controls. Include many scanlines, not one fragile pixel.
+        let region = CGRect(x: 3 * scaleX, y: app.frame.height * 0.38 * scaleY,
+                            width: 6 * scaleX, height: app.frame.height * 0.18 * scaleY)
+        guard let crop = image.cropping(to: region) else { return nil }
+        let width = 8, height = 24
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = rgba.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                                            | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            return true
+        }
+        guard rendered else { return nil }
+        var sum = 0.0
+        for offset in stride(from: 0, to: rgba.count, by: 4) {
+            let red = Double(rgba[offset]) * 0.2126
+            let green = Double(rgba[offset + 1]) * 0.7152
+            let blue = Double(rgba[offset + 2]) * 0.0722
+            sum += (red + green + blue) / 255.0
+        }
+        return sum / Double(width * height)
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         let scroll = identified("profile-editor-scroll", in: app)
@@ -145,6 +315,22 @@ final class ProfileDesignUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         XCTFail("Profile form field is clipped or unreachable: \(element.identifier)")
+    }
+
+    private func revealPreference(_ element: XCUIElement, scrollID: String, in app: XCUIApplication) {
+        let scroll = identified(scrollID, in: app)
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        for _ in 0..<20 {
+            let viewport = scroll.frame.intersection(app.windows.firstMatch.frame)
+            if element.exists, element.isHittable,
+               element.frame.minY >= viewport.minY + 20,
+               element.frame.maxY <= viewport.maxY - 110 { return }
+            let moveUp = !element.exists || element.frame.maxY > viewport.maxY - 110
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: moveUp ? 0.72 : 0.28))
+                .press(forDuration: 0.05, thenDragTo: scroll.coordinate(
+                    withNormalizedOffset: CGVector(dx: 0.8, dy: moveUp ? 0.4 : 0.6)))
+        }
+        XCTFail("Setting is clipped or unreachable: \(element.identifier)")
     }
 
     private func identified(_ identifier: String, in app: XCUIApplication) -> XCUIElement {

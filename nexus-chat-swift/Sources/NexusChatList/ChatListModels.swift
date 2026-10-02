@@ -17,6 +17,11 @@ public enum ChatListScope: String, CaseIterable, Hashable, Identifiable,
     }
 
     public var isArchived: Bool { self == .archive }
+
+    func title(locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier != "ru" else { return title }
+        return self == .inbox ? "Chats" : "Archive"
+    }
 }
 
 public enum ChatListPhase: Equatable, Sendable {
@@ -61,6 +66,20 @@ public enum ChatListFilter: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    func title(locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier != "ru" else { return title }
+        return switch self {
+        case .all: "All"
+        case .unread: "Unread"
+        case .personal: "Personal"
+        case .communities: "Communities"
+        }
+    }
+
+    func compactTitle(locale: Locale) -> String {
+        locale.language.languageCode?.identifier == "ru" ? compactTitle : title(locale: locale)
+    }
+
     public func includes(_ chat: ChatSummary) -> Bool {
         switch self {
         case .all: true
@@ -97,6 +116,17 @@ enum ChatListSearchCategory: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .chats, .channels, .posts: true
         case .apps, .media: false
+        }
+    }
+
+    func title(locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier != "ru" else { return title }
+        return switch self {
+        case .chats: "Chats"
+        case .channels: "Channels"
+        case .apps: "Apps"
+        case .posts: "Messages"
+        case .media: "Media"
         }
     }
 
@@ -207,6 +237,15 @@ enum ChatListStoryRailPolicy {
     /// transient inset compensation as the visual top so an immediate second
     /// pull is never ignored.
     static let expandedTopTolerance: CGFloat = 36
+
+    /// Compact and expanded avatars cross-fade with complementary opacity.
+    /// There is no invisible dead zone or visual step at the tap-activation
+    /// threshold; geometry is controlled separately by the same pull progress.
+    static func expandedOpacity(for progress: CGFloat) -> CGFloat {
+        guard progress.isFinite else { return 0 }
+        let progress = min(1, max(0, progress))
+        return progress * progress * (3 - 2 * progress)
+    }
 
     static func expansionProgress(for offset: CGFloat) -> CGFloat {
         min(1, max(0, -offset / fullExpansionDistance))
@@ -373,6 +412,12 @@ enum ChatListPresentation {
 
     static func chatCount(_ count: Int) -> String {
         russianCount(max(0, count), forms: ("чат", "чата", "чатов"))
+    }
+
+    static func chatCount(_ count: Int, locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier != "ru" else { return chatCount(count) }
+        let value = max(0, count)
+        return "\(value) \(value == 1 ? "chat" : "chats")"
     }
 
     static func unreadCount(_ count: Int) -> String {

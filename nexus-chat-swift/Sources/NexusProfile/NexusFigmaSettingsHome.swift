@@ -143,6 +143,7 @@ enum ProfileSettingsFigmaMetrics {
 }
 
 struct NexusFigmaSettingsHome<Footer: View>: View {
+  @Environment(\.locale) private var locale
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Bindable private var store: ProfileStore
@@ -342,7 +343,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         showsAvatarPicker = true
       } label: {
         FigmaSettingsRow(
-          title: "Изменить фото профиля",
+          title: ProfileSettingsCopy.text("Изменить фото профиля", "Change profile photo", locale: locale),
           systemImage: "camera",
           tint: NexusColor.textPrimary,
           iconStyle: .plain,
@@ -364,7 +365,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         }
       } label: {
         FigmaSettingsRow(
-          title: "Мой профиль",
+          title: ProfileSettingsCopy.text("Мой профиль", "My profile", locale: locale),
           systemImage: "person.crop.circle.fill",
           tint: Color(red: 1.0, green: 0.19, blue: 0.36)
         )
@@ -378,7 +379,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
       if let openRecentCalls {
         Button(action: openRecentCalls) {
           FigmaSettingsRow(
-            title: "Недавние звонки",
+            title: ProfileSettingsCopy.text("Недавние звонки", "Recent calls", locale: locale),
             systemImage: "phone.fill",
             tint: Color(red: 0.12, green: 0.78, blue: 0.36)
           )
@@ -391,7 +392,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         ActiveSessionsView(store: store)
       } label: {
         FigmaSettingsRow(
-          title: "Устройства",
+          title: ProfileSettingsCopy.text("Устройства", "Devices", locale: locale),
           value: sessionsValue,
           systemImage: "rectangle.stack.fill",
           tint: Color(red: 1.0, green: 0.58, blue: 0.14)
@@ -408,7 +409,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
           NotificationSettingsView(store: notificationSettingsStore)
         } label: {
           FigmaSettingsRow(
-            title: "Уведомления и звуки",
+            title: ProfileSettingsCopy.text("Уведомления и звуки", "Notifications and sounds", locale: locale),
             systemImage: "bell.fill",
             tint: Color(red: 1.0, green: 0.20, blue: 0.28)
           )
@@ -421,7 +422,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         PrivacySettingsView(store: store)
       } label: {
         FigmaSettingsRow(
-          title: "Конфиденциальность",
+          title: ProfileSettingsCopy.text("Конфиденциальность", "Privacy", locale: locale),
           systemImage: "lock.fill",
           tint: Color(red: 0.64, green: 0.65, blue: 0.69)
         )
@@ -433,7 +434,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         ProfileTwoFactorSetupView(store: store)
       } label: {
         FigmaSettingsRow(
-          title: "Двухэтапная проверка",
+          title: ProfileSettingsCopy.text("Двухэтапная проверка", "Two-step verification", locale: locale),
           systemImage: "checkmark.shield.fill",
           tint: Color(red: 0.18, green: 0.72, blue: 0.45)
         )
@@ -445,38 +446,41 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         ProfileDataSettingsView(store: store)
       } label: {
         FigmaSettingsRow(
-          title: "Данные и память",
+          title: ProfileSettingsCopy.text("Данные и память", "Data and storage", locale: locale),
           systemImage: "externaldrive.fill",
           tint: Color(red: 0.22, green: 0.82, blue: 0.38)
         )
       }
       .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.storage.open")
       FigmaSettingsSeparator()
 
       NavigationLink {
         ProfileAppearanceView(store: store)
       } label: {
         FigmaSettingsRow(
-          title: "Оформление",
-          value: store.localPreferences.appearance.title,
+          title: ProfileSettingsCopy.text("Оформление", "Appearance", locale: locale),
+          value: ProfileSettingsCopy.appearance(store.localPreferences.appearance, locale: locale),
           systemImage: "circle.lefthalf.filled",
           tint: Color(red: 0.17, green: 0.64, blue: 0.98)
         )
       }
       .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.appearance.open")
       FigmaSettingsSeparator()
 
       NavigationLink {
         ProfileLanguageView(store: store)
       } label: {
         FigmaSettingsRow(
-          title: "Язык",
+          title: ProfileSettingsCopy.text("Язык", "Language", locale: locale),
           value: store.localPreferences.language.title,
           systemImage: "globe",
           tint: Color(red: 0.67, green: 0.29, blue: 0.92)
         )
       }
       .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.language.open")
     }
   }
 
@@ -513,7 +517,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
             height: ProfileSettingsFigmaMetrics.headerOrbSize
           )
           .contentShape(Circle())
-          .accessibilityLabel("QR-код профиля")
+          .accessibilityLabel(ProfileSettingsCopy.text("QR-код профиля", "Profile QR code", locale: locale))
           .accessibilityIdentifier("settings-compact-qr")
 
           Spacer(minLength: 0)
@@ -531,7 +535,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
           Spacer(minLength: 0)
 
           Button { showsEditor = true } label: {
-            SettingsHeaderCircle(text: "Изм.")
+            SettingsHeaderCircle(text: ProfileSettingsCopy.text("Изм.", "Edit", locale: locale))
           }
           .buttonStyle(NexusLiquidPressStyle())
           .disabled(store.isProfileMutationRunning)
@@ -610,7 +614,11 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
 
   private var subscriptionValue: String? {
     guard let entitlements = store.entitlements else { return nil }
-    return entitlements.plan == .free ? nil : entitlements.plan.title
+    if entitlements.plan == .free { return nil }
+    if entitlements.plan == .unverified {
+      return ProfileSettingsCopy.text("Тариф не подтверждён", "Plan unverified", locale: locale)
+    }
+    return entitlements.plan.title
   }
 
   @MainActor
@@ -684,6 +692,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
 }
 
 private struct SettingsProfileHero: View {
+  @Environment(\.locale) private var locale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Bindable var store: ProfileStore
   let profile: UserProfile
@@ -780,8 +789,8 @@ private struct SettingsProfileHero: View {
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("settings.profile.avatar")
-      .accessibilityLabel("Развернуть фотографию профиля")
-      .accessibilityHint("Показывает фотографию на весь заголовок")
+      .accessibilityLabel(ProfileSettingsCopy.text("Развернуть фотографию профиля", "Expand profile photo", locale: locale))
+      .accessibilityHint(ProfileSettingsCopy.text("Показывает фотографию на весь заголовок", "Shows the photo across the header", locale: locale))
       Spacer(minLength: 7)
       identity(foreground: .primary, centered: true)
         .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
@@ -803,14 +812,14 @@ private struct SettingsProfileHero: View {
         height: ProfileSettingsFigmaMetrics.headerOrbSize
       )
       .contentShape(Circle())
-      .accessibilityLabel("QR-код профиля")
+      .accessibilityLabel(ProfileSettingsCopy.text("QR-код профиля", "Profile QR code", locale: locale))
 
       Spacer()
       Button(action: edit) {
-        SettingsHeaderCircle(text: "Изм.")
+        SettingsHeaderCircle(text: ProfileSettingsCopy.text("Изм.", "Edit", locale: locale))
       }
       .buttonStyle(NexusLiquidPressStyle())
-      .accessibilityLabel("Изменить профиль")
+      .accessibilityLabel(ProfileSettingsCopy.text("Изменить профиль", "Edit profile", locale: locale))
       .accessibilityIdentifier("settings-profile-edit")
     }
     .padding(.horizontal, ProfileSettingsFigmaMetrics.horizontalInset)
@@ -911,6 +920,7 @@ private struct SettingsProfileHero: View {
 }
 
 private struct SettingsProfileLoadingHero: View {
+  @Environment(\.locale) private var locale
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   let phase: ProfileLoadPhase
@@ -927,7 +937,7 @@ private struct SettingsProfileLoadingHero: View {
             switch phase {
             case .idle, .loading:
               ProgressView().tint(.primary)
-              Text("Загружаем профиль")
+              Text(ProfileSettingsCopy.text("Загружаем профиль", "Loading profile", locale: locale))
                 .font(.headline)
                 .foregroundStyle(.primary)
             case .failed(let message):
@@ -937,11 +947,11 @@ private struct SettingsProfileLoadingHero: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(3)
                 .padding(.horizontal, 32)
-              Button("Повторить", action: retry)
+              Button(ProfileSettingsCopy.text("Повторить", "Try again", locale: locale), action: retry)
                 .buttonStyle(.borderedProminent)
                 .nexusEntrance(offset: 6, delay: 0.05)
             case .loaded:
-              Text("Профиль недоступен")
+              Text(ProfileSettingsCopy.text("Профиль недоступен", "Profile unavailable", locale: locale))
                 .font(.headline)
                 .foregroundStyle(.primary)
             }
@@ -1163,7 +1173,8 @@ private struct FigmaSettingsSeparator: View {
   }
 }
 
-private struct NexusOwnProfileDetailsView: View {
+struct NexusOwnProfileDetailsView: View {
+  @Environment(\.locale) private var locale
   @Bindable var store: ProfileStore
   let edit: () -> Void
 
@@ -1191,19 +1202,19 @@ private struct NexusOwnProfileDetailsView: View {
             Text(bio).fixedSize(horizontal: false, vertical: true)
           }
           if !profile.email.isEmpty {
-            LabeledContent("Почта", value: profile.email)
+            LabeledContent(ProfileSettingsCopy.text("Почта", "Email", locale: locale), value: profile.email)
           }
         }
 
-        Section("Фото профиля") {
+        Section(ProfileSettingsCopy.text("Фото профиля", "Profile photo", locale: locale)) {
           if store.profilePhotos.isEmpty {
             switch store.photoPhase {
             case .idle, .loading:
-              HStack { ProgressView().tint(NexusColor.loadingIndicator); Text("Загружаем фотографии…") }
+              HStack { ProgressView().tint(NexusColor.loadingIndicator); Text(ProfileSettingsCopy.text("Загружаем фотографии…", "Loading photos…", locale: locale)) }
             case .failed(let message):
               Text(message).foregroundStyle(.secondary)
             case .loaded:
-              Text("Других фотографий пока нет").foregroundStyle(.secondary)
+              Text(ProfileSettingsCopy.text("Других фотографий пока нет", "No other photos yet", locale: locale)).foregroundStyle(.secondary)
             }
           } else {
             ScrollView(.horizontal) {
@@ -1223,18 +1234,18 @@ private struct NexusOwnProfileDetailsView: View {
         }
 
         Section {
-          NavigationLink("QR-код профиля") {
+          NavigationLink(ProfileSettingsCopy.text("QR-код профиля", "Profile QR code", locale: locale)) {
             ProfileQRCodeView(store: store)
           }
-          NavigationLink("Подписка Nexus") {
+          NavigationLink(ProfileSettingsCopy.text("Подписка Nexus", "Nexus subscription", locale: locale)) {
             ProfileSubscriptionsView(store: store)
           }
-          Button("Изменить профиль", action: edit)
+          Button(ProfileSettingsCopy.text("Изменить профиль", "Edit profile", locale: locale), action: edit)
         }
       }
     }
     .profileGroupedListStyle()
-    .navigationTitle("Мой профиль")
+    .navigationTitle(ProfileSettingsCopy.text("Мой профиль", "My profile", locale: locale))
     .profileCompactNavigationTitle()
     .task {
       if store.photoPhase == .idle { store.loadProfilePhotos() }
@@ -1243,6 +1254,7 @@ private struct NexusOwnProfileDetailsView: View {
 }
 
 private struct ProfileHistoryPhoto: View {
+  @Environment(\.locale) private var locale
   let photo: ProfilePhoto
   let isBusy: Bool
   let makeCurrent: () -> Void
@@ -1251,9 +1263,9 @@ private struct ProfileHistoryPhoto: View {
   var body: some View {
     Menu {
       if !photo.isCurrent {
-        Button("Сделать основной", action: makeCurrent)
+        Button(ProfileSettingsCopy.text("Сделать основной", "Set as profile photo", locale: locale), action: makeCurrent)
       }
-      Button("Удалить", role: .destructive, action: delete)
+      Button(ProfileSettingsCopy.text("Удалить", "Delete", locale: locale), role: .destructive, action: delete)
     } label: {
       NexusRemoteImage(
         url: photo.avatarURL,
@@ -1278,7 +1290,7 @@ private struct ProfileHistoryPhoto: View {
       }
     }
     .disabled(isBusy)
-    .accessibilityLabel(photo.isCurrent ? "Текущее фото профиля" : "Фото профиля")
+    .accessibilityLabel(photo.isCurrent ? ProfileSettingsCopy.text("Текущее фото профиля", "Current profile photo", locale: locale) : ProfileSettingsCopy.text("Фото профиля", "Profile photo", locale: locale))
   }
 }
 
@@ -1324,6 +1336,7 @@ private struct SettingsHeroScrollSettleModifier: ViewModifier {
 }
 
 private struct SettingsHeroCollapseAccessibilityModifier: ViewModifier {
+  @Environment(\.locale) private var locale
   let enabled: Bool
   let collapse: () -> Void
 
@@ -1331,7 +1344,7 @@ private struct SettingsHeroCollapseAccessibilityModifier: ViewModifier {
   func body(content: Content) -> some View {
     if enabled {
       content.accessibilityAction(
-        named: Text("Свернуть фотографию профиля"),
+        named: Text(ProfileSettingsCopy.text("Свернуть фотографию профиля", "Collapse profile photo", locale: locale)),
         collapse
       )
     } else {

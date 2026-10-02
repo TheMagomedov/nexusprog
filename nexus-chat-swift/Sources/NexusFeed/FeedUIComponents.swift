@@ -8,7 +8,7 @@ typealias FeedTimestamp = NexusRelativeTimestamp
 struct FeedIconButton: View {
     let title: String
     let symbol: String
-    var accent: Color = NexusColor.electricBlue
+    var accent: Color = .primary
     var identifier = ""
     let action: () -> Void
 
@@ -30,6 +30,7 @@ struct FeedIconButton: View {
 }
 
 struct FeedPillButton: View {
+    @Environment(\.colorScheme) private var colorScheme
     let title: String
     var symbol: String?
     var isSelected = false
@@ -38,21 +39,13 @@ struct FeedPillButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                if let symbol {
-                    Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).accessibilityHidden(true)
-                }
-                Text(title).fixedSize(horizontal: false, vertical: true)
-            }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .padding(.horizontal, 15)
-            .frame(minHeight: 48)
-            .background {
+            Group {
                 if isSelected {
-                    Capsule().fill(NexusColor.electricBlue.gradient)
+                    // An opaque selected fill keeps the black/white pairing
+                    // legible; placing it inside native glass washes it out.
+                    label.background(colorScheme == .dark ? Color.white : .black, in: Capsule())
                 } else {
-                    Capsule().fill(.thinMaterial)
+                    NexusLiquidCapsule(isInteractive: true) { label }
                 }
             }
             .overlay {
@@ -65,6 +58,19 @@ struct FeedPillButton: View {
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
+    }
+
+    private var label: some View {
+        HStack(spacing: 7) {
+            if let symbol {
+                Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).accessibilityHidden(true)
+            }
+            Text(title).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(isSelected ? (colorScheme == .dark ? Color.black : .white) : .primary)
+        .padding(.horizontal, 15)
+        .frame(minHeight: 48)
     }
 }
 
@@ -92,8 +98,9 @@ struct FeedAvatarView: View {
 }
 
 struct FeedLocalLabel: View {
+    @Environment(\.locale) private var locale
     var body: some View {
-        Label("На этом устройстве", systemImage: "iphone")
+        Label(FeedInterfaceCopy.text("На этом устройстве", locale: locale), systemImage: "iphone")
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

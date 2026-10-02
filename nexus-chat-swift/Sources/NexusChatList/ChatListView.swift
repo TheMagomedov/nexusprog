@@ -141,6 +141,7 @@ public struct ChatListView: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
     @ScaledMetric(relativeTo: .caption2) private var storyCaptionLineHeight: CGFloat = 14
     @Bindable private var store: ChatListStore
     private let onOpenChat: (ChatSummary) -> Void
@@ -323,13 +324,13 @@ public struct ChatListView: View {
             }
         ))
         .alert(
-            "Очистить историю поиска?",
+            copy("Очистить историю поиска?", "Clear search history?"),
             isPresented: $showsClearRecentConfirmation
         ) {
-            Button("Отмена", role: .cancel) {}
-                .accessibilityLabel("Отменить очистку недавних")
+            Button(copy("Отмена", "Cancel"), role: .cancel) {}
+                .accessibilityLabel(copy("Отменить очистку недавних", "Cancel clearing recent chats"))
                 .accessibilityIdentifier("chat-list-search-clear-cancel")
-            Button("Очистить", role: .destructive) {
+            Button(copy("Очистить", "Clear"), role: .destructive) {
                 withAnimation(
                     NexusLiquidMotion.morph(reduceMotion: reduceMotion)
                 ) {
@@ -338,7 +339,7 @@ public struct ChatListView: View {
                     localRecentHistory.clear()
                 }
             }
-            .accessibilityLabel("Подтвердить очистку недавних")
+            .accessibilityLabel(copy("Подтвердить очистку недавних", "Confirm clearing recent chats"))
             .accessibilityIdentifier("chat-list-search-clear-confirm")
         }
         .onChange(of: store.managementStore?.lastCompletion) { _, value in
@@ -436,14 +437,9 @@ public struct ChatListView: View {
                     )
                     .clipped()
                     .opacity(storyExpandedOpacity)
-                    .offset(
-                        y: -12 * (1 - storyVisualExpansionProgress)
-                    )
-                    .scaleEffect(
-                        x: 0.84 + (storyVisualExpansionProgress * 0.16),
-                        y: 0.84 + (storyVisualExpansionProgress * 0.16),
-                        anchor: .top
-                    )
+                    // The inset follows the finger; avatar geometry stays
+                    // stable instead of also scaling and sliding underneath
+                    // the changing clip and native List rubber band.
                     .allowsHitTesting(
                         storyVisualExpansionProgress
                             >= ChatListFigmaMetrics
@@ -487,8 +483,8 @@ public struct ChatListView: View {
 
     private var chatListTitle: some View {
         Text(isEditingChats && !selectedChatIDs.isEmpty
-            ? "Выбрано \(selectedChatIDs.count)"
-            : store.scope.title)
+            ? copy("Выбрано \(selectedChatIDs.count)", "Selected \(selectedChatIDs.count)")
+            : store.scope.title(locale: locale))
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(NexusColor.textPrimary)
             .lineLimit(1)
@@ -537,9 +533,14 @@ public struct ChatListView: View {
         }
         .buttonStyle(NexusLiquidPressStyle())
         .foregroundStyle(NexusColor.textPrimary)
-        .accessibilityLabel(isStoryRailExpanded ? "Скрыть истории" : "Показать истории")
-        .accessibilityValue(isStoryRailExpanded ? "Раскрыто" : "Свёрнуто")
-        .accessibilityHint("Меняет размер панели историй над чатами")
+        .accessibilityLabel(isStoryRailExpanded
+            ? copy("Скрыть истории", "Hide stories")
+            : copy("Показать истории", "Show stories"))
+        .accessibilityValue(isStoryRailExpanded
+            ? copy("Раскрыто", "Expanded")
+            : copy("Свёрнуто", "Collapsed"))
+        .accessibilityHint(copy("Меняет размер панели историй над чатами",
+                                     "Expands or collapses the stories above chats"))
         .accessibilityIdentifier("chat-list-stories-toggle")
     }
 
@@ -547,7 +548,7 @@ public struct ChatListView: View {
         guard storyGestureIsEnabled else { return }
         storyPullPeakProgress = 0
         storyLaunchPeakProgress = 0
-        withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+        withAnimation(storySettlementAnimation) {
             isStoryRailExpanded.toggle()
             storyPullProgress = isStoryRailExpanded ? 1 : 0
             storyLaunchProgress = 0
@@ -557,9 +558,9 @@ public struct ChatListView: View {
     @ViewBuilder
     private var leadingHeaderControl: some View {
         if isEditingChats {
-            compactTextButton(ChatListControlCopy.done, action: endEditing)
+            compactTextButton(copy(ChatListControlCopy.done, "Done"), action: endEditing)
                 .accessibilityValue(
-                    "Выбрано чатов: \(selectedChatIDs.count)"
+                    copy("Выбрано чатов: \(selectedChatIDs.count)", "Selected chats: \(selectedChatIDs.count)")
                 )
                 .transition(compactControlTransition)
         } else if store.scope == .archive {
@@ -577,10 +578,10 @@ public struct ChatListView: View {
             }
             .buttonStyle(NexusLiquidPressStyle())
             .foregroundStyle(NexusColor.textPrimary)
-            .accessibilityLabel("Вернуться к чатам")
+            .accessibilityLabel(copy("Вернуться к чатам", "Back to chats"))
             .transition(compactControlTransition)
         } else if !unsuppressedChats.isEmpty {
-            compactTextButton("Изм.", action: beginEditing)
+            compactTextButton(copy("Изм.", "Edit"), action: beginEditing)
                 .transition(compactControlTransition)
         } else {
             Color.clear
@@ -647,9 +648,9 @@ public struct ChatListView: View {
             .contentShape(Circle())
             .foregroundStyle(NexusColor.textPrimary)
             .disabled(onComposeNewMessage == nil)
-            .accessibilityLabel("Новое сообщение или контакт")
+            .accessibilityLabel(copy("Новое сообщение или контакт", "New message or contact"))
             .accessibilityHint(
-                "Открывает поиск контактов и действия создания"
+                copy("Открывает поиск контактов и действия создания", "Opens contacts and creation options")
             )
             .transition(compactControlTransition)
         }
@@ -658,7 +659,7 @@ public struct ChatListView: View {
     private var archiveSectionsMenu: some View {
         Menu {
             Button(action: presentSearch) {
-                Label("Поиск в архиве", systemImage: "magnifyingglass")
+                Label(copy("Поиск в архиве", "Search archive"), systemImage: "magnifyingglass")
             }
 
             if allowsHiddenChats, let manager = store.managementStore {
@@ -670,7 +671,7 @@ public struct ChatListView: View {
                         onOpenChat: onOpenChat
                     )
                 } label: {
-                    Label("Скрытые чаты", systemImage: "eye.slash")
+                    Label(copy("Скрытые чаты", "Hidden chats"), systemImage: "eye.slash")
                 }
             }
         } label: {
@@ -685,7 +686,7 @@ public struct ChatListView: View {
         }
         .buttonStyle(NexusLiquidPressStyle())
         .foregroundStyle(NexusColor.textPrimary)
-        .accessibilityLabel("Действия архива")
+        .accessibilityLabel(copy("Действия архива", "Archive actions"))
     }
 
     private var compactControlTransition: AnyTransition {
@@ -748,15 +749,21 @@ public struct ChatListView: View {
             allowsAutomaticLaunch: allowsAutomaticStoryLaunch,
             hasLaunchableStory: canAutoLaunchFirstStory
         )
-        storyPullProgress = progress
-        storyLaunchProgress = launchProgress
-        if !isStoryRailExpanded {
-            storyPullPeakProgress = max(storyPullPeakProgress, progress)
+        // A new drag can interrupt the previous settling animation. Applying
+        // its samples immediately keeps the rail attached to the finger.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            storyPullProgress = progress
+            storyLaunchProgress = launchProgress
+            if !isStoryRailExpanded {
+                storyPullPeakProgress = max(storyPullPeakProgress, progress)
+            }
+            storyLaunchPeakProgress = max(
+                storyLaunchPeakProgress,
+                launchProgress
+            )
         }
-        storyLaunchPeakProgress = max(
-            storyLaunchPeakProgress,
-            launchProgress
-        )
     }
 
     private func settleStoryRail(_ offset: CGFloat) {
@@ -809,7 +816,7 @@ public struct ChatListView: View {
             return
         }
 
-        withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+        withAnimation(storySettlementAnimation) {
             isStoryRailExpanded = settlesExpanded
             storyPullProgress = settlesExpanded ? 1 : 0
             storyLaunchProgress = 0
@@ -819,7 +826,7 @@ public struct ChatListView: View {
     private func cancelStoryRailInteraction() {
         storyPullPeakProgress = 0
         storyLaunchPeakProgress = 0
-        withAnimation(NexusLiquidMotion.morph(reduceMotion: reduceMotion)) {
+        withAnimation(storySettlementAnimation) {
             storyPullProgress = isStoryRailExpanded ? 1 : 0
             storyLaunchProgress = 0
         }
@@ -842,23 +849,19 @@ public struct ChatListView: View {
     }
 
     private var storyCompactOpacity: CGFloat {
-        let progress = min(
-            1,
-            max(0, storyVisualExpansionProgress / 0.44)
-        )
-        return 1 - smoothStep(progress)
+        1 - storyExpandedOpacity
     }
 
     private var storyExpandedOpacity: CGFloat {
-        let progress = min(
-            1,
-            max(0, (storyVisualExpansionProgress - 0.12) / 0.72)
-        )
-        return smoothStep(progress)
+        ChatListStoryRailPolicy.expandedOpacity(for: storyVisualExpansionProgress)
     }
 
-    private func smoothStep(_ value: CGFloat) -> CGFloat {
-        value * value * (3 - (2 * value))
+    private var storySettlementAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.22)
+    }
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
     }
 
     private var shouldRenderStories: Bool {
@@ -883,20 +886,20 @@ public struct ChatListView: View {
         NexusLiquidContainer(spacing: 8) {
             HStack(spacing: 8) {
                 bulkActionButton(
-                    title: ChatListControlCopy.bulkRead,
+                    title: copy(ChatListControlCopy.bulkRead, "Read all"),
                     isEnabled: selectedChats.contains { $0.unreadCount > 0 }
                 ) {
                     markSelectedChatsRead()
                 }
                 bulkActionButton(
                     title: store.scope == .archive
-                        ? "Вернуть" : ChatListControlCopy.bulkArchive,
+                        ? copy("Вернуть", "Restore") : copy(ChatListControlCopy.bulkArchive, "Archive"),
                     isEnabled: canApplyBulk(.archive)
                 ) {
                     applyBulk(.archive)
                 }
                 bulkActionButton(
-                    title: ChatListControlCopy.bulkDelete,
+                    title: copy(ChatListControlCopy.bulkDelete, "Delete"),
                     isEnabled: deletableSelectedChat != nil,
                     role: .destructive
                 ) {
@@ -1041,7 +1044,7 @@ public struct ChatListView: View {
                                     .font(.system(size: 10, weight: .bold))
                                     .accessibilityHidden(true)
                             }
-                            Text(filter.compactTitle)
+                            Text(filter.compactTitle(locale: locale))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.74)
                             if filter == .unread,
@@ -1097,9 +1100,9 @@ public struct ChatListView: View {
                     .buttonStyle(NexusLiquidPressStyle())
                     .disabled(isEditingChats)
                     .contentShape(Rectangle())
-                    .accessibilityLabel(filter.title)
+                    .accessibilityLabel(filter.title(locale: locale))
                     .accessibilityValue(ChatListPresentation.chatCount(
-                        chatCount(for: filter)
+                        chatCount(for: filter), locale: locale
                     ))
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
@@ -1138,18 +1141,18 @@ public struct ChatListView: View {
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(chatListBackground)
                     .listRowSeparator(.hidden)
-                    .accessibilityLabel("Избранные истории")
+                    .accessibilityLabel(copy("Избранные истории", "Favorite stories"))
             }
 
             HStack {
-                Text("НЕДАВНИЕ")
+                Text(copy("НЕДАВНИЕ", "RECENT"))
                 Spacer(minLength: 8)
-                Button("Очистить") {
+                Button(copy("Очистить", "Clear")) {
                     showsClearRecentConfirmation = true
                 }
                 .disabled(recentSearchChats.isEmpty)
-                .accessibilityLabel("Очистить недавние")
-                .accessibilityHint("Показывает подтверждение очистки локальной истории")
+                .accessibilityLabel(copy("Очистить недавние", "Clear recent chats"))
+                .accessibilityHint(copy("Показывает подтверждение очистки локальной истории", "Asks before clearing local search history"))
                 .accessibilityIdentifier("chat-list-search-clear-recents")
             }
             .font(.system(size: 13, weight: .regular))
@@ -1167,8 +1170,8 @@ public struct ChatListView: View {
             if recentSearchChats.isEmpty {
                 status(
                     icon: "clock.arrow.circlepath",
-                    title: "История поиска пуста",
-                    detail: "Открытые из поиска чаты появятся здесь"
+                    title: copy("История поиска пуста", "No recent searches"),
+                    detail: copy("Открытые из поиска чаты появятся здесь", "Chats opened from search will appear here")
                 )
                 .accessibilityIdentifier("chat-list-search-empty-recents")
             }
@@ -1191,7 +1194,7 @@ public struct ChatListView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(chatListBackground)
                 .listRowSeparator(.hidden)
-                .accessibilityHint("Открывает недавний чат")
+                .accessibilityHint(copy("Открывает недавний чат", "Opens a recent chat"))
                 .accessibilityIdentifier(
                     "chat-list-search-recent-\(chat.chatID.rawValue)"
                 )
@@ -1235,7 +1238,7 @@ public struct ChatListView: View {
                                 .font(.system(size: 18, weight: .regular))
                                 .foregroundStyle(NexusColor.textSecondary)
                                 .accessibilityHidden(true)
-                            TextField("Поиск", text: $store.searchQuery)
+                            TextField(copy("Поиск", "Search"), text: $store.searchQuery)
                                 .font(.system(size: 17, weight: .regular))
                                 .focused($isSearchFieldFocused)
                                 .modifier(ChatListSearchInputModifier())
@@ -1259,7 +1262,7 @@ public struct ChatListView: View {
                                         )
                                 }
                                 .buttonStyle(NexusLiquidPressStyle())
-                                .accessibilityLabel("Очистить поиск")
+                                .accessibilityLabel(copy("Очистить поиск", "Clear search"))
                                 .transition(compactControlTransition)
                             }
                         }
@@ -1283,7 +1286,7 @@ public struct ChatListView: View {
                         height: ChatListFigmaMetrics.searchCloseSize
                     )
                     .contentShape(Circle())
-                    .accessibilityLabel("Закрыть поиск")
+                    .accessibilityLabel(copy("Закрыть поиск", "Close search"))
                     .transition(compactControlTransition)
                 }
             }
@@ -1310,7 +1313,7 @@ public struct ChatListView: View {
                                 searchCategory = category
                             }
                         } label: {
-                            Text(category.title)
+                            Text(category.title(locale: locale))
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(NexusColor.textPrimary)
                                 .padding(.horizontal, 18)
@@ -1352,31 +1355,31 @@ public struct ChatListView: View {
         ) {
             status(
                 icon: "bubble.left.and.bubble.right",
-                title: "Загружаем чаты",
-                detail: "Восстанавливаем переписки и синхронизируем сервер",
+                title: copy("Загружаем чаты", "Loading chats"),
+                detail: copy("Восстанавливаем переписки и синхронизируем сервер", "Restoring conversations and checking for updates"),
                 progress: true
             )
         } else if store.phase == .failed, !shouldShowArchiveEntry {
-            errorState(store.lastErrorMessage ?? "Не удалось загрузить чаты")
+            errorState(store.lastErrorMessage ?? copy("Не удалось загрузить чаты", "Unable to load chats"))
         } else if unsuppressedChats.isEmpty, !shouldShowArchiveEntry {
             status(
                 icon: store.scope == .archive
                     ? "archivebox" : "bubble.left.and.bubble.right",
-                title: store.scope == .archive ? "Архив пуст" : "Пока нет чатов",
+                title: store.scope == .archive ? copy("Архив пуст", "Archive is empty") : copy("Пока нет чатов", "No chats yet"),
                 detail: store.scope == .archive
-                    ? "Архивированные переписки появятся здесь"
-                    : "Найдите контакт, группу или канал",
+                    ? copy("Архивированные переписки появятся здесь", "Archived conversations will appear here")
+                    : copy("Найдите контакт, группу или канал", "Find a contact, group or channel"),
                 actionTitle: store.scope == .archive
-                    ? "Вернуться к чатам"
-                    : (onComposeNewMessage == nil ? nil : "Новое сообщение"),
+                    ? copy("Вернуться к чатам", "Back to chats")
+                    : (onComposeNewMessage == nil ? nil : copy("Новое сообщение", "New message")),
                 action: emptyStateAction
             )
         } else if displayedChats.isEmpty, !shouldShowArchiveEntry {
             status(
                 icon: "magnifyingglass",
-                title: "Ничего не найдено",
-                detail: "Измените запрос или фильтр",
-                actionTitle: "Показать все",
+                title: copy("Ничего не найдено", "No results"),
+                detail: copy("Измените запрос или фильтр", "Try a different search or filter"),
+                actionTitle: copy("Показать все", "Show all"),
                 action: resetListDiscovery
             )
         } else {
@@ -1410,7 +1413,7 @@ public struct ChatListView: View {
                 .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Архив")
+                    Text(copy("Архив", "Archive"))
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(NexusColor.textPrimary)
                         .lineLimit(1)
@@ -1459,8 +1462,8 @@ public struct ChatListView: View {
         .listRowBackground(pinnedSurfaceColor)
         .listRowSeparator(.hidden)
         .listRowInsets(ChatListFigmaMetrics.rowInsets)
-        .accessibilityLabel("Архив. \(archiveSubtitle)")
-        .accessibilityHint("Открывает архивированные чаты")
+        .accessibilityLabel(copy("Архив. \(archiveSubtitle)", "Archive. \(archiveSubtitle)"))
+        .accessibilityHint(copy("Открывает архивированные чаты", "Opens archived chats"))
     }
 
     @ViewBuilder
@@ -1484,7 +1487,7 @@ public struct ChatListView: View {
                     rowCount: searchCommunityResults.count
                 ))
             } header: {
-                searchSectionHeader("Чаты и сообщества")
+                searchSectionHeader(copy("Чаты и сообщества", "Chats and communities"))
             }
         }
 
@@ -1497,7 +1500,7 @@ public struct ChatListView: View {
                         result.selection,
                         title: result.displayName,
                         subtitle: result.username.isEmpty
-                            ? "Пользователь"
+                            ? copy("Пользователь", "User")
                             : "@\(result.username)",
                         icon: "person.fill",
                         avatarURL: result.avatarURL
@@ -1508,7 +1511,7 @@ public struct ChatListView: View {
                     rowCount: store.globalSearchResults.users.count
                 ))
             } header: {
-                searchSectionHeader("Контакты")
+                searchSectionHeader(copy("Контакты", "Contacts"))
             }
         }
 
@@ -1521,7 +1524,7 @@ public struct ChatListView: View {
                         result.selection,
                         title: result.title,
                         subtitle: result.preview.isEmpty
-                            ? "Сообщение в чате" : result.preview,
+                            ? copy("Сообщение в чате", "Chat message") : result.preview,
                         icon: "message"
                     )
                 }
@@ -1530,7 +1533,7 @@ public struct ChatListView: View {
                     rowCount: store.globalSearchResults.messages.count
                 ))
             } header: {
-                searchSectionHeader("Сообщения")
+                searchSectionHeader(copy("Сообщения", "Messages"))
             }
         }
 
@@ -1539,7 +1542,7 @@ public struct ChatListView: View {
                 ProgressView().tint(NexusColor.loadingIndicator)
                     .controlSize(.small)
                     .tint(NexusColor.loadingIndicator)
-                Text("Ищем сообщения, сообщества и людей…")
+                Text(copy("Ищем сообщения, сообщества и людей…", "Searching messages, communities and people…"))
                     .font(.subheadline)
                     .foregroundStyle(NexusColor.textSecondary)
             }
@@ -1563,9 +1566,9 @@ public struct ChatListView: View {
         {
             status(
                 icon: "magnifyingglass",
-                title: "Ничего не найдено",
-                detail: "Проверьте запрос или попробуйте другое имя",
-                actionTitle: "Очистить поиск",
+                title: copy("Ничего не найдено", "No results"),
+                detail: copy("Проверьте запрос или попробуйте другое имя", "Check your search or try another name"),
+                actionTitle: copy("Очистить поиск", "Clear search"),
                 action: clearSearchQuery
             )
         }
@@ -1591,7 +1594,7 @@ public struct ChatListView: View {
             .listRowBackground(chatListBackground)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets())
-            .accessibilityHint("Открывает найденный чат")
+            .accessibilityHint(copy("Открывает найденный чат", "Opens the matching chat"))
         }
         .modifier(ChatListCollectionMotionModifier(
             value: chats.map(\.chatID),
@@ -1688,7 +1691,7 @@ public struct ChatListView: View {
             .accessibilityActions {
                 if isEditingChats {
                     Button(selectedChatIDs.contains(chat.chatID)
-                        ? "Снять выбор" : "Выбрать чат")
+                        ? copy("Снять выбор", "Deselect chat") : copy("Выбрать чат", "Select chat"))
                     {
                         toggleSelection(of: chat)
                     }
@@ -1712,8 +1715,8 @@ public struct ChatListView: View {
             .listRowInsets(ChatListFigmaMetrics.rowInsets)
             .accessibilityHint(
                 isEditingChats
-                    ? "Добавляет или убирает чат из выбранных"
-                    : "Открывает чат"
+                    ? copy("Добавляет или убирает чат из выбранных", "Selects or deselects this chat")
+                    : copy("Открывает чат", "Opens the chat")
             )
             .accessibilityAddTraits(
                 isEditingChats && selectedChatIDs.contains(chat.chatID)
@@ -1813,7 +1816,7 @@ public struct ChatListView: View {
         .listRowInsets(
             EdgeInsets(top: 1, leading: 10, bottom: 1, trailing: 12)
         )
-        .accessibilityHint("Открывает найденный результат")
+        .accessibilityHint(copy("Открывает найденный результат", "Opens the search result"))
     }
 
     private func searchSectionHeader(_ title: String) -> some View {
@@ -1893,7 +1896,7 @@ public struct ChatListView: View {
             .prefix(2)
             .map(ChatListPresentation.displayTitle)
         return names.isEmpty
-            ? "Архивированные чаты"
+            ? copy("Архивированные чаты", "Archived chats")
             : names.joined(separator: ", ")
     }
 
@@ -1903,7 +1906,7 @@ public struct ChatListView: View {
             .compactMap(\.subtitle)
             .filter { !$0.isEmpty }
         return previews.isEmpty
-            ? "Архивированные переписки"
+            ? copy("Архивированные переписки", "Archived conversations")
             : previews.joined(separator: ", ")
     }
 
@@ -2018,7 +2021,7 @@ public struct ChatListView: View {
             .tint(tint)
         case .inProgress:
             Button {} label: {
-                Label("Обновляем…", systemImage: "clock")
+                Label(copy("Обновляем…", "Updating…"), systemImage: "clock")
             }
             .disabled(true)
         case let .disabled(reason):
@@ -2120,9 +2123,9 @@ public struct ChatListView: View {
     private func errorState(_ message: String) -> some View {
         status(
             icon: "wifi.slash",
-            title: "Чаты временно недоступны",
+            title: copy("Чаты временно недоступны", "Chats are temporarily unavailable"),
             detail: message,
-            actionTitle: "Повторить",
+            actionTitle: copy("Повторить", "Retry"),
             action: store.refresh
         )
         .accessibilityIdentifier("chat-list-load-error")

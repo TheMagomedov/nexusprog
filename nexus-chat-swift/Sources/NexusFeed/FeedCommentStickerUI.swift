@@ -4,6 +4,8 @@ import SwiftUI
 /// Original, bundled-in-code Nexus artwork. Persist only its stable catalogue
 /// identity; neither a remote URL nor a large Unicode glyph stands in for it.
 struct FeedCommentStickerView: View {
+    @Environment(\.locale) private var locale
+    private var copy: FeedCommentCopy { FeedCommentCopy(locale: locale) }
     let sticker: FeedCommentSticker
     var size: CGFloat = 112
 
@@ -69,7 +71,7 @@ struct FeedCommentStickerView: View {
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Стикер: \(sticker.title)")
+        .accessibilityLabel(copy.text("Стикер: \(copy.sticker(sticker))", "Sticker: \(copy.sticker(sticker))"))
         .accessibilityAddTraits(.isImage)
     }
     @ViewBuilder private var eye: some View {
@@ -84,6 +86,8 @@ struct FeedCommentStickerView: View {
 }
 
 struct FeedCommentExpressionPicker: View {
+    @Environment(\.locale) private var locale
+    private var copy: FeedCommentCopy { FeedCommentCopy(locale: locale) }
     @Environment(\.dismiss) private var dismiss
     @State private var mode = 0
     let onEmoji: (String) -> Void
@@ -91,20 +95,20 @@ struct FeedCommentExpressionPicker: View {
     private let emoji = ["😀", "😊", "😍", "🥰", "😂", "🥹", "😮", "🤔", "😎", "👏", "🙌", "👍", "❤️", "🔥", "✨", "🎉", "🙏", "💪", "☕️", "🌱"]
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 18) {
             HStack {
-                Text("Добавить настроение").font(.headline)
+                Text(copy.text("Добавить настроение", "Add an expression")).font(.headline)
                 Spacer()
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.body.weight(.semibold))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel("Закрыть выбор эмодзи и стикеров")
+                .accessibilityLabel(copy.text("Закрыть выбор эмодзи и стикеров", "Close emoji and stickers"))
                 .accessibilityIdentifier("feed-comment-expressions-close")
             }
-            Picker("Тип вложения", selection: $mode) {
-                Text("Эмодзи").tag(0)
-                Text("Стикеры").tag(1)
+            Picker(copy.text("Тип вложения", "Attachment type"), selection: $mode) {
+                Text(copy.text("Эмодзи", "Emoji")).tag(0)
+                Text(copy.text("Стикеры", "Stickers")).tag(1)
             }.pickerStyle(.segmented).accessibilityIdentifier("feed-comment-expression-mode")
             ScrollView {
                 if mode == 0 {
@@ -115,7 +119,7 @@ struct FeedCommentExpressionPicker: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Добавить \(value)")
+                            .accessibilityLabel(copy.text("Добавить \(value)", "Insert \(value)"))
                             .accessibilityIdentifier("feed-comment-emoji-\(index)")
                         }
                     }
@@ -125,20 +129,20 @@ struct FeedCommentExpressionPicker: View {
                             Button { onSticker(sticker); dismiss() } label: {
                                 VStack(spacing: 4) {
                                     FeedCommentStickerView(sticker: sticker, size: 82)
-                                    Text(sticker.title).font(.caption).foregroundStyle(.primary)
+                                    Text(copy.sticker(sticker)).font(.caption).foregroundStyle(.primary)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 .frame(maxWidth: .infinity).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Выбрать стикер: \(sticker.title)")
+                            .accessibilityLabel(copy.text("Выбрать стикер: \(copy.sticker(sticker))", "Choose sticker: \(copy.sticker(sticker))"))
                             .accessibilityIdentifier("feed-comment-sticker-\(sticker.id)")
                         }
                     }
                 }
             }
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.top, 26).padding(.bottom, 16)
         .background { NexusFormBackground() }
         .presentationDetents([.height(360), .large])
         .presentationDragIndicator(.visible)

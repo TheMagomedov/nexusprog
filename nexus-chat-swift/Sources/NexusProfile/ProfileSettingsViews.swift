@@ -1123,6 +1123,7 @@ public struct PrivacySettingsView: View {
 }
 
 public struct ProfileAppearanceView: View {
+  @Environment(\.locale) private var locale
   @Bindable private var store: ProfileStore
   @AppStorage private var chatBackgroundRawValue: String
   @State private var appIconStore: NexusAppIconStore
@@ -1132,143 +1133,127 @@ public struct ProfileAppearanceView: View {
     _appIconStore = State(initialValue: NexusAppIconStore())
     _chatBackgroundRawValue = AppStorage(
       wrappedValue: NexusChatBackgroundSelection.automatic.rawValue,
-      NexusChatBackgroundPreferences.selectionKey(
-        accountID: store.accountID?.rawValue
-      )
+      NexusChatBackgroundPreferences.selectionKey(accountID: store.accountID?.rawValue)
     )
   }
 
   public var body: some View {
-    List {
-      Section {
-        ProfileInlineNotice(
-          message:
-            "Тема и фон сохраняются отдельно для каждого аккаунта. "
-            + "Иконка приложения меняется на этом устройстве.",
-          tint: NexusColor.electricBlue,
-          systemImage: "person.crop.circle.badge.checkmark"
-        )
-      }
-      .listRowBackground(Color.clear)
-      .listRowSeparator(.hidden)
-      Section("Тема") {
-        ForEach(ProfileAppearance.allCases) { appearance in
-          selectionCard(
-            title: appearance.title,
-            subtitle: appearance == .dark
-              ? "Глубокий фон и яркое стекло"
-              : "Светлый фон и мягкие материалы",
-            systemImage: appearance.systemImage,
-            selected: store.localPreferences.appearance == appearance
-          ) {
-            store.setAppearance(appearance)
+    ProfilePreferencesCanvas(identifier: "profile-appearance-scroll") {
+      Text(copy("Выберите настроение Nexus. Тема и фон сохраняются для этого аккаунта.",
+                "Make Nexus your own. The theme and wallpaper are saved for this account."))
+        .font(.subheadline).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      ProfilePreferenceFeedback(store: store)
+      ProfilePreferenceSection(title: copy("Тема", "Theme")) {
+        NexusLiquidPanel(cornerRadius: 26) {
+          VStack(spacing: 0) {
+            ForEach(ProfileAppearance.allCases) { appearance in
+              if appearance != ProfileAppearance.allCases.first {
+                Divider().padding(.leading, 72)
+              }
+              selectionCard(appearance)
+            }
           }
         }
       }
-      Section("Фон чатов") {
-        NavigationLink {
-          ProfileChatBackgroundView(accountID: store.accountID?.rawValue)
-        } label: {
-          HStack(spacing: NexusSpacing.md) {
-            NexusLiveChatBackground(accountID: store.accountID?.rawValue)
-              .frame(width: 46, height: 62)
-              .clipShape(RoundedRectangle(cornerRadius: 10))
-              .overlay {
-                RoundedRectangle(cornerRadius: 10)
-                  .stroke(Color.primary.opacity(0.12), lineWidth: 1)
+      ProfilePreferenceSection(title: copy("Фон чатов", "Chat wallpaper")) {
+        NexusLiquidPanel(cornerRadius: 26) {
+          NavigationLink {
+            ProfileChatBackgroundView(accountID: store.accountID?.rawValue)
+          } label: {
+            HStack(spacing: 14) {
+              NexusLiveChatBackground(accountID: store.accountID?.rawValue)
+                .frame(width: 46, height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .accessibilityHidden(true)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(copy("Фон чатов", "Chat wallpaper")).font(.body.weight(.medium))
+                Text(ProfileSettingsCopy.background(chatBackgroundSelection, locale: locale))
+                  .font(.caption).foregroundStyle(.secondary)
               }
-
-            VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
-              Text("Фон чатов")
-                .font(.body.weight(.medium))
-              Text(chatBackgroundSelection.title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary).accessibilityHidden(true)
             }
+            .foregroundStyle(.primary).padding(16).contentShape(Rectangle())
           }
-          .frame(minHeight: 66)
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("appearance.wallpaper.open")
         }
       }
       #if os(iOS)
-        Section("Иконка приложения") {
+      ProfilePreferenceSection(title: copy("Иконка приложения", "App icon")) {
+        NexusLiquidPanel(cornerRadius: 26) {
           NavigationLink {
             ProfileAppIconView(store: appIconStore)
           } label: {
-            HStack(spacing: NexusSpacing.md) {
+            HStack(spacing: 14) {
               Image(appIconStore.currentChoice.previewAssetName)
-                .resizable()
-                .scaledToFill()
-                .frame(width: 52, height: 52)
-                .clipShape(
-                  RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-                .overlay {
-                  RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-                }
-                .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
+                .resizable().scaledToFill().frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
-
-              VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
-                Text("Иконка приложения")
-                  .font(.body.weight(.medium))
-                Text(appIconStore.currentChoice.title)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
+              VStack(alignment: .leading, spacing: 4) {
+                Text(copy("Иконка приложения", "App icon")).font(.body.weight(.medium))
+                Text(copy("Меняется на этом устройстве", "Changes on this device"))
+                  .font(.caption).foregroundStyle(.secondary)
               }
+              .fixedSize(horizontal: false, vertical: true)
+              Spacer(minLength: 8)
+              Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            .frame(minHeight: 60)
+            .foregroundStyle(.primary).padding(16).contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
           .accessibilityIdentifier("appearance.appIcon.open")
         }
+      }
       #endif
     }
-    .profileGroupedListStyle()
-    .navigationTitle("Оформление")
+    .navigationTitle(copy("Оформление", "Appearance"))
     .profileCompactNavigationTitle()
-    .preferredColorScheme(
-      store.localPreferences.appearance == .dark ? .dark : .light
-    )
     .task { appIconStore.refresh() }
   }
 
-  private func selectionCard(
-    title: String,
-    subtitle: String,
-    systemImage: String,
-    selected: Bool,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      HStack(spacing: NexusSpacing.md) {
-        Image(systemName: systemImage)
-          .font(.title2)
+  private func selectionCard(_ appearance: ProfileAppearance) -> some View {
+    let selected = store.localPreferences.appearance == appearance
+    return Button { store.setAppearance(appearance) } label: {
+      HStack(spacing: 14) {
+        Image(systemName: appearance.systemImage)
+          .font(.system(size: 21, weight: .medium))
           .foregroundStyle(NexusColor.electricBlue)
           .frame(width: 42, height: 42)
-          .background(
-            NexusColor.electricBlue.opacity(0.13),
-            in: RoundedRectangle(cornerRadius: 10)
-          )
-        VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
-          Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
-          Text(subtitle).font(.caption).foregroundStyle(.secondary)
+          .background(NexusColor.electricBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(ProfileSettingsCopy.appearance(appearance, locale: locale))
+            .font(.body.weight(.medium)).foregroundStyle(.primary)
+          Text(appearance == .dark
+            ? copy("Глубокий фон и мягкое свечение", "Deep backgrounds and a soft glow")
+            : copy("Светлый фон и лёгкое стекло", "Light backgrounds and delicate glass"))
+            .font(.caption).foregroundStyle(.secondary)
         }
-        Spacer()
-        if selected {
-          Image(systemName: "checkmark")
-            .font(.body.weight(.semibold))
-            .foregroundStyle(NexusColor.electricBlue)
-        }
+        .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+          .font(.system(size: 23)).foregroundStyle(selected ? NexusColor.electricBlue : Color.secondary.opacity(0.4))
+          .accessibilityHidden(true)
       }
-      .frame(minHeight: 56)
-      .contentShape(Rectangle())
+      .frame(minHeight: 56).padding(16).contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityIdentifier("appearance.theme.\(appearance.rawValue)")
     .disabled(store.isPreferenceMutationRunning)
   }
 
   private var chatBackgroundSelection: NexusChatBackgroundSelection {
     NexusChatBackgroundPreferences.decode(chatBackgroundRawValue)
+  }
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
   }
 }
 
@@ -1515,87 +1500,99 @@ public struct ProfileChatBackgroundView: View {
 }
 
 public struct ProfileLanguageView: View {
+  @Environment(\.locale) private var locale
   @Bindable private var store: ProfileStore
 
-  public init(store: ProfileStore) {
-    self.store = store
-  }
+  public init(store: ProfileStore) { self.store = store }
 
   public var body: some View {
-    List {
-      Section {
-        ProfileInlineNotice(
-          message:
-            "Выбранный язык сохраняется для этого аккаунта.",
-          tint: NexusColor.success,
-          systemImage: "globe.badge.chevron.backward"
-        )
-      }
-      .listRowBackground(Color.clear)
-      .listRowSeparator(.hidden)
-      Section("Язык интерфейса") {
-        ForEach(ProfileLanguage.allCases) { language in
-          Button {
-            store.setLanguage(language)
-          } label: {
-            HStack {
-              Text(language.title)
-                .font(.body)
-                .foregroundStyle(.primary)
-              Spacer()
-              if store.localPreferences.language == language {
-                Image(systemName: "checkmark")
-                  .font(.body.weight(.semibold))
-                  .foregroundStyle(NexusColor.electricBlue)
-              }
+    ProfilePreferencesCanvas(identifier: "profile-language-scroll") {
+      Text(copy("Выберите удобный язык. Настройка сохраняется для этого аккаунта.",
+                "Choose your preferred language. This setting is saved for this account."))
+        .font(.subheadline).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      ProfilePreferenceFeedback(store: store)
+      ProfilePreferenceSection(title: copy("Язык интерфейса", "Interface language")) {
+        NexusLiquidPanel(cornerRadius: 26) {
+          VStack(spacing: 0) {
+            ForEach(ProfileLanguage.allCases) { language in
+              if language != ProfileLanguage.allCases.first { Divider().padding(.leading, 72) }
+              languageButton(language)
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
-          .disabled(store.isPreferenceMutationRunning)
         }
       }
     }
-    .profileGroupedListStyle()
-    .navigationTitle("Язык")
+    .navigationTitle(copy("Язык", "Language"))
     .profileCompactNavigationTitle()
+  }
+
+  private func languageButton(_ language: ProfileLanguage) -> some View {
+    let selected = store.localPreferences.language == language
+    return Button { store.setLanguage(language) } label: {
+      HStack(spacing: 14) {
+        Text(language.rawValue.uppercased())
+          .font(.system(size: 14, weight: .semibold, design: .rounded))
+          .foregroundStyle(NexusColor.electricBlue)
+          .frame(width: 42, height: 42)
+          .background(NexusColor.electricBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+          .accessibilityHidden(true)
+        Text(language.title).font(.body.weight(.medium)).foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+          .font(.system(size: 23))
+          .foregroundStyle(selected ? NexusColor.electricBlue : Color.secondary.opacity(0.4))
+          .accessibilityHidden(true)
+      }
+      .frame(minHeight: 48).padding(16).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityIdentifier("profile-language-\(language.rawValue)")
+    .disabled(store.isPreferenceMutationRunning)
+  }
+
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
   }
 }
 
 public struct ProfileDataSettingsView: View {
+  @Environment(\.locale) private var locale
   @Bindable private var store: ProfileStore
   @State private var confirmsClearAll = false
 
-  public init(store: ProfileStore) {
-    self.store = store
-  }
+  public init(store: ProfileStore) { self.store = store }
 
   public var body: some View {
-    List {
-      Section {
-        ProfileInlineNotice(
-          message:
-            "Можно очистить доступные категории данных. Документы и медиа не удаляются автоматически.",
-          tint: NexusColor.warning,
-          systemImage: "externaldrive.badge.shield.half.filled"
-        )
-      }
-      .listRowBackground(Color.clear)
-      .listRowSeparator(.hidden)
+    ProfilePreferencesCanvas(identifier: "profile-storage-scroll") {
+      ProfilePreferenceFeedback(store: store)
       dataContent
     }
-    .profileGroupedListStyle()
-    .navigationTitle("Данные и память")
+    .navigationTitle(copy("Данные и память", "Data and storage"))
     .profileCompactNavigationTitle()
-    .task {
-      if store.dataPhase == .idle { store.loadDataSnapshot() }
+    .toolbar {
+      Button(action: store.loadDataSnapshot) {
+        Image(systemName: "arrow.clockwise")
+          .font(.system(size: 18, weight: .medium))
+          .frame(minWidth: 44, minHeight: 44)
+      }
+      .disabled(isBusy || store.dataPhase == .loading)
+      .accessibilityLabel(copy("Обновить объём данных", "Refresh storage usage"))
+      .accessibilityIdentifier("profile-storage-refresh")
     }
-    .alert("Очистить все доступные данные?", isPresented: $confirmsClearAll) {
-      Button("Отмена", role: .cancel) {}
-      Button("Очистить", role: .destructive, action: store.clearAllData)
+    .task { if store.dataPhase == .idle { store.loadDataSnapshot() } }
+    .alert(copy("Очистить доступные категории?", "Clear available categories?"),
+           isPresented: $confirmsClearAll) {
+      Button(copy("Отмена", "Cancel"), role: .cancel) {}
+      Button(copy("Очистить", "Clear"), role: .destructive) {
+        store.clearMessages()
+        store.clearAllData()
+      }
     } message: {
-      Text("Будут удалены данные из всех доступных для очистки категорий.")
+      Text(copy("Будут очищены только категории, отмеченные как доступные для очистки.",
+                "Only categories marked as available to clear will be removed."))
     }
   }
 
@@ -1603,103 +1600,210 @@ public struct ProfileDataSettingsView: View {
   private var dataContent: some View {
     switch store.dataPhase {
     case .idle, .loading:
-      ProfileStatusPanel(
-        title: "Считаем объём",
-        message: "Проверяем, сколько места занимают данные Nexus",
-        systemImage: "internaldrive",
-        showsProgress: true
-      )
+      NexusLiquidPanel(cornerRadius: 26) {
+        VStack(alignment: .leading, spacing: 14) {
+          ProgressView().tint(NexusColor.loadingIndicator)
+          Text(copy("Считаем объём", "Calculating storage")).font(.headline)
+          Text(copy("Проверяем доступные категории данных Nexus.", "Checking the available Nexus data categories."))
+            .font(.subheadline).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
+      }
+      .accessibilityIdentifier("profile-storage-loading")
     case .failed(let message):
-      ProfileStatusPanel(
-        title: "Очистка недоступна",
-        message: message,
-        systemImage: "externaldrive.badge.exclamationmark",
-        retry: store.loadDataSnapshot
-      )
+      NexusLiquidPanel(cornerRadius: 26) {
+        VStack(alignment: .leading, spacing: 12) {
+          Image(systemName: "externaldrive.badge.exclamationmark")
+            .font(.system(size: 28)).foregroundStyle(NexusColor.warning)
+          Text(copy("Данные пока недоступны", "Storage is unavailable")).font(.headline)
+          Text(message).font(.subheadline).foregroundStyle(.secondary)
+          Button(copy("Повторить", "Try again"), action: store.loadDataSnapshot)
+            .frame(minHeight: 44).buttonStyle(.borderedProminent).tint(NexusColor.electricBlue)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
+      }
     case .loaded:
       if let snapshot = store.dataSnapshot {
-        Group {
-          Section("Хранилище") {
-            VStack(alignment: .leading, spacing: NexusSpacing.xs) {
-              Text("Всего занято")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-              Text(byteCount(snapshot.totalByteCount))
-                .font(.largeTitle.bold().monospacedDigit())
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, NexusSpacing.xs)
+        storageSummary(snapshot)
+        ProfilePreferenceSection(title: copy("Учтённые категории", "Measured categories")) {
+          if snapshot.items.isEmpty {
+            Text(copy("Пока нет категорий с измеренным объёмом.", "No measured categories are available yet."))
+              .foregroundStyle(.secondary)
           }
-
-          Section("Категории") {
-            ForEach(snapshot.items) { item in
-              dataRow(item)
-            }
+          ForEach(snapshot.items) { item in
+            NexusLiquidPanel(cornerRadius: 22) { dataRow(item) }
           }
-
-          if snapshot.items.contains(where: \.canClear) {
-            Section {
-              Button(role: .destructive) {
-                confirmsClearAll = true
-              } label: {
-                HStack {
-                  Spacer()
-                  Text("Очистить всё доступное")
-                  Spacer()
-                }
-              }
-              .disabled(store.isClearingAllData)
+        }
+        if snapshot.items.contains(where: \.canClear) {
+          Button(role: .destructive) { confirmsClearAll = true } label: {
+            HStack(spacing: 10) {
+              if store.isClearingAllData { ProgressView().tint(NexusColor.loadingIndicator) }
+              Text(copy("Очистить доступные данные", "Clear available data"))
+                .font(.body.weight(.semibold)).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6)
           }
+          .buttonStyle(.bordered).disabled(isBusy)
+          .accessibilityIdentifier("profile-storage-clear-all")
         }
       }
     }
   }
 
-  private func dataRow(_ item: ProfileDataItem) -> some View {
-    HStack(spacing: NexusSpacing.md) {
-      Image(systemName: item.category.systemImage)
-        .foregroundStyle(NexusColor.warning)
-        .frame(width: 42, height: 42)
-        .background(NexusColor.warning.opacity(0.13), in: Circle())
-      VStack(alignment: .leading, spacing: NexusSpacing.xxs) {
-        Text(item.category.title).font(.subheadline.weight(.semibold))
-        Text(byteCount(item.byteCount))
-          .font(.caption.monospacedDigit())
-          .foregroundStyle(.secondary)
+  private func storageSummary(_ snapshot: ProfileDataSnapshot) -> some View {
+    NexusLiquidPanel(cornerRadius: 28) {
+      VStack(alignment: .leading, spacing: 14) {
+        Label(copy("Учтённые данные", "Measured data"), systemImage: "internaldrive")
+          .font(.subheadline.weight(.medium)).foregroundStyle(NexusColor.electricBlue)
+        Text(byteCount(snapshot.totalByteCount))
+          .font(.largeTitle.weight(.bold).monospacedDigit())
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("profile-storage-total")
+        usageBar(snapshot)
+        Text(copy("Показаны только измеренные категории этого аккаунта. Размер приложения и остальные файлы сюда не входят.",
+                  "Only measured categories for this account are shown. The app itself and other files are not included."))
+          .font(.caption).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        Text(copy("Можно очистить: \(byteCount(ProfileStoragePresentation.clearableBytes(in: snapshot)))",
+                  "Available to clear: \(byteCount(ProfileStoragePresentation.clearableBytes(in: snapshot)))"))
+          .font(.subheadline.weight(.medium))
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("profile-storage-clearable")
+      }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
+    }
+  }
+
+  private func usageBar(_ snapshot: ProfileDataSnapshot) -> some View {
+    let measured = snapshot.items.filter { $0.byteCount > 0 }
+    return GeometryReader { geometry in
+      let usableWidth = max(0, geometry.size.width - CGFloat(max(0, measured.count - 1)) * 3)
+      HStack(spacing: 3) {
+        ForEach(measured) { item in
+          Capsule().fill(categoryColor(item.category))
+            .frame(width: usableWidth * CGFloat(ProfileStoragePresentation.fraction(item, in: snapshot)))
+        }
       }
-      Spacer()
+    }
+    .frame(height: 10)
+    .background(Color.primary.opacity(0.08), in: Capsule())
+    .clipShape(Capsule()).accessibilityHidden(true)
+  }
+
+  private func dataRow(_ item: ProfileDataItem) -> some View {
+    let title = ProfileSettingsCopy.category(item.category, locale: locale)
+    return HStack(spacing: 14) {
+      Image(systemName: item.category.systemImage)
+        .font(.system(size: 19, weight: .medium))
+        .foregroundStyle(categoryColor(item.category))
+        .frame(width: 42, height: 42)
+        .background(categoryColor(item.category).opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.body.weight(.medium))
+        Text(byteCount(item.byteCount)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        if !item.canClear {
+          Text(copy("Недоступно для очистки", "Cannot be cleared"))
+            .font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("profile-storage-category-\(item.category.rawValue)")
       if item.canClear {
         Button(role: .destructive) {
+          store.clearMessages()
           store.clearData(item.category)
         } label: {
           Group {
             if store.clearingDataCategories.contains(item.category) {
               ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
             } else {
-              Image(systemName: "trash")
+              Image(systemName: "trash").font(.system(size: 18))
             }
           }
-          .frame(
-            minWidth: NexusControlMetric.minimumTouch,
-            minHeight: NexusControlMetric.minimumTouch
-          )
-          .contentShape(Rectangle())
+          .frame(width: 44, height: 44).contentShape(Circle())
         }
-        .buttonStyle(.bordered)
-        .accessibilityLabel("Очистить \(item.category.title)")
-        .disabled(store.clearingDataCategories.contains(item.category))
-      } else {
-        Image(systemName: "lock.fill")
-          .foregroundStyle(.secondary)
-          .accessibilityLabel("Очистка недоступна")
+        .buttonStyle(.borderless)
+        .accessibilityLabel(copy("Очистить \(title)", "Clear \(title)"))
+        .accessibilityIdentifier("profile-storage-clear-\(item.category.rawValue)")
+        .disabled(isBusy)
       }
-    }
-    .frame(minHeight: 58)
+    }.frame(minHeight: 58).padding(16)
   }
 
-  private func byteCount(_ value: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+  private var isBusy: Bool {
+    store.isClearingAllData || !store.clearingDataCategories.isEmpty
+  }
+
+  private func categoryColor(_ category: ProfileDataCategory) -> Color {
+    switch category {
+    case .messageCache: NexusColor.electricBlue
+    case .chatCache: NexusColor.cyan
+    case .temporaryFiles: .orange
+    case .documentsAndMedia: .purple
+    }
+  }
+
+  private func byteCount(_ value: Int64) -> String { ProfileSettingsCopy.byteCount(value, locale: locale) }
+  private func copy(_ russian: String, _ english: String) -> String {
+    ProfileSettingsCopy.text(russian, english, locale: locale)
+  }
+}
+
+private struct ProfilePreferencesCanvas<Content: View>: View {
+  let identifier: String
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    ZStack {
+      NexusFormBackground()
+      ScrollView {
+        VStack(alignment: .leading, spacing: 24) { content }
+          .frame(maxWidth: 620).frame(maxWidth: .infinity, alignment: .center)
+          .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 32)
+      }
+      .scrollIndicators(.hidden)
+      .accessibilityIdentifier(identifier)
+    }
+  }
+}
+
+private struct ProfilePreferenceSection<Content: View>: View {
+  let title: String
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(title).font(.headline).foregroundStyle(.secondary)
+        .accessibilityAddTraits(.isHeader).padding(.horizontal, 6)
+      content
+    }
+  }
+}
+
+private struct ProfilePreferenceFeedback: View {
+  @Environment(\.locale) private var locale
+  @Bindable var store: ProfileStore
+
+  var body: some View {
+    if let message = store.errorMessage ?? store.noticeMessage {
+      NexusLiquidPanel(cornerRadius: 22) {
+        HStack(alignment: .top, spacing: 12) {
+          Image(systemName: store.errorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+            .font(.system(size: 19)).foregroundStyle(store.errorMessage == nil ? NexusColor.success : NexusColor.danger)
+            .padding(.top, 12).accessibilityHidden(true)
+          Text(ProfileSettingsCopy.notice(message, locale: locale))
+            .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+            .accessibilityIdentifier("profile-preference-feedback")
+          Button(action: store.clearMessages) {
+            Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).frame(width: 44, height: 44)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(ProfileSettingsCopy.text("Закрыть уведомление", "Dismiss notice", locale: locale))
+        }.padding(12)
+      }
+    }
   }
 }
 

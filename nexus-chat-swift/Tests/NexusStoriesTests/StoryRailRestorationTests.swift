@@ -3,6 +3,30 @@ import Testing
 
 @Suite("Story rail reading-position restoration")
 struct StoryRailRestorationTests {
+    @Test("Preparing a mounted rail does not re-align a valid partial-tile reading position")
+    func preparationKeepsTheNativeOffset() {
+        let own = StoryRailPresentationPolicy.ownTileID
+        let peer = StoryRailPresentationPolicy.peerTileID("peer-b")
+        #expect(StoryRailPresentationPolicy.preparationTarget(own,
+            availableGroupIDs: [], hasPrepared: false) == own)
+        #expect(StoryRailPresentationPolicy.preparationTarget(own,
+            availableGroupIDs: ["peer-b"], hasPrepared: true) == nil)
+        #expect(StoryRailPresentationPolicy.preparationTarget(peer,
+            availableGroupIDs: ["peer-a", "peer-b"], hasPrepared: true) == nil)
+        // Data reordering and composer dismissal are not new scroll requests.
+        #expect(StoryRailPresentationPolicy.preparationTarget(peer,
+            availableGroupIDs: ["peer-b", "peer-a"], hasPrepared: true) == nil)
+    }
+
+    @Test("Preparing after a missing or removed anchor restores only an available story")
+    func preparationRecoversInvalidPosition() {
+        let peer = StoryRailPresentationPolicy.peerTileID("peer-b")
+        #expect(StoryRailPresentationPolicy.preparationTarget(nil,
+            lastVisiblePositionID: peer, availableGroupIDs: ["peer-b"], hasPrepared: true) == peer)
+        #expect(StoryRailPresentationPolicy.preparationTarget(peer,
+            availableGroupIDs: [], hasPrepared: true) == StoryRailPresentationPolicy.ownTileID)
+    }
+
     @Test("Closing a composer preserves the peer being read, including after reordering")
     func preservesPeer() {
         let peer = StoryRailPresentationPolicy.peerTileID("peer-b")

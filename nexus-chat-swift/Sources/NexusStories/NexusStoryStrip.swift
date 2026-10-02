@@ -56,6 +56,7 @@ public struct NexusStoryStrip: View {
     private var storyLaunchRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
     @ScaledMetric(relativeTo: .caption2) private var ownTitlePointSize: CGFloat = 11
     @ScaledMetric(relativeTo: .caption2) private var captionLineHeight: CGFloat = 14
     @Bindable private var store: NexusStoriesStore
@@ -67,7 +68,6 @@ public struct NexusStoryStrip: View {
     @State private var showsArchive = false
     @State private var storyRailPositionID: String? =
         StoryRailPresentationPolicy.ownTileID
-    @State private var storyRailIsReady = false
     @State private var didPrepareStoryRail = false
     @State private var railPreparationID = UUID()
     @State private var lastVisibleRailPositionID: String?
@@ -98,8 +98,11 @@ public struct NexusStoryStrip: View {
                 NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
                 value: presentationMotionKey
             )
-            .task(id: isActiveProjection) {
-                guard isActiveProjection else { return }
+            .task {
+                // Both projections share one store. Its mounted expanded rail
+                // owns loading, even while clipped closed. Switching which
+                // projection accepts taps must not cancel an in-flight load.
+                guard case .expanded = presentation else { return }
                 if store.phase == .idle { await store.load() }
             }
             .sheet(item: $composerMode) { mode in
@@ -255,7 +258,7 @@ public struct NexusStoryStrip: View {
     }
 
     private var storyRail: some View {
-        let createTileIsReady = storyRailIsReady
+        let createTileIsReady = didPrepareStoryRail
         let reducesCreateTileMotion = reduceMotion
         return GeometryReader { geometry in
             ScrollViewReader { proxy in
@@ -466,13 +469,12 @@ public struct NexusStoryStrip: View {
                     ),
                     value: store.groups.map(\.id)
                 )
-                .task(id: StoryRailPreparationKey(id: railPreparationID, isActive: isActiveProjection)) {
-                    guard isActiveProjection else {
-                        storyRailIsReady = false
-                        return
-                    }
+                .task(id: railPreparationID) {
+                    // The expanded projection stays mounted behind the host's
+                    // clipping. Prepare it there, before a pull exposes it;
+                    // crossing the interactive threshold is not a new rail.
                     guard pendingLaunchGroupID == nil else { return }
-                    await prepareStoryRail(using: proxy)
+                    prepareStoryRail(using: proxy)
                 }
                 .onChange(of: storyRailPositionID) { _, positionID in
                     guard isActiveProjection, let positionID else { return }
@@ -517,7 +519,7 @@ public struct NexusStoryStrip: View {
                     pendingLaunchGroupID = nil
                 }
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Истории Nexus")
+                .accessibilityLabel(copy("Истории Nexus", "Nexus stories"))
                 .accessibilityIdentifier("story-rail-scroll")
             }
         }
@@ -531,16 +533,16 @@ public struct NexusStoryStrip: View {
         )
     }
 
-    private func prepareStoryRail(using proxy: ScrollViewProxy) async {
-        storyRailIsReady = false
-        let targetID = StoryRailPresentationPolicy.restoredPosition(
+    private func prepareStoryRail(using proxy: ScrollViewProxy) {
+        let targetID = StoryRailPresentationPolicy.preparationTarget(
             storyRailPositionID,
             lastVisiblePositionID: lastVisibleRailPositionID,
-            availableGroupIDs: store.groups.map(\.id)
+            availableGroupIDs: store.groups.map(\.id),
+            hasPrepared: didPrepareStoryRail
         )
         // Leave an already valid scroll offset alone: snapping even the same
         // ID back to .leading loses the reader's fractional tile position.
-        if !didPrepareStoryRail || storyRailPositionID != targetID {
+        if let targetID {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
@@ -549,11 +551,10 @@ public struct NexusStoryStrip: View {
             }
         }
         didPrepareStoryRail = true
-        await Task.yield()
-        do { try await Task.sleep(for: .milliseconds(20)) }
-        catch { return }
-        guard !Task.isCancelled, isActiveProjection else { return }
-        storyRailIsReady = true
+    }
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
     }
 
     private var ownTile: some View {
@@ -563,33 +564,33 @@ public struct NexusStoryStrip: View {
                 Button {
                     selection = StorySelection(id: group.id)
                 } label: {
-                    Label("Посмотреть мою историю", systemImage: "play.circle")
+                    Label(copy("Посмотреть мою историю", "View my story"), systemImage: "play.circle")
                 }
                 .accessibilityIdentifier("story-view-own")
             }
             Button {
                 composerMode = .media
             } label: {
-                Label("Фото или видео", systemImage: "photo.on.rectangle")
+                Label(copy("Фото или видео", "Photo or video"), systemImage: "photo.on.rectangle")
             }
             .accessibilityIdentifier("story-create-media")
             Button {
                 composerMode = .text
             } label: {
-                Label("Текстовая история", systemImage: "textformat")
+                Label(copy("Текстовая история", "Text story"), systemImage: "textformat")
             }
             .disabled(!store.publishingCapabilities.allowsTextStories)
             .accessibilityIdentifier("story-create-text")
             Button {
                 showsArchive = true
             } label: {
-                Label("Архив историй", systemImage: "archivebox")
+                Label(copy("Архив историй", "Story archive"), systemImage: "archivebox")
             }
             .accessibilityIdentifier("story-open-archive")
             Button {
                 Task { await store.load() }
             } label: {
-                Label("Обновить истории", systemImage: "arrow.clockwise")
+                Label(copy("Обновить истории", "Refresh stories"), systemImage: "arrow.clockwise")
             }
         } label: {
             VStack(spacing: 3) {
@@ -606,7 +607,7 @@ public struct NexusStoryStrip: View {
                         }
                         StoryAvatar(
                             url: currentUser?.avatarURL ?? group?.displayAvatarURL,
-                            title: currentUser?.displayName ?? "Моя история",
+                            title: currentUser?.displayName ?? copy("Моя история", "My story"),
                             size: 52
                         )
                     }
@@ -622,7 +623,7 @@ public struct NexusStoryStrip: View {
                         .background(NexusColor.electricBlue, in: Circle())
                         .overlay(Circle().stroke(.background, lineWidth: 2))
                 }
-                Text("Моя история")
+                Text(copy("Моя история", "My story"))
                     .font(.system(size: ownTitlePointSize))
                     .foregroundStyle(.primary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -633,8 +634,9 @@ public struct NexusStoryStrip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(NexusLiquidPressStyle())
-        .accessibilityLabel("Моя история, действия")
-        .accessibilityHint("Просмотр, создание фото или текстовой истории и архив")
+        .accessibilityLabel(copy("Моя история, действия", "My story, actions"))
+        .accessibilityHint(copy("Просмотр, создание фото или текстовой истории и архив",
+                                 "View stories, create photo or text stories, and open the archive"))
         .accessibilityIdentifier("story-own-menu")
     }
 
@@ -655,7 +657,7 @@ public struct NexusStoryStrip: View {
     private var loadingStrip: some View {
         HStack(spacing: NexusSpacing.sm) {
             ProgressView().tint(NexusColor.loadingIndicator)
-            Text("Загружаем истории")
+            Text(copy("Загружаем истории", "Loading stories"))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
@@ -676,7 +678,7 @@ public struct NexusStoryStrip: View {
             Button {
                 Task { await store.load() }
             } label: {
-                Text("Повторить")
+                Text(copy("Повторить", "Try again"))
                     .font(.caption.bold())
                     .frame(minWidth: 44, minHeight: 44)
             }
@@ -713,11 +715,6 @@ private struct StorySelection: Identifiable {
     let id: String
 }
 
-private struct StoryRailPreparationKey: Equatable {
-    let id: UUID
-    let isActive: Bool
-}
-
 private struct StoryRailLaunchKey: Equatable {
     let groupID: String?
     let isActive: Bool
@@ -729,6 +726,23 @@ enum StoryRailPresentationPolicy {
 
     static func peerTileID(_ groupID: String) -> String {
         "nexus-story-peer:\(groupID)"
+    }
+
+    /// A layout preparation may align the initial rail or replace an invalid
+    /// anchor. A valid existing ID must not be aligned again: that would throw
+    /// away the reader's partial-tile offset even when the ID is unchanged.
+    static func preparationTarget(
+        _ positionID: String?,
+        lastVisiblePositionID: String? = nil,
+        availableGroupIDs: [String],
+        hasPrepared: Bool
+    ) -> String? {
+        let targetID = restoredPosition(
+            positionID,
+            lastVisiblePositionID: lastVisiblePositionID,
+            availableGroupIDs: availableGroupIDs
+        )
+        return !hasPrepared || positionID != targetID ? targetID : nil
     }
 
     /// Reopening a rail/composer preserves a still-visible peer, while the
@@ -873,6 +887,7 @@ private struct LeadingStoryCreateRevealBehavior: ScrollTargetBehavior {
 
 private struct StoryCreateRailTile: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
     @ScaledMetric(relativeTo: .caption2)
     private var titlePointSize: CGFloat = 11
 
@@ -893,7 +908,7 @@ private struct StoryCreateRailTile: View {
             }
             .buttonStyle(NexusLiquidPressStyle())
 
-            Text("Новая история")
+            Text(copy("Новая история", "New story"))
                 .font(.system(size: titlePointSize, weight: .regular))
                 .foregroundStyle(.primary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
@@ -905,16 +920,21 @@ private struct StoryCreateRailTile: View {
         // physical button must not create a duplicate VoiceOver control.
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("Новая история")
-        .accessibilityHint("Открывает редактор истории")
+        .accessibilityLabel(copy("Новая история", "New story"))
+        .accessibilityHint(copy("Открывает редактор истории", "Opens the story editor"))
         .accessibilityIdentifier("story-create-tile")
         .accessibilityAction { action() }
+    }
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
     }
 }
 
 private struct StoryRailTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
     @ScaledMetric(relativeTo: .caption2)
     private var titlePointSize: CGFloat = 11
 
@@ -995,7 +1015,7 @@ private struct StoryRailTile: View {
                     }
                     .buttonStyle(NexusLiquidPressStyle())
                     .contentShape(Circle().inset(by: -12.5))
-                    .accessibilityLabel("Добавить историю")
+                    .accessibilityLabel(copy("Добавить историю", "Add story"))
                 }
             }
             .frame(width: 60, height: 60)
@@ -1032,15 +1052,20 @@ private struct StoryRailTile: View {
         .accessibilityAction { action() }
         .accessibilityActions {
             if showsAddBadge, hasStory, let addAction {
-                Button("Добавить историю", action: addAction)
+                Button(copy("Добавить историю", "Add story"), action: addAction)
             }
         }
     }
 
     private var accessibilityLabel: String {
-        guard hasStory else { return "\(title), добавить историю" }
-        let unseen = hasUnviewed ? ", есть непросмотренные" : ""
-        return "\(title), историй: \(viewedSegments.count)\(unseen)"
+        guard hasStory else { return copy("\(title), добавить историю", "\(title), add story") }
+        let unseen = hasUnviewed ? copy(", есть непросмотренные", ", unviewed stories") : ""
+        return copy("\(title), историй: \(viewedSegments.count)\(unseen)",
+                    "\(title), stories: \(viewedSegments.count)\(unseen)")
+    }
+
+    private func copy(_ russian: String, _ english: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? russian : english
     }
 }
 

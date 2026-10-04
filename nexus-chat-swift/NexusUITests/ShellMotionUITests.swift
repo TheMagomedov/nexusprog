@@ -57,13 +57,20 @@ final class ShellMotionUITests: XCTestCase {
         let app = launchPreview(screen: "feed")
         let feed = app.scrollViews["feed-scroll"]
         waitForHittable(app.buttons["feed-post-open-local-post-001"])
+        let category = app.buttons["feed-category-design"]
+        waitForHittable(category)
+        category.tap()
+        XCTAssertTrue(category.isSelected)
+        let filterSummary = app.buttons["feed-settings"]
+        XCTAssertEqual(filterSummary.value as? String, "Дизайн")
+        waitForHittable(app.buttons["feed-post-open-local-post-001"])
         for _ in 0..<4 {
             feed.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.75))
                 .press(forDuration: 0.05,
                        thenDragTo: feed.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.38)),
                        withVelocity: .slow, thenHoldForDuration: 0.1)
         }
-        let top = element("feed-search", in: app).frame.maxY
+        let top = element("feed-header", in: app).frame.maxY
         let bottom = app.tabBars.firstMatch.frame.minY
         let visible = feed.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@", "feed-post-open-"
@@ -77,32 +84,40 @@ final class ShellMotionUITests: XCTestCase {
         let anchorID = visible.identifier
         XCTAssertNotEqual(anchorID, "feed-post-open-local-post-001")
         let originalY = visible.frame.minY
-        let search = app.tabBars.buttons["Поиск"]
-        waitForHittable(search)
-        search.tap()
-        let field = app.textFields["feed-scoped-search"]
-        waitForHittable(field)
-        field.tap()
-        let query = "nexus_missing_feed_7391"
-        field.typeText(query)
-        XCTAssertTrue(element("feed-empty", in: app).waitForExistence(timeout: 8))
-        let close = app.buttons["scoped-search-close"]
-        waitForHittable(close)
-        close.tap()
 
-        let originalFeed = app.scrollViews.matching(identifier: "feed-scroll")
-            .containing(.button, identifier: anchorID).element
-        let anchor = originalFeed.buttons[anchorID]
-        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.tabBars.buttons["Лента"].isSelected && anchor.isHittable
-                && abs(anchor.frame.minY - originalY) <= 8
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed,
-                       "Closing a scoped search must preserve the original post and its reading offset")
-        XCTAssertNotEqual(element("feed-search", in: app).value as? String, query,
-                          "The temporary search must not replace the main feed query")
+        for usesHeader in [false, true] {
+            let search = usesHeader ? app.buttons["feed-search"] : app.tabBars.buttons["Поиск"]
+            waitForHittable(search)
+            search.tap()
+            XCTAssertTrue(app.tabBars.buttons["Поиск"].isSelected,
+                          "Both search buttons must enter the same detached shell route")
+            let field = app.textFields["feed-scoped-search"]
+            waitForHittable(field)
+            field.tap()
+            if let value = field.value as? String, !value.isEmpty, value != field.placeholderValue {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+            }
+            field.typeText("nexus_missing_feed_7391")
+            XCTAssertTrue(element("feed-empty", in: app).waitForExistence(timeout: 8))
+            let close = app.buttons["scoped-search-close"]
+            waitForHittable(close)
+            close.tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+
+            let originalFeed = app.scrollViews.matching(identifier: "feed-scroll")
+                .containing(.button, identifier: anchorID).element
+            let anchor = originalFeed.buttons[anchorID]
+            let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                app.tabBars.buttons["Лента"].isSelected && anchor.isHittable
+                    && abs(anchor.frame.minY - originalY) <= 8
+                    && filterSummary.value as? String == "Дизайн"
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 8), .completed,
+                           "Closing search from either entry must preserve the category, original post and reading offset")
+            XCTAssertTrue(app.buttons["feed-search"].isHittable)
+        }
         let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = "Feed reading position after detached search"
+        image.name = "Feed category and reading position after both search entry points"
         image.lifetime = .keepAlways
         add(image)
     }

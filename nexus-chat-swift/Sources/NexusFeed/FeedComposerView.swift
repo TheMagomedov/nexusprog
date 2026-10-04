@@ -28,7 +28,7 @@ struct FeedComposerView: View {
             && (store.draft.kind == .photoCarousel || store.draft.media.isEmpty)
             && (store.draft.kind != .question || !store.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && store.canPublish(to: store.draft.community, category: store.draft.category)
-            && !isSaving && !isImporting && !store.isWorking
+            && !isSaving && !isImporting
     }
 
     private var validationMessage: String? {
@@ -98,7 +98,7 @@ struct FeedComposerView: View {
                         if !store.draft.isEmpty {
                             Button(copy("Удалить черновик", "Delete draft"), role: .destructive) { confirmsDiscard = true }
                                 .frame(maxWidth: .infinity, minHeight: 48)
-                                .disabled(isSaving || isImporting || store.isWorking)
+                                .disabled(isSaving || isImporting)
                         }
                     }.frame(maxWidth: 640).frame(maxWidth: .infinity).padding(18)
                         .disabled(isSaving)
@@ -110,7 +110,7 @@ struct FeedComposerView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(copy("Закрыть", "Close"), action: saveAndClose)
-                        .disabled(isSaving || isImporting || store.isWorking)
+                        .disabled(isSaving || isImporting)
                         .accessibilityIdentifier("feed-compose-close")
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -248,18 +248,22 @@ struct FeedComposerView: View {
 
     private func saveAndClose() {
         guard !isSaving, !isImporting else { return }
+        let draft = store.draft
         isSaving = true
         Task {
-            if await store.saveDraft(store.draft) { dismiss() }
+            if await store.saveDraft(draft) { dismiss() }
             isSaving = false
         }
     }
 
     private func publish() {
         guard valid else { return }
+        let draft = store.draft
         isSaving = true
         Task {
-            if await store.publish(store.draft) { dismiss() }
+            // The store queues this immutable submission after any autosave
+            // already in progress; background saving must not swallow a tap.
+            if await store.publish(draft) { dismiss() }
             isSaving = false
         }
     }

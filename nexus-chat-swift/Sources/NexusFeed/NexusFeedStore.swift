@@ -29,6 +29,7 @@ public final class NexusFeedStore {
     @ObservationIgnored private var cursor: FeedCursor?
     private var cachedPosts: [String: FeedPost] = [:]
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private var updateCheckID = UUID()
     @ObservationIgnored private var stateRevision = 0
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var isActive = true
@@ -108,14 +109,15 @@ public final class NexusFeedStore {
     }
 
     public func setMode(_ value: FeedMode) {
-        guard mode != value else { return }; mode = value; scheduleQuery()
+        guard isActive, mode != value else { return }; mode = value; scheduleQuery()
     }
     public func setCategory(_ value: FeedCategory?) {
-        guard category != value else { return }; category = value; scheduleQuery()
+        guard isActive, category != value else { return }; category = value; scheduleQuery()
     }
     public func setSearch(_ value: String) {
-        guard searchText != value else { return }
-        searchText = String(value.prefix(200)); scheduleQuery(debounce: true)
+        let bounded = String(value.prefix(200))
+        guard isActive, searchText != bounded else { return }
+        searchText = bounded; scheduleQuery(debounce: true)
     }
 
     public func refresh() async {
@@ -183,12 +185,17 @@ public final class NexusFeedStore {
         guard isActive, !isLoading else { return }
         let token = generation
         let revision = stateRevision
+        let checkID = UUID(); updateCheckID = checkID
         do {
             let page = try await repository.page(query: query, cursor: nil, limit: pageSize)
-            guard current(token), revision == stateRevision else { return }
+            guard current(token), revision == stateRevision, checkID == updateCheckID else { return }
             let existing = Set(posts.map(\.id))
             newPostsCount = page.items.filter { !existing.contains($0.id) }.count
-        } catch { if current(token) { errorMessage = message(error) } }
+        } catch {
+            if current(token), revision == stateRevision, checkID == updateCheckID {
+                errorMessage = message(error)
+            }
+        }
     }
     public func applyNewPosts() async { await refresh() }
 
@@ -461,6 +468,12 @@ public final class NexusFeedStore {
     private func scheduleQuery(debounce: Bool = false) {
         guard isActive else { return }
         generation = UUID(); queryTask?.cancel(); scrollAnchorID = nil
+        // The visible window and its cursor belong to one query. Invalidate
+        // them synchronously, including the search debounce interval, so an
+        // old row cannot start pagination with the new query and old cursor.
+        // Keep the canonical cache for open detail sheets and saved posts.
+        posts = []; cursor = nil; newPostsCount = 0
+        isLoading = true; isLoadingMore = false; errorMessage = nil
         queryTask = Task { [weak self] in
             if debounce {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }

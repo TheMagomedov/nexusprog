@@ -6,6 +6,7 @@ struct FeedPostCardView: View {
     @Bindable var store: NexusFeedStore
     let post: FeedPost
     var expanded = false
+    var isTimeline = false
     let open: () -> Void
     let author: () -> Void
     let share: @MainActor (String) -> Void
@@ -15,7 +16,31 @@ struct FeedPostCardView: View {
     @State private var confirmsDeletion = false
 
     var body: some View {
-        NexusLiquidPanel(cornerRadius: 28) {
+        Group {
+            if isTimeline {
+                postContent
+                    .padding(.horizontal, 2).padding(.vertical, 18)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
+                            .accessibilityHidden(true)
+                    }
+            } else {
+                NexusLiquidPanel(cornerRadius: 28) { postContent.padding(18) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("feed-post-\(post.id)")
+        .confirmationDialog(FeedInterfaceCopy.text("Удалить публикацию?", locale: locale), isPresented: $confirmsDeletion, titleVisibility: .visible) {
+            Button(FeedInterfaceCopy.text("Удалить публикацию", locale: locale), role: .destructive) {
+                Task { await store.perform(.deleteOwnPost(postID: post.id)) }
+            }
+            Button(FeedInterfaceCopy.text("Отмена", locale: locale), role: .cancel) {}
+        } message: {
+            Text(FeedInterfaceCopy.text("Она исчезнет из ленты и сохранённых подборок.", locale: locale))
+        }
+    }
+
+    private var postContent: some View {
             VStack(alignment: .leading, spacing: 16) {
                 authorRow
                 if post.kind == .question {
@@ -36,7 +61,7 @@ struct FeedPostCardView: View {
                                 .font(.body)
                                 .lineLimit(expanded ? nil : 5)
                         }
-                        if !expanded {
+                        if !expanded && !isTimeline {
                             Text(FeedInterfaceCopy.text("Открыть публикацию", locale: locale)).font(.subheadline.weight(.semibold))
                                 .foregroundStyle(NexusColor.electricBlue)
                         }
@@ -47,6 +72,7 @@ struct FeedPostCardView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint(FeedInterfaceCopy.text("Открыть публикацию", locale: locale))
                 .accessibilityIdentifier("feed-post-open-\(post.id)")
                 if !post.media.isEmpty {
                     FeedMediaCarouselView(store: store, media: post.media, title: post.title, caption: post.body)
@@ -56,9 +82,9 @@ struct FeedPostCardView: View {
                         HStack(spacing: 8) {
                             ForEach(Array(post.tags.enumerated()), id: \.offset) { _, tag in
                                 Text("#\(tag)").font(.caption.weight(.medium))
-                                    .foregroundStyle(NexusColor.electricBlue)
+                                    .foregroundStyle(isTimeline ? Color.secondary : NexusColor.electricBlue)
                                     .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background(NexusColor.electricBlue.opacity(0.07), in: Capsule())
+                                    .background((isTimeline ? Color.primary : NexusColor.electricBlue).opacity(0.05), in: Capsule())
                             }
                         }
                     }.scrollIndicators(.hidden)
@@ -72,21 +98,9 @@ struct FeedPostCardView: View {
                     if post.isIllustrative { Text(FeedInterfaceCopy.text("Пример", locale: locale)).font(.caption) }
                 }
                 .foregroundStyle(.secondary)
-                Divider().overlay(NexusColor.separator)
+                if !isTimeline { Divider().overlay(NexusColor.separator) }
                 actionRow
             }
-            .padding(18)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("feed-post-\(post.id)")
-        .confirmationDialog(FeedInterfaceCopy.text("Удалить публикацию?", locale: locale), isPresented: $confirmsDeletion, titleVisibility: .visible) {
-            Button(FeedInterfaceCopy.text("Удалить публикацию", locale: locale), role: .destructive) {
-                Task { await store.perform(.deleteOwnPost(postID: post.id)) }
-            }
-            Button(FeedInterfaceCopy.text("Отмена", locale: locale), role: .cancel) {}
-        } message: {
-            Text(FeedInterfaceCopy.text("Она исчезнет из ленты и сохранённых подборок.", locale: locale))
-        }
     }
 
     private var authorRow: some View {

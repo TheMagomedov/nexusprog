@@ -682,6 +682,7 @@ private struct NexusAuthenticatedShell: View {
         return .chats
     }()
     @State private var selectedChatRoute: SelectedChatRoute?
+    @State private var audioMessageRouting = AudioMessageRouteController()
     @State private var selectedCommunityProfileID: String?
     @State private var showsCommunityDirectory = false
     @State private var showsContactDirectory = false
@@ -722,10 +723,16 @@ private struct NexusAuthenticatedShell: View {
         .environment(\.nexusAudioFocus, audioPlaybackSession.audioFocus)
         .environment(\.nexusWillBeginAudioRecording, { audioPlaybackSession.audioFocus.stopAll() })
         .onChange(of: isCallPresented) { _, presented in
-            if presented { audioPlaybackSession.audioFocus.stopAll() }
+            if presented {
+                audioMessageRouting.cancel()
+                audioPlaybackSession.audioFocus.stopAll()
+            }
         }
         .onChange(of: appLockGate.phase) { _, phase in
-            if phase != .unlocked { audioPlaybackSession.audioFocus.stopAll() }
+            if phase != .unlocked {
+                audioMessageRouting.cancel()
+                audioPlaybackSession.audioFocus.stopAll()
+            }
         }
         .environment(
             \.nexusConversationHostIsVisible,
@@ -788,6 +795,7 @@ private struct NexusAuthenticatedShell: View {
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active {
+                audioMessageRouting.cancel()
                 navigationRestoration.flush(
                     cache: navigationRestorationCache,
                     persistenceLane: navigationRestorationPersistenceLane
@@ -802,12 +810,14 @@ private struct NexusAuthenticatedShell: View {
             }
         }
         .onChange(of: selection) { previous, current in
+            audioMessageRouting.cancel()
             if previous == .search, current != .search {
                 chatListStore.searchQuery = ""
             }
             scheduleNavigationRestorationWrite()
         }
         .onChange(of: selectedChatRoute) { _, _ in
+            audioMessageRouting.cancel()
             scheduleNavigationRestorationWrite()
         }
         .onChange(of: profileStore.appLockState) { _, newState in
@@ -882,6 +892,7 @@ private struct NexusAuthenticatedShell: View {
             _ = activateNavigationRestorationController()
         }
         .onDisappear {
+            audioMessageRouting.cancel()
             navigationRestoration.deactivate()
         }
     }
@@ -983,32 +994,42 @@ private struct NexusAuthenticatedShell: View {
     }
 
     private func openAudioMessage(_ destination: NexusAudioPlaybackDestination) {
-        guard destination.accountID == AccountID(profile.userID.rawValue),
-              !audioPlaybackSession.isRevoked, !isCallCurrentlyPresented(), selectedChatRoute == nil,
-              appLockGate.phase == .unlocked else { return }
-        // Query live call state after suspension: the shell value captured by
-        // this task predates an incoming call or a newly opened conversation.
-        Task { @MainActor in
-            do {
-                let chat: ChatSummary
-                if let existing = chatListStore.chats.first(where: { $0.chatID == destination.chatID }) {
-                    chat = existing
-                } else {
-                    chat = try await authoritativeSearchChat(chatID: destination.chatID.rawValue)
-                }
-                guard !audioPlaybackSession.isRevoked, !isCallCurrentlyPresented(), selectedChatRoute == nil,
-                      appLockGate.phase == .unlocked,
-                      audioPlaybackSession.current?.destination == destination else { return }
-                navigationRestoration.invalidatePendingRestoration()
-                selection = .chats
-                lastContentSelection = .chats
-                selectedChatRoute = SelectedChatRoute(chat: chat, messageID: destination.messageID?.rawValue)
-            } catch {
-                guard !audioPlaybackSession.isRevoked, !isCallCurrentlyPresented(), selectedChatRoute == nil,
-                      appLockGate.phase == .unlocked,
-                      audioPlaybackSession.current?.destination == destination else { return }
+        let requestedTab = selection
+        let accountID = AccountID(profile.userID.rawValue)
+        audioMessageRouting.open {
+            if let existing = chatListStore.chats.first(where: { $0.chatID == destination.chatID }) {
+                return existing
+            }
+            return try await authoritativeSearchChat(chatID: destination.chatID.rawValue)
+        } isAuthorized: {
+            destination.accountID == accountID
+                && audioPlaybackSession.accountID == accountID
+                && !audioPlaybackSession.isRevoked
+                && !isCallCurrentlyPresented()
+                && appLockGate.phase == .unlocked
+                && scenePhase == .active
+                && selection == requestedTab
+                && selectedChatRoute == nil
+                && feedShare == nil && !showsNewMessageComposer
+                && !showsContactDirectory && !showsCommunityDirectory
+                && selectedCommunityProfileID == nil
+                && audioPlaybackSession.current?.destination == destination
+        } onOpen: { chat in
+            guard chat.accountID == accountID, chat.chatID == destination.chatID else { return }
+            navigationRestoration.invalidatePendingRestoration()
+            selection = .chats
+            lastContentSelection = .chats
+            selectedChatRoute = SelectedChatRoute(chat: chat, messageID: destination.messageID?.rawValue)
+        } onFailure: { failure in
+            switch failure {
+            case .accessUnavailable:
                 audioPlaybackSession.close()
                 pendingRouteNotice = shellCopy("Этот чат больше недоступен.", "This conversation is no longer available.")
+            case .temporary:
+                pendingRouteNotice = shellCopy(
+                    "Не удалось открыть чат. Проверьте подключение и попробуйте ещё раз.",
+                    "Could not open this conversation. Check your connection and try again."
+                )
             }
         }
     }
@@ -1102,9 +1123,9 @@ private struct NexusAuthenticatedShell: View {
         switch NexusShellTabSelectionPolicy.searchScope(lastContent: lastContentSelection) {
         case .feed:
             NavigationStack {
-                NexusFeedView(store: feedStore.searchProjection(), onCloseSearch: dismissDetachedSearch) { text in
+                NexusFeedView(store: feedStore.searchProjection(), onCloseSearch: dismissDetachedSearch, onShare: { text in
                     feedShare = FeedSharePayload(text: text)
-                }
+                })
             }
         case .calls:
             NavigationStack {
@@ -1122,7 +1143,9 @@ private struct NexusAuthenticatedShell: View {
 
     private var feedTab: some View {
         NavigationStack {
-            NexusFeedView(store: feedStore, onShare: { text in
+            NexusFeedView(store: feedStore, onOpenSearch: {
+                shellTabSelection.wrappedValue = .search
+            }, onShare: { text in
                 feedShare = FeedSharePayload(text: text)
             })
         }
@@ -1689,6 +1712,7 @@ private struct NexusAuthenticatedShell: View {
         Binding(
             get: { selection },
             set: { requested in
+                audioMessageRouting.cancel()
                 navigationRestoration.invalidatePendingRestoration()
                 let result = NexusShellTabSelectionPolicy.resolve(
                     current: selection,
@@ -1706,6 +1730,7 @@ private struct NexusAuthenticatedShell: View {
 
     private func dismissDetachedSearch() {
         guard selection == .search else { return }
+        audioMessageRouting.cancel()
         chatListStore.searchQuery = ""
         selection = lastContentSelection == .search
             ? .chats : lastContentSelection

@@ -5,6 +5,97 @@ import Testing
 @Suite("Feed presentation concurrency", .serialized)
 @MainActor
 struct NexusFeedStoreTests {
+    @Test("Changing streams clears the old window before I/O and a failed query cannot display another stream")
+    func queryChangeInvalidatesWindowSynchronously() async throws {
+        let fixture = try FeedTestFixture(count: 24); defer { fixture.remove() }
+        let base = fixture.repository()
+        let repository = HoldingFeedRepository(base: base)
+        let store = NexusFeedStore(repository: repository, pageSize: 7)
+        defer { store.revoke() }
+        await store.refresh(); await store.loadMore()
+        let cached = try #require(store.posts.first)
+        store.scrollAnchorID = "post-10"
+        _ = try await base.publish(FeedDraft(body: "New content"))
+        await store.checkForUpdates()
+        #expect(store.posts.count == 14 && store.hasMore && store.newPostsCount == 1)
+
+        await repository.holdNextPage(failingWith: .storage)
+        store.setMode(.subscriptions)
+        #expect(store.mode == .subscriptions && store.posts.isEmpty && !store.hasMore)
+        #expect(store.isLoading && !store.isLoadingMore && store.newPostsCount == 0)
+        #expect(store.scrollAnchorID == nil && store.post(id: cached.id) == cached)
+        // A disappearing old row's onAppear task must not paginate the new
+        // stream with the previous stream's cursor while refresh is pending.
+        await store.loadMore()
+        #expect(await eventually { await repository.waitingForPage })
+        await repository.releasePage()
+        #expect(await eventually { !store.isLoading })
+        #expect(store.errorMessage == FeedError.storage.localizedDescription)
+        #expect(store.posts.isEmpty && !store.hasMore)
+
+        store.setMode(.forYou)
+        store.setCategory(.design)
+        store.setSearch("Заметка 3")
+        #expect(await eventually { !store.isLoading && store.posts.map(\.id) == ["post-3"] })
+        #expect(store.errorMessage == nil && store.mode == .forYou && store.category == .design)
+    }
+
+    @Test("Typing past the bounded search length does not reset an unchanged query or reading anchor")
+    func unchangedBoundedSearchRetainsWindow() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let repository = fixture.repository()
+        let query = String(repeating: "a", count: 200)
+        let post = try await repository.publish(FeedDraft(body: query))
+        let store = NexusFeedStore(repository: repository)
+        defer { store.revoke() }
+        store.setSearch(query)
+        #expect(await eventually { !store.isLoading && store.posts.map(\.id) == [post.id] })
+        store.scrollAnchorID = post.id
+        let before = store.posts
+        store.setSearch(query + "ignored past the limit")
+        #expect(store.searchText == query && !store.isLoading)
+        #expect(store.posts == before && store.scrollAnchorID == post.id)
+    }
+
+    @Test("Older update checks cannot replace a newer count or surface an obsolete error")
+    func latestUpdateCheckWins() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let base = fixture.repository()
+        let repository = HoldingFeedRepository(base: base)
+        let store = NexusFeedStore(repository: repository)
+        defer { store.revoke() }
+        await store.refresh()
+        let original = store.posts
+        let failures: [FeedError?] = [nil, .storage]
+        for failure in failures {
+            let previousCount = store.newPostsCount
+            await repository.holdNextPage(failingWith: failure)
+            let oldCheck = Task { await store.checkForUpdates() }
+            #expect(await eventually { await repository.waitingForPage })
+            _ = try await base.publish(FeedDraft(body: "New content \(previousCount)"))
+            await store.checkForUpdates()
+            #expect(store.newPostsCount == previousCount + 1)
+            await repository.releasePage(); await oldCheck.value
+            #expect(store.newPostsCount == previousCount + 1 && store.errorMessage == nil)
+            #expect(store.posts == original)
+        }
+    }
+
+    @Test("An update-check error captured before a successful mutation cannot overwrite its presentation")
+    func obsoleteUpdateFailureAfterMutationIsIgnored() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let repository = HoldingFeedRepository(base: fixture.repository())
+        let store = NexusFeedStore(repository: repository)
+        defer { store.revoke() }
+        await store.refresh()
+        await repository.holdNextPage(failingWith: .storage)
+        let check = Task { await store.checkForUpdates() }
+        #expect(await eventually { await repository.waitingForPage })
+        await store.perform(.setLike(postID: "post-0", value: true))
+        await repository.releasePage(); await check.value
+        #expect(store.errorMessage == nil && store.post(id: "post-0")?.isLiked == true)
+    }
+
     @Test("Detached search preserves the main query, paginated window and reading position")
     func searchProjectionKeepsMainWindow() async throws {
         let fixture = try FeedTestFixture(count: 60); defer { fixture.remove() }
@@ -163,6 +254,55 @@ struct NexusFeedStoreTests {
         #expect(try await fixture.repository().loadSnapshot().draft.body == "Первая версия")
         #expect(await store.saveDraft(store.draft))
         #expect(try await fixture.repository().loadSnapshot().draft.body == "Более новый текст")
+    }
+
+    @Test("Publishing during an in-flight autosave commits the captured final draft once and clears its durable draft")
+    func publicationWaitsForAutosaveWithoutLosingFinalDraft() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let base = fixture.repository()
+        let repository = HoldingFeedRepository(base: base, holdSave: true)
+        let store = NexusFeedStore(repository: repository)
+        defer { store.revoke() }
+        await store.refresh()
+        let initial = FeedDraft(title: "Original title", body: "Earlier autosaved text")
+        store.draft = initial
+        let autosave = Task { await store.saveDraft(initial) }
+        #expect(await eventually { await repository.waitingForSave })
+        #expect(store.isWorking)
+
+        store.draft.title = "Final title"
+        store.draft.body = "The version captured by the publish tap"
+        let submitted = store.draft
+        // Setting the composer's explicit saving state cancels its SwiftUI
+        // autosave task. Its already queued writer still precedes publication.
+        autosave.cancel()
+        var submissionStarted = false
+        var submissionFinished = false
+        let publishing = Task {
+            submissionStarted = true
+            let success = await store.publish(submitted)
+            submissionFinished = true
+            return success
+        }
+        #expect(await eventually { submissionStarted })
+        #expect(!submissionFinished)
+        #expect(try await base.page(query: FeedQuery(), cursor: nil, limit: 100).items.count == fixture.posts.count)
+        await repository.releaseSave()
+        _ = await autosave.value
+        #expect(await publishing.value)
+        #expect(store.selectedPost?.id == submitted.id && store.selectedPost?.body == submitted.body)
+        #expect(store.draft.isEmpty && store.snapshot.draft.isEmpty && !store.isWorking)
+
+        let reopened = fixture.repository()
+        let posts = try await reopened.page(query: FeedQuery(), cursor: nil, limit: 100).items
+        let published = try #require(posts.first { $0.id == submitted.id })
+        #expect(posts.count == fixture.posts.count + 1 && posts.filter { $0.id == submitted.id }.count == 1)
+        #expect(published.title == submitted.title && published.body == submitted.body)
+        #expect(try await reopened.loadSnapshot().draft.isEmpty)
+        // A repeated command uses the same publication identity.
+        #expect(await store.publish(submitted))
+        #expect(try await fixture.repository().page(query: FeedQuery(), cursor: nil, limit: 100).items.count == posts.count)
+        #expect(try await fixture.repository().loadSnapshot().draft.isEmpty)
     }
 
     @Test("Pagination deduplicates, explicit update checks preserve the reading list, and undo restores hidden posts")
@@ -366,10 +506,11 @@ private actor HoldingFeedRepository: FeedRepository {
     func releaseDiscard() { discardGate?.resume(); discardGate = nil }
     private(set) var postReadCount = 0
     private var holdPost = false
+    private var heldPageError: FeedError?
     private var postGate: CheckedContinuation<Void, Never>?
     var waitingForPost: Bool { postGate != nil }
     func holdNextPost() { holdPost = true }
-    func holdNextPage() { holdPage = true }
+    func holdNextPage(failingWith error: FeedError? = nil) { holdPage = true; heldPageError = error }
     func releasePost() { postGate?.resume(); postGate = nil }
     private var pageGate: CheckedContinuation<Void, Never>?
     private var saveGate: CheckedContinuation<Void, Never>?
@@ -385,7 +526,12 @@ private actor HoldingFeedRepository: FeedRepository {
     func loadSnapshot() async throws -> FeedAccountSnapshot { try await base.loadSnapshot() }
     func page(query: FeedQuery, cursor: FeedCursor?, limit: Int) async throws -> FeedPage {
         let captured = try await base.page(query: query, cursor: cursor, limit: limit)
-        if holdPage { holdPage = false; await withCheckedContinuation { pageGate = $0 } }
+        if holdPage {
+            holdPage = false
+            let error = heldPageError; heldPageError = nil
+            await withCheckedContinuation { pageGate = $0 }
+            if let error { throw error }
+        }
         return captured
     }
     func post(id: String) async throws -> FeedPost {

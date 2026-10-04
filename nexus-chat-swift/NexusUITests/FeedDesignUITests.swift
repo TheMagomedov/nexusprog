@@ -131,45 +131,105 @@ final class FeedDesignUITests: XCTestCase {
     }
 
     func testMaximumAccessibilityTextKeepsHeaderActionsAndCategorySelectionUsable() {
-        continueAfterFailure = false
-        let app = application()
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        launch(app)
-        let compose = app.buttons["feed-compose"]
-        let settings = app.buttons["feed-settings"]
-        let library = app.buttons["feed-library"]
-        for action in [compose, settings, library] { assertControl(action, in: app) }
-        XCTAssertFalse(compose.frame.intersects(settings.frame), "Header action hit areas must not overlap")
-        XCTAssertFalse(settings.frame.intersects(library.frame), "Header action hit areas must not overlap")
-        XCTAssertFalse(compose.frame.intersects(library.frame), "Header action hit areas must not overlap")
+        verifyMaximumAccessibilityHeader(light: true, english: false)
+    }
 
-        let categories = app.buttons["feed-category-menu"]
-        reveal(categories, in: app)
-        assertControl(categories, in: app)
-        XCTAssertEqual(categories.value as? String, "Все темы")
-        categories.tap()
-        let design = app.buttons["Дизайн"]
-        XCTAssertTrue(design.waitForExistence(timeout: 5))
-        XCTAssertTrue(design.isHittable)
-        design.tap()
-        assertEventually("The accessible category menu must select the Design filter") {
-            categories.value as? String == "Дизайн" && categories.isHittable
+    func testEnglishDarkMaximumAccessibilityTextKeepsTwoTabsAndCategorySelectionUsable() {
+        verifyMaximumAccessibilityHeader(light: false, english: true)
+    }
+
+    func testEnglishGlassHeaderSearchAndFloatingComposePreserveTheSelectedFeed() {
+        continueAfterFailure = false
+        let app = application(light: false, english: true)
+        launch(app)
+        assertFeedHeader(in: app, english: true)
+        let following = app.buttons["feed-mode-subscriptions"]
+        let forYou = app.buttons["feed-mode-forYou"]
+        following.tap()
+        assertEventually("Following must select its actual empty subscription feed") {
+            following.isSelected && !forYou.isSelected
+                && app.staticTexts["Your authors will appear here"].exists
         }
-        XCTAssertTrue(app.buttons["feed-post-open-" + firstPostID].waitForExistence(timeout: 8))
-        categories.tap()
-        let technology = app.buttons["Технологии"]
-        XCTAssertTrue(technology.waitForExistence(timeout: 5))
-        XCTAssertTrue(technology.isHittable)
-        technology.tap()
-        assertEventually("Changing the category must update the actual feed, not only its label") {
-            categories.value as? String == "Технологии"
-                && !app.buttons["feed-post-open-" + self.firstPostID].exists
+
+        // Search is independent of the selected reading feed: a global result
+        // must not subscribe to its author or replace the Following query.
+        searchFeed(for: firstPostTitle, in: app)
+        let result = app.buttons["feed-post-open-" + firstPostID]
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertTrue(result.label.contains(firstPostTitle))
+        XCTAssertEqual(app.buttons["scoped-search-close"].label, "Close search")
+        XCTAssertFalse(app.buttons["feed-compose"].isHittable,
+                       "The root floating action must not intercept the detached search")
+        searchFeed(for: "nexus_missing_header_result_8843", in: app)
+        XCTAssertTrue(app.staticTexts["No posts found"].waitForExistence(timeout: 8))
+        XCTAssertFalse(result.exists)
+        let clear = app.buttons["Clear search"]
+        assertControl(clear, in: app)
+        clear.tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 8), "Clearing search must restore actual results")
+        closeFeedSearch(in: app)
+        XCTAssertTrue(app.tabBars.buttons["Feed"].isSelected)
+        XCTAssertTrue(following.isSelected)
+        XCTAssertTrue(app.staticTexts["Your authors will appear here"].exists)
+        forYou.tap()
+        assertEventually("Returning to For You must restore posts and selected accessibility traits") {
+            forYou.isSelected && !following.isSelected && result.exists
         }
-        XCTAssertTrue(app.buttons["feed-post-open-local-post-002"].waitForExistence(timeout: 8))
-        assertControl(categories, in: app)
+        assertFeedHeader(in: app, english: true)
+        screenshot(app, name: "English dark feed with two glass tabs and floating compose")
+        openAndCloseEmptyComposer(in: app, english: true)
+
+        app.buttons["feed-library"].tap()
+        let closeLibrary = app.buttons["feed-library-close"]
+        XCTAssertTrue(closeLibrary.waitForExistence(timeout: 5))
+        XCTAssertEqual(closeLibrary.label, "Close")
+        closeLibrary.tap()
+        XCTAssertTrue(closeLibrary.waitForNonExistence(timeout: 5))
+        openInterests(in: app)
+        XCTAssertTrue(app.navigationBars["My interests"].exists)
+        app.buttons["feed-interests-done"].tap()
+        assertEventually("Closing pinned destinations must leave the floating compose action usable") {
+            app.buttons["feed-compose"].isHittable
+        }
+    }
+
+    func testFloatingComposeLeavesTheLastPublicationActionsReachable() {
+        continueAfterFailure = false
+        let app = application(light: false)
+        launch(app)
+        let feed = app.scrollViews["feed-scroll"]
+        let share = feed.buttons["feed-share-local-post-024"]
+        let compose = app.buttons["feed-compose"]
+        // Traverse the real paginated catalogue: the last footer must remain
+        // reachable above the floating button when no more content follows it.
+        for _ in 0..<36 {
+            if share.exists && share.isHittable {
+                let frame = share.frame
+                if frame.minY >= app.otherElements["feed-header"].frame.maxY + 1,
+                   frame.maxY <= app.tabBars.firstMatch.frame.minY - 1,
+                   !frame.intersects(compose.frame) { break }
+            }
+            feed.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.75))
+                .press(forDuration: 0.05,
+                       thenDragTo: feed.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.32)),
+                       withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
         assertControl(compose, in: app)
-        assertControl(settings, in: app)
-        screenshot(app, name: "Feed maximum accessibility text")
+        for prefix in ["feed-like-", "feed-comments-", "feed-save-", "feed-share-"] {
+            let action = feed.buttons[prefix + "local-post-024"]
+            assertControl(action, in: app)
+            XCTAssertFalse(action.frame.intersects(compose.frame),
+                           "The last publication's action must be reachable without hitting compose")
+            XCTAssertLessThanOrEqual(action.frame.maxY, app.tabBars.firstMatch.frame.minY + 1)
+        }
+        share.tap()
+        let cancel = app.buttons["feed-share-cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8), "The last share action must open sharing, not the composer")
+        XCTAssertFalse(app.buttons["feed-compose-close"].exists)
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        assertEventually("Closing the last publication's share returns to the same footer") { share.isHittable }
+        screenshot(app, name: "Last feed publication actions remain above floating compose")
     }
 
     func testPublicationAndCommentSurviveRestartInSameIsolatedAccount() {
@@ -629,10 +689,11 @@ final class FeedDesignUITests: XCTestCase {
         continueAfterFailure = false
         let app = application()
         launch(app)
-        let mode = app.segmentedControls["feed-mode"]
-        mode.buttons["Подписки"].tap()
+        let following = app.buttons["feed-mode-subscriptions"]
+        let forYou = app.buttons["feed-mode-forYou"]
+        following.tap()
         XCTAssertTrue(app.staticTexts["Здесь будут ваши авторы"].waitForExistence(timeout: 5))
-        mode.buttons["Для вас"].tap()
+        forYou.tap()
         let menu = app.buttons["feed-post-menu-" + firstPostID]
         reveal(menu, in: app)
         menu.tap()
@@ -640,7 +701,7 @@ final class FeedDesignUITests: XCTestCase {
         XCTAssertTrue(follow.waitForExistence(timeout: 5))
         follow.tap()
         XCTAssertTrue(follow.waitForNonExistence(timeout: 5))
-        mode.buttons["Подписки"].tap()
+        following.tap()
         let post = app.buttons["feed-post-open-" + firstPostID]
         reveal(post, in: app)
         XCTAssertTrue(post.isHittable)
@@ -689,11 +750,15 @@ final class FeedDesignUITests: XCTestCase {
         let close = app.navigationBars["Сообщество"].buttons["Закрыть"]
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        app.segmentedControls["feed-mode"].buttons["Подписки"].tap()
+        app.buttons["feed-mode-subscriptions"].tap()
         // Post 005 is by Lev, while the community was opened through Anna's
         // post 001. It must appear through the community subscription alone.
-        let otherAuthor = findPost(title: "Когда пустое место помогает", in: app)
-        XCTAssertEqual(otherAuthor.identifier, "feed-post-open-local-post-005")
+        // Detached search intentionally searches all posts. Verify this post
+        // in the selected subscription feed itself, not in that projection.
+        let otherAuthor = app.scrollViews["feed-scroll"].buttons["feed-post-open-local-post-005"]
+        reveal(otherAuthor, in: app)
+        XCTAssertTrue(otherAuthor.label.contains("Когда пустое место помогает"))
+        XCTAssertTrue(app.buttons["feed-mode-subscriptions"].isSelected)
         screenshot(app, name: "Community subscription includes another author")
     }
 
@@ -763,9 +828,7 @@ final class FeedDesignUITests: XCTestCase {
         XCTAssertTrue(samePost.waitForNonExistence(timeout: 8))
         app.terminate()
         launch(app)
-        let search = identified("feed-search", in: app)
-        search.tap()
-        search.typeText(title + "\n")
+        searchFeed(for: title, in: app)
         XCTAssertTrue(app.staticTexts["Пока ничего не найдено"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["feed-post-open-" + postID].exists)
     }
@@ -775,7 +838,7 @@ final class FeedDesignUITests: XCTestCase {
         let app = application()
         launch(app)
         for _ in 0..<4 { app.swipeUp() }
-        let top = identified("feed-search", in: app).frame.maxY
+        let top = app.otherElements["feed-header"].frame.maxY
         let bottom = app.tabBars.firstMatch.frame.minY
         let feed = app.scrollViews["feed-scroll"]
         let visible = feed.buttons.matching(NSPredicate(
@@ -967,9 +1030,7 @@ final class FeedDesignUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Лента"].isSelected)
         XCTAssertFalse(app.tabBars.buttons["Статус"].exists)
         XCTAssertTrue(identified("feed-local-mode", in: app).waitForExistence(timeout: 5))
-        for id in ["feed-library", "feed-settings", "feed-compose"] {
-            assertControl(app.buttons[id], in: app)
-        }
+        assertFeedHeader(in: app, english: false)
         let open = app.buttons["feed-post-open-" + firstPostID]
         reveal(open, in: app)
         XCTAssertTrue(open.label.contains(firstPostTitle))
@@ -981,6 +1042,145 @@ final class FeedDesignUITests: XCTestCase {
             XCTAssertLessThanOrEqual(action.frame.maxY, app.tabBars.firstMatch.frame.minY + 1)
         }
         screenshot(app, name: light ? "Feed light" : "Feed dark")
+        openAndCloseEmptyComposer(in: app, english: false)
+    }
+
+    private func assertFeedHeader(in app: XCUIApplication, english: Bool, accessibilitySize: Bool = false) {
+        let header = app.otherElements["feed-header"]
+        let modes = app.otherElements["feed-mode"]
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(modes.waitForExistence(timeout: 5))
+        let modeIDs = ["feed-mode-forYou", "feed-mode-subscriptions"]
+        XCTAssertEqual(modes.buttons.count, 2, "The main header must expose exactly two feed destinations")
+        XCTAssertEqual(Set(modes.buttons.allElementsBoundByIndex.map(\.identifier)), Set(modeIDs))
+        let forYou = modes.buttons[modeIDs[0]]
+        let following = modes.buttons[modeIDs[1]]
+        XCTAssertEqual(forYou.label, english ? "For You" : "Для вас")
+        XCTAssertEqual(following.label, english ? "Following" : "Подписки")
+        XCTAssertTrue(forYou.isSelected)
+        XCTAssertFalse(following.isSelected)
+        XCTAssertEqual(forYou.frame.width, following.frame.width, accuracy: 2,
+                       "Both destinations must have equal, independent touch areas")
+        let search = app.buttons["feed-search"]
+        let settings = app.buttons["feed-settings"]
+        let library = app.buttons["feed-library"]
+        let compose = app.buttons["feed-compose"]
+        let headerControls = [forYou, following, search, settings, library]
+        for control in headerControls {
+            assertControl(control, in: app)
+            XCTAssertTrue(header.frame.insetBy(dx: -1, dy: -1).contains(control.frame),
+                          "Pinned control must fit inside the header: \(control.identifier)")
+        }
+        assertControl(compose, in: app)
+        let controls = headerControls + [compose]
+        for (index, control) in controls.enumerated() {
+            for other in controls.dropFirst(index + 1) {
+                XCTAssertFalse(control.frame.intersects(other.frame),
+                               "Touch areas must not overlap: \(control.identifier), \(other.identifier)")
+            }
+        }
+        XCTAssertEqual(app.buttons.matching(identifier: "feed-compose").count, 1,
+                       "Publishing has one floating entry point, not a duplicate header action")
+        XCTAssertGreaterThanOrEqual(search.frame.minX, modes.frame.maxX - 1)
+        if !accessibilitySize {
+            XCTAssertEqual(modes.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2,
+                           "The standard two-tab capsule must stay centered independently of search")
+        }
+        XCTAssertGreaterThan(compose.frame.minY, header.frame.maxY)
+        XCTAssertGreaterThan(compose.frame.midY, app.windows.firstMatch.frame.midY)
+        XCTAssertLessThanOrEqual(compose.frame.maxY, app.tabBars.firstMatch.frame.minY + 1,
+                                "Floating compose must remain above the native tab bar")
+        XCTAssertEqual(compose.label, english ? "New post" : "Новая публикация")
+        XCTAssertEqual(library.label, english ? "Saved" : "Сохранённое")
+        XCTAssertFalse(app.textFields["feed-search"].exists, "Search opens on demand instead of using a permanent query row")
+    }
+
+    private func verifyMaximumAccessibilityHeader(light: Bool, english: Bool) {
+        continueAfterFailure = false
+        let app = application(light: light, english: english)
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        launch(app)
+        assertFeedHeader(in: app, english: english, accessibilitySize: true)
+        let categories = app.buttons["feed-category-menu"]
+        reveal(categories, in: app)
+        assertControl(categories, in: app)
+        XCTAssertEqual(categories.value as? String, english ? "All topics" : "Все темы")
+        categories.tap()
+        let design = app.buttons[english ? "Design" : "Дизайн"]
+        XCTAssertTrue(design.waitForExistence(timeout: 5))
+        XCTAssertTrue(design.isHittable)
+        design.tap()
+        assertEventually("The accessible category menu must select the Design filter") {
+            categories.value as? String == (english ? "Design" : "Дизайн") && categories.isHittable
+        }
+        XCTAssertTrue(app.buttons["feed-post-open-" + firstPostID].waitForExistence(timeout: 8))
+        categories.tap()
+        let technology = app.buttons[english ? "Technology" : "Технологии"]
+        XCTAssertTrue(technology.waitForExistence(timeout: 5))
+        XCTAssertTrue(technology.isHittable)
+        technology.tap()
+        assertEventually("Changing the category must update the actual feed, not only its label") {
+            categories.value as? String == (english ? "Technology" : "Технологии")
+                && !app.buttons["feed-post-open-" + self.firstPostID].exists
+        }
+        XCTAssertTrue(app.buttons["feed-post-open-local-post-002"].waitForExistence(timeout: 8))
+        assertControl(categories, in: app)
+        assertFeedHeader(in: app, english: english, accessibilitySize: true)
+        screenshot(app, name: english ? "English dark feed maximum accessibility text" : "Russian light feed maximum accessibility text")
+
+        searchFeed(for: firstPostTitle, in: app)
+        XCTAssertTrue(app.buttons["feed-post-open-" + firstPostID].waitForExistence(timeout: 8))
+        assertControl(app.buttons["scoped-search-close"], in: app)
+        closeFeedSearch(in: app)
+        XCTAssertEqual(categories.value as? String, english ? "Technology" : "Технологии",
+                       "Temporary search must not overwrite the selected category")
+        openAndCloseEmptyComposer(in: app, english: english)
+    }
+
+    private func openAndCloseEmptyComposer(in app: XCUIApplication, english: Bool) {
+        let compose = app.buttons["feed-compose"]
+        assertControl(compose, in: app)
+        compose.tap()
+        XCTAssertTrue(identified("feed-compose-title", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["feed-compose-publish"].isEnabled,
+                       "Opening the floating action must not publish an empty post")
+        let close = app.buttons["feed-compose-close"]
+        XCTAssertEqual(close.label, english ? "Close" : "Закрыть")
+        assertEventually("The empty composer must finish presentation before closing") { close.isEnabled && close.isHittable }
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        assertEventually("Cancelling the editor restores the same floating action") { compose.isHittable }
+    }
+
+    private func searchFeed(for query: String, in app: XCUIApplication) {
+        let search = app.textFields["feed-scoped-search"]
+        if !search.exists {
+            let open = app.buttons["feed-search"]
+            assertControl(open, in: app)
+            open.tap()
+        }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        assertEventually("The detached feed search must be ready for editing") { search.isHittable }
+        let clear = app.buttons.matching(NSPredicate(
+            format: "label IN %@", ["Очистить поиск", "Clear search"]
+        )).element
+        if clear.exists {
+            assertEventually("The existing query must be clearable before replacing it") { clear.isHittable }
+            clear.tap()
+        }
+        search.tap()
+        search.typeText(query + "\n")
+        XCTAssertEqual(search.value as? String, query, "A new search must replace, not append to, the earlier query")
+    }
+
+    private func closeFeedSearch(in app: XCUIApplication) {
+        let close = app.buttons["scoped-search-close"]
+        assertControl(close, in: app)
+        close.tap()
+        XCTAssertTrue(app.textFields["feed-scoped-search"].waitForNonExistence(timeout: 5))
+        assertEventually("Closing detached search restores the pinned feed header") {
+            app.buttons["feed-search"].isHittable && app.buttons["feed-compose"].isHittable
+        }
     }
 
     private func application(light: Bool = true, localStories: Bool = false, english: Bool = false) -> XCUIApplication {
@@ -1033,9 +1233,7 @@ final class FeedDesignUITests: XCTestCase {
     }
 
     private func findPost(title: String, in app: XCUIApplication) -> XCUIElement {
-        let search = identified("feed-search", in: app)
-        search.tap()
-        search.typeText(title + "\n")
+        searchFeed(for: title, in: app)
         let post = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "feed-post-open-", title
         )).firstMatch
@@ -1128,6 +1326,11 @@ final class FeedDesignUITests: XCTestCase {
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        if app.buttons["feed-detail-close"].isHittable,
+           app.otherElements["feed-detail-content"].exists {
+            revealInPostDetail(element, in: app)
+            return
+        }
         if !element.exists { _ = element.waitForExistence(timeout: 2) }
         for _ in 0..<6 {
             if element.exists && element.isHittable {
@@ -1139,6 +1342,44 @@ final class FeedDesignUITests: XCTestCase {
         }
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         XCTAssertTrue(element.isHittable, "Expected control must be reachable by scrolling: \(element.identifier)")
+    }
+
+    private func revealInPostDetail(_ element: XCUIElement, in app: XCUIApplication) {
+        let scroll = app.scrollViews.containing(.other, identifier: "feed-detail-content").element
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        if !element.exists { _ = element.waitForExistence(timeout: 2) }
+        for _ in 0..<6 {
+            let frame = scroll.frame.intersection(app.windows.firstMatch.frame)
+            let top = max(frame.minY, app.buttons["feed-detail-close"].frame.maxY + 12)
+            var bottom = frame.maxY
+            for identifier in ["feed-comment-composer", "feed-comment-field"] {
+                let composer = identified(identifier, in: app)
+                if composer.exists { bottom = min(bottom, composer.frame.minY - 20) }
+            }
+            if app.keyboards.firstMatch.exists {
+                bottom = min(bottom, app.keyboards.firstMatch.frame.minY - 20)
+            }
+            if element.exists && element.isHittable,
+               element.frame.minY >= top, element.frame.maxY <= bottom { return }
+            guard bottom - top > 80 else {
+                XCTFail("The publication must retain enough visible scroll content above its composer")
+                return
+            }
+            // Application.swipeUp starts at y=537 on this fixture, inside the
+            // keyboard-adjacent composer. Only its sibling ScrollView can
+            // reveal the submitted comment; never swipe through input controls.
+            let upperY = top + (bottom - top) * 0.2
+            let lowerY = top + (bottom - top) * 0.8
+            let scrollDown = element.exists && element.frame.minY < top
+            let origin = scroll.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: frame.midX - scroll.frame.minX,
+                                                   dy: (scrollDown ? upperY : lowerY) - scroll.frame.minY))
+            let end = origin.withOffset(CGVector(dx: frame.midX - scroll.frame.minX,
+                                                 dy: (scrollDown ? lowerY : upperY) - scroll.frame.minY))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        XCTAssertTrue(element.isHittable, "Expected control must be reachable in the publication: \(element.identifier)")
     }
 
     private func scrollToTop(in app: XCUIApplication) {

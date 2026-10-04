@@ -34,15 +34,20 @@ public struct NexusScopedSearchHeader: View {
                                 .autocorrectionDisabled()
                                 .focused($isFocused)
                                 .submitLabel(.search)
+                                .onSubmit { isFocused = false }
                                 .accessibilityIdentifier(identifier)
                             if !query.isEmpty {
                                 Button { query = "" } label: {
                                     Image(systemName: "xmark.circle.fill")
                                         .foregroundStyle(.secondary)
                                         .frame(width: 44, height: 48)
+                                        .contentShape(Rectangle())
+                                        .accessibilityElement(children: .ignore)
+                                        .accessibilityLabel(isEnglish ? "Clear search" : "Очистить поиск")
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(isEnglish ? "Clear search" : "Очистить поиск")
+                                .accessibilityIdentifier("scoped-search-clear")
                             }
                         }
                         .padding(.leading, 16)
@@ -58,6 +63,9 @@ public struct NexusScopedSearchHeader: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .frame(width: 48, height: 48)
                         }
+                        .contentShape(Circle())
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(isEnglish ? "Close search" : "Закрыть поиск")
                     }
                     .buttonStyle(NexusLiquidPressStyle())
                     .accessibilityLabel(isEnglish ? "Close search" : "Закрыть поиск")

@@ -1,18 +1,97 @@
 import SwiftUI
 
-/// Two stationary material overlays soften scrolling messages beneath the
-/// floating chrome. They remain bounded to the edges, so the readable middle
-/// retains its native touch and accessibility hit testing.
+/// Native bars reserve their own scroll-content space. Keeping this decision
+/// independent of keyboard/accessory state preserves the timeline's identity.
+enum ConversationTimelineEdgeLayout {
+  static var usesNativeBars: Bool {
+    if #available(iOS 26.0, macOS 26.0, *) { return true }
+    return false
+  }
+
+  static func contentPadding(chrome: CGFloat, usesNativeBars: Bool, edgeMargin: CGFloat) -> CGFloat {
+    let margin = edgeMargin.isFinite ? max(0, edgeMargin) : 0
+    let clearance = chrome.isFinite ? max(0, chrome) : 0
+    return (usesNativeBars ? 0 : clearance) + margin
+  }
+}
+
+/// The actual controls are registered with the scroll view, rather than an
+/// empty spacer or a painted material band. Earlier systems retain overlays.
+struct ConversationTimelineChrome<Top: View, Bottom: View>: ViewModifier {
+  let top: Top
+  let bottom: Bottom
+
+  @ViewBuilder
+  func body(content: Content) -> some View {
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content
+        .safeAreaBar(edge: .top, spacing: 0) { top }
+        .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
+    } else {
+      content
+        .overlay(alignment: .top) { top }
+        .overlay(alignment: .bottom) { bottom }
+    }
+  }
+}
+
+/// Frames share untransformed layout coordinates, so this works whether safe-area bars
+/// inset a scroll view's content or reduce its actual bounds. These values
+/// only describe occlusion; they never add another content inset.
+struct ConversationTimelineChromeGeometry: Equatable, Sendable {
+  var viewport: CGRect?
+  var topBar: CGRect?
+  var bottomBar: CGRect?
+
+  var clearance: ConversationTimelineClearance? {
+    guard let viewport, let topBar, let bottomBar,
+          Self.isUsable(viewport), Self.isUsable(topBar), Self.isUsable(bottomBar)
+    else { return nil }
+    let top = min(viewport.height, max(0, topBar.maxY - viewport.minY))
+    let bottom = min(viewport.height, max(0, viewport.maxY - bottomBar.minY))
+    return ConversationTimelineClearance(top: top, bottom: bottom, scrollsUnderChrome: top > 0 || bottom > 0)
+  }
+
+  mutating func merge(_ other: Self) {
+    if let viewport = other.viewport { self.viewport = viewport }
+    if let topBar = other.topBar { self.topBar = topBar }
+    if let bottomBar = other.bottomBar { self.bottomBar = bottomBar }
+  }
+
+  private static func isUsable(_ frame: CGRect) -> Bool {
+    frame.minY.isFinite && frame.maxY.isFinite && frame.height > 0
+  }
+}
+
+struct ConversationTimelineChromeGeometryKey: PreferenceKey {
+  static let defaultValue = ConversationTimelineChromeGeometry()
+
+  static func reduce(value: inout ConversationTimelineChromeGeometry,
+                     nextValue: () -> ConversationTimelineChromeGeometry) {
+    value.merge(nextValue())
+  }
+}
+
+/// iOS 26 owns the progressive blur through safeAreaBar/scrollEdgeEffectStyle.
+/// The fallback only fades content alpha; it never paints an opaque curtain.
 struct ConversationTimelineEdgeFade: ViewModifier {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
   @Environment(\.colorSchemeContrast) private var contrast
-  @State private var safeAreaInsets = EdgeInsets()
 
   let viewportHeight: CGFloat
   let topClearance: CGFloat
   let bottomClearance: CGFloat
 
+  @ViewBuilder
   func body(content: Content) -> some View {
+    if #available(iOS 26.0, macOS 26.0, *) {
+      content
+    } else {
+      fallback(content)
+    }
+  }
+
+  private func fallback(_ content: Content) -> some View {
     let bands = ConversationTimelineFadeBands(
       height: viewportHeight,
       topClearance: topClearance,
@@ -20,8 +99,9 @@ struct ConversationTimelineEdgeFade: ViewModifier {
       feather: reduceTransparency || contrast == .increased ? 0 :
         ConversationTimelineFadeBands.featherLength
     )
-    if reduceTransparency || contrast == .increased {
-      content.mask {
+    return content
+      .clipped()
+      .mask {
         LinearGradient(stops: [
           .init(color: .clear, location: 0),
           .init(color: .clear, location: bands.topHiddenEnd),
@@ -34,48 +114,6 @@ struct ConversationTimelineEdgeFade: ViewModifier {
         .accessibilityHidden(true)
       }
       .contentShape(Rectangle())
-    } else {
-      let topHeight = viewportHeight * bands.topVisibleStart + safeAreaInsets.top
-      let bottomHeight = viewportHeight * (1 - bands.bottomVisibleEnd) + safeAreaInsets.bottom
-      content
-        .background {
-          GeometryReader { geometry in
-            Color.clear
-              .onChange(of: geometry.safeAreaInsets, initial: true) { _, insets in
-                safeAreaInsets = insets
-              }
-          }
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-        }
-        .overlay(alignment: .top) {
-          edgeMaterial(height: topHeight,
-                       solidFraction: topHeight > 0 ? (viewportHeight * bands.topHiddenEnd + safeAreaInsets.top) / topHeight : 0,
-                       isTop: true)
-            .offset(y: -safeAreaInsets.top)
-        }
-        .overlay(alignment: .bottom) {
-          edgeMaterial(height: bottomHeight,
-                       solidFraction: bottomHeight > 0 ? (viewportHeight * (1 - bands.bottomHiddenStart) + safeAreaInsets.bottom) / bottomHeight : 0,
-                       isTop: false)
-            .offset(y: safeAreaInsets.bottom)
-        }
-    }
-  }
-
-  private func edgeMaterial(height: CGFloat, solidFraction: CGFloat, isTop: Bool) -> some View {
-    Rectangle()
-      .fill(.regularMaterial)
-      .frame(height: height.isFinite ? max(0, height) : 0)
-      .mask {
-        LinearGradient(stops: [
-          .init(color: .black, location: 0),
-          .init(color: .black.opacity(0.94), location: min(1, max(0, solidFraction))),
-          .init(color: .clear, location: 1),
-        ], startPoint: isTop ? .top : .bottom, endPoint: isTop ? .bottom : .top)
-      }
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
   }
 }
 
@@ -86,8 +124,9 @@ struct ConversationTimelineFadeBands: Equatable {
   let bottomVisibleEnd: CGFloat
   let bottomHiddenStart: CGFloat
   let hasReadableArea: Bool
-  /// The unblurred interval in viewport points. Read receipts must use the
-  /// same boundaries as the visual effect, not count its feather as exposure.
+  /// A conservative reading interval in viewport points. On older systems
+  /// this matches the alpha feather. Native blur coverage is system-owned;
+  /// its exact extent is not exposed by the public scroll-edge API.
   let readableBounds: ClosedRange<CGFloat>?
 
   init(
@@ -111,8 +150,7 @@ struct ConversationTimelineFadeBands: Equatable {
     let top = inset(topClearance)
     let bottom = max(top, height - inset(bottomClearance))
     let readableHeight = bottom - top
-    // Only the narrow feather reaches into the readable message area;
-    // the rest of each material band sits beneath the floating chrome.
+    // Reserve an interior margin in addition to the actual chrome overlap.
     let ramp = min(feather.isFinite ? max(0, feather) : 0,
                    readableHeight / 3)
     topHiddenEnd = top / height

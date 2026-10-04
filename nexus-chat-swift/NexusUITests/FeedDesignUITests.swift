@@ -573,15 +573,21 @@ final class FeedDesignUITests: XCTestCase {
         continueAfterFailure = false
         let app = application()
         launch(app)
+        let like = app.buttons["feed-like-" + firstPostID]
+        reveal(like, in: app)
+        like.tap()
+        assertEventually("A completed like must expose its selected state and remain usable") {
+            like.label == "Убрать отметку нравится" && like.isSelected && like.isEnabled
+        }
         let save = app.buttons["feed-save-" + firstPostID]
         reveal(save, in: app)
         save.tap()
         assertEventually("Bookmark action must reflect saved state") {
             save.label == "Убрать из сохранённого" && save.isEnabled
         }
-        scrollToTop(in: app)
+        screenshot(app, name: "Red like and blue bookmark after successful mutations")
         let menu = app.buttons["feed-post-menu-" + firstPostID]
-        reveal(menu, in: app)
+        revealEarlierFeedControl(menu, in: app)
         menu.tap()
         let collect = app.buttons["В подборку"]
         XCTAssertTrue(collect.waitForExistence(timeout: 5))
@@ -1380,6 +1386,36 @@ final class FeedDesignUITests: XCTestCase {
         }
         XCTAssertTrue(element.waitForExistence(timeout: 5))
         XCTAssertTrue(element.isHittable, "Expected control must be reachable in the publication: \(element.identifier)")
+    }
+
+    private func revealEarlierFeedControl(_ element: XCUIElement, in app: XCUIApplication) {
+        let feed = app.scrollViews["feed-scroll"]
+        XCTAssertTrue(feed.waitForExistence(timeout: 5))
+        for _ in 0..<6 {
+            let frame = feed.frame.intersection(app.windows.firstMatch.frame)
+            let top = max(frame.minY, app.otherElements["feed-header"].frame.maxY + 12)
+            let bottom = min(frame.maxY, app.tabBars.firstMatch.frame.minY - 12)
+            // The first post menu can already be visible after reacting. Do
+            // not rubber-band the whole application three times regardless.
+            if element.exists && element.isHittable,
+               element.frame.minY >= top, element.frame.maxY <= bottom { return }
+            guard bottom - top > 80 else {
+                XCTFail("The feed must retain visible content between its header and tab bar")
+                return
+            }
+            // This target precedes the footer we just used. Move toward it,
+            // never farther down the catalogue when a lazy row is unmounted.
+            let origin = feed.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: frame.midX - feed.frame.minX,
+                                                   dy: top + (bottom - top) * 0.2 - feed.frame.minY))
+            let end = origin.withOffset(CGVector(dx: frame.midX - feed.frame.minX,
+                                                 dy: top + (bottom - top) * 0.8 - feed.frame.minY))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        XCTAssertTrue(element.isHittable, "The earlier publication menu must remain reachable")
+        XCTAssertGreaterThanOrEqual(element.frame.minY, app.otherElements["feed-header"].frame.maxY + 1)
+        XCTAssertLessThanOrEqual(element.frame.maxY, app.tabBars.firstMatch.frame.minY - 1)
     }
 
     private func scrollToTop(in app: XCUIApplication) {

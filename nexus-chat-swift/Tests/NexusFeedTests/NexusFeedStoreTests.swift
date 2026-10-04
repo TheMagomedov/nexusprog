@@ -5,6 +5,55 @@ import Testing
 @Suite("Feed presentation concurrency", .serialized)
 @MainActor
 struct NexusFeedStoreTests {
+    @Test("Reaction feedback acknowledges only committed likes and saves, including retries and removal")
+    func reactionFeedbackRequiresSuccessfulMutation() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let repository = HoldingFeedRepository(base: fixture.repository())
+        let store = NexusFeedStore(repository: repository)
+        defer { store.revoke() }
+        await store.refresh()
+        let original = try #require(store.post(id: "post-0"))
+
+        await repository.failNextAction()
+        #expect(await store.toggleLike(original) == false)
+        #expect(store.post(id: original.id) == original)
+        #expect(store.errorMessage != nil && !store.isWorking)
+        #expect(await store.toggleLike(original))
+        let liked = try #require(store.post(id: original.id))
+        #expect(liked.isLiked && liked.likeCount == original.likeCount + 1)
+        #expect(store.errorMessage == nil && !store.isWorking)
+
+        await repository.failNextAction()
+        #expect(await store.toggleSave(liked) == false)
+        #expect(store.post(id: original.id)?.isSaved == false)
+        #expect(await store.toggleSave(liked))
+        let saved = try #require(store.post(id: original.id))
+        #expect(saved.isLiked && saved.isSaved)
+        #expect(await store.toggleSave(saved))
+        #expect(store.post(id: original.id)?.isSaved == false)
+        let unsaved = try #require(store.post(id: original.id))
+        #expect(await store.toggleLike(unsaved))
+        let cleared = try #require(store.post(id: original.id))
+        #expect(!cleared.isLiked && !cleared.isSaved && cleared.likeCount == original.likeCount)
+    }
+
+    @Test("A reaction completing after account revocation cannot report success to its old control")
+    func revokedReactionDoesNotAnimateSuccess() async throws {
+        let fixture = try FeedTestFixture(); defer { fixture.remove() }
+        let repository = HoldingFeedRepository(base: fixture.repository())
+        let store = NexusFeedStore(repository: repository)
+        await store.refresh()
+        let post = try #require(store.post(id: "post-0"))
+        await repository.holdNextPost()
+        let reaction = Task { await store.toggleLike(post) }
+        #expect(await eventually { await repository.waitingForPost })
+        store.revoke()
+        await repository.releasePost()
+        #expect(await reaction.value == false)
+        #expect(!store.isWorking)
+        #expect(await store.toggleSave(post) == false)
+    }
+
     @Test("Changing streams clears the old window before I/O and a failed query cannot display another stream")
     func queryChangeInvalidatesWindowSynchronously() async throws {
         let fixture = try FeedTestFixture(count: 24); defer { fixture.remove() }
@@ -507,6 +556,8 @@ private actor HoldingFeedRepository: FeedRepository {
     private(set) var postReadCount = 0
     private var holdPost = false
     private var heldPageError: FeedError?
+    private var nextActionFails = false
+    func failNextAction() { nextActionFails = true }
     private var postGate: CheckedContinuation<Void, Never>?
     var waitingForPost: Bool { postGate != nil }
     func holdNextPost() { holdPost = true }
@@ -540,7 +591,13 @@ private actor HoldingFeedRepository: FeedRepository {
         if holdPost { holdPost = false; await withCheckedContinuation { postGate = $0 } }
         return captured
     }
-    func perform(_ action: FeedAction) async throws -> FeedAccountSnapshot { try await base.perform(action) }
+    func perform(_ action: FeedAction) async throws -> FeedAccountSnapshot {
+        if nextActionFails {
+            nextActionFails = false
+            throw FeedError.storage
+        }
+        return try await base.perform(action)
+    }
     func saveDraft(_ draft: FeedDraft) async throws {
         if holdSave { holdSave = false; await withCheckedContinuation { saveGate = $0 } }
         try await base.saveDraft(draft)

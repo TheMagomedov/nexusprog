@@ -850,15 +850,24 @@ final class NexusChatListSmokeUITests: XCTestCase {
 
         let attachment = identifiedElement("composer-attachment-button", in: app)
         attachment.tap()
-        let attachmentTitle = app.staticTexts["Вложения"]
-        XCTAssertTrue(attachmentTitle.waitForExistence(timeout: 5))
+        let close = app.buttons["attachment-picker-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 8))
+        // Acknowledging the system's explanatory onboarding grants no broad
+        // library permission. Only dismiss the observed Photos-owned prompt.
+        let onboardingIcon = app.images["PickerOnboardingViewIcon"]
+        if onboardingIcon.waitForExistence(timeout: 2) {
+            let confirm = app.buttons.matching(NSPredicate(
+                format: "label IN %@", ["ОК", "OK", "Продолжить", "Continue"]
+            )).firstMatch
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            confirm.tap()
+            XCTAssertTrue(onboardingIcon.waitForNonExistence(timeout: 5))
+        }
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        let close = app.buttons["Закрыть"].firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
         assertInsideWindow(close, in: app)
         XCTAssertTrue(close.isHittable)
         close.tap()
-        XCTAssertTrue(attachmentTitle.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
         assertComposerInsideViewport(in: app)
         XCTAssertEqual(field.value as? String, draft)

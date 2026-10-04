@@ -35,6 +35,37 @@ struct ConversationKeyboardReadingAnchorTests {
         }
     }
 
+    @Test("Native bar insets preserve the same screen pixel while the keyboard resizes")
+    func nativeInsetsPreserveReadingPosition() {
+        let anchor = ConversationKeyboardReadingAnchor(messageID: "older", top: 120, rowHeight: 100)
+        let top: CGFloat = 56
+        for (height, bottom): (CGFloat, CGFloat) in [(800, 80), (420, 80), (490, 140), (800, 80)] {
+            let unit = anchor.normalizedAnchor(in: height, topInset: top, bottomInset: bottom)
+            let restoredTop = top + unit * (height - top - bottom - anchor.rowHeight)
+            #expect(abs(restoredTop - anchor.top) < 0.001)
+        }
+    }
+
+    @Test("Native inset alignment also preserves the paragraph inside a tall bubble")
+    func nativeInsetsPreserveTallMessageOffset() {
+        let anchor = ConversationKeyboardReadingAnchor(messageID: "tall", top: -520, rowHeight: 1_600)
+        for height: CGFloat in [800, 490, 420, 800] {
+            let unit = anchor.normalizedAnchor(in: height, topInset: 56, bottomInset: 80)
+            let restoredTop = 56 + unit * (height - 56 - 80 - anchor.rowHeight)
+            #expect(abs(restoredTop - anchor.top) < 0.001)
+        }
+    }
+
+    @Test("An occluded or invalid inset viewport has no usable alignment")
+    func invalidNativeInsetsAreBounded() {
+        let anchor = ConversationKeyboardReadingAnchor(messageID: "row", top: 60, rowHeight: 100)
+        #expect(anchor.normalizedAnchor(in: 200, topInset: 90, bottomInset: 140) == 0)
+        #expect(anchor.normalizedAnchor(in: 200, topInset: .nan, bottomInset: 80) == 0)
+        #expect(anchor.normalizedAnchor(in: 200, topInset: 56, bottomInset: .infinity) == 0)
+        #expect(anchor.normalizedAnchor(in: 200, topInset: -20, bottomInset: -10)
+            == anchor.normalizedAnchor(in: 200))
+    }
+
     @Test("alignment is bounded for unreachable positions and invalid geometry")
     func boundedAlignment() {
         let belowViewport = ConversationKeyboardReadingAnchor(

@@ -4,6 +4,75 @@ import Testing
 
 @Suite("Conversation viewport fade")
 struct ConversationTimelineFadeTests {
+    @Test("Native bars own chrome insets; only the reading margin remains in the stack")
+    func nativeBarsDoNotReserveChromeTwice() {
+        for chrome: CGFloat in [56, 80, 240] {
+            #expect(ConversationTimelineEdgeLayout.contentPadding(
+                chrome: chrome, usesNativeBars: true, edgeMargin: 32) == 32)
+            #expect(ConversationTimelineEdgeLayout.contentPadding(
+                chrome: chrome, usesNativeBars: false, edgeMargin: 32) == chrome + 32)
+            #expect(ConversationTimelineEdgeLayout.contentPadding(
+                chrome: chrome, usesNativeBars: true, edgeMargin: 0) == 0)
+        }
+    }
+
+    @Test("Occlusion uses bar intersections, not the safe area added a second time")
+    func nativeFullViewportMeasuresOnlyCoveredPixels() throws {
+        let geometry = ConversationTimelineChromeGeometry(
+            viewport: CGRect(x: 0, y: 60, width: 400, height: 800),
+            topBar: CGRect(x: 0, y: 60, width: 400, height: 56),
+            bottomBar: CGRect(x: 0, y: 780, width: 400, height: 80)
+        )
+        let clearance = try #require(geometry.clearance)
+        #expect(clearance.top == 56)
+        #expect(clearance.bottom == 80)
+        let readable = ConversationTimelineFadeBands(
+            height: 800, topClearance: clearance.top, bottomClearance: clearance.bottom)
+        #expect(!readable.containsReadablePortion(of: CGRect(x: 0, y: 740, width: 180, height: 24)))
+        #expect(readable.containsReadablePortion(of: CGRect(x: 0, y: 160, width: 180, height: 24)))
+    }
+
+    @Test("A bounds-inset viewport must not subtract its adjacent bars again")
+    func adjacentNativeBarsHaveNoOcclusion() throws {
+        let geometry = ConversationTimelineChromeGeometry(
+            viewport: CGRect(x: 0, y: 116, width: 400, height: 664),
+            topBar: CGRect(x: 0, y: 60, width: 400, height: 56),
+            bottomBar: CGRect(x: 0, y: 780, width: 400, height: 80)
+        )
+        let clearance = try #require(geometry.clearance)
+        #expect(clearance.top == 0 && clearance.bottom == 0)
+        #expect(!clearance.scrollsUnderChrome)
+    }
+
+    @Test("Keyboard resizing and multiline composer height remain separate quantities")
+    func keyboardViewportExcludesOnlyActualChrome() throws {
+        for bottomHeight: CGFloat in [80, 180] {
+            let geometry = ConversationTimelineChromeGeometry(
+                viewport: CGRect(x: 0, y: 60, width: 400, height: 420),
+                topBar: CGRect(x: 0, y: 60, width: 400, height: 56),
+                bottomBar: CGRect(x: 0, y: 480 - bottomHeight, width: 400, height: bottomHeight)
+            )
+            let clearance = try #require(geometry.clearance)
+            #expect(clearance.top == 56)
+            #expect(clearance.bottom == bottomHeight)
+            #expect(ConversationTimelineEdgeLayout.contentPadding(
+                chrome: bottomHeight, usesNativeBars: true, edgeMargin: 32) == 32)
+        }
+    }
+
+    @Test("Incomplete or invalid native geometry cannot admit read receipts")
+    func nativeGeometryWaitsForAllThreeFrames() {
+        let viewport = CGRect(x: 0, y: 60, width: 400, height: 800)
+        var geometry = ConversationTimelineChromeGeometry(viewport: viewport)
+        #expect(geometry.clearance == nil)
+        geometry.merge(.init(topBar: CGRect(x: 0, y: 60, width: 400, height: 56)))
+        #expect(geometry.clearance == nil)
+        geometry.merge(.init(bottomBar: CGRect(x: 0, y: 780, width: 400, height: 80)))
+        #expect(geometry.clearance != nil)
+        geometry.viewport = CGRect(x: 0, y: CGFloat.infinity, width: 400, height: 800)
+        #expect(geometry.clearance == nil)
+    }
+
     @Test func readableContentStaysClearOfFloatingControls() {
         let bands = ConversationTimelineFadeBands(height: 800, topClearance: 56, bottomClearance: 72)
         #expect(abs(bands.topHiddenEnd * 800 - 56) < 0.001)

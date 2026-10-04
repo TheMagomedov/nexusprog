@@ -40,14 +40,25 @@ struct ConversationKeyboardReadingAnchor: Equatable {
         )
     }
 
-    func normalizedAnchor(in viewportHeight: CGFloat) -> CGFloat {
-        let availableHeight = viewportHeight - rowHeight
+    func normalizedAnchor(
+        in viewportHeight: CGFloat,
+        topInset: CGFloat = 0,
+        bottomInset: CGFloat = 0
+    ) -> CGFloat {
+        guard topInset.isFinite, bottomInset.isFinite else { return 0 }
+        let topInset = max(0, topInset)
+        let bottomInset = max(0, bottomInset)
+        let visibleHeight = viewportHeight - topInset - bottomInset
+        let availableHeight = visibleHeight - rowHeight
         guard viewportHeight.isFinite, viewportHeight > 0,
+              visibleHeight > 0,
               rowHeight.isFinite, rowHeight > 0,
               availableHeight.isFinite, abs(availableHeight) > 0.001,
               top.isFinite else {
             return 0
         }
-        return min(1, max(0, top / availableHeight))
+        // Native safe-area bars adjust ScrollViewProxy's alignment viewport.
+        // Our measured row top is still relative to the complete scroll view.
+        return min(1, max(0, (top - topInset) / availableHeight))
     }
 }

@@ -300,8 +300,14 @@ public final class NexusFeedStore {
         }
     }
 
-    public func toggleLike(_ post: FeedPost) async { await perform(.setLike(postID: post.id, value: !post.isLiked)) }
-    public func toggleSave(_ post: FeedPost) async { await perform(.setSaved(postID: post.id, value: !post.isSaved)) }
+    /// The UI may acknowledge a reaction only after its mutation and canonical
+    /// post refresh complete. Failure or account revocation must not celebrate.
+    @discardableResult public func toggleLike(_ post: FeedPost) async -> Bool {
+        await apply(.setLike(postID: post.id, value: !post.isLiked))
+    }
+    @discardableResult public func toggleSave(_ post: FeedPost) async -> Bool {
+        await apply(.setSaved(postID: post.id, value: !post.isSaved))
+    }
     public func toggleFollow(_ post: FeedPost) async { await perform(.setFollowing(authorID: post.author.id, value: !post.isFollowingAuthor)) }
     public func setHidden(_ post: FeedPost, value: Bool) async { await perform(.setHidden(postID: post.id, value: value)) }
     public func setNotInterested(_ post: FeedPost, value: Bool) async { await perform(.setNotInterested(postID: post.id, value: value)) }

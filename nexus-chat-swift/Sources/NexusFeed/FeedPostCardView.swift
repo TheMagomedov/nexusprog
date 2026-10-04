@@ -3,6 +3,7 @@ import SwiftUI
 
 struct FeedPostCardView: View {
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: NexusFeedStore
     let post: FeedPost
     var expanded = false
@@ -14,6 +15,9 @@ struct FeedPostCardView: View {
     let collect: () -> Void
     var edit: (() -> Void)?
     @State private var confirmsDeletion = false
+    @State private var likeFeedback = 0
+    @State private var saveFeedback = 0
+    @State private var isChangingReaction = false
 
     var body: some View {
         Group {
@@ -181,39 +185,71 @@ struct FeedPostCardView: View {
         HStack(spacing: 4) {
             action(symbol: post.isLiked ? "heart.fill" : "heart",
                    title: post.isLiked ? FeedInterfaceCopy.text("Убрать отметку нравится", locale: locale) : FeedInterfaceCopy.text("Нравится", locale: locale),
-                   count: post.likeCount, active: post.isLiked, identifier: "feed-like-\(post.id)") {
-                Task { await store.toggleLike(post) }
+                   count: post.likeCount, active: post.isLiked, tint: .red, feedback: likeFeedback,
+                   identifier: "feed-like-\(post.id)") {
+                guard !isChangingReaction else { return }
+                isChangingReaction = true
+                Task { @MainActor in
+                    defer { isChangingReaction = false }
+                    // A press is immediate; the success bounce follows the
+                    // durable mutation, never a failed write or a reload.
+                    if await store.toggleLike(post), !Task.isCancelled {
+                        likeFeedback += 1
+                    }
+                }
             }
             action(symbol: "bubble", title: FeedInterfaceCopy.text("Комментарии", locale: locale), count: post.commentCount,
                    identifier: "feed-comments-\(post.id)", perform: open)
             Spacer(minLength: 0)
             action(symbol: post.isSaved ? "bookmark.fill" : "bookmark",
                    title: post.isSaved ? FeedInterfaceCopy.text("Убрать из сохранённого", locale: locale) : FeedInterfaceCopy.text("Сохранить", locale: locale),
-                   active: post.isSaved, identifier: "feed-save-\(post.id)") {
-                Task { await store.toggleSave(post) }
+                   active: post.isSaved, tint: NexusColor.electricBlue, feedback: saveFeedback,
+                   identifier: "feed-save-\(post.id)") {
+                guard !isChangingReaction else { return }
+                isChangingReaction = true
+                Task { @MainActor in
+                    defer { isChangingReaction = false }
+                    if await store.toggleSave(post), !Task.isCancelled {
+                        saveFeedback += 1
+                    }
+                }
             }
             action(symbol: "paperplane", title: FeedInterfaceCopy.text("Поделиться в чате", locale: locale), identifier: "feed-share-\(post.id)") {
                 share(post.shareExcerpt)
             }
         }
-        .disabled(store.isWorking)
+        .disabled(store.isWorking || isChangingReaction)
     }
 
     private func action(symbol: String, title: String, count: Int? = nil, active: Bool = false,
+                        tint: Color = .secondary, feedback: Int = 0,
                         identifier: String, perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 20))
-                if let count { Text(count.formatted()).font(.caption.weight(.semibold)).monospacedDigit() }
+                actionSymbol(symbol, tint: tint, feedback: feedback)
+                if let count {
+                    Text(count.formatted()).font(.caption.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
-            .foregroundStyle(active ? NexusColor.electricBlue : Color.secondary)
             .frame(minWidth: 48, minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(NexusLiquidPressStyle())
         .accessibilityLabel(title)
         .accessibilityValue(count.map(String.init) ?? "")
+        .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier(identifier)
+    }
+
+    @ViewBuilder
+    private func actionSymbol(_ name: String, tint: Color, feedback: Int) -> some View {
+        let image = Image(systemName: name).font(.system(size: 20)).foregroundStyle(tint)
+        if reduceMotion {
+            image
+        } else {
+            image.symbolEffect(.bounce, options: .speed(1.5), value: feedback)
+        }
     }
 }
 

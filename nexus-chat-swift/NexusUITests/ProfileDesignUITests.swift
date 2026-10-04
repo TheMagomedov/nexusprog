@@ -199,6 +199,78 @@ final class ProfileDesignUITests: XCTestCase {
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
     }
 
+    func testProfileSaveFailureNoticeCanDismissWithoutLosingDraftInLightMode() {
+        verifySaveFailureNotice(prefersLight: true)
+    }
+
+    func testProfileSaveFailureNoticeCanDismissWithoutLosingDraftInDarkMode() {
+        verifySaveFailureNotice(prefersLight: false)
+    }
+
+    private func verifySaveFailureNotice(prefersLight: Bool) {
+        let app = launchProfile(prefersLight: prefersLight)
+        openEditor(in: app)
+        let name = app.textFields["profile-editor-name"]
+        reveal(name, in: app)
+        let original = name.value as? String
+        XCTAssertNotNil(original)
+        name.tap()
+        name.typeText(" UI")
+        guard let draft = name.value as? String else {
+            return XCTFail("The edited name must be exposed as a text-field value")
+        }
+        XCTAssertNotEqual(draft, original)
+        XCTAssertTrue(draft.contains("UI"))
+
+        // This is the actual production save path. The isolated signed-out
+        // preview has no credential, so authorization fails before transport;
+        // no test-only error injection or remote profile mutation is needed.
+        let done = app.buttons["profile-editor-done"]
+        XCTAssertTrue(done.isHittable)
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        let message = app.staticTexts["profile-feedback-error.message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        XCTAssertEqual(message.label, "Сессия завершена. Войдите снова.")
+        XCTAssertTrue(app.buttons["profile-editor-cancel"].exists,
+                      "A failed save must keep the editor open")
+
+        let scroll = app.scrollViews["profile-editor-scroll"]
+        XCTAssertTrue(scroll.exists)
+        // Dismiss the keyboard through the form's normal interactive scroll
+        // gesture before measuring controls or taking a visual reference.
+        for _ in 0..<2 where app.keyboards.firstMatch.exists {
+            scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.22))
+                .press(forDuration: 0.05, thenDragTo: scroll.coordinate(
+                    withNormalizedOffset: CGVector(dx: 0.92, dy: 0.72)))
+        }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        reveal(message, in: app)
+        let dismiss = app.buttons["profile-feedback-error.dismiss"]
+        XCTAssertTrue(dismiss.isHittable)
+        XCTAssertEqual(dismiss.label, "Закрыть сообщение")
+        XCTAssertGreaterThanOrEqual(dismiss.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
+        assertInsideWindow(message, in: app)
+        assertInsideWindow(dismiss, in: app)
+        let mode = prefersLight ? "light" : "dark"
+        attachScreenshot(app, name: "Profile \(mode) — real save failure notice")
+
+        // Tap the padded target, away from the small visible x. Measuring an
+        // inflated AX frame alone would not catch an unusable hit region.
+        dismiss.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: 5)).tap()
+        XCTAssertTrue(message.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(dismiss.exists)
+        reveal(name, in: app)
+        XCTAssertEqual(name.value as? String, draft,
+                       "Dismissing feedback must preserve the unsaved name")
+        XCTAssertTrue(done.isEnabled, "The user must be able to retry saving")
+        attachScreenshot(app, name: "Profile \(mode) — notice dismissed, draft preserved")
+        app.buttons["profile-editor-cancel"].tap()
+        XCTAssertTrue(app.buttons["profile-editor-cancel"].waitForNonExistence(timeout: 5))
+    }
+
     private func verifyFields(in app: XCUIApplication) {
         for (identifier, label) in [
             ("profile-editor-name", "Имя"),

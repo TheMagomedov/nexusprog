@@ -45,6 +45,11 @@ final class ConversationDesignUITests: XCTestCase {
             format: "label BEGINSWITH %@", "Привет! Нативная версия Nexus"
         )).firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 10))
+        let attachment = app.buttons["composer-attachment-button"]
+        XCTAssertTrue(attachment.isHittable)
+        XCTAssertGreaterThanOrEqual(attachment.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(attachment.frame.height, 44)
+        attach(app, "Chat material edges — \(light ? "light" : "dark") — large text \(accessibilityText)")
         message.press(forDuration: 0.6)
         let forward = app.buttons["Переслать"]
         XCTAssertTrue(forward.waitForExistence(timeout: 5))
@@ -61,9 +66,12 @@ final class ConversationDesignUITests: XCTestCase {
         XCTAssertTrue(cancel.isHittable)
         XCTAssertGreaterThanOrEqual(cancel.frame.height, 44)
         let target = app.buttons["forward-target-preview-nexus-team"]
-        XCTAssertTrue(target.waitForExistence(timeout: 5))
         let scroll = identified("forward-targets-scroll", in: app)
-        for _ in 0..<5 where !target.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        // Lazy recipient rows are created as they enter the scroll viewport.
+        // Large text must remain reachable by normal scrolling as well.
+        for _ in 0..<5 where !target.exists || !target.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(target.exists)
         XCTAssertTrue(target.isHittable)
         XCTAssertGreaterThanOrEqual(target.frame.height, 44)
         XCTAssertLessThanOrEqual(target.frame.maxX, app.windows.firstMatch.frame.maxX - 12)
@@ -72,6 +80,12 @@ final class ConversationDesignUITests: XCTestCase {
         search.typeText("Nexus")
         XCTAssertTrue(target.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["forward-target-preview-saved"].waitForNonExistence(timeout: 5))
+        let clear = app.buttons["forward-chat-search-clear"]
+        XCTAssertTrue(clear.isHittable)
+        XCTAssertGreaterThanOrEqual(clear.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 44)
+        clear.tap()
+        XCTAssertTrue(app.buttons["forward-target-preview-saved"].waitForExistence(timeout: 5))
         XCTAssertTrue(cancel.isHittable, "Cancel must remain above the keyboard")
         cancel.tap()
         XCTAssertTrue(search.waitForNonExistence(timeout: 5))

@@ -33,11 +33,10 @@ public enum NexusStatusNoticeTone: Sendable {
 /// no implicit motion, preserves a 44-point target for every control, and
 /// moves controls below the message at accessibility Dynamic Type sizes.
 public struct NexusStatusNotice: View {
-    @Environment(\.accessibilityReduceTransparency)
-    private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.locale) private var locale
 
     private let message: String
     private let systemImage: String
@@ -76,64 +75,66 @@ public struct NexusStatusNotice: View {
 
     public var body: some View {
         Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                accessibilityLayout
+            if colorSchemeContrast == .increased {
+                noticeContent
+                    .background(opaqueSurface, in: surfaceShape)
+                    .overlay {
+                        surfaceShape.stroke(Color.primary.opacity(0.35), lineWidth: 1.5)
+                    }
             } else {
-                compactLayout
+                // Use the same native glass and Reduce Transparency fallback as
+                // other Nexus surfaces, without an alarm-colored outer border.
+                NexusLiquidPanel(cornerRadius: 22) { noticeContent }
             }
         }
-        .padding(.leading, NexusSpacing.sm)
-        .padding(.trailing, NexusSpacing.xs)
-        .padding(.vertical, NexusSpacing.sm)
-        .background { noticeBackground }
-        .overlay { noticeBorder }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(accessibilityIdentifier)
     }
 
-    private var compactLayout: some View {
-        HStack(alignment: .top, spacing: NexusSpacing.sm) {
-            statusContent
-            Spacer(minLength: NexusSpacing.xs)
-            controls
-        }
-    }
-
-    private var accessibilityLayout: some View {
+    private var noticeContent: some View {
         VStack(alignment: .leading, spacing: NexusSpacing.xs) {
-            statusContent
-            if hasControls {
-                HStack(spacing: NexusSpacing.xs) {
+            HStack(alignment: .center, spacing: NexusSpacing.xs) {
+                statusContent
+                if !usesControlRow { dismissButton }
+            }
+            if usesControlRow {
+                HStack(alignment: .center, spacing: NexusSpacing.xs) {
                     actionButton
                     Spacer(minLength: 0)
                     dismissButton
                 }
-                .frame(maxWidth: .infinity)
+                // At larger text sizes the entire width belongs to the action.
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 48)
             }
         }
+        .padding(.leading, NexusSpacing.md)
+        .padding(.trailing, NexusSpacing.sm)
+        .padding(.vertical, NexusSpacing.sm)
     }
 
     private var statusContent: some View {
-        HStack(alignment: .firstTextBaseline, spacing: NexusSpacing.sm) {
+        HStack(alignment: .top, spacing: NexusSpacing.sm) {
             Image(systemName: systemImage)
-                .foregroundStyle(tone.accent)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(symbolColor)
+                .frame(width: 36, height: 36)
+                .background(
+                    tone.accent.opacity(colorScheme == .dark ? 0.16 : 0.10),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                )
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(symbolColor.opacity(0.55), lineWidth: 1)
+                    }
+                }
                 .accessibilityHidden(true)
             Text(message)
-                .font(.footnote.weight(.semibold))
+                .font(.subheadline)
                 .foregroundStyle(NexusColor.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .accessibilityIdentifier("\(accessibilityIdentifier).message")
-        }
-    }
-
-    @ViewBuilder
-    private var controls: some View {
-        if hasControls {
-            HStack(spacing: NexusSpacing.xs) {
-                actionButton
-                dismissButton
-            }
         }
     }
 
@@ -150,15 +151,20 @@ public struct NexusStatusNotice: View {
                     Text(actionTitle)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.footnote.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .frame(
                     minWidth: NexusControlMetric.minimumTouch,
                     minHeight: NexusControlMetric.minimumTouch
                 )
-                .padding(.horizontal, NexusSpacing.xs)
+                .padding(.horizontal, NexusSpacing.sm)
+                .background(
+                    NexusColor.electricBlue.opacity(colorScheme == .dark ? 0.16 : 0.08),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(NexusLiquidPressStyle())
-            .foregroundStyle(NexusColor.electricBlue)
+            .foregroundStyle(actionColor)
             .disabled(isActionInProgress)
             .accessibilityIdentifier(
                 "\(accessibilityIdentifier).primary-action"
@@ -177,6 +183,12 @@ public struct NexusStatusNotice: View {
         if let dismiss {
             Button(action: dismiss) {
                 Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .background(
+                        Color.primary.opacity(colorSchemeContrast == .increased ? 0.10 : 0.045),
+                        in: Circle()
+                    )
                     .frame(
                         width: NexusControlMetric.minimumTouch,
                         height: NexusControlMetric.minimumTouch
@@ -186,40 +198,41 @@ public struct NexusStatusNotice: View {
             .buttonStyle(NexusLiquidPressStyle())
             .foregroundStyle(NexusColor.textSecondary)
             .accessibilityLabel(
-                Text(dismissAccessibilityLabel ?? "Dismiss")
+                Text(dismissAccessibilityLabel ?? defaultDismissLabel)
             )
             .accessibilityIdentifier("\(accessibilityIdentifier).dismiss")
         }
     }
 
-    private var hasControls: Bool {
-        (actionTitle != nil && action != nil) || dismiss != nil
+    private var usesControlRow: Bool {
+        (actionTitle != nil && action != nil)
+            || (dynamicTypeSize.isAccessibilitySize && dismiss != nil)
     }
 
-    @ViewBuilder
-    private var noticeBackground: some View {
-        let shape = RoundedRectangle(
-            cornerRadius: NexusRadius.control,
-            style: .continuous
-        )
-        if reduceTransparency {
-            shape.fill(opaqueSurface)
-        } else {
-            shape.fill(.regularMaterial)
+    private var defaultDismissLabel: String {
+        locale.language.languageCode?.identifier == "ru" ? "Закрыть" : "Dismiss"
+    }
+
+    private var surfaceShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 22, style: .continuous)
+    }
+
+    private var symbolColor: Color {
+        guard colorScheme == .light else { return tone.accent }
+        // The small symbol needs more contrast on a light tinted badge than
+        // the brighter accent used by larger decorative surfaces.
+        return switch tone {
+        case .information: Color(red: 0.035, green: 0.34, blue: 0.72)
+        case .warning: Color(red: 0.56, green: 0.32, blue: 0.04)
+        case .critical: Color(red: 0.73, green: 0.19, blue: 0.25)
+        case .success: Color(red: 0.12, green: 0.44, blue: 0.27)
         }
     }
 
-    private var noticeBorder: some View {
-        RoundedRectangle(
-            cornerRadius: NexusRadius.control,
-            style: .continuous
-        )
-        .stroke(
-            colorSchemeContrast == .increased
-                ? tone.accent.opacity(0.78)
-                : Color.primary.opacity(0.12),
-            lineWidth: colorSchemeContrast == .increased ? 1.5 : 1
-        )
+    private var actionColor: Color {
+        colorScheme == .light
+            ? Color(red: 0.035, green: 0.34, blue: 0.72)
+            : NexusColor.electricBlue
     }
 
     private var opaqueSurface: Color {

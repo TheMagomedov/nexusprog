@@ -5884,6 +5884,7 @@ private struct CommunitiesStatusView: View {
 }
 
 private struct CommunitiesErrorView: View {
+  @Environment(\.locale) private var locale
   let message: String
   let retry: () -> Void
 
@@ -5893,18 +5894,22 @@ private struct CommunitiesErrorView: View {
       systemImage: "wifi.exclamationmark",
       tone: .critical,
       accessibilityIdentifier: "communities-load-error",
-      actionTitle: "Повторить",
-      actionAccessibilityHint: "Повторно загружает данные с сервера",
+      actionTitle: isEnglish ? "Retry" : "Повторить",
+      actionAccessibilityHint: isEnglish
+        ? "Reloads data from the server" : "Повторно загружает данные с сервера",
       action: retry
     )
     .padding(.vertical, NexusSpacing.xxs)
     .listRowBackground(Color.clear)
     .listRowSeparator(.hidden)
   }
+
+  private var isEnglish: Bool { locale.language.languageCode?.identifier == "en" }
 }
 
 private struct CommunitiesFeedbackBanner: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.locale) private var locale
 
   enum Tone {
     case error
@@ -5939,10 +5944,10 @@ private struct CommunitiesFeedbackBanner: View {
         ? "communities-feedback-error" : "communities-feedback-success",
       actionTitle: actionTitle,
       actionAccessibilityHint: actionTitle.map {
-        "Выполняет действие: \($0)"
+        isEnglish ? "Performs action: \($0)" : "Выполняет действие: \($0)"
       },
       action: action,
-      dismissAccessibilityLabel: "Закрыть сообщение",
+      dismissAccessibilityLabel: isEnglish ? "Dismiss message" : "Закрыть сообщение",
       dismiss: dismiss
     )
     .transition(
@@ -5954,6 +5959,8 @@ private struct CommunitiesFeedbackBanner: View {
         )
     )
   }
+
+  private var isEnglish: Bool { locale.language.languageCode?.identifier == "en" }
 }
 
 private func communitiesUserFacingMessage(for error: Error) -> String {

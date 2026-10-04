@@ -461,8 +461,8 @@ private struct ConversationReplyPresentation {
     let targetMessageID: String?
 }
 
-/// Disable the native opaque edge scrim; the timeline applies its own narrow
-/// fade matched to the floating header and measured composer.
+/// The timeline owns material bands matched to its floating header and
+/// measured composer. A second native scrim would double their opacity.
 private struct ConversationScrollEdgeStyle: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -656,6 +656,7 @@ public struct NexusConversationView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var conversationContrast
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
@@ -1228,7 +1229,7 @@ public struct NexusConversationView: View {
         )) {
             ForwardMessageSheet(store: store, copy: copy)
                 .interactiveDismissDisabled(store.isForwarding)
-                .presentationDetents([.medium, .large])
+                .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
                 .presentationDragIndicator(.visible)
 #if os(iOS)
                 .presentationCornerRadius(NexusRadius.panel)
@@ -3281,23 +3282,22 @@ public struct NexusConversationView: View {
             isObscured: conversationIsLocallyObscured
                 || ConversationPlatformOcclusion.hasPresentedSurface
         ), timelineViewportHeight > 0 else { return }
-        let visibleTop = timelineTopClearance
-        let visibleBottom = max(
-            visibleTop,
-            timelineViewportHeight - timelineBottomClearance
+        let readableBands = ConversationTimelineFadeBands(
+            height: timelineViewportHeight,
+            topClearance: timelineTopClearance,
+            bottomClearance: timelineBottomClearance,
+            feather: reduceTransparency || conversationContrast == .increased
+                ? 0 : ConversationTimelineFadeBands.featherLength
         )
         let visibleIncoming = frames.compactMap { id, frame -> Message? in
-            guard frame.height > 0,
+            guard readableBands.containsReadablePortion(of: frame),
                   let message = store.message(
                       clientMessageIDRawValue: id
                   ),
                   !message.isOutgoing,
                   message.messageID != nil
             else { return nil }
-            let overlap = min(frame.maxY, visibleBottom)
-                - max(frame.minY, visibleTop)
-            let required = min(32, max(1, frame.height * 0.35))
-            return overlap >= required ? message : nil
+            return message
         }
         guard let latest = visibleIncoming.max(by: timelineMessageIsEarlier)
         else { return }
@@ -3648,8 +3648,7 @@ public struct NexusConversationView: View {
                                         .transition(.opacity)
                                 } else {
                                     Image(systemName: "paperclip")
-                                        .font(.system(size: 20, weight: .medium))
-                                        .rotationEffect(.degrees(-42))
+                                        .font(.system(size: 22, weight: .regular))
                                         .transition(.opacity)
                                 }
                             }
@@ -3673,7 +3672,7 @@ public struct NexusConversationView: View {
                     }
                     .buttonStyle(NexusLiquidPressStyle())
                     .fixedSize()
-                    .foregroundStyle(NexusColor.textPrimary)
+                    .foregroundStyle(NexusColor.textSecondary)
                     .disabled(
                         isImportingAttachment
                             || !store.sendPolicy.allowsPlaintext

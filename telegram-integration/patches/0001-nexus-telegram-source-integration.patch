@@ -575198,14 +575198,21 @@ index ec5ffb65..59a46911 100644
  "NSPhotoLibraryAddUsageDescription" = "Bu bizga rasm va videolaringizni galereyangizga saqlay olishingiz uchun kerak.";
 diff --git a/Telegram/strip_framework.sh b/Telegram/strip_framework.sh
 new file mode 100755
-index 00000000..5d380478
+index 00000000..02633e64
 --- /dev/null
 +++ b/Telegram/strip_framework.sh
-@@ -0,0 +1,8 @@
+@@ -0,0 +1,15 @@
 +#!/bin/bash
 +# Executed directly by rules_apple for optimized framework bundles.
 +set -euo pipefail
-+for framework in "$1"/*.framework; do
++if [[ -n "${TREE_ARTIFACT_OUTPUT:-}" ]]; then
++    # Sibling tree artifacts may already be signed and read-only. Process only
++    # the bundle owned by this action; never rewrite another action's output.
++    frameworks=("$TREE_ARTIFACT_OUTPUT")
++else
++    frameworks=("$1"/*.framework)
++fi
++for framework in "${frameworks[@]}"; do
 +    [[ -d "$framework" ]] || continue
 +    binary_name="${framework##*/}"
 +    xcrun strip -ST "$framework/${binary_name%.framework}"

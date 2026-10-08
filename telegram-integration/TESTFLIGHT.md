@@ -69,8 +69,9 @@ build; only a processed, assigned TestFlight build is ready for testers.
 
 ## Privacy and validation scope
 
-The preview-only privacy manifest declares no tracking or collected data. Its
-required-reason API declarations cover local defaults, local file metadata,
+The preview-only privacy manifests declare no tracking or collected data. They
+cover the app, five framework bundles, and separate Lottie, Abseil and BoringSSL
+resource bundles. Required-reason API declarations cover local defaults, local file metadata,
 elapsed/media timing, storage-capacity display/low-space checks, and keyboard
 language restoration. Review those declarations when enabling any backend,
 analytics, shared containers or new SDK. Production privacy declarations require
@@ -87,3 +88,17 @@ a disposable QA simulator and never reset the developer's app data.
 Target version: **1.1.0 (258)**. Preparation started on 2026-10-08 after confirming
 the previous TestFlight build **1.0.249 (257)**. Build, export and Apple processing
 results are recorded below only after completion.
+
+- Optimized iPhone arm64 compilation completed on 2026-10-08, with six matching
+  executable/framework dSYMs. The assembled app was copied to private staging
+  and distribution-signed there after fixing the build wrapper's certificate
+  selection. The source build helper now selects the exact certificate from its
+  single-certificate profile. The recovery signing commands are recorded locally
+  in `signing-command.json`; immutable Bazel outputs were preserved.
+- The signed app and `Nexus.xcarchive` passed strict recursive signature checks,
+  certificate/profile/entitlement checks, device platform and UUID matching, and
+  all nine packaged privacy manifest comparisons.
+- All 17 release-helper tests and exact source snapshot replay passed. Native
+  Swift CI passed for `d4edf67`; source replay passed for `d4edf67` and `3fa8b21`.
+- Upload and Apple processing are pending; archive creation alone does not make
+  this build available in TestFlight.

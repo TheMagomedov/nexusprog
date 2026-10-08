@@ -71,8 +71,9 @@ def validate_profile(profile, bundle, team, identity, now=None):
             "Provisioning profile is expired or has no expiration date.")
     require(isinstance(profile.get("CreationDate"), datetime) and utc(profile["CreationDate"]) <= now,
             "Provisioning profile is not yet valid.")
-    require(any(hashlib.sha1(cert).hexdigest().upper() == identity for cert in profile.get("DeveloperCertificates", [])),
-            "Selected signing identity is not included in this profile.")
+    certificates = profile.get("DeveloperCertificates", [])
+    require(len(certificates) == 1 and hashlib.sha1(certificates[0]).hexdigest().upper() == identity,
+            "Profile must contain exactly one certificate matching --identity, so Bazel can select it unambiguously.")
     require(bool(profile.get("UUID")) and bool(profile.get("Name")), "Profile has no UUID/name.")
     return {"name": profile["Name"], "uuid": profile["UUID"], "team": team,
             "bundle": bundle, "expires": utc(profile["ExpirationDate"]).isoformat(), "identity": identity}
@@ -164,7 +165,9 @@ def build_command(args, resolved, locations):
             "--watchos_cpus=arm64_32", f"--xcode_version={resolved['xcode']}", "--//Telegram:disableExtensions",
             "--apple_generate_dsym", "--output_groups=+dsyms", "--features=swift.opt_uses_wmo",
             "--features=swift.opt_uses_osize", "--features=dead_strip", "--objc_enable_binary_stripping",
-            f"--@build_bazel_rules_apple//apple/build_settings:signing_certificate_name={args.identity}",
+            # The pinned codesigningtool accepts a common name here, not SHA1.
+            # Our exact single-certificate profile safely selects the requested
+            # fingerprint without ambiguity between same-name certificates.
             "--define=apple.experimental.tree_artifact_outputs=1", "--define=apple.tree_artifact_dsym_files=1",
             "--define=nexusLocalPreview=1",
             f"--define=nexusVersion={args.version}", f"--define=buildNumber={args.build}",
@@ -183,6 +186,9 @@ def validate_app_metadata(info, entitlements, args):
     require(entitlements.get("get-task-allow", False) is False, "Artifact permits debugger attachment.")
     require(entitlements.get("application-identifier") == f"{args.team_id}.{args.bundle_id}", "Signed app identifier mismatch.")
     require(entitlements.get("com.apple.developer.team-identifier") == args.team_id, "Signed team mismatch.")
+    require(entitlements.get("beta-reports-active") is True, "Signed artifact is missing the TestFlight beta entitlement.")
+    require(entitlements.get("keychain-access-groups") == [f"{args.team_id}.{args.bundle_id}"],
+            "Signed artifact must use only its own exact keychain access group.")
     forbidden = ("com.apple.security.application-groups", "aps-environment", "com.apple.developer.siri",
                  "com.apple.developer.icloud-services", "com.apple.developer.icloud-container-identifiers")
     require(not any(key in entitlements for key in forbidden), "Offline preview must not request app groups, push, Siri or iCloud.")
@@ -209,6 +215,16 @@ def requires_dsym(binary, app):
     # Xcode supplies no distributable dSYMs for the Swift compatibility runtime.
     # Application code, native frameworks and other SDK binaries remain strict.
     return not (binary.parent == app / "Frameworks" and re.fullmatch(r"libswift[A-Za-z0-9_]+\.dylib", binary.name))
+
+
+def signing_certificate_sha1(app):
+    with tempfile.TemporaryDirectory(prefix="nexus-signature-") as directory:
+        prefix = Path(directory) / "certificate"
+        # codesign's optional prefix must be attached with '='; a separate
+        # argument is interpreted as another code object to inspect.
+        run(["codesign", "-d", f"--extract-certificates={prefix}", app],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return hashlib.sha1(Path(str(prefix) + "0").read_bytes()).hexdigest().upper()
 
 
 def validate_privacy_manifest(manifest, label):
@@ -285,11 +301,7 @@ def verify_app(app, args):
     embedded = read_profile(app / "embedded.mobileprovision")
     validate_profile(embedded, args.bundle_id, args.team_id, args.identity)
     require(embedded["UUID"] == read_profile(args.profile)["UUID"], "Artifact embeds a different profile.")
-    with tempfile.TemporaryDirectory(prefix="nexus-signature-") as directory:
-        prefix = Path(directory) / "certificate"
-        run(["codesign", "-d", "--extract-certificates", prefix, app], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        require(hashlib.sha1(Path(str(prefix) + "0").read_bytes()).hexdigest().upper() == args.identity,
-                "Artifact was signed with a different certificate.")
+    require(signing_certificate_sha1(app) == args.identity, "Artifact was signed with a different certificate.")
     binaries = list(macho_files(app))
     require(app / info["CFBundleExecutable"] in binaries, "Main executable is missing or not Mach-O.")
     for binary in binaries:

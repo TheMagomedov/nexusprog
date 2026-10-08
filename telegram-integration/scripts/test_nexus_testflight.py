@@ -25,6 +25,7 @@ class DistributionBoundaryTests(unittest.TestCase):
             "DeveloperCertificates": [self.cert], "Entitlements": {
                 "application-identifier": f"{self.args.team_id}.{self.args.bundle_id}",
                 "com.apple.developer.team-identifier": self.args.team_id,
+                "keychain-access-groups": [f"{self.args.team_id}.{self.args.bundle_id}"],
                 "get-task-allow": False, "beta-reports-active": True}}
         self.info = {"CFBundleIdentifier": self.args.bundle_id, "CFBundleShortVersionString": self.args.version,
             "CFBundleVersion": self.args.build, "NEXUSLocalPreview": True,
@@ -36,6 +37,12 @@ class DistributionBoundaryTests(unittest.TestCase):
 
     def test_exact_distribution_profile_accepts(self):
         self.assertEqual(self.validate(self.profile)["uuid"], "fixture-profile")
+
+    def test_profile_with_multiple_certificates_is_not_ambiguous(self):
+        profile = deepcopy(self.profile)
+        profile["DeveloperCertificates"].append(b"another public certificate")
+        with self.assertRaisesRegex(ValueError, "exactly one certificate"):
+            self.validate(profile)
 
     def test_development_adhoc_enterprise_or_missing_distribution_marker_rejects(self):
         for mutate in [lambda p: p.update(ProvisionedDevices=[]), lambda p: p.update(ProvisionsAllDevices=True),
@@ -69,6 +76,15 @@ class DistributionBoundaryTests(unittest.TestCase):
     def test_device_offline_artifact_metadata_accepts(self):
         release.validate_app_metadata(self.info, self.profile["Entitlements"], self.args)
 
+    def test_missing_beta_or_unscoped_keychain_group_rejects(self):
+        for key, value in [("beta-reports-active", False), ("keychain-access-groups", []),
+                           ("keychain-access-groups", [f"{self.args.team_id}.*"]),
+                           ("keychain-access-groups", [f"{self.args.team_id}.{self.args.bundle_id}", "another.group"])]:
+            entitlements = deepcopy(self.profile["Entitlements"])
+            entitlements[key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                release.validate_app_metadata(self.info, entitlements, self.args)
+
     def test_simulator_unmarked_wrong_version_or_upstream_scheme_rejects(self):
         for key, value in [("CFBundleSupportedPlatforms", ["iPhoneSimulator"]), ("NEXUSLocalPreview", False),
                            ("CFBundleVersion", "257"), ("CFBundleIdentifier", "com.example.other"),
@@ -95,6 +111,8 @@ class DistributionBoundaryTests(unittest.TestCase):
                      "--@build_bazel_rules_swift//swift:copt=-DNEXUS_LOCAL_PREVIEW"]:
             self.assertIn(flag, command)
         self.assertFalse(any("DEBUG" in value or "sim_arm64" in value or "disableProvisioningProfiles" in value for value in command))
+        self.assertFalse(any("signing_certificate_name" in value or "ios_signing_cert_name" in value for value in command))
+        self.assertNotIn(self.identity, " ".join(command))
         self.assertIn(f"--override_module=build_configuration={locations['config']}", command)
         self.assertNotIn(str(release.TELEGRAM / "build-input/configuration-repository"), str(locations["config"]))
         self.assertIn("NexusTelegramTestFlight", str(locations["bazel_root"]))
@@ -105,6 +123,21 @@ class DistributionBoundaryTests(unittest.TestCase):
         for binary in [app / "Nexus", app / "Frameworks/TelegramUIFramework.framework/TelegramUIFramework",
                        app / "Frameworks/OtherSDK.dylib", app / "Resources/libswiftCore.dylib"]:
             self.assertTrue(release.requires_dsym(binary, app))
+
+    def test_codesign_certificate_prefix_uses_attached_optional_argument(self):
+        app = Path("/fixture/Nexus.app")
+        certificate = b"extracted-public-certificate"
+
+        def fake_run(command, **kwargs):
+            self.assertEqual(command[:2], ["codesign", "-d"])
+            self.assertEqual(command[-1], app)
+            self.assertEqual(len(command), 4)
+            self.assertTrue(command[2].startswith("--extract-certificates="))
+            prefix = command[2].split("=", 1)[1]
+            Path(prefix + "0").write_bytes(certificate)
+
+        with patch.object(release, "run", side_effect=fake_run):
+            self.assertEqual(release.signing_certificate_sha1(app), hashlib.sha1(certificate).hexdigest().upper())
 
     def test_configuration_keeps_simulator_inputs_and_excludes_local_rc(self):
         with tempfile.TemporaryDirectory() as temporary:

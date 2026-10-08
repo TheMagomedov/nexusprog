@@ -100,5 +100,9 @@ results are recorded below only after completion.
   all nine packaged privacy manifest comparisons.
 - All 17 release-helper tests and exact source snapshot replay passed. Native
   Swift CI passed for `d4edf67`; source replay passed for `d4edf67` and `3fa8b21`.
-- Upload and Apple processing are pending; archive creation alone does not make
-  this build available in TestFlight.
+- Xcode uploaded **1.1.0 (258)** to the existing Nexus Chat app on 2026-10-08 at
+  16:08:39 UTC and returned `EXPORT SUCCEEDED` (exit 0). Distribution is restricted
+  to internal TestFlight testing. The private upload log and receipt remain in
+  `.local/testflight/1.1.0-258/`; no credentials or signing assets are committed.
+- Apple reported that the uploaded package was processing. Final processing and
+  tester-group availability still require confirmation in App Store Connect.

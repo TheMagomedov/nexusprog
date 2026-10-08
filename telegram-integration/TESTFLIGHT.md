@@ -123,5 +123,9 @@ results are recorded below only after completion.
   helper tests passed, including checks for these Apple delivery requirements
   against Xcode-optimized CgBI PNGs. Exact source replay also passed.
 - Archive staging copies now retain owner-write permission for Xcode export;
-  immutable Bazel outputs remain untouched. Upload status is recorded after
-  Xcode confirms delivery.
+  immutable Bazel outputs remain untouched.
+- Xcode successfully uploaded **1.1.0 (259)** on 2026-10-08 at 16:33:12 UTC,
+  returning `EXPORT SUCCEEDED` (exit 0). Apple reported that the package was
+  processing. Final asynchronous Apple checks and tester availability are not
+  implied by successful upload. Logs and validation receipts stay in
+  `.local/testflight/1.1.0-259/`.

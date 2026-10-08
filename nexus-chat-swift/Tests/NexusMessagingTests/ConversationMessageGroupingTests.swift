@@ -41,13 +41,13 @@ struct ConversationMessageGroupingTests {
         ])
 
         let presentations = grouping.presentations(in: messages)
-        #expect(presentations.map(\.spacingBefore) == [0, 2, 2])
+        #expect(presentations.map(\.spacingBefore) == [0, 0, 0])
         #expect(presentations.map(\.showsSenderName) == [true, false, false])
         #expect(presentations.map(\.showsAvatar) == [false, false, true])
         #expect(presentations.map(\.showsTail) == [false, false, true])
     }
 
-    @Test("Sender and five-minute boundaries start new groups")
+    @Test("Sender and ten-minute boundaries start new groups")
     func senderAndTimeBreaks() {
         let senderBreak = [
             message(id: "sender-a", sender: "peer-a", offset: 0),
@@ -64,10 +64,11 @@ struct ConversationMessageGroupingTests {
 
         #expect(grouping.positions(in: senderBreak) == [.single, .single])
         #expect(grouping.positions(in: timeBreak) == [.single, .single])
-        #expect(grouping.presentations(in: senderBreak).map(\.spacingBefore)
-            == [0, 9])
-        #expect(grouping.presentations(in: timeBreak).map(\.spacingBefore)
-            == [0, 9])
+        let expectedSpacing: [CGFloat] = [0, CGFloat(7) / 3]
+        let senderSpacing = grouping.presentations(in: senderBreak).map(\.spacingBefore)
+        let timeSpacing = grouping.presentations(in: timeBreak).map(\.spacingBefore)
+        #expect(senderSpacing == expectedSpacing)
+        #expect(timeSpacing == expectedSpacing)
     }
 
     @Test("System, deleted and unsupported content break sender runs")
@@ -92,8 +93,9 @@ struct ConversationMessageGroupingTests {
 
             #expect(grouping.positions(in: messages)
                 == [.single, .single, .single])
-            #expect(grouping.presentations(in: messages).map(\.spacingBefore)
-                == [0, 9, 9])
+            let expectedSpacing: [CGFloat] = [0, CGFloat(7) / 3, CGFloat(7) / 3]
+            let actualSpacing = grouping.presentations(in: messages).map(\.spacingBefore)
+            #expect(actualSpacing == expectedSpacing)
             #expect(grouping.presentations(in: messages)[1].showsTail == false)
             #expect(
                 grouping.presentations(in: messages)[1].showsSenderName == false
@@ -133,7 +135,49 @@ struct ConversationMessageGroupingTests {
         #expect(outgoing.showsSenderName == false)
         #expect(outgoing.showsAvatar == false)
         #expect(outgoing.showsTail)
-        #expect(outgoing.spacingBefore == 9)
+        let expectedSpacing: CGFloat = 7 / 3
+        #expect(outgoing.spacingBefore == expectedSpacing)
+    }
+
+    @Test("A sender run continues after five minutes but ends at ten minutes")
+    func intervalMatchesCompactConversation() {
+        let first = message(id: "first", sender: "peer", offset: 0)
+        let afterFiveMinutes = message(id: "nearby", sender: "peer", offset: 5 * 60)
+        let beforeBoundary = message(id: "before", sender: "peer", offset: 10 * 60 - 1)
+        let atBoundary = message(id: "boundary", sender: "peer", offset: 10 * 60)
+
+        #expect(grouping.canGroup(first, afterFiveMinutes))
+        #expect(grouping.canGroup(first, beforeBoundary))
+        #expect(!grouping.canGroup(first, atBoundary))
+        #expect(grouping.canGroup(beforeBoundary, first))
+    }
+
+    @Test("Different thread roots cannot hide each other's sender or tail")
+    func separateThreadRootsBreakGrouping() throws {
+        var first = message(id: "first", sender: "peer", offset: 0)
+        var second = message(id: "second", sender: "peer", offset: 20)
+        first.threadRootID = MessageID("thread-a")
+        second.threadRootID = MessageID("thread-b")
+        #expect(grouping.positions(in: [first, second]) == [.single, .single])
+        #expect(try #require(grouping.presentation(at: 1, in: [first, second]))
+            .showsSenderName)
+
+        second.threadRootID = first.threadRootID
+        #expect(grouping.positions(in: [first, second]) == [.first, .last])
+        second.threadRootID = nil
+        #expect(!grouping.canGroup(first, second))
+    }
+
+    @Test("Midnight still separates groups inside the ten-minute interval")
+    func dateDividerRemainsAGroupBoundary() {
+        let midnight = Date(timeIntervalSince1970: 1_700_006_400)
+        var before = message(id: "before", sender: "peer", offset: 0)
+        var after = message(id: "after", sender: "peer", offset: 10)
+        // Derive the boundary from the same calendar as the presentation.
+        let dayStart = grouping.calendar.startOfDay(for: midnight)
+        before.createdAt = dayStart.addingTimeInterval(-1)
+        after.createdAt = dayStart
+        #expect(!grouping.canGroup(before, after))
     }
 
     private var grouping: ConversationMessageGrouping {

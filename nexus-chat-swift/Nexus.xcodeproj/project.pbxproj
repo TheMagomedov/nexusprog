@@ -22,6 +22,13 @@
 		B20000000000000000000007 /* FeedDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* FeedDesignUITests.swift */; };
 		B20000000000000000000008 /* ShellMotionUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* ShellMotionUITests.swift */; };
 		B20000000000000000000009 /* MediaMessageUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000A /* MediaMessageUITests.swift */; };
+		B2000000000000000000000A /* ConversationPolishUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000B /* ConversationPolishUITests.swift */; };
+		B2000000000000000000000B /* AuthDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000C /* AuthDesignUITests.swift */; };
+		B2000000000000000000000C /* ArchiveHelpUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* ArchiveHelpUITests.swift */; };
+		B2000000000000000000000D /* PremiumCallsDesignUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* PremiumCallsDesignUITests.swift */; };
+		B2000000000000000000000E /* TelegramChatListParityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* TelegramChatListParityUITests.swift */; };
+		B2000000000000000000000F /* TelegramSettingsParityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* TelegramSettingsParityUITests.swift */; };
+		B20000000000000000000010 /* TelegramConversationParityUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* TelegramConversationParityUITests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -53,6 +60,13 @@
 		A20000000000000000000008 /* FeedDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedDesignUITests.swift; sourceTree = "<group>"; };
 		A20000000000000000000009 /* ShellMotionUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellMotionUITests.swift; sourceTree = "<group>"; };
 		A2000000000000000000000A /* MediaMessageUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaMessageUITests.swift; sourceTree = "<group>"; };
+		A2000000000000000000000B /* ConversationPolishUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationPolishUITests.swift; sourceTree = "<group>"; };
+		A2000000000000000000000C /* AuthDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthDesignUITests.swift; sourceTree = "<group>"; };
+		A2000000000000000000000D /* ArchiveHelpUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveHelpUITests.swift; sourceTree = "<group>"; };
+		A2000000000000000000000E /* PremiumCallsDesignUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PremiumCallsDesignUITests.swift; sourceTree = "<group>"; };
+		A2000000000000000000000F /* TelegramChatListParityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelegramChatListParityUITests.swift; sourceTree = "<group>"; };
+		A20000000000000000000010 /* TelegramSettingsParityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelegramSettingsParityUITests.swift; sourceTree = "<group>"; };
+		A20000000000000000000011 /* TelegramConversationParityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelegramConversationParityUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -116,6 +130,13 @@
 				A20000000000000000000008 /* FeedDesignUITests.swift */,
 				A20000000000000000000009 /* ShellMotionUITests.swift */,
 				A2000000000000000000000A /* MediaMessageUITests.swift */,
+				A2000000000000000000000B /* ConversationPolishUITests.swift */,
+				A2000000000000000000000C /* AuthDesignUITests.swift */,
+				A2000000000000000000000D /* ArchiveHelpUITests.swift */,
+				A2000000000000000000000E /* PremiumCallsDesignUITests.swift */,
+				A20000000000000000000011 /* TelegramConversationParityUITests.swift */,
+				A20000000000000000000010 /* TelegramSettingsParityUITests.swift */,
+				A2000000000000000000000F /* TelegramChatListParityUITests.swift */,
 				A20000000000000000000006 /* ConversationDesignUITests.swift */,
 				A20000000000000000000005 /* ContactReportUITests.swift */,
 				A20000000000000000000004 /* ProfileDesignUITests.swift */,
@@ -238,6 +259,13 @@
 				B20000000000000000000007 /* FeedDesignUITests.swift in Sources */,
 				B20000000000000000000008 /* ShellMotionUITests.swift in Sources */,
 				B20000000000000000000009 /* MediaMessageUITests.swift in Sources */,
+				B2000000000000000000000A /* ConversationPolishUITests.swift in Sources */,
+				B2000000000000000000000B /* AuthDesignUITests.swift in Sources */,
+				B2000000000000000000000C /* ArchiveHelpUITests.swift in Sources */,
+				B2000000000000000000000D /* PremiumCallsDesignUITests.swift in Sources */,
+				B20000000000000000000010 /* TelegramConversationParityUITests.swift in Sources */,
+				B2000000000000000000000F /* TelegramSettingsParityUITests.swift in Sources */,
+				B2000000000000000000000E /* TelegramChatListParityUITests.swift in Sources */,
 				B20000000000000000000005 /* ConversationDesignUITests.swift in Sources */,
 				B20000000000000000000004 /* ContactReportUITests.swift in Sources */,
 				B20000000000000000000003 /* ProfileDesignUITests.swift in Sources */,

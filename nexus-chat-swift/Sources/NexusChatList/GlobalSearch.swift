@@ -5,12 +5,18 @@ import NexusNetworking
 
 public enum GlobalSearchContractError: LocalizedError, Equatable, Sendable {
     case invalidQuery
+    case invalidFilters
+    case unsupportedFilters
     case malformedResponse
 
     public var errorDescription: String? {
         switch self {
         case .invalidQuery:
             "Введите не менее двух символов"
+        case .invalidFilters:
+            "Некорректный период поиска"
+        case .unsupportedFilters:
+            "Эти фильтры поиска недоступны"
         case .malformedResponse:
             "Сервер вернул некорректные результаты поиска"
         }
@@ -128,12 +134,67 @@ public enum GlobalSearchSelection: Equatable, Hashable, Sendable {
     case user(userID: String)
 }
 
+/// Verified by handoff 0061 `app/api/search.py`. Files includes all ordinary
+/// attachments, including photos/video; this endpoint has no chat_id filter.
+public struct GlobalSearchFilters: Equatable, Hashable, Sendable {
+    public enum Content: String, Sendable {
+        case all, messages, files, links
+    }
+
+    public var content: Content
+    public var dateFrom: Date?
+    public var dateTo: Date?
+
+    public init(content: Content = .all, dateFrom: Date? = nil, dateTo: Date? = nil) {
+        self.content = content
+        self.dateFrom = dateFrom
+        self.dateTo = dateTo
+    }
+
+    public static let all = Self()
+    public var isMessageOnly: Bool { content != .all || dateFrom != nil || dateTo != nil }
+
+    func validate() throws {
+        guard [dateFrom, dateTo].compactMap({ $0 }).allSatisfy({
+            $0.timeIntervalSince1970.isFinite
+        }) else { throw GlobalSearchContractError.invalidFilters }
+        if let dateFrom, let dateTo, dateFrom > dateTo {
+            throw GlobalSearchContractError.invalidFilters
+        }
+    }
+}
+
 public protocol GlobalSearchRemoteSource: Sendable {
+    var supportsAdvancedFilters: Bool { get }
+
     func search(
         query: String,
         accountID: AccountID,
         limit: Int
     ) async throws -> GlobalSearchResults
+
+    func search(
+        query: String,
+        accountID: AccountID,
+        limit: Int,
+        filters: GlobalSearchFilters
+    ) async throws -> GlobalSearchResults
+}
+
+public extension GlobalSearchRemoteSource {
+    var supportsAdvancedFilters: Bool { false }
+
+    func search(
+        query: String,
+        accountID: AccountID,
+        limit: Int,
+        filters: GlobalSearchFilters
+    ) async throws -> GlobalSearchResults {
+        // Existing adapters stay source-compatible, but may not silently return
+        // unfiltered results under a Files/Links label.
+        guard filters == .all else { throw GlobalSearchContractError.unsupportedFilters }
+        return try await search(query: query, accountID: accountID, limit: limit)
+    }
 }
 
 public protocol GlobalUserSearchRemoteSource: Sendable {
@@ -145,12 +206,12 @@ public protocol GlobalUserSearchRemoteSource: Sendable {
     ) async throws -> [GlobalSearchUserResult]
 }
 
-/// Exact legacy `GET /search` adapter. Optional advanced filters remain
-/// explicitly false until the corresponding native controls are introduced.
+/// Exact authenticated `GET /search` adapter, including verified message filters.
 public actor LiveGlobalSearchRemoteSource: GlobalSearchRemoteSource {
     /// `GET /search` publishes an inclusive `1...100` limit in the current
     /// OpenAPI contract.
     public static let maximumLimit = 100
+    public nonisolated var supportsAdvancedFilters: Bool { true }
 
     private let client: any NexusHTTPClient
     private let decoder: GlobalSearchWireDecoder
@@ -168,28 +229,47 @@ public actor LiveGlobalSearchRemoteSource: GlobalSearchRemoteSource {
         accountID: AccountID,
         limit: Int = 10
     ) async throws -> GlobalSearchResults {
+        try await search(query: query, accountID: accountID, limit: limit, filters: .all)
+    }
+
+    public func search(
+        query: String,
+        accountID: AccountID,
+        limit: Int = 10,
+        filters: GlobalSearchFilters
+    ) async throws -> GlobalSearchResults {
+        try filters.validate()
         let clean = try GlobalSearchInput.validated(
             query,
             maximumCharacters: 200
         )
         let boundedLimit = max(1, min(limit, Self.maximumLimit))
+        var queryItems = [
+            URLQueryItem(name: "q", value: clean),
+            URLQueryItem(name: "type", value: filters.content == .all && filters.isMessageOnly
+                ? "messages" : filters.content.rawValue),
+            URLQueryItem(name: "only_files", value: filters.content == .files ? "true" : "false"),
+            URLQueryItem(name: "only_links", value: filters.content == .links ? "true" : "false"),
+            URLQueryItem(name: "limit", value: String(boundedLimit)),
+        ]
+        if let date = filters.dateFrom {
+            queryItems.append(URLQueryItem(name: "date_from", value: date.ISO8601Format()))
+        }
+        if let date = filters.dateTo {
+            queryItems.append(URLQueryItem(name: "date_to", value: date.ISO8601Format()))
+        }
         let response = try await client.send(
             APIRequest(
                 method: .get,
                 path: "/search",
-                query: [
-                    URLQueryItem(name: "q", value: clean),
-                    URLQueryItem(name: "type", value: "all"),
-                    URLQueryItem(name: "only_files", value: "false"),
-                    URLQueryItem(name: "only_links", value: "false"),
-                    URLQueryItem(name: "limit", value: String(boundedLimit)),
-                ],
+                query: queryItems,
                 expectedAccountID: accountID
             )
         )
         try response.requireSuccess()
         try Task.checkCancellation()
-        return try decoder.decode(response.body, limit: boundedLimit)
+        let decoded = try decoder.decode(response.body, limit: boundedLimit)
+        return filters.isMessageOnly ? GlobalSearchResults(messages: decoded.messages) : decoded
     }
 }
 

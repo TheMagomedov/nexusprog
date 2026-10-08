@@ -3,7 +3,8 @@ import SwiftUI
 
 struct FeedPostCardView: View {
     @Environment(\.locale) private var locale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.nexusFeedForward) private var onForward
+    @FeedReduceMotion private var reduceMotion
     @Bindable var store: NexusFeedStore
     let post: FeedPost
     var expanded = false
@@ -18,19 +19,38 @@ struct FeedPostCardView: View {
     @State private var likeFeedback = 0
     @State private var saveFeedback = 0
     @State private var isChangingReaction = false
+    @State private var showsFullText = false
+    @State private var showsReactionPicker = false
+    @State private var selectedTag: FeedTagRoute?
+    @State private var photoLikeFeedback = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var bodyIsExpanded: Bool { expanded || showsFullText }
+    private var hasMoreText: Bool { post.body.count > 180 || post.body.filter { $0 == "\n" }.count > 4 }
+    private func copy(_ ru: String, _ en: String) -> String { locale.language.languageCode?.identifier == "ru" ? ru : en }
 
     var body: some View {
         Group {
             if isTimeline {
                 postContent
-                    .padding(.horizontal, 2).padding(.vertical, 18)
+                    .padding(.horizontal, 2).padding(.vertical, 12)
                     .overlay(alignment: .bottom) {
                         Rectangle().fill(Color.primary.opacity(0.08)).frame(height: 0.5)
                             .accessibilityHidden(true)
                     }
             } else {
-                NexusLiquidPanel(cornerRadius: 28) { postContent.padding(18) }
+                FeedGroupedPanel { postContent.padding(18) }
             }
+        }
+        .sheet(item: $selectedTag) { tag in
+            FeedFilteredPostsView(store: store, query: FeedQuery(tag: tag.value), title: "#" + tag.value, onShare: share)
+        }
+        .popover(isPresented: $showsReactionPicker, arrowEdge: .bottom) {
+            FeedReactionPicker(selected: post.selectedReaction) { reaction in
+                showsReactionPicker = false
+                changeReaction(reaction)
+            }
+            .presentationCompactAdaptation(.popover)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feed-post-\(post.id)")
@@ -45,7 +65,7 @@ struct FeedPostCardView: View {
     }
 
     private var postContent: some View {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 authorRow
                 if post.kind == .question {
                     Label(post.acceptedAnswerID == nil ? FeedInterfaceCopy.text("Вопрос сообществу", locale: locale) : FeedInterfaceCopy.text("Ответ найден", locale: locale),
@@ -56,14 +76,15 @@ struct FeedPostCardView: View {
                 Button(action: open) {
                     VStack(alignment: .leading, spacing: 9) {
                         if !post.title.isEmpty {
-                            Text(post.title)
-                                .font(.title3.weight(.bold))
-                                .lineLimit(expanded ? nil : 3)
+                            FeedHighlightedText(text: post.title, query: store.searchText)
+                                .font(.title3.weight(.semibold))
+                                .lineLimit(bodyIsExpanded ? nil : 2)
                         }
                         if !post.body.isEmpty {
-                            Text(post.body)
-                                .font(.body)
-                                .lineLimit(expanded ? nil : 5)
+                            Group {
+                                if store.searchText.isEmpty { FeedFormattedText(text: post.body) }
+                                else { FeedHighlightedText(text: post.body, query: store.searchText) }
+                            }.font(.body).lineLimit(bodyIsExpanded ? nil : 6)
                         }
                         if !expanded && !isTimeline {
                             Text(FeedInterfaceCopy.text("Открыть публикацию", locale: locale)).font(.subheadline.weight(.semibold))
@@ -78,17 +99,35 @@ struct FeedPostCardView: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(FeedInterfaceCopy.text("Открыть публикацию", locale: locale))
                 .accessibilityIdentifier("feed-post-open-\(post.id)")
-                if !post.media.isEmpty {
-                    FeedMediaCarouselView(store: store, media: post.media, title: post.title, caption: post.body)
+                if !expanded && hasMoreText {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { showsFullText.toggle() }
+                    } label: {
+                        Text(showsFullText ? copy("Свернуть", "Show less") : copy("Ещё", "More"))
+                            .font(.subheadline.weight(.medium)).foregroundStyle(NexusColor.electricBlue)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("feed-expand-\(post.id)")
                 }
+                if !post.media.isEmpty {
+                    FeedAdaptiveMediaGrid(store: store, media: post.media, title: post.title, caption: post.body) {
+                        guard !isChangingReaction else { return }
+                        if post.selectedReaction != .heart { changeReaction(.heart, fromMedia: true) }
+                        else if !reduceMotion { photoLikeFeedback += 1 }
+                    }
+                    .overlay { FeedPhotoLikeFeedback(trigger: photoLikeFeedback) }
+                }
+                if post.poll != nil { FeedPollView(store: store, post: post) }
                 if !post.tags.isEmpty {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(Array(post.tags.enumerated()), id: \.offset) { _, tag in
-                                Text("#\(tag)").font(.caption.weight(.medium))
-                                    .foregroundStyle(isTimeline ? Color.secondary : NexusColor.electricBlue)
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
-                                    .background((isTimeline ? Color.primary : NexusColor.electricBlue).opacity(0.05), in: Capsule())
+                                Button { selectedTag = FeedTagRoute(value: tag) } label: {
+                                    Text("#\(tag)").font(.caption.weight(.medium))
+                                        .foregroundStyle(NexusColor.electricBlue)
+                                        .padding(.horizontal, 10).padding(.vertical, 6)
+                                        .background(NexusColor.electricBlue.opacity(0.055), in: Capsule())
+                                        .frame(minHeight: 44).contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityIdentifier("feed-tag-\(tag)")
                             }
                         }
                     }.scrollIndicators(.hidden)
@@ -99,10 +138,13 @@ struct FeedPostCardView: View {
                         Label(FeedInterfaceCopy.text("Выбор редакции", locale: locale), systemImage: "star.fill").font(.caption)
                     }
                     Spacer(minLength: 0)
-                    if post.isIllustrative { Text(FeedInterfaceCopy.text("Пример", locale: locale)).font(.caption) }
+
                 }
                 .foregroundStyle(.secondary)
                 if !isTimeline { Divider().overlay(NexusColor.separator) }
+                if post.reactions.contains(where: { $0.kind != .heart && $0.count > 0 }) {
+                    reactionSummary
+                }
                 actionRow
             }
     }
@@ -120,11 +162,10 @@ struct FeedPostCardView: View {
                         if post.community != nil {
                             Text(post.author.name).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         }
-                        FeedTimestamp(date: post.createdAt)
-                            .font(.caption).foregroundStyle(.secondary)
-                        if post.editedAt != nil {
-                            Text(FeedInterfaceCopy.text("Изменено", locale: locale)).font(.caption2).foregroundStyle(.secondary)
-                        }
+                        HStack(spacing: 5) {
+                            FeedTimestamp(date: post.createdAt)
+                            if post.editedAt != nil { Text("· " + copy("изменено", "edited")) }
+                        }.font(.caption).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -183,21 +224,7 @@ struct FeedPostCardView: View {
 
     private var actionRow: some View {
         HStack(spacing: 4) {
-            action(symbol: post.isLiked ? "heart.fill" : "heart",
-                   title: post.isLiked ? FeedInterfaceCopy.text("Убрать отметку нравится", locale: locale) : FeedInterfaceCopy.text("Нравится", locale: locale),
-                   count: post.likeCount, active: post.isLiked, tint: .red, feedback: likeFeedback,
-                   identifier: "feed-like-\(post.id)") {
-                guard !isChangingReaction else { return }
-                isChangingReaction = true
-                Task { @MainActor in
-                    defer { isChangingReaction = false }
-                    // A press is immediate; the success bounce follows the
-                    // durable mutation, never a failed write or a reload.
-                    if await store.toggleLike(post), !Task.isCancelled {
-                        likeFeedback += 1
-                    }
-                }
-            }
+            likeReaction
             action(symbol: "bubble", title: FeedInterfaceCopy.text("Комментарии", locale: locale), count: post.commentCount,
                    identifier: "feed-comments-\(post.id)", perform: open)
             Spacer(minLength: 0)
@@ -214,11 +241,73 @@ struct FeedPostCardView: View {
                     }
                 }
             }
-            action(symbol: "paperplane", title: FeedInterfaceCopy.text("Поделиться в чате", locale: locale), identifier: "feed-share-\(post.id)") {
-                share(post.shareExcerpt)
+            action(symbol: "arrowshape.turn.up.right", title: FeedInterfaceCopy.text("Поделиться в чате", locale: locale), identifier: "feed-share-\(post.id)") {
+                forwardPost()
             }
         }
         .disabled(store.isWorking || isChangingReaction)
+    }
+
+    private var likeReaction: some View {
+        Button {
+            guard !showsReactionPicker else { return }
+            changeReaction(post.selectedReaction == .heart ? nil : .heart)
+        } label: {
+            HStack(spacing: 5) {
+                actionSymbol(post.isLiked ? "heart.fill" : "heart", tint: .red, feedback: likeFeedback)
+                Text(post.likeCount.formatted()).font(.caption.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(post.isLiked ? NexusColor.electricBlue : .secondary)
+                    .contentTransition(.numericText())
+            }
+            .padding(.horizontal, 10).frame(minHeight: 30)
+            .background(post.isLiked ? NexusColor.electricBlue.opacity(0.12) : Color.primary.opacity(0.055), in: Capsule())
+            .overlay { Capsule().strokeBorder(post.isLiked ? NexusColor.electricBlue.opacity(0.18) : .clear, lineWidth: 0.5) }
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: post.isLiked)
+            .frame(minWidth: 48, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(FeedReactionPressStyle(reduceMotion: reduceMotion))
+        .accessibilityLabel(post.isLiked ? FeedInterfaceCopy.text("Убрать отметку нравится", locale: locale) : FeedInterfaceCopy.text("Нравится", locale: locale))
+        .accessibilityValue(String(post.likeCount))
+        .accessibilityAddTraits(post.isLiked ? .isSelected : [])
+        .accessibilityIdentifier("feed-like-\(post.id)")
+        .onLongPressGesture(minimumDuration: 0.35) { showsReactionPicker = true }
+        .accessibilityAction(named: Text(copy("Выбрать реакцию", "Choose reaction"))) { showsReactionPicker = true }
+    }
+
+    private var reactionSummary: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(post.reactions.filter { $0.count > 0 }) { reaction in
+                    Button { changeReaction(reaction.isSelected ? nil : reaction.kind) } label: {
+                        HStack(spacing: 4) {
+                            Text(reaction.kind.emoji)
+                            Text(reaction.count.formatted()).monospacedDigit().contentTransition(.numericText())
+                        }.font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 5)
+                            .background(reaction.isSelected ? NexusColor.electricBlue.opacity(0.12) : Color.primary.opacity(0.055), in: Capsule())
+                            .frame(minHeight: 44)
+                    }.buttonStyle(.plain).disabled(isChangingReaction || store.isWorking)
+                        .accessibilityAddTraits(reaction.isSelected ? .isSelected : [])
+                        .accessibilityIdentifier("feed-reaction-\(post.id)-\(reaction.kind.rawValue)")
+                }
+            }
+        }.scrollIndicators(.hidden)
+    }
+
+    private func forwardPost() {
+        if let onForward { onForward(.post(post, context: store.context, locale: locale)) }
+        else { share(post.shareExcerpt) }
+    }
+
+    private func changeReaction(_ reaction: FeedReactionKind?, fromMedia: Bool = false) {
+        guard !isChangingReaction else { return }
+        isChangingReaction = true
+        Task { @MainActor in
+            defer { isChangingReaction = false }
+            if await store.setReaction(postID: post.id, reaction: reaction), !Task.isCancelled {
+                likeFeedback += 1
+                if fromMedia && !reduceMotion { photoLikeFeedback += 1 }
+            }
+        }
     }
 
     private func action(symbol: String, title: String, count: Int? = nil, active: Bool = false,
@@ -253,50 +342,25 @@ struct FeedPostCardView: View {
     }
 }
 
+private struct FeedReactionPressStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
 struct FeedMediaCarouselView: View {
-    @Environment(\.locale) private var locale
     let store: NexusFeedStore
     let media: [FeedMedia]
     let title: String
     let caption: String
-    @State private var selectedMedia: FeedMedia?
 
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 10) {
-                ForEach(Array(media.enumerated()), id: \.element.id) { index, item in
-                    Button { selectedMedia = item } label: {
-                        FeedMediaTileView(store: store, media: item)
-                            .containerRelativeFrame(.horizontal)
-                            .frame(height: 240)
-                            .clipShape(RoundedRectangle(cornerRadius: 20))
-                            .overlay(alignment: .topTrailing) {
-                                if media.count > 1 {
-                                    Text("\(index + 1) / \(media.count)")
-                                        .font(.caption.weight(.semibold)).monospacedDigit()
-                                        .padding(.horizontal, 10).padding(.vertical, 6)
-                                        .background(.regularMaterial, in: Capsule())
-                                        .padding(10)
-                                }
-                            }
-                            .contentShape(RoundedRectangle(cornerRadius: 20))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(locale.language.languageCode?.identifier == "en"
-                                        ? "Open photo \(index + 1) of \(media.count)"
-                                        : "Открыть фотографию \(index + 1) из \(media.count)")
-                    .accessibilityHint(FeedInterfaceCopy.text("Показать фотографию целиком", locale: locale))
-                    .accessibilityIdentifier("feed-photo-open-\(item.id)")
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned)
-        .scrollIndicators(.hidden)
-        .sheet(item: $selectedMedia) { selected in
-            FeedMediaViewerView(store: store, media: media, initialMediaID: selected.id,
-                                title: title, caption: caption)
-        }
+        FeedAdaptiveMediaGrid(store: store, media: media, title: title, caption: caption)
     }
 }
 
@@ -311,9 +375,10 @@ struct FeedMediaTileView: View {
         FeedLocalImageView(url: url, contentMode: contentMode, maximumPixelSize: maximumPixelSize)
             .task(id: media.id) {
                 let loaded = await store.mediaURL(media)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !store.isRevoked else { return }
                 url = loaded
             }
+            .onChange(of: store.isRevoked) { _, revoked in if revoked { url = nil } }
     }
 }
 

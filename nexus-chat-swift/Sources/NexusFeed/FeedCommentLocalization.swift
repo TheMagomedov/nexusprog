@@ -6,17 +6,7 @@ struct FeedCommentCopy {
     var isRussian: Bool { locale.language.languageCode?.identifier == "ru" }
     func text(_ russian: String, _ english: String) -> String { isRussian ? russian : english }
     func sticker(_ value: FeedCommentSticker) -> String {
-        guard !isRussian else { return value.title }
-        return switch value {
-        case .hello: "Hello!"
-        case .love: "With love"
-        case .thanks: "Thank you!"
-        case .wow: "Wow!"
-        case .celebrate: "Hooray!"
-        case .idea: "An idea"
-        case .coffee: "Coffee break"
-        case .support: "Here for you"
-        }
+        value.title(locale: locale)
     }
     func recordingFailure(_ failure: FeedCommentRecorder.Failure) -> String {
         switch failure {

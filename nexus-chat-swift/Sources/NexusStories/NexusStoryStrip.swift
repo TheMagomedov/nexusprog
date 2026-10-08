@@ -66,6 +66,7 @@ public struct NexusStoryStrip: View {
     @State private var selection: StorySelection?
     @State private var composerMode: StoryComposerMode?
     @State private var showsArchive = false
+    @State private var showsPublishingActivity = false
     @State private var storyRailPositionID: String? =
         StoryRailPresentationPolicy.ownTileID
     @State private var didPrepareStoryRail = false
@@ -105,6 +106,15 @@ public struct NexusStoryStrip: View {
                 guard case .expanded = presentation else { return }
                 if store.phase == .idle { await store.load() }
             }
+            .task(id: store.isPublishing) {
+                if store.isPublishing {
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    showsPublishingActivity = true
+                } else {
+                    showsPublishingActivity = false
+                }
+            }
             .sheet(item: $composerMode) { mode in
                 NexusStoryComposer(store: store, initialMode: mode)
             }
@@ -127,7 +137,7 @@ public struct NexusStoryStrip: View {
                 guard case .expanded = presentation else { return }
                 guard let groupID =
                     StoryRailPresentationPolicy.automaticLaunchGroupID(
-                        groups: store.groups,
+                        groups: store.visibleGroups,
                         currentUserID: store.currentUserID
                     )
                 else { return }
@@ -143,7 +153,7 @@ public struct NexusStoryStrip: View {
                 }
                 guard newValue >= 1 else { return }
                 guard StoryRailPresentationPolicy.automaticLaunchGroupID(
-                    groups: store.groups,
+                    groups: store.visibleGroups,
                     currentUserID: store.currentUserID
                 ) != nil else { return }
                 playedLaunchThresholdHaptic = true
@@ -160,7 +170,7 @@ public struct NexusStoryStrip: View {
     private var hasLaunchablePeerStory: Bool {
         guard case .expanded = presentation else { return false }
         return StoryRailPresentationPolicy.automaticLaunchGroupID(
-            groups: store.groups,
+            groups: store.visibleGroups,
             currentUserID: store.currentUserID
         ) != nil
     }
@@ -192,7 +202,7 @@ public struct NexusStoryStrip: View {
     /// Individual 32 pt avatars are decorative; viewing starts from a tile in
     /// the expanded rail, so overlapping avatars never become tiny controls.
     private var compactStoryStack: some View {
-        let groups = Array(store.groups.prefix(3))
+        let groups = Array(store.visibleGroups.prefix(3))
         return ZStack(alignment: .leading) {
             if groups.isEmpty {
                 ZStack(alignment: .bottomTrailing) {
@@ -364,7 +374,7 @@ public struct NexusStoryStrip: View {
                             }
                             .transition(stripTransition)
 
-                        if store.groups.isEmpty {
+                        if store.visibleGroups.isEmpty {
                             switch store.phase {
                             case .idle, .loading:
                                 loadingStrip.frame(width: 220)
@@ -378,7 +388,7 @@ public struct NexusStoryStrip: View {
                         let launchGroupID =
                             StoryRailPresentationPolicy
                                 .automaticLaunchGroupID(
-                                    groups: store.groups,
+                                    groups: store.visibleGroups,
                                     currentUserID: store.currentUserID
                                 )
                         ForEach(peerGroups) { group in
@@ -396,6 +406,15 @@ public struct NexusStoryStrip: View {
                                         ? storyLaunchProgress : 0
                             ) {
                                 selection = StorySelection(id: group.id)
+                            }
+                            .contextMenu {
+                                Button { store.hideGroup(id: group.id) } label: {
+                                    Label(copy("Скрыть из ленты историй", "Hide from the story rail"), systemImage: "eye.slash")
+                                }
+                                .accessibilityIdentifier("story-hide-\(group.id)")
+                            }
+                            .accessibilityAction(named: copy("Скрыть из ленты историй", "Hide from the story rail")) {
+                                store.hideGroup(id: group.id)
                             }
                             .id(
                                 StoryRailPresentationPolicy.peerTileID(
@@ -467,7 +486,7 @@ public struct NexusStoryStrip: View {
                         .standard,
                         reduceMotion: reduceMotion
                     ),
-                    value: store.groups.map(\.id)
+                    value: store.visibleGroups.map(\.id)
                 )
                 .task(id: railPreparationID) {
                     // The expanded projection stays mounted behind the host's
@@ -502,7 +521,7 @@ public struct NexusStoryStrip: View {
                     guard !Task.isCancelled else { return }
                     guard isVisible, isActiveProjection,
                           pendingLaunchGroupID == groupID,
-                          store.groups.contains(where: { $0.id == groupID })
+                          store.visibleGroups.contains(where: { $0.id == groupID })
                     else {
                         if pendingLaunchGroupID == groupID {
                             pendingLaunchGroupID = nil
@@ -537,7 +556,7 @@ public struct NexusStoryStrip: View {
         let targetID = StoryRailPresentationPolicy.preparationTarget(
             storyRailPositionID,
             lastVisiblePositionID: lastVisibleRailPositionID,
-            availableGroupIDs: store.groups.map(\.id),
+            availableGroupIDs: store.visibleGroups.map(\.id),
             hasPrepared: didPrepareStoryRail
         )
         // Leave an already valid scroll offset alone: snapping even the same
@@ -587,6 +606,19 @@ public struct NexusStoryStrip: View {
                 Label(copy("Архив историй", "Story archive"), systemImage: "archivebox")
             }
             .accessibilityIdentifier("story-open-archive")
+            if !store.hiddenGroups.isEmpty {
+                Menu {
+                    ForEach(store.hiddenGroups) { group in
+                        Button { store.showGroup(id: group.id) } label: {
+                            Label(group.displayTitle, systemImage: "eye")
+                        }
+                        .accessibilityIdentifier("story-show-\(group.id)")
+                    }
+                } label: {
+                    Label(copy("Скрытые истории", "Hidden stories"), systemImage: "eye.slash")
+                }
+                .accessibilityIdentifier("story-hidden-menu")
+            }
             Button {
                 Task { await store.load() }
             } label: {
@@ -610,6 +642,12 @@ public struct NexusStoryStrip: View {
                             title: currentUser?.displayName ?? copy("Моя история", "My story"),
                             size: 52
                         )
+                        if showsPublishingActivity {
+                            Circle().fill(.regularMaterial).frame(width: 40, height: 40)
+                            ProgressView()
+                                .tint(NexusColor.electricBlue)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .frame(width: 60, height: 60)
                     .storyTransitionSource(
@@ -637,11 +675,12 @@ public struct NexusStoryStrip: View {
         .accessibilityLabel(copy("Моя история, действия", "My story, actions"))
         .accessibilityHint(copy("Просмотр, создание фото или текстовой истории и архив",
                                  "View stories, create photo or text stories, and open the archive"))
+        .accessibilityValue(store.isPublishing ? copy("Публикация истории…", "Publishing story…") : "")
         .accessibilityIdentifier("story-own-menu")
     }
 
     private var peerGroups: [StoryGroup] {
-        store.groups.filter { group in
+        store.visibleGroups.filter { group in
             group.isChannel || group.owner?.id != store.currentUserID
         }
     }

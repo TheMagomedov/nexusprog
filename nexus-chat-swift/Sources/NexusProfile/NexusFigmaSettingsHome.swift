@@ -144,6 +144,7 @@ enum ProfileSettingsFigmaMetrics {
 
 struct NexusFigmaSettingsHome<Footer: View>: View {
   @Environment(\.locale) private var locale
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Bindable private var store: ProfileStore
@@ -174,7 +175,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
   var body: some View {
     GeometryReader { geometry in
       ZStack(alignment: .top) {
-        settingsBackground
+        ProfileGroupedPalette.background(colorScheme)
           .ignoresSafeArea()
 
         ScrollView {
@@ -240,9 +241,9 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         // Keep the system status text readable when a profile photograph or
         // a scrolling row passes behind it. This does not change app appearance.
         VStack(spacing: 0) {
-          settingsBackground.frame(height: geometry.safeAreaInsets.top)
+          ProfileGroupedPalette.background(colorScheme).frame(height: geometry.safeAreaInsets.top)
           LinearGradient(
-            colors: [settingsBackground, settingsBackground.opacity(0)],
+            colors: [ProfileGroupedPalette.background(colorScheme), ProfileGroupedPalette.background(colorScheme).opacity(0)],
             startPoint: .top,
             endPoint: .bottom
           )
@@ -323,7 +324,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
 
   private var settingsContent: some View {
     LazyVStack(spacing: ProfileSettingsFigmaMetrics.groupSpacing) {
-      statusAndPhotoGroup
+      photoGroup
       ownProfileGroup
       accountToolsGroup
       preferencesGroup
@@ -335,7 +336,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
     .padding(.top, ProfileSettingsFigmaMetrics.firstGroupTopInset)
   }
 
-  private var statusAndPhotoGroup: some View {
+  private var photoGroup: some View {
     let isBusy = store.isProfileMutationRunning
     return FigmaSettingsGroup {
       Button {
@@ -371,6 +372,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         )
       }
       .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.profile.open")
     }
   }
 
@@ -399,6 +401,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         )
       }
       .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.devices.open")
     }
   }
 
@@ -415,6 +418,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
           )
         }
         .settingsRowButtonStyle()
+        .accessibilityIdentifier("settings.notifications.open")
         FigmaSettingsSeparator()
       }
 
@@ -428,18 +432,7 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         )
       }
       .settingsRowButtonStyle()
-      FigmaSettingsSeparator()
-
-      NavigationLink {
-        ProfileTwoFactorSetupView(store: store)
-      } label: {
-        FigmaSettingsRow(
-          title: ProfileSettingsCopy.text("Двухэтапная проверка", "Two-step verification", locale: locale),
-          systemImage: "checkmark.shield.fill",
-          tint: Color(red: 0.18, green: 0.72, blue: 0.45)
-        )
-      }
-      .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.privacy.open")
       FigmaSettingsSeparator()
 
       NavigationLink {
@@ -490,13 +483,14 @@ struct NexusFigmaSettingsHome<Footer: View>: View {
         ProfileSubscriptionsView(store: store)
       } label: {
         FigmaSettingsRow(
-          title: "Nexus Plus",
+          title: "Nexus Premium",
           value: subscriptionValue,
           systemImage: "star.fill",
           tint: Color(red: 0.50, green: 0.42, blue: 0.96)
         )
       }
       .settingsRowButtonStyle()
+      .accessibilityIdentifier("settings.premium.open")
     }
   }
 
@@ -782,7 +776,7 @@ private struct SettingsProfileHero: View {
         ProfileAvatar(
           url: profile.avatarURL,
           displayName: profile.displayName,
-          size: 104
+          size: 100
         )
         .overlay(Circle().stroke(.white.opacity(0.82), lineWidth: 2))
         .nexusDynamicIslandAvatar(progress: avatarCollapseProgress)
@@ -842,7 +836,7 @@ private struct SettingsProfileHero: View {
       )
 
       accountIdentity(centered: centered)
-      .font(.system(size: 15, weight: .medium))
+      .font(.system(size: 15, weight: .regular))
       .foregroundStyle(foreground.opacity(0.96))
       .allowsTightening(true)
       .multilineTextAlignment(textAlignment)
@@ -970,9 +964,7 @@ private struct SettingsProfileLoadingHero: View {
 }
 
 private struct SettingsNexusProfileBackdrop: View {
-  var body: some View {
-    settingsBackground
-  }
+  var body: some View { ProfileGroupedBackground() }
 }
 
 private struct SettingsProfileTitle: View {
@@ -992,7 +984,7 @@ private struct SettingsProfileTitle: View {
           .accessibilityLabel("Nexus Plus")
       }
     }
-    .font(.system(size: fontSize, weight: .bold))
+    .font(.system(size: fontSize, weight: .medium))
     .foregroundStyle(foregroundColor)
     .minimumScaleFactor(0.72)
   }
@@ -1047,6 +1039,7 @@ private struct SettingsHeaderCircle: View {
 }
 
 private struct FigmaSettingsGroup<Content: View>: View {
+  @Environment(\.colorScheme) private var colorScheme
   let content: Content
 
   init(@ViewBuilder content: () -> Content) {
@@ -1057,7 +1050,7 @@ private struct FigmaSettingsGroup<Content: View>: View {
     VStack(spacing: 0) { content }
       .frame(maxWidth: .infinity)
       .background(
-        settingsCardBackground,
+        ProfileGroupedPalette.row(colorScheme),
         in: RoundedRectangle(
           cornerRadius: ProfileSettingsFigmaMetrics.cardRadius,
           style: .continuous
@@ -1091,29 +1084,30 @@ private struct FigmaSettingsRow: View {
   var showsProgress = false
 
   var body: some View {
-    HStack(spacing: iconStyle == .plain ? 18 : 16) {
+    HStack(spacing: 16) {
       icon
-      Text(title)
-        .font(.system(size: 17, weight: .regular))
-        .foregroundStyle(.primary)
-        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title)
+          .font(.body)
+          .foregroundStyle(.primary)
+          .fixedSize(horizontal: false, vertical: true)
+        if dynamicTypeSize.isAccessibilitySize, let value, !showsProgress {
+          Text(value).font(.subheadline).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
 
       if showsProgress {
-        ProgressView().tint(NexusColor.loadingIndicator)
-          .controlSize(.small)
-          .tint(NexusColor.loadingIndicator)
-      } else if let value {
+        ProgressView().controlSize(.small).tint(NexusColor.loadingIndicator)
+      } else if let value, !dynamicTypeSize.isAccessibilitySize {
         Text(value)
-          .font(.system(size: 17, weight: .regular))
+          .font(.body)
           .foregroundStyle(.secondary)
           .lineLimit(1)
           .minimumScaleFactor(0.8)
           .contentTransition(.interpolate)
-          .animation(
-            NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
-            value: value
-          )
+          .animation(NexusMotion.resolved(.quick, reduceMotion: reduceMotion), value: value)
       }
 
       if showsChevron {
@@ -1123,11 +1117,9 @@ private struct FigmaSettingsRow: View {
           .accessibilityHidden(true)
       }
     }
-    .padding(.horizontal, iconStyle == .plain ? 16 : 12)
-    .frame(
-      minHeight: ProfileSettingsFigmaMetrics.rowHeight,
-      maxHeight: dynamicTypeSize.isAccessibilitySize ? nil : ProfileSettingsFigmaMetrics.rowHeight
-    )
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+    .frame(minHeight: ProfileSettingsFigmaMetrics.rowHeight)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityValue(value ?? "")
@@ -1140,20 +1132,20 @@ private struct FigmaSettingsRow: View {
       Image(systemName: systemImage)
         .font(.system(size: 26, weight: .regular))
         .foregroundStyle(tint)
-        .frame(width: 40, height: 36)
+        .frame(width: 30, height: 30)
         .accessibilityHidden(true)
     case .tile:
       Image(systemName: systemImage)
         .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(.white)
-        .frame(width: 32, height: 32)
+        .frame(width: 30, height: 30)
         .background(
           LinearGradient(
             colors: [tint.opacity(0.82), tint],
             startPoint: .top,
             endPoint: .bottom
           ),
-          in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
         .accessibilityHidden(true)
     }
@@ -1161,7 +1153,7 @@ private struct FigmaSettingsRow: View {
 }
 
 private struct FigmaSettingsSeparator: View {
-  var leading: CGFloat = 62
+  var leading: CGFloat = 61
 
   var body: some View {
     Rectangle()

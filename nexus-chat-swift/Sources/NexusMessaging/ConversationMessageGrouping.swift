@@ -25,7 +25,7 @@ struct ConversationMessageGroupPresentation: Equatable, Sendable {
 struct ConversationMessageGrouping: Sendable {
     static let standard = ConversationMessageGrouping()
 
-    static let defaultMaximumInterval: TimeInterval = 5 * 60
+    static let defaultMaximumInterval: TimeInterval = 10 * 60
     static let defaultIntraGroupSpacing =
         NexusMessageMetrics.sameGroupSpacing
     static let defaultInterGroupSpacing =
@@ -56,6 +56,7 @@ struct ConversationMessageGrouping: Sendable {
         return lhs.accountID == rhs.accountID
             && lhs.chatID == rhs.chatID
             && lhs.senderID == rhs.senderID
+            && lhs.threadRootID == rhs.threadRootID
             && lhs.isOutgoing == rhs.isOutgoing
             && calendar.isDate(lhs.createdAt, inSameDayAs: rhs.createdAt)
             && abs(rhs.createdAt.timeIntervalSince(lhs.createdAt))

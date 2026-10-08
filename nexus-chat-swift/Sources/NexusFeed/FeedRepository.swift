@@ -3,10 +3,19 @@ import Foundation
 public enum FeedStorageMode: Equatable, Sendable { case local, unavailable }
 public enum FeedAction: Sendable {
     case setLike(postID: String, value: Bool)
+    case setReaction(postID: String, reaction: FeedReactionKind?)
+    case setCommentReaction(postID: String, commentID: String, reaction: FeedReactionKind?)
+    case editComment(postID: String, commentID: String, body: String)
+    case deleteOwnComment(postID: String, commentID: String)
+    case vote(postID: String, optionID: String?)
+    case rememberSearch(String)
+    case clearRecentSearches
+    case setModeScrollAnchor(mode: FeedMode, postID: String?)
+    case setCommentScrollAnchor(postID: String, commentID: String?)
     case setSaved(postID: String, value: Bool)
     case setFollowing(authorID: String, value: Bool)
     case setFollowingCommunity(communityID: String, value: Bool)
-    case updatePost(postID: String, title: String, body: String, tags: [String])
+    case updatePost(postID: String, title: String, body: String, tags: [String], media: [FeedMedia]? = nil)
     case deleteOwnPost(postID: String)
     case setHidden(postID: String, value: Bool)
     case setNotInterested(postID: String, value: Bool)
@@ -42,6 +51,7 @@ public protocol FeedRepository: Sendable {
     func publish(_ draft: FeedDraft) async throws -> FeedPost
     func importPhoto(data: Data, width: Int, height: Int) async throws -> FeedMedia
     func importVoice(data: Data, waveform: [Double]) async throws -> FeedCommentVoice
+    func importMedia(data: Data, kind: FeedMediaKind, mimeType: String) async throws -> FeedMedia
     func mediaURL(_ media: FeedMedia) async throws -> URL
     func discardUnreferencedMedia(_ media: FeedMedia) async throws
 }
@@ -62,4 +72,10 @@ public struct FeedUnavailableRepository: FeedRepository {
     public func importVoice(data: Data, waveform: [Double]) async throws -> FeedCommentVoice { throw FeedError.unavailable }
     public func mediaURL(_ media: FeedMedia) async throws -> URL { throw FeedError.unavailable }
     public func discardUnreferencedMedia(_ media: FeedMedia) async throws { throw FeedError.unavailable }
+}
+
+public extension FeedRepository {
+    func importMedia(data: Data, kind: FeedMediaKind, mimeType: String) async throws -> FeedMedia {
+        throw FeedError.unavailable
+    }
 }

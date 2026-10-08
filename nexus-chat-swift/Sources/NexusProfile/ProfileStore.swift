@@ -38,6 +38,7 @@ public final class ProfileStore {
     public private(set) var localPreferences = ProfileLocalPreferences()
     public private(set) var preferencesPhase: ProfileLoadPhase = .idle
     public private(set) var dataSnapshot: ProfileDataSnapshot?
+    public private(set) var lastDataClearResult: ProfileDataClearResult?
     public private(set) var dataPhase: ProfileLoadPhase = .idle
     public private(set) var qrCode: ProfileQRCode?
     public private(set) var qrCodePhase: ProfileLoadPhase = .idle
@@ -122,6 +123,7 @@ public final class ProfileStore {
     @ObservationIgnored private var blockedGeneration = UUID()
     @ObservationIgnored private var preferenceGeneration = UUID()
     @ObservationIgnored private var dataGeneration = UUID()
+    @ObservationIgnored private var dataClearGeneration = UUID()
     @ObservationIgnored private var mutationGeneration = UUID()
     @ObservationIgnored private var qrCodeGeneration = UUID()
     @ObservationIgnored private var entitlementsGeneration = UUID()
@@ -1257,6 +1259,83 @@ public final class ProfileStore {
         }
     }
 
+    /// Clears only the selected categories that are still explicitly owned
+    /// and clearable in a fresh measurement. One task owns the result/reload.
+    public func clearSelectedData(_ categories: Set<ProfileDataCategory>) {
+        guard let accountID, profile?.userID == accountID,
+              !categories.isEmpty, dataSnapshot != nil,
+              !isClearingAllData, clearingDataCategories.isEmpty else { return }
+        dataTask?.cancel()
+        dataTask = nil
+        let generation = UUID()
+        dataGeneration = UUID()
+        dataClearGeneration = generation
+        lastDataClearResult = nil
+        clearMessages()
+        isClearingAllData = true
+        clearingDataCategories = categories
+        let dataManager = dataManager
+        clearAllDataTask = Task { [weak self] in
+            do {
+                let before = try await dataManager.snapshot(accountID: accountID)
+                try Task.checkCancellation()
+                var cleared = Set<ProfileDataCategory>()
+                var failed = Set<ProfileDataCategory>()
+                for category in ProfileDataCategory.allCases where categories.contains(category) {
+                    try Task.checkCancellation()
+                    guard before.items.first(where: { $0.category == category })?.canClear == true else {
+                        failed.insert(category)
+                        continue
+                    }
+                    do {
+                        try await dataManager.clear(category, accountID: accountID)
+                        try Task.checkCancellation()
+                        cleared.insert(category)
+                    } catch {
+                        if Self.isCancellation(error) { throw CancellationError() }
+                        failed.insert(category)
+                    }
+                }
+                let after = try? await dataManager.snapshot(accountID: accountID)
+                guard let self, self.isCurrent(generation, generation: self.dataClearGeneration),
+                      self.profile?.userID == accountID else { return }
+                let reduction = after.flatMap { value -> Int64? in
+                    guard cleared.allSatisfy({ category in
+                        value.items.contains { $0.category == category }
+                    }) else { return nil }
+                    return cleared.reduce(Int64(0)) { total, category in
+                        let old = before.items.first { $0.category == category }?.byteCount ?? 0
+                        let new = value.items.first { $0.category == category }?.byteCount ?? 0
+                        let (sum, overflow) = total.addingReportingOverflow(max(0, old - new))
+                        return overflow ? Int64.max : sum
+                    }
+                }
+                self.lastDataClearResult = ProfileDataClearResult(
+                    clearedCategories: cleared,
+                    failedCategories: failed,
+                    measuredReduction: reduction
+                )
+                self.dataTask?.cancel()
+                self.dataTask = nil
+                self.dataGeneration = UUID()
+                if let after { self.dataSnapshot = after }
+                self.dataPhase = .loaded
+            } catch {
+                guard let self, self.isCurrent(generation, generation: self.dataClearGeneration),
+                      !Self.isCancellation(error) else { return }
+                self.showError(error)
+            }
+            guard let self, self.dataClearGeneration == generation else { return }
+            self.clearingDataCategories.removeAll()
+            self.isClearingAllData = false
+            self.clearAllDataTask = nil
+        }
+    }
+
+    public func dismissDataClearResult() { lastDataClearResult = nil }
+
+    public func waitForDataClearOperation() async { await clearAllDataTask?.value }
+
     public func clearAllData() {
         guard profile != nil,
               let accountID,
@@ -1390,6 +1469,7 @@ public final class ProfileStore {
     #endif
 
     public func cancel() {
+        dataClearGeneration = UUID()
         profileProjectionRevision &+= 1
         profileGeneration = UUID()
         photoGeneration = UUID()
@@ -1458,6 +1538,7 @@ public final class ProfileStore {
         isPrivacyMutationRunning = false
         isPreferenceMutationRunning = false
         clearingDataCategories.removeAll()
+        lastDataClearResult = nil
         isClearingAllData = false
         isCreatingCheckout = false
         isAppLockMutationRunning = false

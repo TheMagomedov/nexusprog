@@ -1,0 +1,14 @@
+Nexus Telegram client integration
+
+The Telegram-derived Nexus iOS client and its integration changes are provided
+under the GNU General Public License, version 2. The complete license text is
+included in telegram-integration/licenses/GPL-2.0.txt.
+
+Telegram and other third-party sources retain their original copyright notices
+and applicable licenses. Preserve those notices and the corresponding source
+when redistributing the combined client. See telegram-integration/PROVENANCE.md
+for the upstream revision, patch series and Nexus module provenance.
+
+This notice applies to the Telegram-derived iOS client integration. It does not
+grant rights in third-party trademarks or change licenses of unrelated backend,
+Android or Flutter projects in this repository.

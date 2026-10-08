@@ -196,7 +196,8 @@ enum AttachmentDraftStager {
     }
 
     static func discardOwnedFile(at source: URL) {
-        guard isOwnedDraftFile(source) else { return }
+        guard isOwnedDraftFile(source),
+              !AttachmentDraftLeaseRegistry.shared.deferDeletionIfLeased(source) else { return }
         try? FileManager.default.removeItem(at: source.standardizedFileURL)
     }
 

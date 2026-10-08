@@ -1,13 +1,34 @@
 # Nexus client repository manifest
 
 Status: active  
-Effective date: 2026-07-26  
+Effective date: 2026-10-04
 Release boundary: native iOS only
 
-## Canonical implementation
+## Active native client integration
 
-The only client implementation eligible for build, test, signing, distribution,
-or release from this repository is:
+The active UI implementation is now the pinned `telegram-ios` source fork,
+bootstrapped by `telegram-integration/scripts/nexus_telegram.py`. The user-directed
+migration replaces the previous chats, calls and settings with native
+native implementations. Only Nexus email Auth, Feed, their dependencies and
+branding are bridged from `nexus-chat-swift`. The old chat/call/settings modules
+are not dependencies of this new application target. Debug simulator launches now
+open the local messenger directly; authentication source is preserved behind the
+internal `--nexus-auth` development argument. Device and release builds retain the
+authentication boundary.
+
+This path is authorized for local development, compilation and isolated simulator
+testing. Its reproducible inputs are the official upstream gitlink, all pinned
+nested submodules, the parent patch series, the recorded Nexus source snapshot,
+and the integration scripts. Use `telegram-integration/README.md` to build it.
+The local preview does not demonstrate server messaging, calls, push or Nexus
+account synchronization. Those require a Nexus messaging and Postbox adapter.
+The migration does not authorize shipping an unqualified replacement client.
+
+## Previous native implementation and release boundary
+
+The existing production/release verification boundary remains below while the
+new source integration is qualified. Its tests verify the previous native client
+and preserved Nexus modules; they do not qualify the native source fork:
 
 | Concern | Canonical path |
 | --- | --- |
@@ -107,3 +128,18 @@ physical-device qualification.
 - Historical reports may retain dated test totals as evidence. Current README,
   release, and status documents must cite a command and CI run instead of
   freezing a mutable whole-suite test count.
+
+## Offline TestFlight preview — 2026-10-08
+
+The explicitly requested intermediate native beta uses the separate
+`NEXUS_LOCAL_PREVIEW` build flavour described in
+[`telegram-integration/TESTFLIGHT.md`](telegram-integration/TESTFLIGHT.md).
+It has an isolated Application Support container, disabled messaging transport,
+no sign-in override and no app extensions. This authorizes an offline TestFlight
+preview, not qualification of a connected production release. The existing
+simulator launcher and ordinary Release entry remain separate.
+
+Repository cleanup removes only the byte-identical July 15 `extracted/` copy
+(the original ZIP and normalized snapshot remain) and machine-local agent
+settings. Historical clients, contract snapshots, design evidence and required
+licenses stay preserved.

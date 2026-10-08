@@ -87,7 +87,7 @@ struct NexusMessagingMetricsTests {
             abs(accountedHeight - NexusConversationMetric.toolbarHeight)
                 < 0.001
         )
-        #expect(NexusConversationMetric.toolbarHorizontalInset >= 40)
+        #expect(NexusConversationMetric.toolbarHorizontalInset >= 16)
 
         let occupiedWidth =
             2 * (
@@ -108,7 +108,7 @@ struct NexusMessagingMetricsTests {
             + NexusConversationMetric.messageBubbleSpacing
 
         #expect(occupiedWidth <= NexusConversationMetric.referenceWidth)
-        #expect(NexusConversationMetric.messageHorizontalInset >= 8)
+        #expect(NexusConversationMetric.messageHorizontalInset >= 3)
         #expect(
             NexusConversationMetric.messageHorizontalInset
                 == NexusMessageMetrics.screenEdgeInset
@@ -135,7 +135,7 @@ struct NexusMessagingMetricsTests {
         )
         #expect(NexusConversationMetric.messageMediaGridCellHeight > 0)
         #expect(NexusConversationMetric.messageMediaGridSpacing >= 2)
-        #expect(NexusConversationMetric.messageRegularSurfaceEdgeOffset == 12)
+        #expect(NexusConversationMetric.messageRegularSurfaceEdgeOffset == 0)
         #expect(NexusConversationMetric.messageContentTopInset >= 6)
         #expect(NexusConversationMetric.messageContentBottomInset >= 5)
         #expect(

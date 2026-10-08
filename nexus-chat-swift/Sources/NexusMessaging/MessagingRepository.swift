@@ -98,6 +98,24 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         )
     }
 
+    public func loadMessageWindow(messageID: MessageID, before: Int, after: Int) async throws -> MessagingMessageWindow? {
+        try MessageHistoryWindowCodec.requireContext(context)
+        try Task.checkCancellation()
+        if let windowCache = cache as? any MessageWindowCache,
+           let cached = try await windowCache.cachedMessageWindow(accountID: context.accountID, chatID: context.chatID, messageID: messageID, before: before, after: after) {
+            try Task.checkCancellation()
+            return .init(targetMessageID: messageID, messages: cached.messages, hasOlder: cached.hasOlder, hasNewer: cached.hasNewer, source: .cache)
+        }
+        guard let window = try await remote.fetchMessageWindow(context: context, messageID: messageID, before: before, after: after) else { return nil }
+        try Task.checkCancellation()
+        guard window.targetMessageID == messageID,
+              window.messages.allSatisfy({ $0.accountID == context.accountID && $0.chatID == context.chatID }),
+              window.messages.contains(where: { $0.messageID == messageID && $0.deliveryState != .deleted }) else { throw NexusError.decoding }
+        try await cache.upsert(window.messages)
+        try Task.checkCancellation()
+        return window
+    }
+
     public func cachedMessages(
         beforeSequence: Int64,
         limit: Int
@@ -890,6 +908,38 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         else { throw NexusError.decoding }
         try await cache.upsert([forwarded])
         return forwarded
+    }
+
+    public nonisolated var supportsComposerMediaDraftPersistence: Bool {
+        drafts is any ComposerMediaDraftCache
+    }
+
+    public func loadComposerMediaDraft() async throws -> MessagingComposerMediaDraft? {
+        guard context.sendPolicy.allowsPlaintext,
+              let storage = drafts as? any ComposerMediaDraftCache else { return nil }
+        try Task.checkCancellation()
+        guard let record = try await storage.composerMediaDraft(accountID: context.accountID, chatID: context.chatID) else { return nil }
+        try Task.checkCancellation()
+        return try ComposerMediaDraftEnvelope.decode(record, context: context, maximumBytes: attachmentTransportCeiling)
+    }
+
+    public func saveComposerMediaDraft(_ attachments: [MessagingFileAttachmentDraft], id: UUID) async throws -> MessagingComposerMediaDraft {
+        try MessagingAttachmentGuard.requireAllowed(in: context)
+        guard let storage = drafts as? any ComposerMediaDraftCache,
+              (1...10).contains(attachments.count) else { throw NexusError.forbidden }
+        try Task.checkCancellation()
+        let metadata = try attachments.map { try MessagingAttachmentGuard.validate(.file($0), maximumBytes: attachmentTransportCeiling) }
+        let payload = try JSONEncoder().encode(ComposerMediaDraftEnvelope(context: context, metadata: metadata))
+        let sources = zip(attachments, metadata).map { file, metadata in
+            ComposerMediaDraftFile(fileURL: file.localFileURL, byteCount: metadata.byteCount)
+        }
+        let record = try await storage.saveComposerMediaDraft(accountID: context.accountID, chatID: context.chatID, id: id, sources: sources, payload: payload)
+        try Task.checkCancellation()
+        return try ComposerMediaDraftEnvelope.decode(record, context: context, maximumBytes: attachmentTransportCeiling)
+    }
+
+    public func clearComposerMediaDraft(id: UUID?) async throws {
+        try await (drafts as? any ComposerMediaDraftCache)?.clearComposerMediaDraft(accountID: context.accountID, chatID: context.chatID, matchingID: id)
     }
 
     public func saveDraft(_ value: String) async throws {

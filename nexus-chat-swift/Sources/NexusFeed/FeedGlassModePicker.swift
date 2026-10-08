@@ -1,37 +1,47 @@
 import NexusDesignSystem
 import SwiftUI
 
-/// The glass is reserved for navigation; only the small selection highlight
-/// moves. Switching streams must not animate every publication in the list.
+/// A compact navigation capsule: only the selection highlight moves. Switching
+/// streams must not animate every publication in the list.
 struct FeedGlassModePicker: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FeedReduceMotion private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.locale) private var locale
     @Binding var selection: FeedMode
     @Namespace private var highlight
 
     var body: some View {
-        NexusLiquidSurface(shape: RoundedRectangle(cornerRadius: dynamicTypeSize.isAccessibilitySize ? 28 : 100)) {
+        NexusLiquidSurface(shape: RoundedRectangle(
+            cornerRadius: dynamicTypeSize.isAccessibilitySize ? 28 : 100,
+            style: .continuous
+        )) {
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 2))
                 : AnyLayout(HStackLayout(spacing: 0))
             layout {
                 ForEach(FeedMode.allCases) { mode in
-                    Button { selection = mode } label: {
+                    Button {
+                        guard selection != mode else { return }
+                        selection = mode
+                    } label: {
                         Text(FeedInterfaceCopy.text(mode.title, locale: locale))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(selection == mode ? Color.primary : .secondary)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 10 : 8)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, minHeight: 36)
                             .background {
                                 if selection == mode {
                                     Capsule()
-                                        .fill(Color.primary.opacity(contrast == .increased ? 0.22 : 0.10))
-                                        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.04), lineWidth: 0.5) }
+                                        .fill(Color.primary.opacity(contrast == .increased ? 0.22 : (colorScheme == .dark ? 0.16 : 0.08)))
+                                        .overlay {
+                                            Capsule()
+                                                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.35 : 0.04), lineWidth: 0.5)
+                                        }
                                         .matchedGeometryEffect(id: "feed-selection", in: highlight)
                                 }
                             }
@@ -42,8 +52,9 @@ struct FeedGlassModePicker: View {
                     .accessibilityIdentifier("feed-mode-\(mode.rawValue)")
                 }
             }
-            .padding(4)
-            .animation(NexusLiquidMotion.morph(reduceMotion: reduceMotion), value: selection)
+            .padding(3)
+            .frame(minHeight: 44)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selection)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(FeedInterfaceCopy.text("Лента", locale: locale))

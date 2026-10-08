@@ -24,7 +24,7 @@ enum ProfileSearchDestination: String, CaseIterable, Identifiable {
         case .language: "Язык"
         case .blocked: "Заблокированные"
         case .appLock: "Код-пароль"
-        case .subscription: "Nexus Plus"
+        case .subscription: "Nexus Premium"
         }
     }
 
@@ -41,7 +41,7 @@ enum ProfileSearchDestination: String, CaseIterable, Identifiable {
         case .language: "Language"
         case .blocked: "Blocked Users"
         case .appLock: "Passcode"
-        case .subscription: "Nexus Plus"
+        case .subscription: "Nexus Premium"
         }
     }
 

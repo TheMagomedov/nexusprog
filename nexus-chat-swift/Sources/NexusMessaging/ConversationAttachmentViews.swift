@@ -203,6 +203,7 @@ struct AttachmentPickerSheet: View {
 }
 
 struct PendingAttachmentRow: View {
+    @Environment(\.composerMediaPreviewAccess) private var previewAccess
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let attachment: PendingFileAttachment
     let isPreparing: Bool
@@ -331,12 +332,13 @@ struct PendingAttachmentRow: View {
         let id = attachment.id
         let url = attachment.fileURL
         let kind = attachment.kind
+        let access = previewAccess
         let operation = Task.detached(priority: .userInitiated) { () -> CGImage? in
             do {
                 switch kind {
-                case .photo: return try SelectedAttachmentPreview.photoThumbnail(at: url)
+                case .photo: return try SelectedAttachmentPreview.photoThumbnail(at: url, access: access)
                 case .video, .videoNote:
-                    return try await SelectedAttachmentPreview.videoThumbnail(at: url)
+                    return try await SelectedAttachmentPreview.videoThumbnail(at: url, access: access)
                 case .voice, .document: return nil
                 }
             } catch { return nil }
@@ -352,51 +354,137 @@ struct PendingAttachmentRow: View {
 }
 
 struct SelectedAttachmentInspectionSheet: View {
+    @Environment(\.composerMediaPreviewAccess) private var previewAccess
     @Environment(\.dismiss) private var dismiss
     let attachment: PendingFileAttachment
     let copy: (String, String) -> String
+    /// Ownership of the replacement transfers to this callback. The caller
+    /// must discard it if its account/selection was superseded meanwhile.
+    var onReplace: ((PendingFileAttachment) -> Void)? = nil
     @State private var inspectedURL: URL?
     @State private var isUnavailable = false
+    @State private var editPreparation = AttachmentEditPreparation()
+    @State private var showsPhotoCrop = false
+    @State private var pendingEditedCopy: PendingFileAttachment?
+#if os(iOS)
+    @State private var showsVideoEditor = false
+    @State private var videoQuality: ConversationVideoEditQuality = .high
+#endif
 
     var body: some View {
-        NavigationStack {
-            Group {
+        NavigationStack { inspectionContent }
+            .accessibilityIdentifier("selected-attachment-preview-sheet")
+            .interactiveDismissDisabled(editPreparation.isPreparing)
+            .onDisappear {
+                editPreparation.cancel()
+                if let pendingEditedCopy { AttachmentDraftStager.discard(pendingEditedCopy) }
+                pendingEditedCopy = nil
+            }
+            .sheet(isPresented: $showsPhotoCrop, onDismiss: finishEditedCopyDismissal) {
                 if let inspectedURL {
-                    LocalAttachmentFilePreview(url: inspectedURL, title: attachment.fileName)
-                        .accessibilityIdentifier("selected-attachment-preview-content")
-                } else if isUnavailable {
-                    ContentUnavailableView(
-                        copy("Предпросмотр недоступен", "Preview unavailable"),
-                        systemImage: "doc.questionmark",
-                        description: Text(copy(
-                            "Файл недоступен или его формат не поддерживается. Выберите его ещё раз.",
-                            "The file is unavailable or its format is unsupported. Select it again."
-                        ))
-                    )
-                } else {
-                    ProgressView().accessibilityLabel(copy("Открываем вложение", "Opening attachment"))
+                    ConversationPhotoCropSheet(url: inspectedURL, copy: copy) { draft in
+                        pendingEditedCopy = draft
+                        showsPhotoCrop = false
+                    }
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                inspectionHeader
-            }
+#if os(iOS)
+            .sheet(isPresented: $showsVideoEditor, onDismiss: finishEditedCopyDismissal) { videoEditor }
+#endif
+            .task(id: attachment.id) { validatePreview() }
+    }
+
+    private var inspectionContent: some View {
+        previewContent
+            .safeAreaInset(edge: .top, spacing: 0) { inspectionHeader }
+            .safeAreaInset(edge: .bottom, spacing: 0) { editingStatus }
 #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
 #endif
+    }
+
+    @ViewBuilder private var previewContent: some View {
+        if let inspectedURL {
+            LocalAttachmentFilePreview(url: inspectedURL, title: attachment.fileName,
+                                       editedCopy: markupCallback)
+                .accessibilityIdentifier("selected-attachment-preview-content")
+        } else if isUnavailable {
+            ContentUnavailableView(
+                copy("Предпросмотр недоступен", "Preview unavailable"),
+                systemImage: "doc.questionmark",
+                description: Text(copy(
+                    "Файл недоступен или его формат не поддерживается. Выберите его ещё раз.",
+                    "The file is unavailable or its format is unsupported. Select it again."
+                ))
+            )
+        } else {
+            ProgressView().accessibilityLabel(copy("Открываем вложение", "Opening attachment"))
         }
-        .accessibilityIdentifier("selected-attachment-preview-sheet")
-        .task(id: attachment.id) {
-            do {
-                let url = try SelectedAttachmentPreview.validatedURL(attachment.fileURL)
+    }
+
+    @ViewBuilder private var editingStatus: some View {
+        if editPreparation.isPreparing {
+            ProgressView(copy("Сохраняем изменения…", "Saving changes…"))
+                .padding().frame(maxWidth: .infinity).background(.regularMaterial)
+        } else if editPreparation.error != nil {
+            NexusStatusNotice(message: copy("Не удалось сохранить изменения. Исходный файл сохранён.",
+                                            "Could not save changes. Your original file is safe."),
+                              tone: .critical, accessibilityIdentifier: "attachment-edit-error")
+                .padding(12)
+        }
+    }
+
+    private var markupCallback: ((URL) -> Void)? {
 #if canImport(QuickLook) && canImport(UIKit)
-                guard QLPreviewController.canPreview(url as NSURL) else {
-                    isUnavailable = true
-                    return
-                }
+        guard allowsNativeMarkup else { return nil }
+        return { prepareEditedCopy($0) }
+#else
+        return nil
 #endif
-                guard !Task.isCancelled else { return }
-                inspectedURL = url
-            } catch { isUnavailable = true }
+    }
+
+    private func validatePreview() {
+        do {
+            let url = try SelectedAttachmentPreview.validatedURL(attachment.fileURL, access: previewAccess)
+#if canImport(QuickLook) && canImport(UIKit)
+            guard QLPreviewController.canPreview(url as NSURL) else {
+                isUnavailable = true
+                return
+            }
+#endif
+            guard !Task.isCancelled else { return }
+            inspectedURL = url
+        } catch { isUnavailable = true }
+    }
+
+#if os(iOS)
+    @ViewBuilder private var videoEditor: some View {
+        if let inspectedURL {
+            ConversationVideoEditSheet(url: inspectedURL, quality: videoQuality, copy: copy) { draft in
+                pendingEditedCopy = draft
+                showsVideoEditor = false
+            }
+        }
+    }
+#endif
+
+    private func finishEditedCopyDismissal() {
+        guard let draft = pendingEditedCopy else { return }
+        pendingEditedCopy = nil
+        guard let onReplace else { AttachmentDraftStager.discard(draft); return }
+        onReplace(draft)
+        dismiss()
+    }
+
+    private var allowsNativeMarkup: Bool {
+        onReplace != nil && (attachment.kind == .photo || attachment.kind == .document)
+    }
+
+    private func prepareEditedCopy(_ url: URL) {
+        editPreparation.prepare(from: url, kind: attachment.kind) { draft in
+            guard let onReplace else { AttachmentDraftStager.discard(draft); return }
+            onReplace(draft)
+            dismiss()
         }
     }
 
@@ -412,6 +500,37 @@ struct SelectedAttachmentInspectionSheet: View {
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
+            if onReplace != nil, attachment.kind == .photo,
+               attachment.mimeType != "image/gif", inspectedURL != nil {
+                Button { showsPhotoCrop = true } label: {
+                    Image(systemName: "crop").font(.system(size: 19))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(copy("Обрезать фото", "Crop photo"))
+                .accessibilityIdentifier("attachment-edit-photo-crop")
+                .disabled(editPreparation.isPreparing)
+            }
+
+#if os(iOS)
+            if onReplace != nil, attachment.kind == .video, let inspectedURL,
+               UIVideoEditorController.canEditVideo(atPath: inspectedURL.path) {
+                Menu {
+                    Picker(copy("Качество видео", "Video quality"), selection: $videoQuality) {
+                        ForEach(ConversationVideoEditQuality.allCases) { quality in
+                            Text(quality.title(copy)).tag(quality)
+                        }
+                    }
+                    Button(copy("Обрезать видео", "Trim video")) { showsVideoEditor = true }
+                } label: {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 19))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(copy("Редактировать видео", "Edit video"))
+                .accessibilityIdentifier("attachment-edit-video")
+                .disabled(editPreparation.isPreparing)
+            }
+#endif
+
             Button(action: dismiss.callAsFunction) {
                 Text(copy("Готово", "Done"))
                     .font(.body.weight(.semibold))
@@ -424,6 +543,7 @@ struct SelectedAttachmentInspectionSheet: View {
             .buttonStyle(.plain)
             .fixedSize()
             .accessibilityIdentifier("selected-attachment-preview-close")
+            .disabled(editPreparation.isPreparing)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
@@ -437,28 +557,56 @@ struct SelectedAttachmentInspectionSheet: View {
 struct LocalAttachmentFilePreview: UIViewControllerRepresentable {
     let url: URL
     let title: String
+    var editedCopy: ((URL) -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, editedCopy: editedCopy) }
 
-    func makeUIViewController(context: Context) -> QLPreviewController {
+    func makeUIViewController(context: Context) -> UIViewController {
         let controller = QLPreviewController()
         controller.dataSource = context.coordinator
+        controller.delegate = context.coordinator
+        context.coordinator.controller = controller
+        if editedCopy != nil {
+            // Quick Look exposes its native Markup controls in navigation
+            // chrome. A bare child controller has no bar to display them in.
+            return UINavigationController(rootViewController: controller)
+        }
         controller.navigationItem.title = title
         return controller
     }
 
-    func updateUIViewController(_ controller: QLPreviewController, context: Context) {
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        context.coordinator.editedCopy = editedCopy
         guard context.coordinator.url != url else { return }
         context.coordinator.url = url
-        controller.reloadData()
+        context.coordinator.controller?.reloadData()
     }
 
-    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+    static func dismantleUIViewController(_ controller: UIViewController, coordinator: Coordinator) {
+        coordinator.editedCopy = nil
+        coordinator.controller?.delegate = nil
+        coordinator.controller?.dataSource = nil
+    }
+
+    // Quick Look's legacy editing delegate lacks the main-actor annotation
+    // carried by its UIKit controller. Keep the UI callback isolated instead
+    // of making attachment ownership state accessible from arbitrary actors.
+    @MainActor final class Coordinator: NSObject, QLPreviewControllerDataSource, @preconcurrency QLPreviewControllerDelegate {
         var url: URL
-        init(url: URL) { self.url = url }
+        weak var controller: QLPreviewController?
+        var editedCopy: ((URL) -> Void)?
+        init(url: URL, editedCopy: ((URL) -> Void)?) { self.url = url; self.editedCopy = editedCopy }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
             url as NSURL
+        }
+        func previewController(_ controller: QLPreviewController,
+                               editingModeFor previewItem: any QLPreviewItem) -> QLPreviewItemEditingMode {
+            editedCopy == nil ? .disabled : .createCopy
+        }
+        func previewController(_ controller: QLPreviewController,
+                               didSaveEditedCopyOf previewItem: any QLPreviewItem, at modifiedContentsURL: URL) {
+            editedCopy?(modifiedContentsURL)
         }
     }
 }
@@ -466,6 +614,7 @@ struct LocalAttachmentFilePreview: UIViewControllerRepresentable {
 struct LocalAttachmentFilePreview: View {
     let url: URL
     let title: String
+    var editedCopy: ((URL) -> Void)? = nil
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "doc.fill").font(.largeTitle)

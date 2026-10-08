@@ -143,7 +143,7 @@ struct FeedCommentExpressionPicker: View {
             }
         }
         .padding(.horizontal, 16).padding(.top, 26).padding(.bottom, 16)
-        .background { NexusFormBackground() }
+        .background { FeedFormBackground() }
         .presentationDetents([.height(360), .large])
         .presentationDragIndicator(.visible)
         .accessibilityElement(children: .contain)

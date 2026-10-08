@@ -19,11 +19,11 @@ final class ChatListPresentationTests: XCTestCase {
         XCTAssertEqual(ChatListPresentation.unreadCount(-1, locale: english), "No unread messages")
         XCTAssertEqual(ChatListPresentation.unreadCount(2, locale: russian), "2 непрочитанных сообщения")
         XCTAssertEqual(ChatListPresentation.kindName(.channel, locale: english), "Channel")
-        XCTAssertEqual(ChatListSearchCategory.productionCases, [.chats, .channels, .posts],
+        XCTAssertEqual(ChatListSearchCategory.productionCases, [.chats, .channels, .posts, .files, .links],
                        "Presentation locale must not change the supported search scopes")
     }
 
-    func testStructuredFigmaChatListMetricsRemainStable() {
+    func testChatListGeometryKeepsNativeRowAndExistingStoryDimensions() {
         XCTAssertEqual(ChatListFigmaMetrics.titleBarHeight, 52)
         XCTAssertEqual(ChatListFigmaMetrics.expandedStoriesHeight, 101)
         XCTAssertEqual(
@@ -84,12 +84,12 @@ final class ChatListPresentationTests: XCTestCase {
         XCTAssertEqual(ChatListFigmaMetrics.searchToolbarHeight, 68)
         XCTAssertGreaterThanOrEqual(ChatListFigmaMetrics.searchCloseSize, 44)
         XCTAssertEqual(ChatListFigmaMetrics.searchRecentLimit, 7)
-        XCTAssertEqual(ChatListFigmaMetrics.rowHeight, 78)
-        XCTAssertEqual(ChatListFigmaMetrics.avatarSize, 62)
+        XCTAssertEqual(ChatListFigmaMetrics.rowHeight, 76)
+        XCTAssertEqual(ChatListFigmaMetrics.avatarSize, 60)
         XCTAssertEqual(
             ChatListFigmaMetrics.rowInsets.leading
                 + ChatListFigmaMetrics.contentLeadingInRow,
-            82
+            86
         )
     }
 
@@ -113,6 +113,8 @@ final class ChatListPresentationTests: XCTestCase {
         XCTAssertTrue(ChatListSearchCategory.chats.isBackedByVerifiedContract)
         XCTAssertTrue(ChatListSearchCategory.channels.isBackedByVerifiedContract)
         XCTAssertTrue(ChatListSearchCategory.posts.isBackedByVerifiedContract)
+        XCTAssertTrue(ChatListSearchCategory.files.isBackedByVerifiedContract)
+        XCTAssertTrue(ChatListSearchCategory.links.isBackedByVerifiedContract)
         XCTAssertFalse(ChatListSearchCategory.apps.isBackedByVerifiedContract)
         XCTAssertFalse(ChatListSearchCategory.media.isBackedByVerifiedContract)
     }

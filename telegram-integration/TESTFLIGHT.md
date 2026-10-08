@@ -1,0 +1,89 @@
+# Nexus offline TestFlight preview
+
+This flavour publishes the current native Nexus interface for intermediate testing
+on physical iPhones/iPads. It is intentionally offline: the server adapter is not
+connected, authentication is disabled, and sample chats, Feed publications and
+comments remain on the device. UI availability does not imply remote delivery,
+push notifications, live calls or working server services.
+
+## Isolation
+
+`NEXUS_LOCAL_PREVIEW` is an explicit Swift compilation condition, paired with the
+Bazel `nexusLocalPreview=1` setting. It forces the local fixture regardless of
+launch arguments and rejects simultaneous `DEBUG` compilation. Ordinary Release
+and Debug simulator entry points retain their existing behaviour.
+
+The beta stores its native database and shared Feed files below
+`Application Support/nexus-testflight-preview-v1`. It does not migrate or clear
+previous client data. It contains no app extensions and requests no App Groups,
+APNs, Siri or iCloud entitlements. Messaging transport, real email authentication,
+StoreKit, PushKit/APNs registration, analytics startup and automatic updates are
+disabled in this flavour. System photo/camera/microphone permissions remain
+available for local user actions.
+
+The existing production bundle is used only for the explicitly requested
+TestFlight update. Installing this beta replaces the installed app binary with
+that bundle ID, while retaining its sandbox; its preview database is separate.
+The simulator launcher continues to enforce its separate preview bundle.
+
+## Build
+
+Use an existing registered Nexus app, matching Apple Distribution identity and
+App Store profile. Credentials, certificates, profiles and generated output must
+stay outside version control. The helper does not create or revoke signing assets
+and never uploads automatically.
+
+```sh
+python3 telegram-integration/scripts/nexus_telegram.py bootstrap
+python3 telegram-integration/tests/check_local_preview_guards.py
+python3 telegram-integration/scripts/verify_source_snapshot.py
+
+python3 telegram-integration/scripts/nexus_testflight.py preflight \
+  --version VERSION --build BUILD_NUMBER \
+  --bundle-id REGISTERED_NEXUS_BUNDLE --team-id APPLE_TEAM_ID \
+  --app-store-id APP_STORE_APP_ID \
+  --profile /private/path/Nexus.mobileprovision \
+  --identity APPLE_DISTRIBUTION_CERTIFICATE_SHA1
+```
+
+Run the same command with `build` in place of `preflight`. The helper verifies the
+pinned Bazel binary, source mirror, profile expiry/permissions and private-key
+availability. It builds optimized device arm64 with dSYMs, using separate Bazel
+state, a private configuration repository and a private rc without machine-local
+imports. Existing simulator configuration and artifacts are not replaced.
+
+Outputs go to `telegram-integration/.local/testflight/VERSION-BUILD_NUMBER/`:
+
+- `build.log` and `build-command.json` record the actual build.
+- `Nexus.xcarchive` contains the signed app and matching debug symbols.
+- `ExportOptions.plist` describes a manual App Store Connect export.
+
+The archive verifier checks version/bundle identity, the offline mode marker,
+physical iOS architecture/platform, distribution certificate, embedded profile,
+entitlements and symbol UUIDs. Export with the printed `xcodebuild -exportArchive`
+command. Upload through Xcode Organizer or a separately prepared export-options
+file with `destination=upload`, using the existing authorized Apple account.
+Do not change `manageAppVersionAndBuildNumber=false`: the reviewed version/build
+must survive export. Apple validation and processing are separate from a local
+build; only a processed, assigned TestFlight build is ready for testers.
+
+## Privacy and validation scope
+
+The preview-only privacy manifest declares no tracking or collected data. Its
+required-reason API declarations cover local defaults, local file metadata,
+elapsed/media timing, storage-capacity display/low-space checks, and keyboard
+language restoration. Review those declarations when enabling any backend,
+analytics, shared containers or new SDK. Production privacy declarations require
+separate review against connected behaviour.
+
+Source replay in `.github/workflows/native-source-ci.yml` checks clean patch
+application/reversal, nested source pins and the shared module manifest. Existing
+Swift CI still checks the shared modules/previous client; neither check replaces
+a signed native device build or TestFlight processing. Simulator UI checks use
+a disposable QA simulator and never reset the developer's app data.
+
+## Current release record
+
+Target version: **1.1.0 (258)**. Preparation started on 2026-10-08 after confirming
+the previous TestFlight build **1.0.249 (257)**. Build, export and Apple processing
+results are recorded below only after completion.

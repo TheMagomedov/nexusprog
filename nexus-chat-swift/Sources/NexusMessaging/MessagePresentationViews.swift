@@ -210,6 +210,8 @@ struct MessageTextAndLinkPreview: View {
 /// Compact in-bubble reference to the message being replied to.
 struct ReplyPreviewView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 14
+    @ScaledMetric(relativeTo: .body) private var thumbnailSize: CGFloat = 32
     let author: String
     let preview: String
     let thumbnailURL: URL?
@@ -289,21 +291,21 @@ struct ReplyPreviewView: View {
     }
 
     private var previewContent: some View {
-        HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .top, spacing: 6) {
+            if let thumbnailURL {
+                thumbnail(url: thumbnailURL)
+            }
+
             VStack(alignment: .leading, spacing: 1) {
                 Text(author)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: textSize, weight: .semibold))
                     .foregroundStyle(authorColor)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 Text(preview)
-                    .font(.caption)
+                    .font(.system(size: textSize))
                     .foregroundStyle(textColor)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                     .multilineTextAlignment(.leading)
-            }
-
-            if let thumbnailURL {
-                thumbnail(url: thumbnailURL)
             }
         }
         .padding(.leading, 9)
@@ -321,8 +323,8 @@ struct ReplyPreviewView: View {
         NexusRemoteImage(
             url: url,
             targetSize: CGSize(
-                width: NexusMessageMetrics.replyThumbnailSize,
-                height: NexusMessageMetrics.replyThumbnailSize
+                width: min(56, thumbnailSize),
+                height: min(56, thumbnailSize)
             )
         ) { phase in
             switch phase {
@@ -340,16 +342,18 @@ struct ReplyPreviewView: View {
             }
         }
         .frame(
-            width: NexusMessageMetrics.replyThumbnailSize,
-            height: NexusMessageMetrics.replyThumbnailSize
+            width: min(56, thumbnailSize),
+            height: min(56, thumbnailSize)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
         .accessibilityHidden(true)
     }
 }
 
 /// Lightweight forwarding attribution that sits above message content.
 struct ForwardedMessageHeader: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var textSize: CGFloat = 14
     let prefix: String
     let sourceName: String?
     let accentColor: Color
@@ -368,13 +372,7 @@ struct ForwardedMessageHeader: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Image(systemName: "arrowshape.turn.up.right.fill")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(accentColor)
-
-            forwardedLabel
-        }
+        forwardedLabel
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             sourceName.map { "\(prefix) \($0)" } ?? prefix
@@ -391,14 +389,14 @@ struct ForwardedMessageHeader: View {
                     .foregroundColor(accentColor)
                     .fontWeight(.semibold)
             )
-            .font(.caption)
-            .lineLimit(2)
+            .font(.system(size: textSize))
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
             .multilineTextAlignment(.leading)
         } else {
             Text(prefix)
-                .font(.caption.weight(.semibold))
+                .font(.system(size: textSize, weight: .semibold))
                 .foregroundStyle(accentColor)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                 .multilineTextAlignment(.leading)
         }
     }
@@ -406,6 +404,7 @@ struct ForwardedMessageHeader: View {
 
 /// Timestamp and outgoing transport state kept on one compact baseline.
 struct MessageMetaView: View {
+    @Environment(\.locale) private var locale
     let timestamp: Date
     let deliveryState: MessageDeliveryState
     let isOutgoing: Bool
@@ -440,7 +439,7 @@ struct MessageMetaView: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 3) {
-            Text(timestamp, style: .time)
+            Text(timestamp, format: .dateTime.hour().minute().locale(locale))
                 .font(.caption2.weight(.regular))
                 .foregroundStyle(timestampColor)
                 .monospacedDigit()
@@ -464,6 +463,7 @@ struct MessageMetaView: View {
 /// Compact delivery state with an interactive retry failure state.
 struct MessageDeliveryStatusView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption2) private var statusScale: CGFloat = 1
     @State private var haptics = MessageInteractionHapticEngine()
 
     let state: MessageDeliveryState
@@ -498,15 +498,15 @@ struct MessageDeliveryStatusView: View {
             switch presentation.kind {
             case .pending:
                 Image(systemName: "clock")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 10 * statusScale, weight: .medium))
                     .foregroundStyle(tintColor)
-                    .frame(width: 13, height: 11)
+                    .frame(width: 13 * statusScale, height: 11 * statusScale)
                     .accessibilityLabel(labels.pending)
             case .submitting:
                 Image(systemName: "arrow.up.circle")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 11 * statusScale, weight: .semibold))
                     .foregroundStyle(tintColor)
-                    .frame(width: 13, height: 11)
+                    .frame(width: 13 * statusScale, height: 11 * statusScale)
                     .accessibilityLabel(labels.sending)
             case .accepted, .delivered, .read:
                 MessageDeliveryCheckmarks(
@@ -546,9 +546,9 @@ struct MessageDeliveryStatusView: View {
         // timestamp, message text, or another action with negative padding.
         .frame(
             width: presentation.kind == .retry
-                ? NexusControlMetric.minimumTouch : 18,
+                ? NexusControlMetric.minimumTouch : 17 * statusScale,
             height: presentation.kind == .retry
-                ? NexusControlMetric.minimumTouch : 18
+                ? NexusControlMetric.minimumTouch : 12 * statusScale
         )
         // Keep all checkmark states in the same identity so accepted →
         // delivered → read can morph in place. Other transport states still
@@ -653,6 +653,8 @@ struct ReactionBar: View {
     @ScaledMetric(relativeTo: .caption) private var scaledChipHeight =
         NexusMessageMetrics.reactionHeight
     @ScaledMetric(relativeTo: .caption) private var scaledHorizontalPadding = 8
+    @ScaledMetric(relativeTo: .body) private var emojiSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .body) private var countSize: CGFloat = 13
     @State private var haptics = MessageInteractionHapticEngine()
 
     let reactions: [MessageReaction]
@@ -767,9 +769,9 @@ struct ReactionBar: View {
     ) -> some View {
         HStack(spacing: 3) {
             Text(reaction.emoji)
-                .font(.caption)
+                .font(.system(size: emojiSize))
             Text(reaction.count.formatted())
-                .font(.caption2.monospacedDigit().weight(.semibold))
+                .font(.system(size: countSize, weight: .medium).monospacedDigit())
                 .contentTransition(
                     reduceMotion ? .identity : .numericText()
                 )
@@ -847,7 +849,10 @@ struct ReactionBar: View {
     }
 
     private var reactionChipHeight: CGFloat {
-        min(44, max(NexusMessageMetrics.reactionHeight, scaledChipHeight))
+        // Large Text may need a chip taller than the regular 44 pt target.
+        // Keeping a fixed ceiling would clip the actual emoji/count glyphs.
+        max(NexusMessageMetrics.reactionHeight, scaledChipHeight,
+            emojiSize + 8, countSize + 10)
     }
 
     private var reactionHorizontalPadding: CGFloat {
@@ -857,6 +862,7 @@ struct ReactionBar: View {
 
 private struct MessageDeliveryCheckmarks: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption2) private var scale: CGFloat = 1
 
     let count: Int
     let color: Color
@@ -870,14 +876,14 @@ private struct MessageDeliveryCheckmarks: View {
             .stroke(
                 color,
                 style: StrokeStyle(
-                    lineWidth: 1.55,
+                    lineWidth: 1.4 * scale,
                     lineCap: .round,
                     lineJoin: .round
                 )
             )
-            .frame(width: 16, height: 8.5)
-            .frame(width: 17, height: 11)
-            .offset(y: 0.5)
+            .frame(width: 16 * scale, height: 8.5 * scale)
+            .frame(width: 17 * scale, height: 11 * scale)
+            .offset(y: 0.5 * scale)
             .fixedSize()
             .animation(
                 reduceMotion
@@ -1241,7 +1247,7 @@ private enum MessagePresentationCopy {
     }
 
     static func reactionDetails(locale: Locale) -> String {
-        usesRussian(locale: locale) ? "Кто отреагировал" : "Who reacted"
+        usesRussian(locale: locale) ? "Действия с сообщением" : "Message actions"
     }
 
     static func reactionToggleHint(

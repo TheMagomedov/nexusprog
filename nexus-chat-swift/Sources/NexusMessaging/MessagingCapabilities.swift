@@ -42,6 +42,7 @@ public enum ComposerAttachmentAction: String, CaseIterable, Identifiable,
     Sendable
 {
     case gallery
+    case camera
     case document
     case voice
     case videoNote
@@ -50,7 +51,7 @@ public enum ComposerAttachmentAction: String, CaseIterable, Identifiable,
 
     public var capability: MessagingCapability {
         switch self {
-        case .gallery: .photo
+        case .gallery, .camera: .photo
         case .document: .document
         case .voice: .voice
         case .videoNote: .videoNote
@@ -61,7 +62,7 @@ public enum ComposerAttachmentAction: String, CaseIterable, Identifiable,
         in policy: MessagingCapabilityPolicy
     ) -> [ComposerAttachmentAction] {
         allCases.filter { action in
-            if action == .gallery {
+            if action == .gallery || action == .camera {
                 return policy.allows(.photo) || policy.allows(.video)
             }
             return policy.allows(action.capability)

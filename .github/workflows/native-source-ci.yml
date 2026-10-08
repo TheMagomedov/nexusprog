@@ -1,0 +1,42 @@
+name: Native source replay
+
+on:
+  push:
+    paths:
+      - ".github/workflows/native-source-ci.yml"
+      - ".gitmodules"
+      - "telegram-ios"
+      - "telegram-integration/**"
+      - "nexus-chat-swift/Sources/**"
+  # Report a terminal result for every pull request and merge-queue candidate.
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-source-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source-replay:
+    name: Pinned native source replay (no device build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out parent and pinned native source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # Nested dependencies are not needed: the validator rejects patches
+          # inside them and verifies their gitlinks remain exactly upstream.
+          submodules: true
+
+      - name: Verify clean patch replay and shared-source snapshot
+        run: python3 telegram-integration/scripts/verify_source_snapshot.py
+
+      - name: Verify distribution configuration rejection cases
+        run: python3 -m unittest discover -s telegram-integration/scripts -p test_nexus_testflight.py

@@ -123,9 +123,9 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
 
 public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
-    OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache
+    OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache
 {
-    static let currentSchemaVersion: Int32 = 12
+    static let currentSchemaVersion: Int32 = 13
 
     private struct StoredRealtimeCheckpoint {
         let appliedCursor: Int64?
@@ -365,8 +365,10 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             """
             SELECT staged_name FROM ordinary_attachment_outbox
             WHERE account_id = ?
+            UNION SELECT staged_name FROM composer_media_draft_files
+            WHERE account_id = ?
             """,
-            bindings: [.text(accountID.rawValue)]
+            bindings: [.text(accountID.rawValue), .text(accountID.rawValue)]
         )) ?? []
         try transaction {
             let binding: [DatabaseValue] = [.text(accountID.rawValue)]
@@ -811,6 +813,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             )
         }
         try withAccountWritePermit(accountID, denied: ()) {
+            try clearComposerMediaDraftRow(accountID: accountID, chatID: chatID, matchingID: nil)
             try transaction {
                 try execute(
                     "DELETE FROM chats WHERE account_id = ? AND chat_id = ?",
@@ -1014,6 +1017,36 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         return try rows.reversed().map { try decode(Message.self, from: $0) }
     }
 
+    public func cachedMessageWindow(accountID: AccountID, chatID: ChatID, messageID: MessageID, before: Int, after: Int) throws -> CachedMessageWindow? {
+        try withAccountWritePermit(accountID, denied: nil) {
+            let base: [DatabaseValue] = [.text(accountID.rawValue), .text(chatID.rawValue)]
+            guard let payload = try blobs("SELECT payload FROM messages WHERE account_id = ? AND chat_id = ? AND server_id = ? AND tombstone = 0 LIMIT 1", bindings: base + [.text(messageID.rawValue)]).first else { return nil }
+            let target = try decode(Message.self, from: payload)
+            guard target.accountID == accountID, target.chatID == chatID,
+                  target.messageID == messageID, target.deliveryState != .deleted else { throw DatabaseError.decode }
+            let before = max(0, min(100, before))
+            let after = max(0, min(100, after))
+            let anchor: [DatabaseValue] = [.integer(target.sequence ?? Int64.max), .double(target.createdAt.timeIntervalSince1970), .text(target.clientMessageID.rawValue)]
+            let older = try cachedMessageWindowSide(bindings: base + anchor, newer: false, count: before)
+            let newer = try cachedMessageWindowSide(bindings: base + anchor, newer: true, count: after)
+            let messages = Array(older.prefix(before).reversed()) + [target] + Array(newer.prefix(after))
+            guard messages.allSatisfy({ $0.accountID == accountID && $0.chatID == chatID && $0.deliveryState != .deleted }) else { throw DatabaseError.decode }
+            return .init(messages: messages, hasOlder: older.count > before, hasNewer: newer.count > after)
+        }
+    }
+
+    private func cachedMessageWindowSide(bindings: [DatabaseValue], newer: Bool, count: Int) throws -> [Message] {
+        let relation = newer ? ">" : "<"
+        let order = newer ? "ASC" : "DESC"
+        return try blobs("""
+            SELECT payload FROM messages
+            WHERE account_id = ? AND chat_id = ? AND tombstone = 0 AND server_id IS NOT NULL
+              AND (COALESCE(sequence, 9223372036854775807), created_at, stable_id) \(relation) (?, ?, ?)
+            ORDER BY COALESCE(sequence, 9223372036854775807) \(order), created_at \(order), stable_id \(order)
+            LIMIT ?
+            """, bindings: bindings + [.integer(Int64(count + 1))]).map { try decode(Message.self, from: $0) }
+    }
+
     static let pendingOutboxSQL = """
         SELECT m.payload FROM messages m
         LEFT JOIN message_outbox_retries r
@@ -1196,6 +1229,163 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         )
     }
 
+    public func composerMediaDraft(accountID: AccountID, chatID: ChatID) throws -> ComposerMediaDraftRecord? {
+        try withAccountWritePermit(accountID, denied: nil) {
+            try composerMediaDraftRow(accountID: accountID, chatID: chatID, requireFiles: true)
+        }
+    }
+
+    public func saveComposerMediaDraft(
+        accountID: AccountID, chatID: ChatID, id: UUID,
+        sources: [ComposerMediaDraftFile], payload: Data
+    ) throws -> ComposerMediaDraftRecord {
+        guard isSafeSpecialMediaIdentifier(accountID.rawValue),
+              isSafeSpecialMediaIdentifier(chatID.rawValue),
+              (1...10).contains(sources.count),
+              Set(sources.map { $0.fileURL.standardizedFileURL }).count == sources.count,
+              sources.allSatisfy({ $0.byteCount > 0 && $0.byteCount <= Self.maximumOrdinaryAttachmentBytes }),
+              !payload.isEmpty, payload.count <= Self.maximumOrdinaryAttachmentPayloadBytes
+        else { throw DatabaseError.decode }
+        try Task.checkCancellation()
+        let saved = try withAccountWritePermit(accountID, denied: Optional<ComposerMediaDraftRecord>.none) {
+            let old = try composerMediaDraftRow(accountID: accountID, chatID: chatID, requireFiles: false)
+            let quotaBindings: [DatabaseValue] = [.text(accountID.rawValue), .text(chatID.rawValue)]
+            let quotaSQL = """
+                SELECT byte_count FROM composer_media_draft_files WHERE account_id = ? AND chat_id <> ?
+                """
+            let count = try integer("SELECT COUNT(*) FROM (\(quotaSQL))", bindings: quotaBindings)
+            let bytes = try integer("SELECT COALESCE(SUM(byte_count), 0) FROM (\(quotaSQL))", bindings: quotaBindings)
+            let incomingBytes = sources.reduce(Int64(0)) { $0 + $1.byteCount }
+            guard count + Int64(sources.count) <= Self.maximumPendingOrdinaryAttachmentCount,
+                  bytes <= Self.maximumPendingOrdinaryAttachmentBytes - incomingBytes else {
+                throw NexusError.invalidInput(field: "attachment", message: "Слишком много сохранённых файлов. Удалите ненужные черновики или завершите отправку")
+            }
+            let directory = try prepareOrdinaryAttachmentAccountDirectory(accountID: accountID)
+            var staged: [ComposerMediaDraftFile] = []
+            var newlyCopied: [URL] = []
+            do {
+                for source in sources {
+                    try Task.checkCancellation()
+                    let sourceURL = source.fileURL.standardizedFileURL
+                    if let reusable = old?.files.first(where: { $0.fileURL == sourceURL && $0.byteCount == source.byteCount }) {
+                        try Self.requireComposerDraftFile(reusable)
+                        staged.append(reusable)
+                    } else {
+                        // Never import another account/chat's durable file as a
+                        // caller-controlled path. Existing own draft is the only
+                        // allowed in-place source; temporary user input is copied.
+                        guard !sourceURL.resolvingSymlinksInPath().pathComponents.starts(
+                            with: ordinaryAttachmentRoot.resolvingSymlinksInPath().pathComponents
+                        ) else { throw NexusError.forbidden }
+                        let suffix = sourceURL.pathExtension.lowercased()
+                        let safeSuffix = !suffix.isEmpty && suffix.utf8.count <= 12
+                            && suffix.utf8.allSatisfy { (48...57).contains($0) || (97...122).contains($0) }
+                        let name = "attachment-\(UUID().uuidString.lowercased())" + (safeSuffix ? "." + suffix : "")
+                        let target = directory.appendingPathComponent(name)
+                        try Self.copyOrdinaryAttachment(from: sourceURL, to: target, expectedByteCount: source.byteCount)
+                        newlyCopied.append(target)
+                        staged.append(.init(fileURL: target, byteCount: source.byteCount))
+                    }
+                }
+                try Task.checkCancellation()
+                try transaction {
+                    let binding: [DatabaseValue] = [.text(accountID.rawValue), .text(chatID.rawValue)]
+                    try execute("DELETE FROM composer_media_drafts WHERE account_id = ? AND chat_id = ?", bindings: binding)
+                    try execute("""
+                        INSERT INTO composer_media_drafts(account_id, chat_id, draft_id, payload, updated_at)
+                        VALUES(?, ?, ?, ?, ?)
+                        """, bindings: binding + [.text(id.uuidString), .blob(payload), .double(Date().timeIntervalSince1970)])
+                    for (slot, file) in staged.enumerated() {
+                        try execute("""
+                            INSERT INTO composer_media_draft_files(account_id, chat_id, slot, staged_name, byte_count)
+                            VALUES(?, ?, ?, ?, ?)
+                            """, bindings: binding + [.integer(Int64(slot)), .text(file.fileURL.lastPathComponent), .integer(file.byteCount)])
+                    }
+                }
+            } catch {
+                for file in newlyCopied {
+                    Self.discardOwnedAttachmentFile(file, accountDirectory: directory, root: ordinaryAttachmentRoot)
+                }
+                throw error
+            }
+            let retained = Set(staged.map(\.fileURL))
+            for file in old?.files ?? [] where !retained.contains(file.fileURL) {
+                Self.discardOwnedAttachmentFile(file.fileURL, accountDirectory: directory, root: ordinaryAttachmentRoot)
+            }
+            return ComposerMediaDraftRecord(accountID: accountID, chatID: chatID, id: id, files: staged, payload: payload)
+        }
+        guard let saved else { throw NexusError.forbidden }
+        return saved
+    }
+
+    public func clearComposerMediaDraft(accountID: AccountID, chatID: ChatID, matchingID: UUID?) throws {
+        try withAccountWritePermit(accountID, denied: ()) {
+            try clearComposerMediaDraftRow(accountID: accountID, chatID: chatID, matchingID: matchingID)
+        }
+    }
+
+    private func clearComposerMediaDraftRow(accountID: AccountID, chatID: ChatID, matchingID: UUID?) throws {
+        let old = try composerMediaDraftRow(accountID: accountID, chatID: chatID, requireFiles: false)
+        guard let old, matchingID == nil || old.id == matchingID else { return }
+        try execute("DELETE FROM composer_media_drafts WHERE account_id = ? AND chat_id = ?", bindings: [.text(accountID.rawValue), .text(chatID.rawValue)])
+        for file in old.files {
+            Self.discardOwnedAttachmentFile(file.fileURL, accountDirectory: file.fileURL.deletingLastPathComponent(), root: ordinaryAttachmentRoot)
+        }
+    }
+
+    private func composerMediaDraftRow(accountID: AccountID, chatID: ChatID, requireFiles: Bool) throws -> ComposerMediaDraftRecord? {
+        guard let directory = try ordinaryAttachmentAccountDirectoryCandidate(accountID: accountID) else { return nil }
+        if requireFiles {
+            _ = try Self.requireOwnedAttachmentAccountDirectory(directory, root: ordinaryAttachmentRoot, create: false)
+        }
+        let db = try database()
+        let sql = """
+            SELECT d.draft_id, d.payload, f.slot, f.staged_name, f.byte_count
+            FROM composer_media_drafts d JOIN composer_media_draft_files f
+              ON f.account_id = d.account_id AND f.chat_id = d.chat_id
+            WHERE d.account_id = ? AND d.chat_id = ? ORDER BY f.slot
+            """
+        var statement: OpaquePointer?
+        let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
+        guard status == SQLITE_OK, let statement else {
+            throw DatabaseError.prepare(code: status, message: String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(statement) }
+        try bind([.text(accountID.rawValue), .text(chatID.rawValue)], to: statement)
+        var files: [ComposerMediaDraftFile] = []
+        var slots: [Int] = []
+        var id: UUID?
+        var payload: Data?
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW, files.count < 10,
+                  let rawID = sqliteText(statement, column: 0), let decodedID = UUID(uuidString: rawID),
+                  let data = sqliteBlob(statement, column: 1), !data.isEmpty,
+                  data.count <= Self.maximumOrdinaryAttachmentPayloadBytes,
+                  let name = sqliteText(statement, column: 3), Self.isGeneratedAttachmentName(name)
+            else { throw DatabaseError.decode }
+            let slot = sqlite3_column_int64(statement, 2)
+            guard (0..<10).contains(slot), slots.last.map({ Int64($0) < slot }) ?? true else { throw DatabaseError.decode }
+            let count = sqlite3_column_int64(statement, 4)
+            guard count > 0, count <= Self.maximumOrdinaryAttachmentBytes else { throw DatabaseError.decode }
+            let file = ComposerMediaDraftFile(fileURL: directory.appendingPathComponent(name).standardizedFileURL, byteCount: count)
+            if requireFiles { try Self.requireComposerDraftFile(file) }
+            id = decodedID
+            payload = data
+            files.append(file)
+            slots.append(Int(slot))
+        }
+        guard let id, let payload, !files.isEmpty else { return nil }
+        return .init(accountID: accountID, chatID: chatID, id: id, files: files, payload: payload, fileSlots: slots)
+    }
+
+    private static func requireComposerDraftFile(_ file: ComposerMediaDraftFile) throws {
+        let attributes = try file.fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+              Int64(attributes.fileSize ?? 0) == file.byteCount else { throw DatabaseError.decode }
+    }
+
     public func stageOrdinaryAttachment(
         sourceFileURL: URL,
         expectedByteCount: Int64,
@@ -1263,6 +1453,15 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 to: destination,
                 expectedByteCount: expectedByteCount
             )
+            // A pre-Send file becomes an outbox item in this transaction. A
+            // process death after commit must never restore it as unsent too.
+            let source = sourceFileURL.standardizedFileURL
+            let composerBindings: [DatabaseValue] = [
+                .text(message.accountID.rawValue), .text(message.chatID.rawValue),
+                .text(source.lastPathComponent), .integer(expectedByteCount),
+            ]
+            let ownsComposerSource = source.deletingLastPathComponent() == directory.standardizedFileURL
+            var consumedComposerSource = false
             do {
                 try transaction {
                     try upsertMessage(message)
@@ -1283,6 +1482,25 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                             .double(Date().timeIntervalSince1970),
                         ]
                     )
+                    if ownsComposerSource {
+                        consumedComposerSource = try integer("""
+                            SELECT COUNT(*) FROM composer_media_draft_files
+                            WHERE account_id = ? AND chat_id = ? AND staged_name = ? AND byte_count = ?
+                            """, bindings: composerBindings) == 1
+                        try execute("""
+                            DELETE FROM composer_media_draft_files
+                            WHERE account_id = ? AND chat_id = ? AND staged_name = ? AND byte_count = ?
+                            """, bindings: composerBindings)
+                        try execute("""
+                            DELETE FROM composer_media_drafts
+                            WHERE account_id = ? AND chat_id = ?
+                              AND NOT EXISTS (
+                                SELECT 1 FROM composer_media_draft_files f
+                                WHERE f.account_id = composer_media_drafts.account_id
+                                  AND f.chat_id = composer_media_drafts.chat_id
+                              )
+                            """, bindings: [.text(message.accountID.rawValue), .text(message.chatID.rawValue)])
+                    }
                 }
             } catch {
                 Self.discardOwnedAttachmentFile(
@@ -1291,6 +1509,11 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                     root: ordinaryAttachmentRoot
                 )
                 throw error
+            }
+            // Only the exact composer file may be released. Other durable
+            // sources can belong to already queued messages and remain owned.
+            if consumedComposerSource {
+                Self.discardOwnedAttachmentFile(source, accountDirectory: directory, root: ordinaryAttachmentRoot)
             }
             return OrdinaryAttachmentOutboxRecord(
                 accountID: message.accountID,
@@ -1431,6 +1654,9 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         chatID: ChatID?
     ) throws {
         try withAccountWritePermit(accountID, denied: ()) {
+            if let chatID {
+                try clearComposerMediaDraftRow(accountID: accountID, chatID: chatID, matchingID: nil)
+            }
             let records = (try? ordinaryAttachmentRows(
                 accountID: accountID,
                 chatID: chatID,
@@ -3629,7 +3855,12 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
 
     private static func isGeneratedAttachmentName(_ value: String) -> Bool {
         guard value.hasPrefix("attachment-") else { return false }
-        return UUID(uuidString: String(value.dropFirst(11))) != nil
+        let parts = value.dropFirst(11).split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), UUID(uuidString: String(parts[0])) != nil else { return false }
+        guard parts.count == 2 else { return true }
+        let suffix = parts[1]
+        return !suffix.isEmpty && suffix.utf8.count <= 12
+            && suffix.utf8.allSatisfy { (48...57).contains($0) || (97...122).contains($0) }
     }
 
     private static func cleanupOrdinaryAttachmentOrphans(
@@ -3692,8 +3923,10 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         let sql = """
             SELECT a.directory_name, o.staged_name
             FROM ordinary_attachment_accounts a
-            LEFT JOIN ordinary_attachment_outbox o
-              ON o.account_id = a.account_id
+            LEFT JOIN (
+                SELECT account_id, staged_name FROM ordinary_attachment_outbox
+                UNION ALL SELECT account_id, staged_name FROM composer_media_draft_files
+            ) o ON o.account_id = a.account_id
             """
         var statement: OpaquePointer?
         let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
@@ -4375,6 +4608,39 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                             ON DELETE CASCADE
                     ) WITHOUT ROWID;
                     PRAGMA user_version = 12;
+                    """)
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 13 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(db, """
+                    CREATE TABLE IF NOT EXISTS composer_media_drafts(
+                        account_id TEXT NOT NULL,
+                        chat_id TEXT NOT NULL,
+                        draft_id TEXT NOT NULL,
+                        payload BLOB NOT NULL,
+                        updated_at REAL NOT NULL,
+                        PRIMARY KEY(account_id, chat_id),
+                        FOREIGN KEY(account_id) REFERENCES ordinary_attachment_accounts(account_id)
+                            ON DELETE CASCADE
+                    ) WITHOUT ROWID;
+                    CREATE TABLE IF NOT EXISTS composer_media_draft_files(
+                        account_id TEXT NOT NULL,
+                        chat_id TEXT NOT NULL,
+                        slot INTEGER NOT NULL CHECK(slot >= 0 AND slot < 10),
+                        staged_name TEXT NOT NULL,
+                        byte_count INTEGER NOT NULL CHECK(byte_count > 0),
+                        PRIMARY KEY(account_id, chat_id, slot),
+                        UNIQUE(account_id, staged_name),
+                        FOREIGN KEY(account_id, chat_id) REFERENCES composer_media_drafts(account_id, chat_id)
+                            ON DELETE CASCADE
+                    ) WITHOUT ROWID;
+                    PRAGMA user_version = 13;
                     """)
                 try execute(db, "COMMIT")
             } catch {

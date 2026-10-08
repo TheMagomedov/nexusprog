@@ -33,6 +33,7 @@ public struct NexusAudioMiniPlayer: View {
                         playbackProgress
                         HStack(spacing: 12) {
                             playButton
+                            if session.hasNext { nextButton }
                             Spacer(minLength: 0)
                             rateButton
                             Spacer(minLength: 0)
@@ -45,6 +46,7 @@ public struct NexusAudioMiniPlayer: View {
                     HStack(spacing: 2) {
                         playButton
                         openButton(for: item)
+                        if session.hasNext { nextButton }
                         rateButton
                         closeButton
                     }
@@ -112,6 +114,18 @@ public struct NexusAudioMiniPlayer: View {
         .accessibilityIdentifier("audio-mini-rate")
     }
 
+    private var nextButton: some View {
+        Button { session.playNext() } label: {
+            Image(systemName: "forward.end.fill")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(NexusColor.textPrimary)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(copy("Следующее аудио", "Next audio"))
+        .accessibilityIdentifier("audio-mini-next")
+    }
+
     private var closeButton: some View {
         Button { session.close() } label: {
             Image(systemName: "xmark")
@@ -141,6 +155,9 @@ public struct NexusAudioMiniPlayer: View {
     }
 
     private func subtitle(for item: NexusAudioPlaybackItem) -> String {
+        if session.hasPlaylistError {
+            return copy("Следующее аудио недоступно", "Next audio unavailable")
+        }
         if session.hasPlaybackError {
             return copy("Не удалось воспроизвести", "Playback unavailable")
         }

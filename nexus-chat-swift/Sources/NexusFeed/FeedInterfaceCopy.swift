@@ -20,6 +20,20 @@ enum FeedInterfaceCopy {
     }
 
     private static let english: [String: String] = [
+        "Некорректный опрос.": "This poll is invalid.",
+        "Добавьте вопрос и от 2 до 10 разных вариантов ответа.": "Add a question and between 2 and 10 distinct answer options.",
+        "Добавьте опрос.": "Add a poll.",
+        "Не больше 6 вложений.": "Add no more than 6 attachments.",
+        "Не удалось прочитать фотографию.": "The photo could not be read.",
+        "Поддерживаются видео MP4/MOV и аудио M4A/MP3/WAV до 64 МБ.": "Choose an MP4/MOV video or M4A/MP3/WAV audio file up to 64 MB.",
+        "Поддерживается моно или стерео аудио.": "Choose mono or stereo audio.",
+        "В файле нет видео.": "The file contains no video.",
+        "Некорректный размер видео.": "The video dimensions are invalid.",
+        "Добавьте запись длительностью до 10 минут.": "Choose a recording up to 10 minutes long.",
+        "Не удалось прочитать медиафайл.": "The media file could not be read.",
+        "Не больше 5 тем и 6 вложений.": "Use no more than 5 tags and 6 attachments.",
+        "Добавьте хотя бы одно вложение.": "Add at least one attachment.",
+        "Для вложений выберите формат «Медиа».": "Choose the Media format for attachments.",
         "Лента": "Feed",
         "Лента пока недоступна": "Feed is unavailable",
         "Попробуйте открыть её позже.": "Please try again later.",

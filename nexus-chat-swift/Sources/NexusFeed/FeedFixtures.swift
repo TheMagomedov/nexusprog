@@ -1,8 +1,8 @@
-#if DEBUG
+#if DEBUG || NEXUS_LOCAL_PREVIEW
 import Foundation
 
 /// Authored examples for the explicitly isolated local preview. They are not
-/// fetched posts, real user endorsements, or Release seed data.
+/// fetched posts, real user endorsements, or ordinary Release seed data.
 public enum FeedFixtures {
     public static let designCommunity = FeedCommunity(id: "local-design", name: "Дизайн повседневности")
     public static let technologyCommunity = FeedCommunity(id: "local-technology", name: "Технологии рядом")

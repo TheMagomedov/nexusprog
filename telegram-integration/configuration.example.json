@@ -1,0 +1,16 @@
+{
+  "bundle_id": "com.nexuscorp.chat.telegram-preview",
+  "api_id": "0",
+  "api_hash": "",
+  "team_id": "NEXUSLOCAL",
+  "app_center_id": "",
+  "is_internal_build": "false",
+  "is_appstore_build": "false",
+  "appstore_id": "0",
+  "app_specific_url_scheme": "nexus-telegram-preview",
+  "premium_iap_product_id": "",
+  "aps_environment": "development",
+  "enable_siri": false,
+  "enable_icloud": false,
+  "enable_watch": false
+}

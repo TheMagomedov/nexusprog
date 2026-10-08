@@ -16,6 +16,13 @@
 **/__pycache__/
 **/*.py[cod]
 **/.pytest_cache/
+**/*.xcresult/
+**/*.xcarchive/
+**/*.ipa
+**/*.dSYM/
+
+# Machine-local agent permissions
+**/.claude/settings.local.json
 
 # Local credentials and service configuration
 **/.env

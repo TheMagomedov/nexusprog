@@ -98,6 +98,8 @@ enum ChatListSearchCategory: String, CaseIterable, Identifiable, Sendable {
     case channels
     case apps
     case posts
+    case files
+    case links
     case media
 
     var id: Self { self }
@@ -108,13 +110,15 @@ enum ChatListSearchCategory: String, CaseIterable, Identifiable, Sendable {
         case .channels: "Каналы"
         case .apps: "Приложения"
         case .posts: "Сообщения"
+        case .files: "Файлы"
+        case .links: "Ссылки"
         case .media: "Медиа"
         }
     }
 
     var isBackedByVerifiedContract: Bool {
         switch self {
-        case .chats, .channels, .posts: true
+        case .chats, .channels, .posts, .files, .links: true
         case .apps, .media: false
         }
     }
@@ -126,6 +130,8 @@ enum ChatListSearchCategory: String, CaseIterable, Identifiable, Sendable {
         case .channels: "Channels"
         case .apps: "Apps"
         case .posts: "Messages"
+        case .files: "Files"
+        case .links: "Links"
         case .media: "Media"
         }
     }
@@ -165,6 +171,10 @@ struct ChatListLocalRecentHistory: Equatable, Sendable {
         values.removeAll { $0 == chatID }
         values.insert(chatID, at: 0)
         explicitChatIDs = Array(values.prefix(max(0, limit)))
+    }
+
+    mutating func remove(_ chatID: ChatID, fallback: [ChatID]) {
+        explicitChatIDs = (explicitChatIDs ?? fallback).filter { $0 != chatID }
     }
 
     mutating func clear() {
@@ -576,6 +586,16 @@ public enum ChatListMutation: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    public func title(for chat: ChatSummary, locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier != "ru" else { return title(for: chat) }
+        return switch self {
+        case .archive: chat.isArchived ? "Unarchive" : "Archive"
+        case .pin: chat.isPinned ? "Unpin" : "Pin"
+        case .mute: chat.isMuted ? "Unmute" : "Mute"
+        case .unread: chat.unreadCount > 0 ? "Mark as read" : "Mark as unread"
+        }
+    }
+
     public func title(for chat: ChatSummary) -> String {
         switch self {
         case .archive:
@@ -736,5 +756,37 @@ public enum ChatListOrdering {
 
     private static func clampedLimit(_ limit: Int) -> Int {
         max(1, min(limit, 1_000))
+    }
+}
+
+/// Relative presets resolve once on user selection, keeping retries/cache keys
+/// stable rather than moving the date range on every render or keystroke.
+enum ChatListSearchPeriod: String, CaseIterable, Identifiable {
+    case anytime, week, month, year
+    var id: Self { self }
+
+    func title(locale: Locale) -> String {
+        let russian = locale.language.languageCode?.identifier == "ru"
+        return switch self {
+        case .anytime: russian ? "Любое время" : "Any time"
+        case .week: russian ? "За неделю" : "Past week"
+        case .month: russian ? "За месяц" : "Past month"
+        case .year: russian ? "За год" : "Past year"
+        }
+    }
+
+    func filters(content: GlobalSearchFilters.Content, now: Date, calendar: Calendar = .current) -> GlobalSearchFilters {
+        let component: Calendar.Component
+        switch self {
+        case .anytime: return GlobalSearchFilters(content: content)
+        case .week: component = .weekOfYear
+        case .month: component = .month
+        case .year: component = .year
+        }
+        return GlobalSearchFilters(
+            content: content,
+            dateFrom: calendar.date(byAdding: component, value: -1, to: now),
+            dateTo: now
+        )
     }
 }

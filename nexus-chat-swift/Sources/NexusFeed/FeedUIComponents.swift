@@ -5,6 +5,117 @@ import SwiftUI
 
 typealias FeedTimestamp = NexusRelativeTimestamp
 
+/// Feed sheets use the same quiet grouped surfaces as native settings.
+/// Glass is reserved for navigation and floating controls above content.
+enum FeedSurface {
+    static func canvas(_ scheme: ColorScheme) -> Color {
+        #if os(iOS)
+        Color(uiColor: .systemGroupedBackground)
+        #else
+        Color(white: scheme == .dark ? 0.04 : 0.95)
+        #endif
+    }
+
+    static func group(_ scheme: ColorScheme) -> Color {
+        #if os(iOS)
+        Color(uiColor: .secondarySystemGroupedBackground)
+        #else
+        Color(white: scheme == .dark ? 0.11 : 1)
+        #endif
+    }
+}
+
+struct FeedFormBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        FeedSurface.canvas(colorScheme).ignoresSafeArea().accessibilityHidden(true)
+    }
+}
+
+/// Register the real Feed controls with the same system scroll-edge treatment
+/// used by the conversation timeline. The scroll view keeps one identity while
+/// its controls and their measured safe-area space change.
+struct FeedTimelineChrome<Top: View, Bottom: View>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    let top: Top
+    let bottom: Bottom
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content
+                .scrollEdgeEffectStyle(reduceTransparency || contrast == .increased ? .hard : .soft,
+                                       for: [.top, .bottom])
+                .safeAreaBar(edge: .top, spacing: 0) { top }
+                .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
+        } else {
+            content
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    top.background { FeedScrollEdgeMaterial(edge: .top) }
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    bottom.background { FeedScrollEdgeMaterial(edge: .bottom) }
+                }
+        }
+    }
+}
+
+/// Older systems use a feathered material under the controls. The material is
+/// masked instead of blurring every scrolling row, keeping text and photos sharp
+/// in the reading area and avoiding an offscreen render of the entire timeline.
+private struct FeedScrollEdgeMaterial: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    let edge: VerticalEdge
+
+    var body: some View {
+        Rectangle()
+            .fill(.regularMaterial)
+            .mask {
+                if reduceTransparency || contrast == .increased {
+                    Rectangle()
+                } else {
+                    LinearGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.72),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: edge == .top ? .top : .bottom,
+                       endPoint: edge == .top ? .bottom : .top)
+                }
+            }
+            .padding(edge == .top ? .bottom : .top, -24)
+            .ignoresSafeArea(edges: edge == .top ? .top : .bottom)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct FeedGroupedPanel<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .background(FeedSurface.group(colorScheme), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct FeedFormStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background { FeedFormBackground() }
+            .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+extension View {
+    func feedFormStyle() -> some View { modifier(FeedFormStyle()) }
+}
+
 struct FeedIconButton: View {
     let title: String
     let symbol: String
@@ -34,22 +145,23 @@ struct FeedPillButton: View {
     let title: String
     var symbol: String?
     var isSelected = false
+    var isProminent = false
     var identifier = ""
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Group {
-                if isSelected {
-                    // An opaque selected fill keeps the black/white pairing
-                    // legible; placing it inside native glass washes it out.
+                if isProminent {
                     label.background(colorScheme == .dark ? Color.white : .black, in: Capsule())
+                } else if isSelected {
+                    label.background(Color.primary.opacity(0.09), in: Capsule())
                 } else {
                     NexusLiquidCapsule(isInteractive: true) { label }
                 }
             }
             .overlay {
-                Capsule().stroke(Color.primary.opacity(isSelected ? 0 : 0.08), lineWidth: 1)
+                Capsule().stroke(Color.primary.opacity(isProminent ? 0 : 0.06), lineWidth: 1)
             }
             .contentShape(Capsule())
             .accessibilityElement(children: .ignore)
@@ -68,7 +180,7 @@ struct FeedPillButton: View {
             Text(title).fixedSize(horizontal: false, vertical: true)
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(isSelected ? (colorScheme == .dark ? Color.black : .white) : .primary)
+        .foregroundStyle(isProminent ? (colorScheme == .dark ? Color.black : .white) : .primary)
         .padding(.horizontal, 15)
         .frame(minHeight: 48)
     }
@@ -97,17 +209,6 @@ struct FeedAvatarView: View {
     }
 }
 
-struct FeedLocalLabel: View {
-    @Environment(\.locale) private var locale
-    var body: some View {
-        Label(FeedInterfaceCopy.text("На этом устройстве", locale: locale), systemImage: "iphone")
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("feed-local-mode")
-    }
-}
-
 struct FeedEmptyView: View {
     let title: String
     let message: String
@@ -116,19 +217,19 @@ struct FeedEmptyView: View {
     var action: (() -> Void)?
 
     var body: some View {
-        NexusLiquidPanel(cornerRadius: 28) {
+        FeedGroupedPanel {
             VStack(spacing: 16) {
                 Image(systemName: symbol)
-                    .font(.system(size: 34, weight: .medium))
-                    .foregroundStyle(NexusColor.electricBlue)
+                    .font(.system(size: 32, weight: .regular))
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                Text(title).font(.title3.bold())
+                Text(title).font(.headline)
                 Text(message)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let actionTitle, let action {
-                    FeedPillButton(title: actionTitle, isSelected: true, action: action)
+                    FeedPillButton(title: actionTitle, isProminent: true, action: action)
                 }
             }
             .multilineTextAlignment(.center)
@@ -144,7 +245,7 @@ struct FeedSectionHeading: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             if let subtitle {
                 Text(subtitle)
                     .font(.subheadline)
@@ -165,7 +266,7 @@ struct FeedLocalImageView: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 20).fill(NexusColor.electricBlue.opacity(0.07))
+            RoundedRectangle(cornerRadius: 14).fill(Color.secondary.opacity(0.08))
             if let image {
                 Image(decorative: image, scale: 1)
                     .resizable()

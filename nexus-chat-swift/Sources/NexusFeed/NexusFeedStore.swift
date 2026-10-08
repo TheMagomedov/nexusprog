@@ -12,6 +12,8 @@ public final class NexusFeedStore {
     public private(set) var mode: FeedMode = .forYou
     public private(set) var category: FeedCategory?
     public private(set) var searchText = ""
+    public private(set) var authorID: String?
+    public private(set) var tag: String?
     public private(set) var isLoading = false
     public private(set) var isLoadingMore = false
     public private(set) var isWorking = false
@@ -22,8 +24,25 @@ public final class NexusFeedStore {
     /// Signals persisted feed/library changes, including post flags that are
     /// intentionally not duplicated in the account snapshot.
     public private(set) var contentRevision = 0
-    public var scrollAnchorID: String?
+    public var scrollAnchorID: String? {
+        didSet {
+            guard scrollAnchorID != oldValue, !restoringAnchor, hasLoadedSnapshot, !isLoading, isActive, searchParent == nil,
+                  category == nil, authorID == nil, tag == nil, searchText.isEmpty,
+                  let anchor = scrollAnchorID else { return }
+            let mode = mode
+            snapshot.preferences.modeScrollAnchors[mode.rawValue] = anchor
+            anchorSaveTask?.cancel()
+            anchorSaveTask = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                _ = await self.apply(.setModeScrollAnchor(mode: mode, postID: anchor))
+            }
+        }
+    }
 
+    @ObservationIgnored private var anchorSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var restoringAnchor = false
+    @ObservationIgnored private var hasLoadedSnapshot = false
     @ObservationIgnored private let repository: any FeedRepository
     @ObservationIgnored private let pageSize: Int
     @ObservationIgnored private var cursor: FeedCursor?
@@ -48,12 +67,13 @@ public final class NexusFeedStore {
         self.repository = repository; self.context = repository.context
         self.storageMode = repository.storageMode; self.pageSize = max(1, min(pageSize, 100))
     }
-    deinit { queryTask?.cancel(); mutationTask?.cancel() }
+    deinit { queryTask?.cancel(); mutationTask?.cancel(); anchorSaveTask?.cancel() }
 
     public var hasMore: Bool { cursor != nil }
     public var collections: [FeedCollection] { snapshot.collections }
     public var reports: [FeedReport] { snapshot.reports }
     public var preferences: FeedPreferences { snapshot.preferences }
+    public var recentSearches: [String] { preferences.recentSearches }
     public var audit: [FeedAuditEntry] { snapshot.audit }
 
     /// Detached search shares account data, but never the main reading query,
@@ -79,7 +99,7 @@ public final class NexusFeedStore {
     public func revoke() {
         searchStore?.revoke()
         isRevoked = true; isActive = false; generation = UUID(); mutationID = UUID()
-        queryTask?.cancel(); mutationTask?.cancel()
+        queryTask?.cancel(); mutationTask?.cancel(); anchorSaveTask?.cancel()
         for task in mutationTasks.values { task.cancel() }
         for cancel in mediaCancellations.values { cancel() }
         mutationTasks.removeAll()
@@ -109,7 +129,13 @@ public final class NexusFeedStore {
     }
 
     public func setMode(_ value: FeedMode) {
-        guard isActive, mode != value else { return }; mode = value; scheduleQuery()
+        guard isActive, mode != value else { return }
+        if let anchor = scrollAnchorID, hasLoadedSnapshot, !isLoading, searchParent == nil, category == nil, authorID == nil, tag == nil, searchText.isEmpty {
+            anchorSaveTask?.cancel()
+            let previousMode = mode
+            Task { await perform(.setModeScrollAnchor(mode: previousMode, postID: anchor)) }
+        }
+        mode = value; scheduleQuery()
     }
     public func setCategory(_ value: FeedCategory?) {
         guard isActive, category != value else { return }; category = value; scheduleQuery()
@@ -118,6 +144,22 @@ public final class NexusFeedStore {
         let bounded = String(value.prefix(200))
         guard isActive, searchText != bounded else { return }
         searchText = bounded; scheduleQuery(debounce: true)
+    }
+
+    public func setAuthor(_ value: String?) {
+        guard isActive, authorID != value else { return }; authorID = value; scheduleQuery()
+    }
+    public func setTag(_ value: String?) {
+        let value = value?.trimmingCharacters(in: CharacterSet(charactersIn: "# ").union(.whitespacesAndNewlines))
+        let normalized = value?.isEmpty == false ? value : nil
+        guard isActive, tag != normalized else { return }; tag = normalized; scheduleQuery()
+    }
+    public func rememberSearch(_ value: String) async { await perform(.rememberSearch(value)) }
+    public func clearRecentSearches() async { await perform(.clearRecentSearches) }
+    public func commentAnchor(postID: String) -> String? { preferences.commentScrollAnchors[postID] }
+    public func setCommentAnchor(postID: String, commentID: String?) async {
+        guard preferences.commentScrollAnchors[postID] != commentID else { return }
+        await perform(.setCommentScrollAnchor(postID: postID, commentID: commentID))
     }
 
     public func refresh() async {
@@ -129,9 +171,32 @@ public final class NexusFeedStore {
         let token = UUID(); generation = token
         let revision = stateRevision
         let query = query
+        let liveAnchor = hasLoadedSnapshot && !isLoading ? scrollAnchorID : nil
         isLoading = true; isLoadingMore = false; errorMessage = nil
         do {
             let snapshot = try await repository.loadSnapshot()
+            var savedAnchor = searchParent == nil && category == nil && authorID == nil && tag == nil && searchText.isEmpty
+                ? (liveAnchor ?? snapshot.preferences.modeScrollAnchors[mode.rawValue]) : nil
+            var invalidatedAnchor = false
+            if let anchor = savedAnchor, anchor != "feed-top" {
+                // A hidden, deleted or unfollowed anchor cannot occur on a later
+                // page. Validate it once instead of scanning the entire stream.
+                do {
+                    let target = try await repository.post(id: anchor)
+                    let preferences = snapshot.preferences
+                    let belongs = !target.isRemoved
+                        && !preferences.hiddenPostIDs.contains(target.id)
+                        && !preferences.notInterestedPostIDs.contains(target.id)
+                        && !preferences.blockedAuthorIDs.contains(target.author.id)
+                        && (query.mode != .subscriptions || preferences.followedAuthorIDs.contains(target.author.id)
+                            || target.community.map { preferences.followedCommunityIDs.contains($0.id) } == true)
+                    if !belongs { savedAnchor = nil; invalidatedAnchor = true }
+                } catch FeedError.notFound {
+                    savedAnchor = nil; invalidatedAnchor = true
+                } catch FeedError.permissionDenied {
+                    savedAnchor = nil; invalidatedAnchor = true
+                }
+            }
             var values: [FeedPost] = []
             var next: FeedCursor?
             var seenCursors = Set<String>()
@@ -144,13 +209,20 @@ public final class NexusFeedStore {
                 values = deduplicated(values + page.items)
                 next = page.nextCursor
                 if let next, !seenCursors.insert(next.value).inserted { throw FeedError.staleCursor }
-            } while next != nil && values.count < max(pageSize, maintainingCount)
+            } while next != nil && values.count < 10_000 && (values.count < max(pageSize, maintainingCount) || (savedAnchor != nil && savedAnchor != "feed-top" && !values.contains { $0.id == savedAnchor }))
             guard current(token), revision == stateRevision else { return }
-            self.snapshot = snapshot
+            self.snapshot = snapshot; hasLoadedSnapshot = true
             if !hasStarted || draft.isEmpty { draft = snapshot.draft }
             hasStarted = true
             posts = values
             cache(values); cursor = next; newPostsCount = 0
+            if let savedAnchor, savedAnchor == "feed-top" || values.contains(where: { $0.id == savedAnchor }) {
+                restoringAnchor = true; scrollAnchorID = savedAnchor; restoringAnchor = false
+            } else if invalidatedAnchor {
+                // The next real visible position uses the normal debounced save.
+                // A read must not race a newer persisted position with a clear.
+                restoringAnchor = true; scrollAnchorID = nil; restoringAnchor = false
+            }
         } catch {
             guard current(token) else { return }
             errorMessage = message(error)
@@ -282,7 +354,8 @@ public final class NexusFeedStore {
         switch action {
         case let .setLike(id, _), let .setSaved(id, _), let .addComment(id, _),
              let .acceptAnswer(id, _), let .setCuratorPick(id, _),
-             let .updatePost(id, _, _, _), let .deleteOwnPost(id): return id
+             let .updatePost(id, _, _, _, _), let .deleteOwnPost(id), let .setReaction(id, _),
+             let .setCommentReaction(id, _, _), let .editComment(id, _, _), let .deleteOwnComment(id, _), let .vote(id, _): return id
         case let .setCollectionPost(_, id, _): return id
         case let .submitComment(draft): return draft.postID
         case let .resolveReport(id, _, _): return snapshot.reports.first { $0.id == id }?.postID
@@ -295,7 +368,7 @@ public final class NexusFeedStore {
         case .setFollowing, .setFollowingCommunity: return mode == .subscriptions
         case .setHidden, .setNotInterested, .setBlocked, .setInterests,
              .deleteOwnPost, .resolveReport: return true
-        case .updatePost: return !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .updatePost: return tag != nil || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         default: return false
         }
     }
@@ -307,6 +380,21 @@ public final class NexusFeedStore {
     }
     @discardableResult public func toggleSave(_ post: FeedPost) async -> Bool {
         await apply(.setSaved(postID: post.id, value: !post.isSaved))
+    }
+    @discardableResult public func setReaction(postID: String, reaction: FeedReactionKind?) async -> Bool {
+        await apply(.setReaction(postID: postID, reaction: reaction))
+    }
+    @discardableResult public func setCommentReaction(postID: String, commentID: String, reaction: FeedReactionKind?) async -> Bool {
+        await apply(.setCommentReaction(postID: postID, commentID: commentID, reaction: reaction))
+    }
+    @discardableResult public func editComment(postID: String, commentID: String, body: String) async -> Bool {
+        await apply(.editComment(postID: postID, commentID: commentID, body: body))
+    }
+    @discardableResult public func deleteComment(postID: String, commentID: String) async -> Bool {
+        await apply(.deleteOwnComment(postID: postID, commentID: commentID))
+    }
+    @discardableResult public func vote(postID: String, optionID: String?) async -> Bool {
+        await apply(.vote(postID: postID, optionID: optionID))
     }
     public func toggleFollow(_ post: FeedPost) async { await perform(.setFollowing(authorID: post.author.id, value: !post.isFollowingAuthor)) }
     public func setHidden(_ post: FeedPost, value: Bool) async { await perform(.setHidden(postID: post.id, value: value)) }
@@ -398,6 +486,21 @@ public final class NexusFeedStore {
             } catch { if isActive, !Task.isCancelled { errorMessage = message(error) }; return nil }
         }
     }
+    public func importMedia(data: Data, kind: FeedMediaKind, mimeType: String) async -> FeedMedia? {
+        guard isActive, !Task.isCancelled else { return nil }
+        return await mediaOperation { [self] in
+            do {
+                try Task.checkCancellation()
+                let media = try await repository.importMedia(data: data, kind: kind, mimeType: mimeType)
+                guard isActive, !Task.isCancelled else {
+                    let repository = repository
+                    await Task { try? await repository.discardUnreferencedMedia(media) }.value
+                    return nil
+                }
+                return media
+            } catch { if isActive, !Task.isCancelled { errorMessage = message(error) }; return nil }
+        }
+    }
     public func importVoice(data: Data, waveform: [Double]) async -> FeedCommentVoice? {
         guard isActive, !Task.isCancelled else { return nil }
         return await mediaOperation { [self] in
@@ -448,6 +551,23 @@ public final class NexusFeedStore {
         } catch { if isActive { errorMessage = message(error) }; return [] }
     }
 
+    public func loadPosts(query: FeedQuery, limit: Int = 100) async -> [FeedPost] {
+        guard isActive, !Task.isCancelled else { return [] }
+        let limit = max(1, min(limit, 10_000))
+        let revision = stateRevision
+        var result: [FeedPost] = []; var next: FeedCursor?; var seen = Set<String>()
+        do {
+            repeat {
+                let page = try await repository.page(query: query, cursor: next, limit: min(100, limit - result.count))
+                guard isActive, !Task.isCancelled else { return [] }
+                guard revision == stateRevision else { return await loadPosts(query: query, limit: limit) }
+                result = deduplicated(result + page.items); next = page.nextCursor
+                if let next, !seen.insert(next.value).inserted { throw FeedError.staleCursor }
+            } while next != nil && result.count < limit
+            cache(result); return Array(result.prefix(limit))
+        } catch { if isActive, !Task.isCancelled { errorMessage = message(error) }; return [] }
+    }
+
     public func canCurate(_ post: FeedPost) -> Bool { permits(.curator, communityID: post.community?.id, category: post.category) }
     public func canModerate(_ post: FeedPost) -> Bool { permits(.moderator, communityID: post.community?.id, category: post.category) }
     public func canAcceptAnswer(_ post: FeedPost) -> Bool {
@@ -469,11 +589,11 @@ public final class NexusFeedStore {
     }
     public func dismissMessages() { errorMessage = nil; noticeMessage = nil }
 
-    private var query: FeedQuery { FeedQuery(mode: mode, category: category, search: searchText) }
+    private var query: FeedQuery { FeedQuery(mode: mode, category: category, search: searchText, authorID: authorID, tag: tag) }
     private func current(_ token: UUID) -> Bool { isActive && !Task.isCancelled && generation == token }
     private func scheduleQuery(debounce: Bool = false) {
         guard isActive else { return }
-        generation = UUID(); queryTask?.cancel(); scrollAnchorID = nil
+        generation = UUID(); queryTask?.cancel(); restoringAnchor = true; scrollAnchorID = nil; restoringAnchor = false
         // The visible window and its cursor belong to one query. Invalidate
         // them synchronously, including the search debounce interval, so an
         // old row cannot start pagination with the new query and old cursor.

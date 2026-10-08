@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import ImageIO
 
 /// A local-only account store. All file I/O stays on this actor; failed writes
 /// leave the previous in-memory and on-disk snapshots intact.
@@ -96,10 +97,65 @@ public actor LocalFeedRepository: FeedRepository {
         switch action {
         case let .setLike(id, value):
             let i = try index(id); try requireVisible(document.posts[i])
-            if document.posts[i].isLiked != value {
-                document.posts[i].likeCount = max(0, document.posts[i].likeCount + (value ? 1 : -1))
-                document.posts[i].isLiked = value
+            if value { document.posts[i].reactions.select(.heart) }
+            else if document.posts[i].selectedReaction == .heart { document.posts[i].reactions.select(nil) }
+            syncLegacyLike(&document.posts[i])
+        case let .setReaction(id, reaction):
+            let i = try index(id); try requireVisible(document.posts[i])
+            document.posts[i].reactions.select(reaction)
+            syncLegacyLike(&document.posts[i])
+        case let .setCommentReaction(id, commentID, reaction):
+            let i = try index(id); try requireVisible(document.posts[i])
+            guard let c = document.posts[i].comments.firstIndex(where: { $0.id == commentID && !$0.isDeleted }) else { throw FeedError.notFound }
+            document.posts[i].comments[c].reactions.select(reaction)
+        case let .editComment(id, commentID, body):
+            let i = try index(id); try requireVisible(document.posts[i])
+            guard let c = document.posts[i].comments.firstIndex(where: { $0.id == commentID && !$0.isDeleted }) else { throw FeedError.notFound }
+            guard document.posts[i].comments[c].author.id == context.userID else { throw FeedError.permissionDenied }
+            let comment = document.posts[i].comments[c]
+            let text = try validatedText(body, maximum: FeedCommentLimits.maximumTextLength,
+                                         required: comment.media.isEmpty && comment.sticker == nil && comment.voice == nil)
+            document.posts[i].comments[c].body = text
+            document.posts[i].comments[c].editedAt = Date()
+        case let .deleteOwnComment(id, commentID):
+            let i = try index(id); try requireVisible(document.posts[i])
+            guard let c = document.posts[i].comments.firstIndex(where: { $0.id == commentID }) else { throw FeedError.notFound }
+            guard document.posts[i].comments[c].author.id == context.userID else { throw FeedError.permissionDenied }
+            let candidates = document.posts[i].comments[c].ownedMedia
+            document.posts[i].comments[c].body = ""
+            document.posts[i].comments[c].media = []
+            document.posts[i].comments[c].voice = nil
+            document.posts[i].comments[c].sticker = nil
+            document.posts[i].comments[c].reactions = []
+            document.posts[i].comments[c].deletedAt = document.posts[i].comments[c].deletedAt ?? Date()
+            if document.posts[i].acceptedAnswerID == commentID { document.posts[i].acceptedAnswerID = nil }
+            mediaToDelete = removeUnreferenced(candidates, document: &document)
+        case let .vote(id, optionID):
+            let i = try index(id); try requireVisible(document.posts[i])
+            guard var poll = document.posts[i].poll else { throw FeedError.notFound }
+            if let optionID, !poll.options.contains(where: { $0.id == optionID }) { throw FeedError.notFound }
+            if poll.selectedOptionID != optionID {
+                if let previous = poll.options.firstIndex(where: { $0.id == poll.selectedOptionID }) {
+                    poll.options[previous].voteCount = max(0, poll.options[previous].voteCount - 1)
+                }
+                if let selected = poll.options.firstIndex(where: { $0.id == optionID }) { poll.options[selected].voteCount += 1 }
+                poll.selectedOptionID = optionID; document.posts[i].poll = poll
             }
+        case let .rememberSearch(text):
+            let value = try validatedText(text, maximum: 200, required: false)
+            if !value.isEmpty {
+                document.snapshot.preferences.recentSearches.removeAll { $0.caseInsensitiveCompare(value) == .orderedSame }
+                document.snapshot.preferences.recentSearches.insert(value, at: 0)
+                document.snapshot.preferences.recentSearches = Array(document.snapshot.preferences.recentSearches.prefix(20))
+            }
+        case .clearRecentSearches: document.snapshot.preferences.recentSearches = []
+        case let .setModeScrollAnchor(mode, postID):
+            if let postID, postID != "feed-top" { _ = try index(postID) }
+            document.snapshot.preferences.modeScrollAnchors[mode.rawValue] = postID
+        case let .setCommentScrollAnchor(postID, commentID):
+            let i = try index(postID)
+            if let commentID, !document.posts[i].comments.contains(where: { $0.id == commentID }) { throw FeedError.notFound }
+            document.snapshot.preferences.commentScrollAnchors[postID] = commentID
         case let .setSaved(id, value):
             let i = try index(id); try requireVisible(document.posts[i])
             document.posts[i].isSaved = value
@@ -118,19 +174,23 @@ public actor LocalFeedRepository: FeedRepository {
                 throw FeedError.invalidInput("Сообщество не найдено в локальной ленте.")
             }
             update(&document.snapshot.preferences.followedCommunityIDs, communityID, value)
-        case let .updatePost(id, title, body, tags):
+        case let .updatePost(id, title, body, tags, media):
             let i = try index(id); let post = document.posts[i]
             guard post.author.id == context.userID else { throw FeedError.permissionDenied }
             try requireVisible(post)
             let title = try validatedText(title, maximum: 140, required: post.kind == .question)
             let body = try validatedText(body, maximum: 8_000, required: false)
-            guard !title.isEmpty || !body.isEmpty || !post.media.isEmpty,
+            let updatedMedia = media ?? post.media
+            try validateOwnedMedia(updatedMedia, document: document)
+            guard !title.isEmpty || !body.isEmpty || !updatedMedia.isEmpty || post.poll != nil,
                   tags.count <= 5, tags.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.count <= 32 })
             else { throw FeedError.invalidInput("Добавьте текст; допускается не больше 5 тем.") }
             document.posts[i].title = title
             document.posts[i].body = body
             document.posts[i].tags = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })).sorted()
             document.posts[i].editedAt = Date()
+            document.posts[i].media = updatedMedia
+            mediaToDelete = removeUnreferenced(post.media, document: &document)
             audit(&document, postID: id, action: "post.edited", note: "")
         case let .deleteOwnPost(id):
             let i = try index(id)
@@ -173,7 +233,7 @@ public actor LocalFeedRepository: FeedRepository {
             guard post.kind == .question,
                   post.author.id == context.userID || permits(.moderator, communityID: post.community?.id, category: post.category, document: document)
             else { throw FeedError.permissionDenied }
-            if let commentID, !post.comments.contains(where: { $0.id == commentID && $0.postID == id }) {
+            if let commentID, !post.comments.contains(where: { $0.id == commentID && $0.postID == id && !$0.isDeleted }) {
                 throw FeedError.notFound
             }
             document.posts[i].acceptedAnswerID = commentID
@@ -310,7 +370,8 @@ public actor LocalFeedRepository: FeedRepository {
         if let existing = document.posts.lazy.flatMap(\.comments).first(where: { $0.id == draft.id }) {
             guard existing.postID == draft.postID, existing.author.id == context.userID,
                   existing.body == draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
-                  existing.media == draft.media, existing.sticker == draft.sticker, existing.voice == draft.voice else {
+                  existing.media == draft.media, existing.sticker == draft.sticker, existing.voice == draft.voice,
+                  existing.reply?.commentID == draft.replyToCommentID, !existing.isDeleted else {
                 throw FeedError.invalidInput("Этот комментарий уже отправлен с другим содержимым.")
             }
             return []
@@ -319,9 +380,12 @@ public actor LocalFeedRepository: FeedRepository {
         guard document.posts[index].comments.count < 1_000 else {
             throw FeedError.invalidInput("Достигнут предел комментариев локального режима.")
         }
+        let reply = draft.replyToCommentID.flatMap { id in document.posts[index].comments.first { $0.id == id } }.map { source in
+            FeedCommentQuote(commentID: source.id, authorName: source.author.name, text: String(source.body.prefix(240)))
+        }
         document.posts[index].comments.append(FeedComment(
             id: draft.id, postID: draft.postID, author: currentAuthor,
-            body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines), media: draft.media, sticker: draft.sticker, voice: draft.voice))
+            body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines), media: draft.media, sticker: draft.sticker, voice: draft.voice, reply: reply))
         var candidates: [FeedMedia] = []
         if document.commentDrafts?[draft.postID]?.id == draft.id {
             candidates = document.commentDrafts?[draft.postID]?.ownedMedia ?? []
@@ -356,7 +420,8 @@ public actor LocalFeedRepository: FeedRepository {
                   document.media.contains(voice.media) else { throw FeedError.permissionDenied }
             _ = try mediaURL(voice.media)
         }
-        if submitting, draft.isEmpty { throw FeedError.invalidInput("Добавьте текст, фотографию, стикер или голосовую запись.") }
+        if let id = draft.replyToCommentID, !post.comments.contains(where: { $0.id == id && (!$0.isDeleted || !submitting) }) { throw FeedError.notFound }
+        if submitting, draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.media.isEmpty && draft.sticker == nil && draft.voice == nil { throw FeedError.invalidInput("Добавьте текст, фотографию, стикер или голосовую запись.") }
     }
 
     public func publish(_ draft: FeedDraft) throws -> FeedPost {
@@ -373,7 +438,7 @@ public actor LocalFeedRepository: FeedRepository {
                             title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
                             body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
                             tags: Array(Set(draft.tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })).sorted(),
-                            media: draft.media)
+                            media: draft.media, poll: draft.poll)
         document.posts.append(post)
         if document.snapshot.draft.id == draft.id { document.snapshot.draft = FeedDraft() }
         try commit(document)
@@ -401,6 +466,84 @@ public actor LocalFeedRepository: FeedRepository {
         return media
     }
 
+    public func importMedia(data: Data, kind: FeedMediaKind, mimeType: String) async throws -> FeedMedia {
+        if kind == .photo {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+                throw FeedError.invalidInput("Не удалось прочитать фотографию.")
+            }
+            return try importPhoto(data: data, width: width, height: height)
+        }
+        let extensions = ["video/mp4": "mp4", "video/quicktime": "mov", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav"]
+        guard let ext = extensions[mimeType], mimeType.hasPrefix(kind == .video ? "video/" : "audio/"),
+              !data.isEmpty, data.count <= 64 * 1024 * 1024 else {
+            throw FeedError.invalidInput("Поддерживаются видео MP4/MOV и аудио M4A/MP3/WAV до 64 МБ.")
+        }
+        let initial = try load()
+        guard initial.media.reduce(0, { $0 + $1.byteCount }) + data.count <= 256 * 1024 * 1024 else { throw FeedError.storage }
+        let id = UUID().uuidString
+        let placeholder = FeedMedia(id: id, relativePath: id + "." + ext, width: 0, height: 0, byteCount: data.count, kind: kind)
+        let url = try ownedURL(placeholder)
+        do {
+            try data.write(to: url, options: .atomic)
+            let duration: Double
+            var width = 0; var height = 0
+            var waveform: [Double]?
+            if kind == .audio {
+                let audio = try AVAudioFile(forReading: url)
+                duration = Double(audio.length) / audio.processingFormat.sampleRate
+                guard (1...2).contains(audio.fileFormat.channelCount) else { throw FeedError.invalidInput("Поддерживается моно или стерео аудио.") }
+                waveform = try sampledWaveform(audio)
+            } else {
+                let asset = AVURLAsset(url: url)
+                duration = try await asset.load(.duration).seconds
+                guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw FeedError.invalidInput("В файле нет видео.") }
+                let size = try await track.load(.naturalSize)
+                let transform = try await track.load(.preferredTransform)
+                let rect = CGRect(origin: .zero, size: size).applying(transform)
+                guard rect.width.isFinite, rect.height.isFinite else { throw FeedError.invalidInput("Некорректный размер видео.") }
+                width = Int(abs(rect.width)); height = Int(abs(rect.height))
+                guard (1...8192).contains(width), (1...8192).contains(height) else { throw FeedError.invalidInput("Некорректный размер видео.") }
+            }
+            guard duration.isFinite, duration > 0, duration <= 600 else { throw FeedError.invalidInput("Добавьте запись длительностью до 10 минут.") }
+            try Task.checkCancellation()
+            // AVAsset inspection can suspend the actor. Re-read the catalogue
+            // before committing so a concurrent import or draft is retained.
+            var document = try load()
+            guard document.media.reduce(0, { $0 + $1.byteCount }) + data.count <= 256 * 1024 * 1024 else { throw FeedError.storage }
+            let media = FeedMedia(id: id, relativePath: placeholder.relativePath, width: width, height: height, byteCount: data.count,
+                                  kind: kind, durationSeconds: duration, mimeType: mimeType, waveform: waveform)
+            document.media.append(media); try commit(document)
+            return media
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            if let error = error as? FeedError { throw error }
+            if error is CancellationError { throw CancellationError() }
+            throw FeedError.invalidInput("Не удалось прочитать медиафайл.")
+        }
+    }
+
+    /// Sample short, evenly spaced PCM windows. Ten-minute imports stay
+    /// bounded in memory and avoid decoding the entire recording for a preview.
+    private func sampledWaveform(_ audio: AVAudioFile) throws -> [Double] {
+        guard audio.length > 0, let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 1_024) else { return [] }
+        var peaks: [Double] = []
+        for index in 0..<64 {
+            try Task.checkCancellation()
+            audio.framePosition = max(0, min(audio.length - 1, AVAudioFramePosition(Double(audio.length - 1) * Double(index) / 63)))
+            try audio.read(into: buffer, frameCount: min(1_024, AVAudioFrameCount(audio.length - audio.framePosition)))
+            guard let channels = buffer.floatChannelData else { return [] }
+            var peak: Float = 0
+            for channel in 0..<Int(buffer.format.channelCount) {
+                for frame in 0..<Int(buffer.frameLength) { peak = max(peak, abs(channels[channel][frame])) }
+            }
+            peaks.append(peak.isFinite ? min(1, Double(peak)) : 0)
+        }
+        return peaks
+    }
+
     public func importVoice(data: Data, waveform: [Double]) throws -> FeedCommentVoice {
         var document = try load()
         guard !data.isEmpty, data.count <= FeedCommentLimits.maximumVoiceBytes,
@@ -421,8 +564,9 @@ public actor LocalFeedRepository: FeedRepository {
                   audio.fileFormat.channelCount == 1,
                   audio.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC
             else { throw FeedError.invalidInput("Запишите до 2 минут звука в формате моно AAC.") }
-            let voice = FeedCommentVoice(media: media, duration: duration, waveform: waveform)
-            document.media.append(media)
+            let verifiedMedia = FeedMedia(id: media.id, relativePath: media.relativePath, width: 0, height: 0, byteCount: data.count, kind: .audio, durationSeconds: duration, mimeType: "audio/mp4", waveform: waveform)
+            let voice = FeedCommentVoice(media: verifiedMedia, duration: duration, waveform: waveform)
+            document.media.append(verifiedMedia)
             try commit(document)
             return voice
         } catch {
@@ -448,6 +592,19 @@ public actor LocalFeedRepository: FeedRepository {
         guard !garbage.isEmpty else { return }
         try commit(document)
         deleteFiles(garbage)
+    }
+
+    private func syncLegacyLike(_ post: inout FeedPost) {
+        let heart = post.reactions.first { $0.kind == .heart }
+        post.likeCount = heart?.count ?? 0; post.isLiked = heart?.isSelected ?? false
+    }
+
+    private func validateOwnedMedia(_ media: [FeedMedia], document: Document) throws {
+        guard media.count <= Self.maximumPhotoCount, Set(media.map(\.id)).count == media.count else { throw FeedError.invalidInput("Не больше 6 вложений.") }
+        for item in media {
+            guard document.media.contains(item) else { throw FeedError.permissionDenied }
+            _ = try mediaURL(item)
+        }
     }
 
     private var currentAuthor: FeedAuthor { FeedAuthor(id: context.userID, name: context.displayName) }
@@ -532,7 +689,7 @@ public actor LocalFeedRepository: FeedRepository {
 
     private func ownedURL(_ media: FeedMedia) throws -> URL {
         guard UUID(uuidString: media.id) != nil,
-              media.relativePath == media.id + ".jpg" || media.relativePath == media.id + ".png" || media.relativePath == media.id + ".m4a"
+              ["jpg", "png", "m4a", "mp3", "wav", "mp4", "mov"].contains(where: { media.relativePath == media.id + "." + $0 })
         else { throw FeedError.permissionDenied }
         let root = directoryURL.appendingPathComponent("media", isDirectory: true).standardizedFileURL
         let url = root.appendingPathComponent(media.relativePath).standardizedFileURL
@@ -549,11 +706,18 @@ public actor LocalFeedRepository: FeedRepository {
         guard draft.tags.count <= 5, draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }),
               draft.media.count <= Self.maximumPhotoCount,
               Set(draft.media.map(\.id)).count == draft.media.count
-        else { throw FeedError.invalidInput("Не больше 5 тем и 6 фотографий.") }
-        for media in draft.media {
-            guard ["jpg", "png"].contains(URL(fileURLWithPath: media.relativePath).pathExtension),
-                  document.media.contains(media) else { throw FeedError.permissionDenied }
-            _ = try mediaURL(media)
+        else { throw FeedError.invalidInput("Не больше 5 тем и 6 вложений.") }
+        try validateOwnedMedia(draft.media, document: document)
+        if let poll = draft.poll {
+            guard (!publishing || draft.kind == .poll), UUID(uuidString: poll.id) != nil, poll.options.count <= 10, Set(poll.options.map(\.id)).count == poll.options.count,
+                  poll.options.allSatisfy({ UUID(uuidString: $0.id) != nil && $0.voteCount == 0 && $0.text.count <= 100 }),
+                  poll.question.count <= 300, poll.selectedOptionID == nil else { throw FeedError.invalidInput("Некорректный опрос.") }
+            if publishing {
+                guard poll.options.count >= 2, !poll.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      poll.options.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                      Set(poll.options.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }).count == poll.options.count
+                else { throw FeedError.invalidInput("Добавьте вопрос и от 2 до 10 разных вариантов ответа.") }
+            }
         }
         if let community = draft.community,
            !permits(.editor, communityID: community.id, category: draft.category, document: document) {
@@ -561,8 +725,9 @@ public actor LocalFeedRepository: FeedRepository {
         }
         if publishing {
             guard !draft.isEmpty else { throw FeedError.invalidInput("Добавьте текст или фото.") }
-            if draft.kind == .photoCarousel, draft.media.isEmpty { throw FeedError.invalidInput("Добавьте хотя бы одно фото.") }
-            if draft.kind != .photoCarousel, !draft.media.isEmpty { throw FeedError.invalidInput("Для фото выберите формат «Фото».") }
+            if draft.kind == .photoCarousel, draft.media.isEmpty { throw FeedError.invalidInput("Добавьте хотя бы одно вложение.") }
+            if draft.kind != .photoCarousel, !draft.media.isEmpty { throw FeedError.invalidInput("Для вложений выберите формат «Медиа».") }
+            if draft.kind == .poll, draft.poll == nil { throw FeedError.invalidInput("Добавьте опрос.") }
             if draft.kind == .question, draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 throw FeedError.invalidInput("Сформулируйте вопрос в заголовке.")
             }
@@ -583,6 +748,8 @@ public actor LocalFeedRepository: FeedRepository {
                 && (!query.savedOnly || post.isSaved)
                 && (query.collectionID == nil || collection?.postIDs.contains(post.id) == true)
                 && (!query.curatorPicksOnly || post.isCuratorPick)
+                && (query.authorID == nil || query.authorID == post.author.id)
+                && (query.tag == nil || post.tags.contains { $0.caseInsensitiveCompare(query.tag ?? "") == .orderedSame })
                 && (search.isEmpty || ([post.title, post.body, post.author.name] + post.tags)
                     .contains { $0.localizedCaseInsensitiveContains(search) })
         }.sorted { lhs, rhs in

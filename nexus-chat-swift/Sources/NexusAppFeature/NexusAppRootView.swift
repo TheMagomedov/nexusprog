@@ -102,6 +102,18 @@ public struct NexusAppRootView: View {
                                 chat: chat
                             )
                         },
+                        cachedConversationPreview: { chat in
+                            coordinator.cachedMessagingPreview(for: profile.userID, chat: chat)
+                        },
+                        cachedLastMessageDelivery: { chat in
+                            coordinator.cachedLastMessageDelivery(for: profile.userID, chat: chat)
+                        },
+                        cachedConversationPeerID: { chat in
+                            coordinator.cachedConversationPeerID(for: profile.userID, chat: chat)
+                        },
+                        hydrateChatListDraftPreviews: {
+                            await coordinator.hydrateChatListDraftPreviews(for: profile.userID)
+                        },
                         revokeConversationStore: { chat in
                             coordinator.revokeMessagingStore(
                                 for: profile.userID,
@@ -638,6 +650,10 @@ private struct NexusAuthenticatedShell: View {
     let isCallPresented: Bool
     let isCallCurrentlyPresented: @MainActor () -> Bool
     let conversationStore: (ChatSummary) -> MessagingStore
+    let cachedConversationPreview: (ChatSummary) -> [ChatListPreviewMessage]
+    let cachedLastMessageDelivery: (ChatSummary) -> MessageDeliveryState?
+    let cachedConversationPeerID: (ChatSummary) -> String?
+    let hydrateChatListDraftPreviews: @MainActor () async -> Void
     let revokeConversationStore: (ChatSummary) -> Void
     let callHistoryStore: CallHistoryStore
     let contactsStore: NexusCommunitiesStore
@@ -692,6 +708,7 @@ private struct NexusAuthenticatedShell: View {
     @State private var appLockGate = AppLockStartupGateState()
     @State private var didApplyDevelopmentPreviewDestination = false
     @State private var storyComposerRequest = 0
+    @State private var selectedChatStory: ChatListStoryRoute?
     @State private var feedShare: FeedSharePayload?
     @State private var showsNewMessageComposer = false
     @State private var showsLogoutConfirmation = false
@@ -725,12 +742,14 @@ private struct NexusAuthenticatedShell: View {
         .onChange(of: isCallPresented) { _, presented in
             if presented {
                 audioMessageRouting.cancel()
+                selectedChatStory = nil
                 audioPlaybackSession.audioFocus.stopAll()
             }
         }
         .onChange(of: appLockGate.phase) { _, phase in
             if phase != .unlocked {
                 audioMessageRouting.cancel()
+                selectedChatStory = nil
                 audioPlaybackSession.audioFocus.stopAll()
             }
         }
@@ -1564,6 +1583,12 @@ private struct NexusAuthenticatedShell: View {
 
     }
 
+    private func storyGroup(for chat: ChatSummary) -> StoryGroup? {
+        guard chat.accountID == AccountID(profile.userID.rawValue), chat.kind == .personal,
+              let peerID = cachedConversationPeerID(chat) else { return nil }
+        return storiesStore.visibleGroups.first { !$0.isChannel && $0.owner?.id == peerID }
+    }
+
     private func chats(
         initiallyPresentsSearch: Bool = false
     ) -> some View {
@@ -1593,6 +1618,23 @@ private struct NexusAuthenticatedShell: View {
                 onCreateStory: { storyComposerRequest += 1 },
                 onDismissSearch: {
                     if initiallyPresentsSearch { dismissDetachedSearch() }
+                },
+                storyState: { chat in
+                    guard let group = storyGroup(for: chat) else { return nil }
+                    return ChatListStoryState(hasUnviewed: group.hasUnviewed, viewedSegments: group.stories.map(\.viewedByMe))
+                },
+                onOpenStory: { chat in
+                    guard appLockGate.phase == .unlocked, !isCallCurrentlyPresented(),
+                          let group = storyGroup(for: chat) else { return }
+                    selectedChatStory = ChatListStoryRoute(id: group.id)
+                },
+                previewMessages: { chat in
+                    guard appLockGate.phase == .unlocked else { return [] }
+                    return cachedConversationPreview(chat)
+                },
+                lastMessageDelivery: { chat in
+                    guard appLockGate.phase == .unlocked else { return nil }
+                    return cachedLastMessageDelivery(chat)
                 }
             ) { chat in
                 navigationRestoration.invalidatePendingRestoration()
@@ -1601,6 +1643,9 @@ private struct NexusAuthenticatedShell: View {
                     navigationTransitionID:
                         ChatNavigationTransitionID(chat: chat)
                 )
+            }
+            .task(id: chatListStore.chats.map(\.chatID)) {
+                await hydrateChatListDraftPreviews()
             }
             .navigationDestination(isPresented: $showsCommunityDirectory) {
                 NexusCommunitiesView(
@@ -1687,6 +1732,7 @@ private struct NexusAuthenticatedShell: View {
                 }
             }
         }
+        .modifier(ChatListStoryViewerPresentation(store: storiesStore, selection: $selectedChatStory))
         .alert(
             shellCopy("Не удалось открыть профиль", "Unable to Open Profile"),
             isPresented: Binding(
@@ -2312,5 +2358,28 @@ private extension AppNavigationRestorationAnchor {
         case let .clientMessageID(value):
             self.init(kind: .clientMessageID, value: value)
         }
+    }
+}
+
+private struct ChatListStoryRoute: Identifiable {
+    let id: String
+}
+
+private struct ChatListStoryViewerPresentation: ViewModifier {
+    let store: NexusStoriesStore
+    @Binding var selection: ChatListStoryRoute?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.fullScreenCover(item: $selection) { route in
+            NexusStoryViewer(store: store, groupID: route.id)
+                .presentationBackground(.clear)
+        }
+        #else
+        content.sheet(item: $selection) { route in
+            NexusStoryViewer(store: store, groupID: route.id)
+        }
+        #endif
     }
 }

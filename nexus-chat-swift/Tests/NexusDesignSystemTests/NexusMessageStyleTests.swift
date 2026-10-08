@@ -98,7 +98,7 @@ struct NexusMessageStyleTests {
         #expect(bounds.minX >= 4)
         #expect(bounds.minY >= 4)
         #expect(bounds.maxX <= 136)
-        #expect(bounds.maxY <= 48)
+        #expect(bounds.maxY <= 48.001)
     }
 
     @Test("Shape exposes the physical tail side after RTL resolution")

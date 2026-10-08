@@ -20,13 +20,14 @@ public enum FeedCategory: String, CaseIterable, Codable, Sendable, Identifiable 
 }
 
 public enum FeedPostKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case text, photoCarousel, question
+    case text, photoCarousel, question, poll
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .text: "Заметка"
         case .photoCarousel: "Фото"
         case .question: "Вопрос"
+        case .poll: "Опрос"
         }
     }
 }
@@ -91,9 +92,26 @@ public struct FeedMedia: Codable, Equatable, Sendable, Identifiable {
     public let width: Int
     public let height: Int
     public let byteCount: Int
-    public init(id: String, relativePath: String, width: Int, height: Int, byteCount: Int) {
+    public let kind: FeedMediaKind
+    public let durationSeconds: Double?
+    public let mimeType: String?
+    public let waveform: [Double]?
+    public init(id: String, relativePath: String, width: Int, height: Int, byteCount: Int,
+                kind: FeedMediaKind = .photo, durationSeconds: Double? = nil, mimeType: String? = nil, waveform: [Double]? = nil) {
         self.id = id; self.relativePath = relativePath
         self.width = width; self.height = height; self.byteCount = byteCount
+        self.kind = kind; self.durationSeconds = durationSeconds; self.mimeType = mimeType; self.waveform = waveform
+    }
+    private enum CodingKeys: String, CodingKey { case id, relativePath, width, height, byteCount, kind, durationSeconds, mimeType, waveform }
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id); relativePath = try c.decode(String.self, forKey: .relativePath)
+        width = try c.decode(Int.self, forKey: .width); height = try c.decode(Int.self, forKey: .height)
+        byteCount = try c.decode(Int.self, forKey: .byteCount)
+        kind = try c.decodeIfPresent(FeedMediaKind.self, forKey: .kind) ?? .photo
+        durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds)
+        mimeType = try c.decodeIfPresent(String.self, forKey: .mimeType)
+        waveform = try c.decodeIfPresent([Double].self, forKey: .waveform)
     }
 }
 
@@ -113,6 +131,20 @@ public enum FeedCommentSticker: String, CaseIterable, Codable, Sendable, Identif
         case .idea: "Есть идея"
         case .coffee: "Пауза на кофе"
         case .support: "Я рядом"
+        }
+    }
+
+    func title(locale: Locale) -> String {
+        guard locale.language.languageCode?.identifier != "ru" else { return title }
+        return switch self {
+        case .hello: "Hello!"
+        case .love: "With love"
+        case .thanks: "Thank you!"
+        case .wow: "Wow!"
+        case .celebrate: "Hooray!"
+        case .idea: "An idea"
+        case .coffee: "Coffee break"
+        case .support: "Here for you"
         }
     }
 }
@@ -144,12 +176,13 @@ public struct FeedCommentDraft: Codable, Equatable, Sendable, Identifiable {
     public var media: [FeedMedia]
     public var sticker: FeedCommentSticker?
     public var voice: FeedCommentVoice?
+    public var replyToCommentID: String?
     public init(id: String = UUID().uuidString, postID: String, body: String = "",
-                media: [FeedMedia] = [], sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil) {
-        self.id = id; self.postID = postID; self.body = body; self.media = media; self.sticker = sticker; self.voice = voice
+                media: [FeedMedia] = [], sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil, replyToCommentID: String? = nil) {
+        self.id = id; self.postID = postID; self.body = body; self.media = media; self.sticker = sticker; self.voice = voice; self.replyToCommentID = replyToCommentID
     }
     public var isEmpty: Bool {
-        body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && media.isEmpty && sticker == nil && voice == nil
+        body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && media.isEmpty && sticker == nil && voice == nil && replyToCommentID == nil
     }
     var ownedMedia: [FeedMedia] { media + (voice.map { [$0.media] } ?? []) }
 }
@@ -158,19 +191,27 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let postID: String
     public let author: FeedAuthor
-    public let body: String
+    public var body: String
     public let createdAt: Date
+    public var editedAt: Date?
+    public var deletedAt: Date?
+    public var reply: FeedCommentQuote?
+    public var reactions: [FeedReaction]
+    public var isDeleted: Bool { deletedAt != nil }
+    public var selectedReaction: FeedReactionKind? { reactions.first(where: \.isSelected)?.kind }
     public var media: [FeedMedia]
-    public let sticker: FeedCommentSticker?
+    public var sticker: FeedCommentSticker?
     public var voice: FeedCommentVoice?
     public init(id: String = UUID().uuidString, postID: String, author: FeedAuthor,
                 body: String, createdAt: Date = Date(), media: [FeedMedia] = [],
-                sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil) {
+                sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil,
+                reply: FeedCommentQuote? = nil, reactions: [FeedReaction] = [], editedAt: Date? = nil, deletedAt: Date? = nil) {
         self.id = id; self.postID = postID; self.author = author
         self.body = body; self.createdAt = createdAt; self.media = media; self.sticker = sticker; self.voice = voice
+        self.reply = reply; self.reactions = reactions; self.editedAt = editedAt; self.deletedAt = deletedAt
     }
     var ownedMedia: [FeedMedia] { media + (voice.map { [$0.media] } ?? []) }
-    private enum CodingKeys: String, CodingKey { case id, postID, author, body, createdAt, media, sticker, voice }
+    private enum CodingKeys: String, CodingKey { case id, postID, author, body, createdAt, media, sticker, voice, reply, reactions, editedAt, deletedAt }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -181,6 +222,43 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
         media = try c.decodeIfPresent([FeedMedia].self, forKey: .media) ?? []
         sticker = try c.decodeIfPresent(FeedCommentSticker.self, forKey: .sticker)
         voice = try c.decodeIfPresent(FeedCommentVoice.self, forKey: .voice)
+        reply = try c.decodeIfPresent(FeedCommentQuote.self, forKey: .reply)
+        reactions = try c.decodeIfPresent([FeedReaction].self, forKey: .reactions) ?? []
+        editedAt = try c.decodeIfPresent(Date.self, forKey: .editedAt)
+        deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
+    }
+
+    /// Native forwarding currently hands off a text draft. Describe attachments
+    /// honestly without exposing the account's private media paths.
+    func shareExcerpt(in post: FeedPost, locale: Locale) -> String {
+        let isRussian = locale.language.languageCode?.identifier == "ru"
+        let postTitle = post.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let context = postTitle.isEmpty ? String(post.body.prefix(180)) : post.title
+        var parts = [
+            isRussian ? "Комментарий от \(author.name) · Nexus" : "Comment by \(author.name) · Nexus",
+            (isRussian ? "Публикация \(post.author.name)" : "Post by \(post.author.name)")
+                + (context.isEmpty ? "" : "\n\(context)"),
+        ]
+        if !body.isEmpty { parts.append(body) }
+        var attachments: [String] = []
+        if !media.isEmpty {
+            attachments.append(isRussian ? "Фото: \(media.count)" : "Photos: \(media.count)")
+        }
+        if let sticker {
+            attachments.append((isRussian ? "Стикер: " : "Sticker: ") + sticker.title(locale: locale))
+        }
+        if let voice {
+            let duration = voice.duration.isFinite ? min(max(0, voice.duration), FeedCommentLimits.maximumVoiceSeconds) : 0
+            let seconds = Int(duration)
+            let time = String(format: "%d:%02d", seconds / 60, seconds % 60)
+            attachments.append((isRussian ? "Голосовое сообщение: " : "Voice message: ") + time)
+        }
+        if !attachments.isEmpty {
+            parts.append(attachments.joined(separator: "\n") + "\n" + (isRussian
+                ? "Вложения описаны текстом; исходные файлы не прикреплены."
+                : "Attachments are described as text; original files are not attached."))
+        }
+        return parts.joined(separator: "\n\n")
     }
 }
 
@@ -199,6 +277,9 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
     public var deletedAt: Date?
     public var likeCount: Int
     public var isLiked: Bool
+    public var reactions: [FeedReaction]
+    public var selectedReaction: FeedReactionKind? { reactions.first(where: \.isSelected)?.kind }
+    public var poll: FeedPoll?
     public var isSaved: Bool
     public var isFollowingAuthor: Bool
     public var isFollowingCommunity: Bool
@@ -207,7 +288,7 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
     public var isCuratorPick: Bool
     public var isRemoved: Bool
     public let isIllustrative: Bool
-    public var commentCount: Int { comments.count }
+    public var commentCount: Int { comments.filter { !$0.isDeleted }.count }
 
     public init(id: String = UUID().uuidString, author: FeedAuthor,
                 community: FeedCommunity? = nil, kind: FeedPostKind = .text,
@@ -215,7 +296,7 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
                 tags: [String] = [], media: [FeedMedia] = [], createdAt: Date = Date(),
                 likeCount: Int = 0, comments: [FeedComment] = [],
                 acceptedAnswerID: String? = nil, isCuratorPick: Bool = false,
-                isIllustrative: Bool = false) {
+                isIllustrative: Bool = false, reactions: [FeedReaction] = [], poll: FeedPoll? = nil) {
         self.id = id; self.author = author; self.community = community
         self.kind = kind; self.category = category; self.title = title
         self.body = body; self.tags = tags; self.media = media; self.createdAt = createdAt
@@ -224,12 +305,16 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
         self.isIllustrative = isIllustrative
         isLiked = false; isSaved = false; isFollowingAuthor = false; isFollowingCommunity = false; isRemoved = false
         editedAt = nil; deletedAt = nil
+        self.reactions = reactions.isEmpty && likeCount > 0 ? [FeedReaction(kind: .heart, count: likeCount)] : reactions
+        self.poll = poll
+        self.likeCount = self.reactions.first(where: { $0.kind == .heart })?.count ?? 0
+        self.isLiked = self.reactions.first(where: { $0.kind == .heart })?.isSelected ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, author, community, kind, category, title, body, tags, media, createdAt, editedAt, deletedAt
         case likeCount, isLiked, isSaved, isFollowingAuthor, isFollowingCommunity, comments
-        case acceptedAnswerID, isCuratorPick, isRemoved, isIllustrative
+        case acceptedAnswerID, isCuratorPick, isRemoved, isIllustrative, reactions, poll
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -247,6 +332,8 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
         deletedAt = try c.decodeIfPresent(Date.self, forKey: .deletedAt)
         likeCount = try c.decode(Int.self, forKey: .likeCount)
         isLiked = try c.decode(Bool.self, forKey: .isLiked)
+        reactions = try c.decodeIfPresent([FeedReaction].self, forKey: .reactions) ?? (likeCount > 0 || isLiked ? [FeedReaction(kind: .heart, count: likeCount, isSelected: isLiked)] : [])
+        poll = try c.decodeIfPresent(FeedPoll.self, forKey: .poll)
         isSaved = try c.decode(Bool.self, forKey: .isSaved)
         isFollowingAuthor = try c.decode(Bool.self, forKey: .isFollowingAuthor)
         isFollowingCommunity = try c.decodeIfPresent(Bool.self, forKey: .isFollowingCommunity) ?? false
@@ -267,15 +354,16 @@ public struct FeedDraft: Codable, Equatable, Sendable {
     public var tags: [String]
     public var media: [FeedMedia]
     public var community: FeedCommunity?
+    public var poll: FeedPoll?
     public init(id: String = UUID().uuidString, kind: FeedPostKind = .text,
                 category: FeedCategory = .technology, title: String = "", body: String = "",
-                tags: [String] = [], media: [FeedMedia] = [], community: FeedCommunity? = nil) {
+                tags: [String] = [], media: [FeedMedia] = [], community: FeedCommunity? = nil, poll: FeedPoll? = nil) {
         self.id = id; self.kind = kind; self.category = category; self.title = title
-        self.body = body; self.tags = tags; self.media = media; self.community = community
+        self.body = body; self.tags = tags; self.media = media; self.community = community; self.poll = poll
     }
     public var isEmpty: Bool {
         body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && title.isEmpty && media.isEmpty
+            && title.isEmpty && media.isEmpty && poll == nil
     }
 }
 
@@ -336,9 +424,12 @@ public struct FeedPreferences: Codable, Equatable, Sendable {
     public var hiddenPostIDs: Set<String> = []
     public var notInterestedPostIDs: Set<String> = []
     public var blockedAuthorIDs: Set<String> = []
+    public var recentSearches: [String] = []
+    public var modeScrollAnchors: [String: String] = [:]
+    public var commentScrollAnchors: [String: String] = [:]
     public init() {}
     private enum CodingKeys: String, CodingKey {
-        case interests, followedAuthorIDs, followedCommunityIDs, hiddenPostIDs, notInterestedPostIDs, blockedAuthorIDs
+        case interests, followedAuthorIDs, followedCommunityIDs, hiddenPostIDs, notInterestedPostIDs, blockedAuthorIDs, recentSearches, modeScrollAnchors, commentScrollAnchors
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -348,6 +439,9 @@ public struct FeedPreferences: Codable, Equatable, Sendable {
         hiddenPostIDs = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenPostIDs) ?? []
         notInterestedPostIDs = try c.decodeIfPresent(Set<String>.self, forKey: .notInterestedPostIDs) ?? []
         blockedAuthorIDs = try c.decodeIfPresent(Set<String>.self, forKey: .blockedAuthorIDs) ?? []
+        recentSearches = try c.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
+        modeScrollAnchors = try c.decodeIfPresent([String: String].self, forKey: .modeScrollAnchors) ?? [:]
+        commentScrollAnchors = try c.decodeIfPresent([String: String].self, forKey: .commentScrollAnchors) ?? [:]
     }
 }
 public struct FeedAccountSnapshot: Codable, Equatable, Sendable {
@@ -373,10 +467,12 @@ public struct FeedQuery: Codable, Equatable, Sendable {
     public var savedOnly: Bool
     public var collectionID: String?
     public var curatorPicksOnly: Bool
+    public var authorID: String?
+    public var tag: String?
     public init(mode: FeedMode = .forYou, category: FeedCategory? = nil, search: String = "",
-                savedOnly: Bool = false, collectionID: String? = nil, curatorPicksOnly: Bool = false) {
+                savedOnly: Bool = false, collectionID: String? = nil, curatorPicksOnly: Bool = false, authorID: String? = nil, tag: String? = nil) {
         self.mode = mode; self.category = category; self.search = search
-        self.savedOnly = savedOnly; self.collectionID = collectionID; self.curatorPicksOnly = curatorPicksOnly
+        self.savedOnly = savedOnly; self.collectionID = collectionID; self.curatorPicksOnly = curatorPicksOnly; self.authorID = authorID; self.tag = tag
     }
 }
 public struct FeedCursor: Codable, Equatable, Sendable {

@@ -595,11 +595,11 @@ public struct ProfileSettingsRow: View {
       Image(systemName: systemImage)
         .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(.white)
-        .frame(width: 32, height: 32)
+        .frame(width: 30, height: 30)
         .background(
           tint,
           in: RoundedRectangle(
-            cornerRadius: 8,
+            cornerRadius: 7,
             style: .continuous
           )
         )
@@ -642,7 +642,7 @@ public struct ProfileSettingsRow: View {
       }
     }
     .padding(.vertical, 5)
-    .frame(minHeight: 50)
+    .frame(minHeight: 52)
     .contentShape(Rectangle())
     .accessibilityElement(children: .combine)
     .accessibilityValue(value ?? "")
@@ -661,11 +661,11 @@ extension View {
       listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
-        .background { NexusFormBackground() }
+        .background { ProfileGroupedBackground() }
     #else
       listStyle(.inset)
         .scrollContentBackground(.hidden)
-        .background { NexusFormBackground() }
+        .background { ProfileGroupedBackground() }
     #endif
   }
 
@@ -992,8 +992,6 @@ private struct ProfileSectionSurface<Content: View>: View {
   }
 
   var body: some View {
-    NexusLiquidPanel(cornerRadius: cornerRadius) {
-      content
-    }
+    ProfileGroupedSurface(cornerRadius: cornerRadius) { content }
   }
 }

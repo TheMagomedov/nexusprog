@@ -6,23 +6,25 @@ import ImageIO
 /// Inspection only reads the app-owned copy created by the importer/recorder.
 /// It never opens an arbitrary URL or acquires a new security-scoped resource.
 enum SelectedAttachmentPreview {
-    static func validatedURL(_ url: URL) throws -> URL {
-        guard AttachmentDraftStager.isOwnedDraftFile(url) else {
-            throw AttachmentImportError.unreadable
-        }
+    static func validatedURL(_ url: URL, access: ComposerMediaPreviewAccess? = nil) throws -> URL {
+        guard url.isFileURL, access?.allowsTemporaryPreviews != false else { throw AttachmentImportError.unreadable }
         let values = try url.resourceValues(forKeys: [
-            .isRegularFileKey, .isReadableKey, .fileSizeKey,
+            .isRegularFileKey, .isSymbolicLinkKey, .isReadableKey, .fileSizeKey,
         ])
-        guard values.isRegularFile == true, values.isReadable != false,
-              let size = values.fileSize, size > 0
+        let parent = try url.deletingLastPathComponent().resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, values.isReadable != false,
+              parent.isDirectory == true, parent.isSymbolicLink != true,
+              let size = values.fileSize, size > 0,
+              AttachmentDraftStager.isOwnedDraftFile(url) || access?.permits(url, byteCount: Int64(size)) == true
         else { throw AttachmentImportError.unreadable }
         return url.standardizedFileURL
     }
 
     /// Decode a display-sized thumbnail, never the full-resolution photo.
     /// This synchronous operation is invoked from the detached thumbnail task.
-    static func photoThumbnail(at url: URL, maximumPixelDimension: Int = 192) throws -> CGImage {
-        let url = try validatedURL(url)
+    static func photoThumbnail(at url: URL, maximumPixelDimension: Int = 192,
+                               access: ComposerMediaPreviewAccess? = nil) throws -> CGImage {
+        let url = try validatedURL(url, access: access)
         guard let source = CGImageSourceCreateWithURL(
             url as CFURL,
             [kCGImageSourceShouldCache: false] as CFDictionary
@@ -43,15 +45,18 @@ enum SelectedAttachmentPreview {
         guard let image = CGImageSourceCreateThumbnailAtIndex(
             source, 0, options as CFDictionary
         ) else { throw AttachmentImportError.unreadable }
+        _ = try validatedURL(url, access: access)
         return image
     }
 
-    static func videoThumbnail(at url: URL) async throws -> CGImage {
-        let url = try validatedURL(url)
+    static func videoThumbnail(at url: URL, access: ComposerMediaPreviewAccess? = nil) async throws -> CGImage {
+        let url = try validatedURL(url, access: access)
         let generation = VideoThumbnailGeneration(url: url)
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            return try await generation.image()
+            let image = try await generation.image()
+            _ = try validatedURL(url, access: access)
+            return image
         } onCancel: {
             generation.cancel()
         }

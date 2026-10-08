@@ -10,7 +10,7 @@ struct FeedLibraryView: View {
     @Bindable var store: NexusFeedStore
     let onShare: @MainActor (String) -> Void
     @State private var collectionID: String?
-    @State private var posts: [FeedPost] = []
+    @State private var savedPosts: [FeedPost] = []
     @State private var loading = false
     @State private var sheet: FeedSheetRoute?
     @State private var showsCreate = false
@@ -18,13 +18,22 @@ struct FeedLibraryView: View {
     @State private var renaming: FeedCollection?
     @State private var deleting: FeedCollection?
     @State private var loadID = UUID()
+    @ScaledMetric(relativeTo: .subheadline) private var collectionTitleLineHeight = 21.0
+    @ScaledMetric(relativeTo: .caption) private var collectionCountLineHeight = 17.0
+
+    private var posts: [FeedPost] {
+        guard let collectionID else { return savedPosts }
+        guard let collection = store.collections.first(where: { $0.id == collectionID }) else { return [] }
+        let included = Set(collection.postIDs)
+        return savedPosts.filter { included.contains($0.id) }
+    }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                NexusFormBackground()
+                FeedFormBackground()
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         FeedSectionHeading(title: copy("То, к чему хочется вернуться", "Worth coming back to"), subtitle: copy("Сохраняйте публикации и собирайте свои подборки.", "Save posts and organize your own collections."))
                         collectionSelector
                         if let collection = store.collections.first(where: { $0.id == collectionID }) {
@@ -46,7 +55,7 @@ struct FeedLibraryView: View {
                                 .accessibilityIdentifier("feed-library-empty")
                         }
                         ForEach(posts) { post in
-                            FeedPostCardView(store: store, post: store.post(id: post.id) ?? post,
+                            FeedPostCardView(store: store, post: store.post(id: post.id) ?? post, isTimeline: true,
                                              open: { sheet = .post(post.id) }, author: { sheet = .author(post) }, share: onShare,
                                              report: { sheet = .report(post) }, collect: { sheet = .collect(post) },
                                              edit: { sheet = .edit(post) })
@@ -54,7 +63,6 @@ struct FeedLibraryView: View {
                                 Button(copy("Убрать из подборки", "Remove from collection"), systemImage: "folder.badge.minus") {
                                     Task {
                                         await store.perform(.setCollectionPost(collectionID: collectionID, postID: post.id, included: false))
-                                        loadID = UUID()
                                     }
                                 }.font(.subheadline).frame(minHeight: 48)
                             }
@@ -80,11 +88,19 @@ struct FeedLibraryView: View {
             }
             .task(id: loadID) {
                 loading = true
-                let loaded = await store.collectionPosts(collectionID)
+                // A single saved catalogue supplies both collection covers and
+                // the selected timeline; changing folders never starts N queries.
+                let loaded = await store.collectionPosts(nil)
                 guard !Task.isCancelled else { return }
-                posts = loaded; loading = false
+                savedPosts = loaded; loading = false
+                if let collectionID, !store.collections.contains(where: { $0.id == collectionID }) {
+                    self.collectionID = nil
+                }
             }
             .onChange(of: store.contentRevision) { _, _ in loadID = UUID() }
+            .onChange(of: store.isRevoked) { _, revoked in
+                if revoked { savedPosts = []; collectionID = nil; loading = false }
+            }
             .alert(copy("Новая подборка", "New collection"), isPresented: $showsCreate) {
                 TextField(copy("Название", "Name"), text: $collectionName)
                 Button(copy("Отмена", "Cancel"), role: .cancel) {}
@@ -105,7 +121,7 @@ struct FeedLibraryView: View {
                     guard let value = deleting else { return }
                     Task {
                         await store.perform(.deleteCollection(id: value.id))
-                        if store.errorMessage == nil { collectionID = nil; loadID = UUID() }
+                        if store.errorMessage == nil { collectionID = nil }
                         deleting = nil
                     }
                 }
@@ -116,19 +132,80 @@ struct FeedLibraryView: View {
     }
 
     private var collectionSelector: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                FeedPillButton(title: copy("Все сохранённые", "All saved posts"), symbol: "bookmark", isSelected: collectionID == nil) {
-                    collectionID = nil; loadID = UUID()
-                }
+        let savedByID = Dictionary(uniqueKeysWithValues: savedPosts.map { ($0.id, $0) })
+        return ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 12) {
+                collectionButton(id: nil, name: copy("Все сохранённые", "All saved posts"),
+                                 count: savedPosts.count, cover: savedPosts.first)
                 ForEach(store.collections) { collection in
-                    FeedPillButton(title: collection.name, symbol: "folder", isSelected: collectionID == collection.id) {
-                        collectionID = collection.id; loadID = UUID()
+                    let visible = collection.postIDs.reversed().compactMap { savedByID[$0] }
+                    collectionButton(id: collection.id, name: collection.name,
+                                     count: visible.count, cover: visible.first)
+                }
+            }.padding(.vertical, 2)
+        }
+        .frame(height: 90 + collectionTitleLineHeight * 2 + collectionCountLineHeight + 18)
+        .scrollIndicators(.hidden)
+        .accessibilityIdentifier("feed-library-collections")
+    }
+
+    private func collectionButton(id: String?, name: String, count: Int, cover: FeedPost?) -> some View {
+        let selected = collectionID == id
+        return Button { collectionID = id } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                collectionCover(cover)
+                    .frame(width: 148, height: 90).clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(selected ? NexusColor.electricBlue : Color.primary.opacity(0.07), lineWidth: selected ? 2 : 0.5)
                     }
+                Text(name).font(.subheadline.weight(selected ? .semibold : .medium))
+                    .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                Text(copy("Публикаций: \(count)", "Posts: \(count)"))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            .frame(width: 148, alignment: .topLeading).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+        .accessibilityValue(copy("Публикаций: \(count)", "Posts: \(count)"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id.map { "feed-library-collection-" + $0 } ?? "feed-library-all")
+    }
+
+    @ViewBuilder
+    private func collectionCover(_ post: FeedPost?) -> some View {
+        if let photo = post?.media.first(where: { $0.kind == .photo }) {
+            // The tile resolves only a validated file owned by this account.
+            FeedMediaTileView(store: store, media: photo, maximumPixelSize: 480)
+        } else {
+            ZStack(alignment: .topLeading) {
+                Color.primary.opacity(0.045)
+                if let post {
+                    let excerpt = !post.title.isEmpty ? post.title : !post.body.isEmpty ? post.body : post.poll?.question ?? ""
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let media = post.media.first {
+                            Image(systemName: media.kind == .video ? "play.rectangle" : "waveform")
+                                .font(.title3).foregroundStyle(.secondary)
+                        } else if post.poll != nil {
+                            Image(systemName: "chart.bar.xaxis").font(.title3).foregroundStyle(.secondary)
+                        }
+                        if !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            FeedFormattedText(text: excerpt).font(.caption).lineLimit(3).foregroundStyle(.secondary)
+                        } else if post.media.isEmpty && post.poll == nil {
+                            Image(systemName: "folder").font(.title2).foregroundStyle(.secondary)
+                        }
+                    }.padding(12)
+                } else {
+                    Image(systemName: "folder").font(.title2).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-        }.scrollIndicators(.hidden)
+        }
     }
+
 }
 
 struct FeedCollectionPickerView: View {
@@ -143,49 +220,54 @@ struct FeedCollectionPickerView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                NexusFormBackground()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        FeedSectionHeading(title: copy("Сохранить в подборку", "Save to collection"), subtitle: post.title.isEmpty ? String(post.body.prefix(100)) : post.title)
+            Form {
+                if !store.collections.isEmpty {
+                    Section {
                         ForEach(store.collections) { collection in
                             let included = collection.postIDs.contains(post.id)
                             Button {
                                 Task { await store.perform(.setCollectionPost(collectionID: collection.id, postID: post.id, included: !included)) }
                             } label: {
-                                NexusLiquidPanel(cornerRadius: 20) {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "folder").foregroundStyle(NexusColor.electricBlue)
-                                        Text(collection.name).frame(maxWidth: .infinity, alignment: .leading)
-                                        Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(included ? NexusColor.electricBlue : Color.secondary)
-                                    }.padding(16).frame(minHeight: 56).contentShape(Rectangle())
-                                }
+                                HStack(spacing: 12) {
+                                    Image(systemName: "folder").foregroundStyle(.secondary)
+                                    Text(collection.name).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading)
+                                    Image(systemName: included ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 22)).foregroundStyle(included ? Color.primary : .secondary)
+                                        .accessibilityHidden(true)
+                                }.frame(minHeight: 36).contentShape(Rectangle())
                             }
-                            .buttonStyle(NexusLiquidPressStyle())
+                            .buttonStyle(.plain)
                             .accessibilityAddTraits(included ? .isSelected : [])
                             .disabled(store.isWorking)
                             .accessibilityIdentifier("feed-collection-row-\(collection.id)")
                         }
-                        NexusLiquidPanel(cornerRadius: 20) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                TextField(copy("Название новой подборки", "New collection name"), text: $name).frame(minHeight: 48)
-                                    .accessibilityIdentifier("feed-collection-name")
-                                FeedPillButton(title: copy("Создать подборку", "Create collection"), symbol: "plus", identifier: "feed-collection-create") {
-                                    let submitted = name
-                                    Task {
-                                        await store.perform(.createCollection(name: submitted))
-                                        if store.errorMessage == nil && name == submitted { name = "" }
-                                    }
-                                }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 60 || store.isWorking)
-                            }.padding(16)
+                    } footer: {
+                        Text(post.title.isEmpty ? String(post.body.prefix(100)) : post.title)
+                    }
+                }
+                Section {
+                    TextField(copy("Название новой подборки", "New collection name"), text: $name).frame(minHeight: 32)
+                        .accessibilityIdentifier("feed-collection-name")
+                    Button {
+                        let submitted = name
+                        Task {
+                            await store.perform(.createCollection(name: submitted))
+                            if store.errorMessage == nil && name == submitted { name = "" }
                         }
-                        if let error = store.errorMessage {
-                            NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-collection-error")
-                        }
-                    }.frame(maxWidth: 640).frame(maxWidth: .infinity).padding(16)
-                }.scrollDismissesKeyboard(.interactively)
+                    } label: {
+                        Label(copy("Создать подборку", "Create collection"), systemImage: "plus")
+                            .frame(minHeight: 32)
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 60 || store.isWorking)
+                    .accessibilityIdentifier("feed-collection-create")
+                }
+                if let error = store.errorMessage {
+                    Section {
+                        NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-collection-error")
+                    }
+                }
             }
+            .feedFormStyle()
             .navigationTitle(copy("Подборки", "Collections")).feedInlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) {
                 Button(copy("Готово", "Done")) { dismiss() }.accessibilityIdentifier("feed-collection-done")

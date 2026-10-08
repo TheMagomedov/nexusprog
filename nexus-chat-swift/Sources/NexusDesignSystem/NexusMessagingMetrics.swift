@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Conversation geometry exported from the structured Figma handoff.
+/// Nexus conversation geometry, refined against the local Telegram reference.
+/// Header and composer follow its compact native spacing; wallpaper and symbols
+/// remain from the Nexus Figma handoff.
 ///
 /// Sources:
 /// - screen `6802:19987` (`Chats - Personal`, 402 x 874)
@@ -18,32 +20,32 @@ public enum NexusConversationMetric {
     public static let toolbarContentHeight: CGFloat = 44
     /// Extra breathing room also contains the visual bloom rendered by
     /// Liquid Glass, so the apparent edge of an orb never touches the screen.
-    public static let toolbarHorizontalInset: CGFloat = 42
+    public static let toolbarHorizontalInset: CGFloat = 16
     public static let toolbarTopInset: CGFloat = 4
     public static let toolbarBottomInset: CGFloat = 10
     public static let toolbarControlSize: CGFloat = 44
     public static let toolbarAvatarSize: CGFloat = 38
-    public static let toolbarTitleMaximumWidth: CGFloat = 190
+    public static let toolbarTitleMaximumWidth: CGFloat = 240
     public static let toolbarTitleSideClearance: CGFloat = 12
-    public static let toolbarTitleHorizontalInset: CGFloat = 16
-    public static let toolbarTitleVerticalInset: CGFloat = 6
-    public static let toolbarTitleSize: CGFloat = 15
-    public static let toolbarTitleLineHeight: CGFloat = 18
-    public static let toolbarSubtitleSize: CGFloat = 12
-    public static let toolbarSubtitleLineHeight: CGFloat = 14
+    public static let toolbarTitleHorizontalInset: CGFloat = 12
+    public static let toolbarTitleVerticalInset: CGFloat = 4
+    public static let toolbarTitleSize: CGFloat = 17
+    public static let toolbarTitleLineHeight: CGFloat = 20
+    public static let toolbarSubtitleSize: CGFloat = 13
+    public static let toolbarSubtitleLineHeight: CGFloat = 16
 
     /// Full Figma height includes its 28 pt home-indicator region.
-    public static let writeBarHeight: CGFloat = 74
-    public static let writeBarContentHeight: CGFloat = 42
+    public static let writeBarHeight: CGFloat = 72
+    public static let writeBarContentHeight: CGFloat = 40
     /// Reserve space outside the controls' touch frames for native glass and
     /// the recording halo without narrowing the central field unnecessarily.
-    public static let writeBarHorizontalInset: CGFloat = 16
+    public static let writeBarHorizontalInset: CGFloat = 8
     public static let writeBarTopInset: CGFloat = 4
     public static let writeBarBottomInset: CGFloat = 28
     public static let writeBarSpacing: CGFloat = 6
     public static let writeBarAccessorySpacing: CGFloat = 5
-    public static let writeBarControlSize: CGFloat = 42
-    public static let writeBarFieldRadius: CGFloat = 21
+    public static let writeBarControlSize: CGFloat = 40
+    public static let writeBarFieldRadius: CGFloat = 20
     /// Asymmetric insets keep the single-line placeholder optically centered.
     /// SF Pro's baseline otherwise reads about two points too low in the
     /// bottom-aligned composer used for multiline messages.
@@ -67,9 +69,7 @@ public enum NexusConversationMetric {
     public static let attachmentHeaderHeight: CGFloat = 62
     public static let attachmentActionHeight: CGFloat = 96
 
-    /// Keeps bubble tails, strokes and shadows visibly clear of the viewport.
-    /// Twelve points are still compact, but prevent personal-chat bubbles from
-    /// appearing glued to either screen edge.
+    /// Compact outer gutter; the bubble shape accounts for its own tail.
     public static let messageHorizontalInset =
         NexusMessageMetrics.screenEdgeInset
     /// Keeps a regular bubble close to 77% of a 390 pt iPhone viewport.
@@ -79,9 +79,9 @@ public enum NexusConversationMetric {
         NexusMessageMetrics.maximumBubbleWidth
     public static let messageOppositeSideMinimumInset: CGFloat = 56
     public static let messageBubbleSpacing: CGFloat = 3
-    /// Compensates for the bubble's content gutter painting outside the
-    /// width reported by SwiftUI's stack measurement.
-    public static let messageRegularSurfaceEdgeOffset: CGFloat = 12
+    /// The capped layout includes content padding in its bounds; no extra
+    /// optical translation is needed after applying the outer gutter.
+    public static let messageRegularSurfaceEdgeOffset: CGFloat = 0
     public static let messageContentHorizontalInset =
         NexusMessageMetrics.contentHorizontalPadding
     public static let messageContentTopInset =
@@ -118,7 +118,7 @@ public enum NexusConversationTypography {
     )
     public static let toolbarSubtitle = Font.system(
         size: NexusConversationMetric.toolbarSubtitleSize,
-        weight: .medium
+        weight: .regular
     )
     public static let message = Font.body
     public static let metadata = Font.caption2

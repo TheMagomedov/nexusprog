@@ -144,14 +144,39 @@ protocol AudioPlaybackAudioSessionManaging: AnyObject {
 @MainActor
 final class SystemAudioPlaybackAudioSession: AudioPlaybackAudioSessionManaging {
     private var ownsActivation = false
+#if os(iOS)
+    private var isVoice = false
+    private var configuredCategory: AVAudioSession.Category?
+    private var configuredMode: AVAudioSession.Mode?
+    private var configuredOptions: AVAudioSession.CategoryOptions = []
+    private var activationGeneration: UInt64 = 0
+    private var routeObserver: NSObjectProtocol?
+    private lazy var proximity = VoicePlaybackProximityController(
+        monitor: DeviceVoicePlaybackProximityMonitor()
+    ) { [weak self] near in self?.applyProximity(near: near) ?? false }
+#endif
+
+    isolated deinit { deactivate() }
 
     func activate(isVoice: Bool) throws {
 #if os(iOS)
         guard !ownsActivation else { return }
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: isVoice ? .spokenAudio : .default)
+        try configure(session, category: .playback, mode: isVoice ? .spokenAudio : .default)
         try session.setActive(true)
         ownsActivation = true
+        self.isVoice = isVoice
+        activationGeneration &+= 1
+        let expectedGeneration = activationGeneration
+        routeObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.activationGeneration == expectedGeneration else { return }
+                self.updateProximity()
+            }
+        }
+        updateProximity()
 #endif
     }
 
@@ -159,11 +184,69 @@ final class SystemAudioPlaybackAudioSession: AudioPlaybackAudioSessionManaging {
 #if os(iOS)
         guard ownsActivation else { return }
         ownsActivation = false
+        activationGeneration &+= 1
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
+        routeObserver = nil
+        proximity.stop()
         let session = AVAudioSession.sharedInstance()
         // An interruption can already have handed ownership to a call or
         // recorder. Do not deactivate their playAndRecord session afterwards.
-        guard session.category == .playback else { return }
+        guard ownsConfiguration(session) else { return }
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        configuredCategory = nil
+        configuredMode = nil
 #endif
     }
+
+#if os(iOS)
+    private func configure(
+        _ session: AVAudioSession, category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions = []
+    ) throws {
+        try session.setCategory(category, mode: mode, options: options)
+        configuredCategory = category
+        configuredMode = mode
+        configuredOptions = options
+    }
+
+    private func ownsConfiguration(_ session: AVAudioSession) -> Bool {
+        session.category == configuredCategory && session.mode == configuredMode
+            && session.categoryOptions == configuredOptions
+    }
+
+    private func output(_ session: AVAudioSession) -> VoicePlaybackProximityController.Output {
+        let ports = session.currentRoute.outputs.map(\.portType)
+        guard !ports.isEmpty else { return .unavailable }
+        if ports.allSatisfy({ $0 == .builtInSpeaker }) { return .speaker }
+        if ports.allSatisfy({ $0 == .builtInReceiver }) { return .receiver }
+        return .external
+    }
+
+    private func updateProximity() {
+        let session = AVAudioSession.sharedInstance()
+        proximity.update(isVoice: isVoice,
+                         isPlaying: ownsActivation && ownsConfiguration(session),
+                         output: output(session))
+    }
+
+    private func applyProximity(near: Bool) -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        guard ownsActivation, isVoice, ownsConfiguration(session),
+              output(session) == .speaker || output(session) == .receiver else { return false }
+        do {
+            if near {
+                // Receiver routing does not start an input or request access
+                // to the microphone. Permit headsets if one connects while
+                // the phone is near; never override an external route.
+                try configure(session, category: .playAndRecord, mode: .default,
+                              options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+            } else {
+                try configure(session, category: .playback, mode: .spokenAudio)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+#endif
 }

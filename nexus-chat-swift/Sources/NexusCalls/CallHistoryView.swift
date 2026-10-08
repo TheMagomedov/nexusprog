@@ -4,6 +4,7 @@ import SwiftUI
 public struct CallHistoryView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.locale) private var locale
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var searchText = ""
   private let onCloseSearch: (() -> Void)?
   @Bindable private var store: CallHistoryStore
@@ -26,24 +27,27 @@ public struct CallHistoryView: View {
   public var body: some View {
     List {
       Section {
-        Picker(copy("История", "History"), selection: filterSelection) {
-          ForEach(CallHistoryStore.Filter.allCases) { filter in
-            Text(filter == .all ? copy("Все", "All") : copy("Пропущенные", "Missed")).tag(filter)
-          }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .nexusEntrance(offset: 8)
-        .accessibilityLabel(copy("Фильтр истории звонков", "Call history filter"))
+        historyFilter
       }
       .listRowBackground(Color.clear)
       .listRowSeparator(.hidden)
 
       Section {
         content
+      } header: {
+        if !visibleRecords.isEmpty {
+          Text(store.filter == .missed ? copy("Пропущенные звонки", "Missed calls") : copy("Недавние звонки", "Recent calls"))
+            .textCase(nil)
+        }
       }
     }
-    .listStyle(.plain)
+    #if os(iOS)
+    .listStyle(.insetGrouped)
+    #else
+    .listStyle(.inset)
+    #endif
+    .scrollContentBackground(.hidden)
+    .background { NexusFormBackground() }
     .nexusSoftScrollEdges()
     .animation(
       NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
@@ -78,7 +82,8 @@ public struct CallHistoryView: View {
                 .tint(NexusColor.loadingIndicator)
                 .transition(.opacity)
             } else {
-              Image(systemName: "ellipsis.circle")
+              Image(systemName: "ellipsis")
+                .font(.system(size: 20, weight: .medium))
                 .transition(
                   reduceMotion
                     ? .opacity
@@ -142,6 +147,35 @@ public struct CallHistoryView: View {
       store.start()
       await store.waitForCurrentOperation()
     }
+  }
+
+  private var historyFilter: some View {
+    let layout = dynamicTypeSize.isAccessibilitySize
+      ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+    return layout {
+      ForEach(CallHistoryStore.Filter.allCases) { filter in
+        Button { filterSelection.wrappedValue = filter } label: {
+          Text(filter == .all ? copy("Все", "All") : copy("Пропущенные", "Missed"))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(store.filter == filter ? NexusColor.electricBlue : NexusColor.textSecondary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.horizontal, 10)
+            .background {
+              if store.filter == filter {
+                RoundedRectangle(cornerRadius: 18).fill(NexusColor.electricBlue.opacity(0.10))
+              }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 18))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(store.filter == filter ? .isSelected : [])
+        .accessibilityIdentifier(filter == .all ? "calls-filter-all" : "calls-filter-missed")
+      }
+    }
+    .padding(4)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(copy("Фильтр истории звонков", "Call history filter"))
+    .accessibilityIdentifier("calls-history-filter")
   }
 
   @ViewBuilder
@@ -229,10 +263,10 @@ public struct CallHistoryView: View {
           }
           .listRowInsets(
             EdgeInsets(
-              top: 0,
-              leading: 12,
-              bottom: 0,
-              trailing: 12
+              top: 6,
+              leading: 14,
+              bottom: 6,
+              trailing: 14
             )
           )
           .listRowSeparatorTint(callHistorySeparatorColor)
@@ -364,15 +398,15 @@ private struct CallHistoryRow: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       Image(systemName: record.media == .video ? "video.fill" : "phone.fill")
-        .font(.body.weight(.medium))
-        .foregroundStyle(Color.primary)
+        .font(.system(size: 19, weight: .medium))
+        .foregroundStyle(NexusColor.electricBlue)
         .frame(
           width: NexusControlMetric.minimumTouch,
           height: NexusControlMetric.minimumTouch
         )
         .accessibilityHidden(true)
     }
-    .frame(minHeight: 54)
+    .frame(minHeight: 60)
     .accessibilityElement(children: .combine)
     .accessibilityLabel(accessibilityLabel)
     .accessibilityHint(

@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import Dispatch
 import Foundation
+import NexusDesignSystem
 import Observation
 
 struct RecordedVideoNoteDraft: Sendable {
@@ -19,6 +20,16 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     private(set) var errorMessage: String?
     private(set) var captureSession: AVCaptureSession?
     private(set) var completedDraft: RecordedVideoNoteDraft?
+    private(set) var preferredCameraPosition = VideoNoteCameraPosition.front
+    private(set) var activeCameraPosition: VideoNoteCameraPosition?
+    private(set) var zoomFactor: CGFloat = 1
+    private(set) var supportedZoomRange: ClosedRange<CGFloat> = 1...1
+
+    var availableCameraPositions: [VideoNoteCameraPosition] {
+        VideoNoteCameraPosition.allCases.filter { Self.camera(at: $0) != nil }
+    }
+    var canSelectCamera: Bool { !isPreparing && !isRecording }
+    var canAdjustZoom: Bool { isRecording && supportedZoomRange.upperBound > supportedZoomRange.lowerBound }
 
     @ObservationIgnored private var movieOutput: AVCaptureMovieFileOutput?
     @ObservationIgnored private var rotationCoordinator:
@@ -29,20 +40,72 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     @ObservationIgnored private var finishContinuation:
         CheckedContinuation<RecordedVideoNoteDraft?, Never>?
     @ObservationIgnored private var startGeneration: UInt64 = 0
+    @ObservationIgnored private var activeCamera: AVCaptureDevice?
+    @ObservationIgnored private var interruptionTask: Task<Void, Never>?
+    @ObservationIgnored private var lastRecordedDuration: TimeInterval = 0
+    @ObservationIgnored private var audioFocus: NexusAudioFocusCoordinator?
+    @ObservationIgnored private let focusToken = NexusAudioFocusCoordinator.Token()
+    @ObservationIgnored private var ownsAudioSession = false
+    @ObservationIgnored private let permissionRequest: (@MainActor (AVMediaType) async -> Bool)?
 
     let maximumDurationSeconds = 60
 
-    func start() async {
+    init(requestAccess: (@MainActor (AVMediaType) async -> Bool)? = nil) {
+        permissionRequest = requestAccess
+        super.init()
+    }
+
+    isolated deinit {
+        cancel()
+        // A weak delegate cannot complete cleanup after its owner disappears.
+        cleanup(deleteFile: true)
+        finishContinuation?.resume(returning: nil)
+    }
+
+    /// Changing capture input while MovieFileOutput writes stops its file.
+    /// Selection is deliberately limited to the next recording.
+    @discardableResult
+    func selectCamera(_ position: VideoNoteCameraPosition) -> Bool {
+        guard canSelectCamera, availableCameraPositions.contains(position) else { return false }
+        preferredCameraPosition = position
+        return true
+    }
+
+    @discardableResult
+    func setZoomFactor(_ proposed: CGFloat) -> Bool {
+        #if os(iOS)
+        guard isRecording, let camera = activeCamera else { return false }
+        do {
+            try camera.lockForConfiguration()
+            defer { camera.unlockForConfiguration() }
+            // Read the current hardware limits under the configuration lock;
+            // format/OS camera settings can change them after capture starts.
+            guard let range = VideoNoteZoomPolicy.allowedRange(minimum: camera.minAvailableVideoZoomFactor, maximum: camera.maxAvailableVideoZoomFactor),
+                  let factor = VideoNoteZoomPolicy.clamped(proposed, to: range) else { return false }
+            camera.videoZoomFactor = factor
+            supportedZoomRange = range
+            zoomFactor = camera.videoZoomFactor
+            return true
+        } catch { return false }
+        #else
+        return false
+        #endif
+    }
+
+    func start(audioFocus: NexusAudioFocusCoordinator? = nil) async {
         guard !isPreparing, !isRecording else { return }
+        discardCompletedDraft()
         startGeneration &+= 1
         let generation = startGeneration
         isPreparing = true
         errorMessage = nil
-        completedDraft = nil
         discardAfterRecording = false
+        self.audioFocus = audioFocus
+        audioFocus?.activate(focusToken) { [weak self] in self?.preserveInterruptedRecording() }
         defer {
             if generation == startGeneration {
                 isPreparing = false
+                if !isRecording { releaseAudioOwnership() }
             }
         }
 
@@ -60,9 +123,16 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
         }
 
         do {
+            try activateAudioSession()
             let configured = try makeSession()
             captureSession = configured.session
             movieOutput = configured.output
+            activeCamera = configured.camera
+            activeCameraPosition = configured.camera.position == .back ? .back : .front
+            #if os(iOS)
+            supportedZoomRange = VideoNoteZoomPolicy.allowedRange(minimum: configured.camera.minAvailableVideoZoomFactor, maximum: configured.camera.maxAvailableVideoZoomFactor) ?? 1...1
+            zoomFactor = configured.camera.videoZoomFactor
+            #endif
             let session = configured.session
             await VideoNoteCaptureSessionExecutor.start(session)
             guard generation == startGeneration, !Task.isCancelled else {
@@ -85,8 +155,10 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
             configured.output.startRecording(to: target, recordingDelegate: self)
             recordingStartedAt = .now
             elapsedSeconds = 0
+            lastRecordedDuration = 0
             isRecording = true
             startElapsedTimer()
+            observeInterruptions(session)
         } catch is CancellationError {
             cleanup(deleteFile: true)
         } catch {
@@ -96,7 +168,7 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     }
 
     func finish() async -> RecordedVideoNoteDraft? {
-        guard isRecording, let movieOutput else { return nil }
+        guard isRecording, finishContinuation == nil, let movieOutput else { return nil }
         return await withCheckedContinuation { continuation in
             finishContinuation = continuation
             movieOutput.stopRecording()
@@ -106,11 +178,25 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     func cancel() {
         startGeneration &+= 1
         discardAfterRecording = true
+        discardCompletedDraft()
         if isRecording, let movieOutput {
             movieOutput.stopRecording()
         } else {
             finishContinuation?.resume(returning: nil)
             finishContinuation = nil
+            cleanup(deleteFile: true)
+        }
+    }
+
+    /// System interruption preserves a successfully finalized file for review;
+    /// explicit close/logout still uses cancel() and deletes pending media.
+    func preserveInterruptedRecording() {
+        if isRecording, let movieOutput {
+            errorMessage = "Запись видеокружка была прервана"
+            movieOutput.stopRecording()
+            if let session = captureSession { VideoNoteCaptureSessionExecutor.scheduleStop(session) }
+        } else {
+            startGeneration &+= 1
             cleanup(deleteFile: true)
         }
     }
@@ -126,45 +212,37 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
         from connections: [AVCaptureConnection],
         error: (any Error)?
     ) {
-        _ = output
         _ = connections
         let successful = Self.recordingFinishedSuccessfully(error)
+        let duration = CMTimeGetSeconds(output.recordedDuration)
         Task { @MainActor [weak self] in
             self?.recordingDidFinish(
                 url: outputFileURL,
-                successful: successful
+                successful: successful,
+                encodedDuration: duration
             )
         }
     }
 
-    private func recordingDidFinish(url: URL, successful: Bool) {
-        let duration = max(
-            1,
-            min(
-                maximumDurationSeconds,
-                Int(ceil(
-                    recordingStartedAt.map {
-                        Date.now.timeIntervalSince($0)
-                    } ?? 0
-                ))
-            )
-        )
-        let shouldKeep = successful
+    private func recordingDidFinish(url: URL, successful: Bool, encodedDuration: TimeInterval) {
+        guard url.standardizedFileURL == fileURL?.standardizedFileURL else { return }
+        let measuredDuration = encodedDuration.isFinite ? max(encodedDuration, lastRecordedDuration) : lastRecordedDuration
+        let duration = VideoNoteRecordingResultPolicy.usableDuration(measuredDuration, bytes: AttachmentDraftStager.fileByteCount(url), maximumBytes: MessagingAttachmentLimits.maximumUploadBytes)
+        var shouldKeep = successful
             && !discardAfterRecording
+            && duration != nil
             && FileManager.default.fileExists(atPath: url.path)
-            && AttachmentDraftStager.fileByteCount(url) > 0
         if shouldKeep {
-            try? AttachmentDraftStager.applyCompleteFileProtection(
-                toOwnedFile: url
-            )
+            do { try AttachmentDraftStager.applyCompleteFileProtection(toOwnedFile: url) }
+            catch { shouldKeep = false }
         }
         let draft = shouldKeep
             ? RecordedVideoNoteDraft(
                 fileURL: url,
-                durationSeconds: duration
+                durationSeconds: duration ?? 1
             )
             : nil
-        if !successful && !discardAfterRecording {
+        if !shouldKeep && !discardAfterRecording {
             errorMessage = "Запись видеокружка была прервана"
         }
         cleanup(deleteFile: !shouldKeep)
@@ -182,15 +260,15 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
         camera: AVCaptureDevice
     ) {
         let session = AVCaptureSession()
+        #if os(iOS)
+        session.automaticallyConfiguresApplicationAudioSession = false
+        #endif
         session.beginConfiguration()
         session.sessionPreset = .high
         defer { session.commitConfiguration() }
 
-        guard let camera = AVCaptureDevice.default(
-            .builtInWideAngleCamera,
-            for: .video,
-            position: .front
-        ) ?? AVCaptureDevice.default(for: .video) else {
+        guard let camera = Self.camera(at: preferredCameraPosition)
+            ?? AVCaptureDevice.default(for: .video) else {
             throw VideoNoteRecorderError.cameraUnavailable
         }
         let cameraInput = try AVCaptureDeviceInput(device: camera)
@@ -254,15 +332,9 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
                 guard let self, self.isRecording else { return }
-                let elapsed = min(
-                    Double(self.maximumDurationSeconds),
-                    max(
-                        0,
-                        Date.now.timeIntervalSince(
-                            self.recordingStartedAt ?? .now
-                        )
-                    )
-                )
+                let measured = self.movieOutput.map { CMTimeGetSeconds($0.recordedDuration) } ?? 0
+                if measured.isFinite, measured >= 0 { self.lastRecordedDuration = max(self.lastRecordedDuration, measured) }
+                let elapsed = min(Double(self.maximumDurationSeconds), self.lastRecordedDuration)
                 let seconds = Int(elapsed)
                 if seconds != self.elapsedSeconds {
                     self.elapsedSeconds = seconds
@@ -272,6 +344,7 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     }
 
     private func requestAccess(for mediaType: AVMediaType) async -> Bool {
+        if let permissionRequest { return await permissionRequest(mediaType) }
         switch AVCaptureDevice.authorizationStatus(for: mediaType) {
         case .authorized:
             return true
@@ -285,16 +358,23 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
     }
 
     private func cleanup(deleteFile: Bool) {
+        interruptionTask?.cancel()
+        interruptionTask = nil
         meterTask?.cancel()
         meterTask = nil
         let session = captureSession
         captureSession = nil
         movieOutput = nil
         rotationCoordinator = nil
+        activeCamera = nil
+        activeCameraPosition = nil
+        zoomFactor = 1
+        supportedZoomRange = 1...1
         isPreparing = false
         isRecording = false
         recordingStartedAt = nil
         elapsedSeconds = 0
+        lastRecordedDuration = 0
         discardAfterRecording = false
         if deleteFile, let fileURL {
             AttachmentDraftStager.discardOwnedFile(at: fileURL)
@@ -303,6 +383,53 @@ final class NativeVideoNoteRecorder: NSObject, AVCaptureFileOutputRecordingDeleg
         if let session {
             VideoNoteCaptureSessionExecutor.scheduleStop(session)
         }
+        releaseAudioOwnership()
+    }
+
+    private func discardCompletedDraft() {
+        if let completedDraft { AttachmentDraftStager.discardOwnedFile(at: completedDraft.fileURL) }
+        completedDraft = nil
+    }
+
+    private func observeInterruptions(_ session: AVCaptureSession) {
+        #if os(iOS)
+        interruptionTask = Task<Void, Never> { [weak self, weak session] in
+            for await _ in NotificationCenter.default.notifications(named: AVCaptureSession.wasInterruptedNotification, object: session) {
+                guard !Task.isCancelled, let self, let session,
+                      self.captureSession === session, self.isRecording else { return }
+                self.preserveInterruptedRecording()
+                return
+            }
+        }
+        #endif
+    }
+
+    private func activateAudioSession() throws {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .videoRecording, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setActive(true)
+        ownsAudioSession = true
+        #endif
+    }
+
+    private func releaseAudioOwnership() {
+        let stillHasFocus = audioFocus == nil || audioFocus?.activeToken == focusToken
+        audioFocus?.deactivate(focusToken)
+        audioFocus = nil
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        if ownsAudioSession, stillHasFocus,
+           session.category == .playAndRecord, session.mode == .videoRecording,
+           session.categoryOptions == [.defaultToSpeaker, .allowBluetoothHFP] {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        #endif
+        ownsAudioSession = false
+    }
+
+    private static func camera(at position: VideoNoteCameraPosition) -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position == .front ? .front : .back)
     }
 
     nonisolated private static func recordingFinishedSuccessfully(

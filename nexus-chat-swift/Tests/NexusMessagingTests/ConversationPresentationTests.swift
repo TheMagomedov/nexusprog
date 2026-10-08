@@ -82,12 +82,12 @@ struct ConversationPresentationTests {
         let nearby = message(
             sender: "peer",
             outgoing: false,
-            createdAt: first.createdAt.addingTimeInterval(299)
+            createdAt: first.createdAt.addingTimeInterval(599)
         )
         let atBoundary = message(
             sender: "peer",
             outgoing: false,
-            createdAt: first.createdAt.addingTimeInterval(300)
+            createdAt: first.createdAt.addingTimeInterval(600)
         )
         let directionChanged = message(
             sender: "peer",

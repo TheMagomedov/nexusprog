@@ -16,6 +16,7 @@ import plistlib
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -290,6 +291,75 @@ def verify_privacy_manifests(app, bundle_id, source_root=None):
     return receipt
 
 
+def png_dimensions(path):
+    """Read IHDR without imaging dependencies, including Xcode's CgBI PNGs."""
+    with path.open("rb") as stream:
+        require(stream.read(8) == b"\x89PNG\r\n\x1a\n", f"Icon is not a PNG: {path.name}")
+        for _ in range(16):
+            header = stream.read(8)
+            require(len(header) == 8, f"Icon has no valid PNG IHDR: {path.name}")
+            length, kind = struct.unpack(">I4s", header)
+            if kind == b"IHDR":
+                require(length == 13, f"Icon has invalid PNG IHDR length: {path.name}")
+                data = stream.read(13)
+                require(len(data) == 13 and len(stream.read(4)) == 4, f"Icon has truncated PNG IHDR: {path.name}")
+                width, height = struct.unpack(">II", data[:8])
+                require(width > 0 and height > 0, f"Icon has invalid PNG dimensions: {path.name}")
+                return width, height
+            require(kind == b"CgBI" and length <= 1024, f"Icon has no valid PNG IHDR: {path.name}")
+            stream.seek(length + 4, 1)
+    raise ValueError(f"Icon has no PNG IHDR: {path.name}")
+
+
+def ipad_icon_resources(app, name):
+    require(isinstance(name, str) and bool(name) and Path(name).name == name and name not in (".", ".."),
+            "iPad CFBundleIconFiles must contain plain resource names.")
+    stem = name[:-4] if name.lower().endswith(".png") else name
+    # CFBundleIconFiles may omit the extension and scale/idiom suffix. An
+    # explicit suffix remains a constraint; iPhone-only resources never qualify.
+    match = re.fullmatch(r"(.+?)(@[123]x)?(~ipad)?", stem)
+    require(match is not None and "~iphone" not in stem, f"Invalid iPad icon reference: {name}")
+    base, scale, idiom = match.groups()
+    pattern = re.compile(re.escape(base) + (re.escape(scale) if scale else r"(?:@[123]x)?") +
+                         (re.escape(idiom) if idiom else r"(?:~ipad)?") + r"\.png", re.IGNORECASE)
+    return [path for path in app.iterdir() if path.is_file() and pattern.fullmatch(path.name)]
+
+
+def verify_delivery_resources(app, info):
+    description = info.get("NSLocationAlwaysAndWhenInUseUsageDescription")
+    require(isinstance(description, str) and bool(description.strip()),
+            "Missing nonempty NSLocationAlwaysAndWhenInUseUsageDescription.")
+    # AremacFS is the renamed SFCamera family; system fonts must be obtained via
+    # UIKit/CoreText, not embedded as distributable application resources.
+    apple_font_prefixes = ("aremacfs", "sfcamera", "sfpro", "sfcompact", "sfui", "sfmono", "sfns", "newyork")
+
+    def apple_font(name):
+        normalized = re.sub(r"[\s_-]", "", Path(name).name).casefold()
+        return normalized.startswith(apple_font_prefixes)
+
+    fonts = info.get("UIAppFonts", [])
+    require(isinstance(fonts, list) and all(isinstance(name, str) for name in fonts), "Invalid UIAppFonts declaration.")
+    require(not any(apple_font(name) for name in fonts), "UIAppFonts declares a bundled Apple system font.")
+    for path in app.rglob("*"):
+        if path.is_file() and path.suffix.casefold() in (".otf", ".ttf", ".ttc", ".woff", ".woff2"):
+            require(not apple_font(path.name), f"Forbidden bundled Apple system font: {path.relative_to(app)}")
+    icons = info.get("CFBundleIcons~ipad")
+    require(isinstance(icons, dict), "Missing iPad icon metadata.")
+    alternate = icons.get("CFBundleAlternateIcons", {})
+    require(isinstance(alternate, dict), "Invalid iPad alternate-icon metadata.")
+    for name, record in alternate.items():
+        require(isinstance(record, dict), f"Invalid iPad alternate-icon record: {name}")
+        files = record.get("CFBundleIconFiles")
+        require(isinstance(files, list) and bool(files), f"Missing iPad alternate-icon files: {name}")
+        dimensions = set()
+        for filename in files:
+            resources = ipad_icon_resources(app, filename)
+            require(bool(resources), f"Missing packaged iPad alternate-icon resource: {name}/{filename}")
+            dimensions.update(png_dimensions(path) for path in resources)
+        require({(152, 152), (167, 167)} <= dimensions,
+                f"iPad alternate icon {name} must package both 152x152 and 167x167 PNGs; found {sorted(dimensions)}.")
+
+
 def verify_app(app, args):
     require(app.is_dir() and app.suffix == ".app", "Expected a signed .app directory.")
     require(not any(app.rglob("*.appex")) and not (app / "Watch").exists(), "Preview must not embed extensions or Watch apps.")
@@ -297,6 +367,7 @@ def verify_app(app, args):
     info = plistlib.loads((app / "Info.plist").read_bytes())
     entitlements = plistlib.loads(capture(["codesign", "-d", "--entitlements", ":-", app]))
     validate_app_metadata(info, entitlements, args)
+    verify_delivery_resources(app, info)
     verify_privacy_manifests(app, args.bundle_id)
     embedded = read_profile(app / "embedded.mobileprovision")
     validate_profile(embedded, args.bundle_id, args.team_id, args.identity)
@@ -343,6 +414,9 @@ def assemble_archive(app, dsym_root, args, resolved, locations):
         destination = staging / "Products/Applications/Nexus.app"
         destination.parent.mkdir(parents=True)
         run(["ditto", app, destination])
+        # Bazel outputs can be read-only; Xcode must replace the embedded
+        # profile while exporting this staging copy. Preserve all other bits.
+        run(["chmod", "-R", "u+w", destination])
         for dsym in symbols:
             run(["ditto", dsym, staging / "dSYMs" / dsym.name])
         metadata = {"ArchiveVersion": 2, "CreationDate": datetime.now(timezone.utc).replace(tzinfo=None),

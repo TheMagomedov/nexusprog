@@ -106,3 +106,22 @@ results are recorded below only after completion.
   `.local/testflight/1.1.0-258/`; no credentials or signing assets are committed.
 - Apple reported that the uploaded package was processing. Final processing and
   tester-group availability still require confirmation in App Store Connect.
+
+### Apple delivery fixes — 1.1.0 (259)
+
+- Added opaque 76, 152 and 167 pixel iPad variants for WhiteFilledIcon, Premium,
+  PremiumBlack and PremiumTurbo. All twelve alternate icon records in the actual
+  signed archive now resolve both required 152 and 167 pixel PNGs (ITMS-90892).
+- Added `NSLocationAlwaysAndWhenInUseUsageDescription` and clarified the related
+  location descriptions (ITMS-90683). This does not enable server/location sharing
+  in the offline preview.
+- Removed both bundled AremacFS/SFCamera fonts and their registration
+  (ITMS-91198). The legacy camera now uses UIKit regular/semibold system fonts;
+  existing Swift lookups safely fall back to system fonts. Latin Modern remains.
+- The optimized device build completed in 33 seconds using 5,901 cached actions.
+  Signature, device/platform, dSYM and privacy checks passed. All 22 release
+  helper tests passed, including checks for these Apple delivery requirements
+  against Xcode-optimized CgBI PNGs. Exact source replay also passed.
+- Archive staging copies now retain owner-write permission for Xcode export;
+  immutable Bazel outputs remain untouched. Upload status is recorded after
+  Xcode confirms delivery.

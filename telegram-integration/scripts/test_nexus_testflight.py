@@ -6,9 +6,11 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 from pathlib import Path
 import plistlib
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
+import zlib
 
 import nexus_testflight as release
 
@@ -215,6 +217,78 @@ class DistributionBoundaryTests(unittest.TestCase):
                 manifest.write_bytes(plistlib.dumps(data))
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     release.verify_privacy_manifests(app, self.args.bundle_id, sources)
+
+    def delivery_fixture(self, root):
+        app = root / "Nexus.app"
+        app.mkdir()
+        info = {"NSLocationAlwaysAndWhenInUseUsageDescription": "Share a location when you choose to.",
+                "UIAppFonts": [], "CFBundleIcons~ipad": {"CFBundleAlternateIcons": {
+                    "Blue": {"CFBundleIconFiles": ["BlueIpad", "BlueLargeIpad.png"]},
+                    "Dark": {"CFBundleIconFiles": ["Dark-76@2x~ipad.png", "Dark-83.5@2x~ipad"]}}}}
+
+        def png(path, size, cgbi=False):
+            def chunk(kind, data):
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+            data = b"\x89PNG\r\n\x1a\n"
+            if cgbi:
+                data += chunk(b"CgBI", b"\x40\x00\x20\x02")
+            data += chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+            data += chunk(b"IDAT", zlib.compress((b"\x00" + b"\xff" * size * 4) * size))
+            path.write_bytes(data + chunk(b"IEND", b""))
+
+        png(app / "BlueIpad@2x.png", 152)
+        png(app / "BlueLargeIpad@2x.png", 167, cgbi=True)
+        png(app / "Dark-76@2x~ipad.png", 152)
+        png(app / "Dark-83.5@2x~ipad.png", 167)
+        return app, info
+
+    def test_delivery_resources_accepts_packaged_scale_extension_and_ipad_variants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app, info = self.delivery_fixture(Path(temporary))
+            release.verify_delivery_resources(app, info)
+            self.assertEqual(release.png_dimensions(app / "BlueLargeIpad@2x.png"), (167, 167))
+
+    def test_delivery_requires_nonempty_always_location_description(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app, info = self.delivery_fixture(Path(temporary))
+            for value in (None, "", " \n", 42):
+                info["NSLocationAlwaysAndWhenInUseUsageDescription"] = value
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "NSLocationAlwaysAndWhenInUseUsageDescription"):
+                    release.verify_delivery_resources(app, info)
+
+    def test_delivery_rejects_every_missing_or_wrong_size_alternate_icon(self):
+        for mutation in ("missing", "wrong_size", "iphone_only", "invalid_header"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as temporary:
+                app, info = self.delivery_fixture(Path(temporary))
+                target = app / "Dark-83.5@2x~ipad.png"
+                if mutation == "missing":
+                    target.unlink()
+                elif mutation == "wrong_size":
+                    target.write_bytes((app / "Dark-76@2x~ipad.png").read_bytes())
+                elif mutation == "iphone_only":
+                    target.rename(target.with_name("Dark-83.5@2x~iphone.png"))
+                else:
+                    target.write_bytes(b"not a png")
+                with self.assertRaises(ValueError):
+                    release.verify_delivery_resources(app, info)
+
+    def test_delivery_rejects_apple_fonts_even_in_nested_bundles(self):
+        for filename in ("AremacFS-Regular.otf", "SFCamera-Semibold.otf"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as temporary:
+                app, info = self.delivery_fixture(Path(temporary))
+                font = app / "Frameworks/Example.framework/Resources" / filename
+                font.parent.mkdir(parents=True)
+                font.write_bytes(b"font fixture")
+                with self.assertRaisesRegex(ValueError, "Forbidden bundled Apple system font"):
+                    release.verify_delivery_resources(app, info)
+
+    def test_delivery_rejects_apple_font_plist_entries_without_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app, info = self.delivery_fixture(Path(temporary))
+            for filename in ("AremacFS-Regular.otf", "SFCamera-Regular.otf", "SF-Pro.ttf"):
+                info["UIAppFonts"] = [filename]
+                with self.subTest(filename=filename), self.assertRaisesRegex(ValueError, "UIAppFonts"):
+                    release.verify_delivery_resources(app, info)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,71 @@
+name: Independent Rust core
+
+on:
+  push:
+    paths:
+      - "nexus-core/**"
+      - "nexus-migration/**"
+      - ".github/workflows/independent-rust-core-ci.yml"
+  pull_request:
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: independent-rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boundary-and-core:
+    name: Unchanged app boundary and independent Rust tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out checkpoint history without native dependencies
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+
+      - name: Install pinned host toolchain
+        run: rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+
+      - name: Test the boundary guard and verify the migration
+        env:
+          RUSTUP_TOOLCHAIN: 1.97.0
+        run: |
+          python3 -m unittest discover -s nexus-migration -p test_boundary.py
+          python3 nexus-migration/check_boundary.py
+          python3 nexus-migration/render_catalogue.py --check
+
+      - name: Format, lint and test without dependency downloads
+        env:
+          CARGO_TERM_COLOR: always
+        run: |
+          cargo +1.97.0 fmt --manifest-path nexus-core/Cargo.toml --all -- --check
+          cargo +1.97.0 clippy --manifest-path nexus-core/Cargo.toml --locked --offline --all-targets -- -D warnings
+          cargo +1.97.0 test --manifest-path nexus-core/Cargo.toml --locked --offline --all-targets
+          cargo +1.97.0 test --manifest-path nexus-core/Cargo.toml --locked --offline --doc
+
+  apple-targets:
+    name: Independent iOS core compile checks (no app integration)
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Check out independent source only
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Install pinned Apple target toolchain
+        run: rustup toolchain install 1.97.0 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Check iOS device and simulator targets without linking an app
+        run: |
+          cargo +1.97.0 check --manifest-path nexus-core/Cargo.toml --locked --offline --lib --target aarch64-apple-ios
+          cargo +1.97.0 check --manifest-path nexus-core/Cargo.toml --locked --offline --lib --target aarch64-apple-ios-sim

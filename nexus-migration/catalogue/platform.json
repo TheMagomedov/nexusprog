@@ -1,0 +1,371 @@
+{
+  "features": [
+    {
+      "id": "PLATFORM-001",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Транзакционная локальная база нативной оболочки: Postbox",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/Postbox/Sources/Postbox.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift"
+      ],
+      "acceptance": [
+        "Сообщения, peers, состояния и индексы нативной оболочки читаются из текущего аккаунтного Postbox; подтверждённая локальная запись доступна после перезапуска.",
+        "Перенос в собственную БД сохраняет согласованность идентификаторов и связанных записей: пакет сообщений либо фиксируется целиком, либо не считается сохранённым. Локальная запись не означает сетевую доставку."
+      ],
+      "target": "Rust: собственный транзакционный storage engine и доменные индексы; platform adapter: sandbox, файловый I/O. Postbox служит источником требований/миграции, не остаётся обязательным runtime независимого клиента."
+    },
+    {
+      "id": "PLATFORM-002",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Сохранённое состояние чата и темы форума независимо от содержимого истории",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/Postbox/Sources/Postbox.swift",
+        "telegram-ios/submodules/ChatInterfaceState/Sources/ChatInterfaceState.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift"
+      ],
+      "acceptance": [
+        "Черновик и интерфейсное состояние адресуются правильным peer/thread; открытие другой темы не заменяет состояние первой.",
+        "Локальная вставка пересланного материала не переписывает compose state получателя; независимый storage сохраняет этот контракт при восстановлении процесса."
+      ],
+      "target": "Rust: раздельные records истории, peer/thread draft и позиции; собственный нативный UI: восстановление выделения/редактора через типизированный adapter."
+    },
+    {
+      "id": "PLATFORM-003",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Версии БД, upgrade и обработка невозможного открытия",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/Postbox/Sources/Postbox.swift",
+        "telegram-ios/submodules/Postbox/Sources/SqliteValueBox.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "До миграции определяется версия каждого формата; неподдерживаемый новый формат не трактуется как пустая новая БД.",
+        "Сбой миграции/декодирования не должен незаметно уничтожать исходные данные. Унаследованные removeDatabaseOnError/upgrade ветви требуют отдельной проверки, новый Rust-переход имеет резервную копию и проверяемый откат."
+      ],
+      "target": "Rust: явные versioned schemas, миграторы, журнал и проверка целостности; platform adapter: безопасная замена файлов. Совместимость с Postbox не предполагается автоматически."
+    },
+    {
+      "id": "PLATFORM-004",
+      "area": "Платформа, хранение и безопасность",
+      "name": "MediaBox: устойчивые локальные ресурсы и производные представления",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/Postbox/Sources/MediaBox.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift"
+      ],
+      "acceptance": [
+        "Оригинал, preview и cached representation адресуются стабильным resource ID; завершённый файл не смешивается с частично записанным.",
+        "При копировании Feed-вложения в нативный локальный чат проверяются доступность полного файла и фактический размер; удалённый URL не подменяет принадлежащие аккаунту байты."
+      ],
+      "target": "Rust: собственный каталог объектов, references, состояния complete/partial и атомарное завершение; platform adapter: декодирование и создание thumbnails. MediaBox не переносится как обязательная Telegram-зависимость."
+    },
+    {
+      "id": "PLATFORM-005",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Кэш: учёт объёма, удержание используемых ресурсов и очистка",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/Postbox/Sources/MediaBox.swift",
+        "telegram-ios/submodules/Postbox/Sources/MediaBoxFileManager.swift"
+      ],
+      "acceptance": [
+        "Очистка различает оригинал, производный и короткоживущий ресурс; ресурс, удерживаемый активным потребителем, не удаляется как свободный.",
+        "Показанный объём соответствует файлам; low-space/частичная ошибка очистки возвращает понятный результат и не считается удалением серверного сообщения. Полный сценарий очистки build 259 здесь не заявлен проверенным."
+      ],
+      "target": "Rust: reference-aware cache policy, quota и сборщик мусора; platform adapter: свободное место/файловые метаданные и уведомления о давлении на ресурсы."
+    },
+    {
+      "id": "PLATFORM-006",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Единый изолированный namespace preview и исключение из backup",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/AppDelegate.swift",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Native database и shared Feed находятся ниже Application Support/nexus-testflight-preview-v1; запуск preview не читает и не очищает старую клиентскую БД.",
+        "Preview-root помечен isExcludedFromBackup. При переносе в Rust решение о backup задаётся явно, не смешивая локальную demo-идентичность с реальными аккаунтами."
+      ],
+      "target": "Rust: storage namespace и владение файлами; platform adapter: Application Support, backup attributes и sandbox. Миграция в новый namespace выполняется только явным импортом."
+    },
+    {
+      "id": "PLATFORM-007",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Идемпотентный seed и сохранение пользовательских изменений fixture",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedFixtures.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Создание demo-peers/постов/историй повторяемо: перезапуск не дублирует исходные записи.",
+        "Миграция fixture заменяет только распознанную нетронутую исходную копию и сохраняет пользовательские правки, вложения и новые сообщения."
+      ],
+      "target": "Rust: отдельный versioned seed и миграции demo-содержимого; platform adapter: отсутствует бизнес-логика seed. Производственная синхронизация не использует fixture-ID как реальные server ID."
+    },
+    {
+      "id": "PLATFORM-008",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Раздельное владение Nexus-сессией и аккаунтом нативной оболочки",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "telegram-ios/submodules/TelegramCore/Sources/Account/AccountManager.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift"
+      ],
+      "acceptance": [
+        "Bridge передаёт UI только профиль и непрозрачный session generation; credentials не экспортируются в Postbox, Telegram account manager или MTProto.",
+        "Тестовый peer с ID fixture не считается подтверждённым Nexus account; запросы локального forward дополнительно проверяют точный режим/владельца."
+      ],
+      "target": "Rust: один собственный AccountId/SessionId с типизированными scope и capabilities; platform adapter: только UI snapshot. Старые идентификаторы оболочки преобразуются явной таблицей миграции."
+    },
+    {
+      "id": "PLATFORM-009",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Завершение сессии как барьер активных задач и I/O",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Отзыв сессии синхронно запрещает новые действия; результаты старого поколения не обновляют нового владельца.",
+        "Перед удалением credentials/сменой владельца ожидается завершение нужного storage barrier; отменённые media/share задачи не возобновляются в другой сессии."
+      ],
+      "target": "Rust: scoped task manager, generation checks, отмена и сериализованный I/O barrier; platform adapter: lifecycle callbacks без самостоятельной смены владельца."
+    },
+    {
+      "id": "PLATFORM-010",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Keychain для credentials: ошибки не равны отсутствию данных",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusSecurity/KeychainCredentialBacking.swift",
+        "nexus-chat-swift/Sources/NexusSecurity/KeychainCredentialVault.swift",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift"
+      ],
+      "acceptance": [
+        "Read/write/delete различают not found, недоступный Keychain и повреждённый payload; ошибка не превращается в ложный logout или новую пустую учётную запись.",
+        "Сохраняется device-only класс AfterFirstUnlockThisDeviceOnly и адресация service/account. Этот модуль включён в bridge, но live-auth в build 259 выключен и его рабочая сессия не утверждается."
+      ],
+      "target": "Rust: типы credentials, сравнение владельца и orchestration без логирования секретов; platform adapter: Security.framework/Keychain, доступность после unlock и точные ошибки."
+    },
+    {
+      "id": "PLATFORM-011",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Миграция прежних credentials без потери исходных записей",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusSecurity/KeychainCredentialVault.swift",
+        "nexus-chat-swift/Sources/NexusSecurity/KeychainCredentialBacking.swift"
+      ],
+      "acceptance": [
+        "Миграция сначала строит валидный план, сохраняет источник при неудаче и отмечает completion только после требуемых записей.",
+        "Изменение legacy-row адресуется persistent reference, не широким запросом по неоднозначному service; нечитаемое native-состояние не перезаписывается legacy-копией. Preview 259 не запускает live-миграцию автоматически."
+      ],
+      "target": "Rust: проверяемый migration plan/журнал и безопасный повтор; platform adapter: точный доступ к legacy Keychain. Перенос приватных данных требует явного миграционного маршрута, не общей очистки sandbox."
+    },
+    {
+      "id": "PLATFORM-012",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Шифрование локальных данных и сквозное шифрование — разные границы",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/Postbox/Sources/SqliteValueBox.swift",
+        "telegram-ios/submodules/Postbox/Sources/ValueBox.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift"
+      ],
+      "acceptance": [
+        "Наличие SQLCipher/ValueBoxEncryptionParameters не объявляется доказательством E2EE или шифрования всех файлов: Feed JSON и media имеют собственный файловый формат.",
+        "Для собственной Rust-БД отдельно фиксируются охват шифрования, источник/жизненный цикл ключа и поведение до первого unlock; тест должен проверять реальные артефакты, а не импорт криптобиблиотеки."
+      ],
+      "target": "Rust: явная политика at-rest encryption и форматов; platform adapter: key vault и Data Protection. Нельзя автоматически наследовать обещания безопасности MTProto/Postbox."
+    },
+    {
+      "id": "PLATFORM-013",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Существующий Rust E2EE v2: отдельная неподключённая реализация",
+      "status": "historical_only",
+      "evidence": [
+        "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.toml",
+        "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/src/lib.rs",
+        "nexus-chat-swift/Sources/NexusE2EE/E2EEWire.swift",
+        "telegram-ios/NexusBridge/BUILD"
+      ],
+      "acceptance": [
+        "Catalogue не приписывает build 259 Rust E2EE: NexusBridge не связывает NexusE2EE/NexusE2EECoreC, а clientBuildReady и marketingClaimAuthorized равны false.",
+        "До повторного использования требуются messaging integration, authenticated backend contract, физическая межплатформенная совместимость и независимый review/provenance; операции account/session/ratchet/cache из библиотеки не заменяют эти проверки."
+      ],
+      "target": "Rust: потенциально переиспользуемое криптографическое ядро vodozemac/ChaCha20-Poly1305 после аудита и квалификации; platform adapter: защищённые ключи. Подключение — отдельная фаза, а не уже существующее runtime-свойство."
+    },
+    {
+      "id": "PLATFORM-014",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Синхронизация, outbox и подтверждения доставки Nexus",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCore/Sources/State/PendingMessageManager.swift",
+        "telegram-ios/submodules/TelegramCore/Sources/Account/Account.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Унаследованные pending-message/state managers не считаются адаптером Nexus: local forward записывает без pending-send flag и enqueue API.",
+        "Будущая собственная очередь различает local committed, queued, sent, acknowledged и failed; перезапуск/повтор не дублируют сообщения, серверный cursor и ID сверяются с контрактом."
+      ],
+      "target": "Rust: новый transport-independent outbox/inbox, идемпотентность, retry, cursor и conflict policy; platform adapter: сеть и планировщик. Старый Telegram sync не включается как короткий путь."
+    },
+    {
+      "id": "PLATFORM-015",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Отсечение старого сетевого транспорта в preview",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift",
+        "telegram-integration/tests/check_local_preview_guards.py",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift"
+      ],
+      "acceptance": [
+        "isLocalOfflinePreview принудительно запрещает context network access, keep connection и worker/background download connections.",
+        "Повторное открытие экрана или background lifecycle не запускают MTProto; новое Rust-ядро сохраняет offline-capability boundary независимо от UI."
+      ],
+      "target": "Rust: явный capability gate перед любым transport/worker; platform adapter: socket/HTTP только по разрешённой конфигурации. Backend_pending не заменяется подключением к Telegram."
+    },
+    {
+      "id": "PLATFORM-016",
+      "area": "Платформа, хранение и безопасность",
+      "name": "APNs/PushKit и фоновая доставка в build 259 отключены",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/AppDelegate.swift",
+        "telegram-ios/Telegram/BUILD",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Preview не регистрирует APNs/PushKit и не запрашивает соответствующий entitlement; наличие кода уведомлений не означает доставку push.",
+        "До включения нужны собственная регистрация устройства, безопасный payload, отзыв токена и политика background delivery; приглашение звонка не имитируется локальным успешным статусом."
+      ],
+      "target": "Rust: device-registration и обработка событий/дедупликация; platform adapter: APNs, PushKit, notification lifecycle и entitlements после отдельной интеграции backend."
+    },
+    {
+      "id": "PLATFORM-017",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Фоновые задачи, истечение системного времени и локальная запись",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/AppDelegate.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ApplicationContext.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentAudio.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift"
+      ],
+      "acceptance": [
+        "Унаследованный lifecycle использует системные background task/foreground callbacks; каждый task должен завершаться и обрабатывать expiration без бесконечного удержания процесса.",
+        "В preview uploadInBackround отключён; уход в фон прекращает незавершённую запись комментария без автоматической отправки. Перезапуск после системного завершения требует отдельного device-сценария."
+      ],
+      "target": "Rust: cancellable операции и восстановление только durable состояния; platform adapter: begin/end background task, scene/app lifecycle, audio interruptions. Rust не обещает произвольное время работы в фоне."
+    },
+    {
+      "id": "PLATFORM-018",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Матрица системных разрешений и восстановление после Settings",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/DeviceAccess/Sources/DeviceAccess.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPhotoImportUI.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentAudio.swift",
+        "telegram-ios/Telegram/BUILD"
+      ],
+      "acceptance": [
+        "Camera/microphone/photos/contacts/location имеют отдельные статусы not determined, denied/restricted, allowed и limited где поддерживается; возвращение из системных Settings обновляет доступность.",
+        "Наличие usage description или разрешения location не означает включённую серверную геопередачу; пользовательский отказ не меняет аккаунт и не очищает несвязанные данные."
+      ],
+      "target": "Rust: capability/status model без прямых обращений к OS; platform adapter: DeviceAccess-equivalent через AVFoundation/Photos/Contacts/CoreLocation и purpose-specific prompts."
+    },
+    {
+      "id": "PLATFORM-019",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Изоляция адресной книги в локальном fixture",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ApplicationContext.swift"
+      ],
+      "acceptance": [
+        "Точный preview-account получает importableContacts = .single([:]); локальная оболочка не импортирует личную адресную книгу в demo-данные.",
+        "Пустой результат является явным завершённым snapshot, а не бесконечным permission-pending ожиданием, блокирующим первый переход истории."
+      ],
+      "target": "Rust: контакты разделены на локальный provider и серверную синхронизацию; platform adapter: opt-in Contacts с явным пустым/отказным результатом. Demo provider не читает реальные контакты."
+    },
+    {
+      "id": "PLATFORM-020",
+      "area": "Платформа, хранение и безопасность",
+      "name": "App-only preview: extensions, совместные контейнеры и Watch не обещаны",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-ios/Telegram/BUILD",
+        "telegram-integration/scripts/nexus_testflight.py",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Текущая preview-конфигурация отключает extensions и не запрашивает App Groups/Siri/iCloud; присутствие их исходников не означает доступность пользователю.",
+        "Отправка через системный share sheet основного приложения не путается с отдельной Share Extension. Widget/Notification Service/Intents/Broadcast/Watch требуют собственной упаковки и отдельного scope данных перед включением."
+      ],
+      "target": "Rust: минимальные независимые service interfaces и безопасный shared-data protocol только при необходимости; platform adapter: каждый extension target, entitlement и lifecycle отдельно."
+    },
+    {
+      "id": "PLATFORM-021",
+      "area": "Платформа, хранение и безопасность",
+      "name": "iPad: поддерживаемое семейство, адаптивный стек и ориентации",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/Telegram/BUILD",
+        "telegram-ios/submodules/Display/Source/Navigation/NavigationController.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Сборка заявляет iphone/ipad и содержит требуемые icon resources; исходный navigation поддерживает compact/regular, split stack и ограничения ориентации.",
+        "Паритет требует отдельных iPad size-class/rotation/keyboard сценариев: сборка и наличие split-кода не считаются их UI-подтверждением. Не теряются selected peer, detail route и draft при изменении размеров."
+      ],
+      "target": "Собственный нативный platform adapter: UIWindow/size class/orientation/multitasking и навигация; Rust: независимые selected-item/detail state. Не переносить координатную геометрию в доменное ядро."
+    },
+    {
+      "id": "PLATFORM-022",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Privacy manifest и состав встроенных SDK",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/Telegram/NexusPreviewPrivacy/PrivacyInfo.xcprivacy",
+        "telegram-ios/Telegram/NexusPreviewPrivacy/SDKs/provenance.json",
+        "telegram-ios/Telegram/BUILD",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Preview пакует app, пять framework и три SDK resource-bundle manifests; декларации относятся к текущему offline-составу, а не к будущему сетевому продукту.",
+        "Добавление Rust-библиотеки, analytics, общих контейнеров или нового API сопровождается фактической сверкой required-reason/collection declarations; отсутствие tracking не выводится только из имени библиотеки."
+      ],
+      "target": "Rust: прозрачный список dependencies и фактически используемых API; platform adapter/build pipeline: manifest placement, SDK provenance и проверка готового bundle. Новый продукт требует собственной декларации."
+    },
+    {
+      "id": "PLATFORM-023",
+      "area": "Платформа, хранение и безопасность",
+      "name": "Удаление аккаунта и очистка legacy-данных требуют подтверждённой серверной границы",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusSecurity/LegacyFlutterLocalDataPurger.swift",
+        "nexus-chat-swift/Sources/NexusSecurity/NativeAccountPreferencePurger.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Существующие purger-утилиты не считаются работающим удалением Nexus account в offline build 259; destructive cleanup допускается только после авторитетного подтверждения соответствующего сценария.",
+        "Обычный logout/установка preview не запускают широкую очистку старого Flutter sandbox. Будущая операция отдельно учитывает БД, media, preferences, Keychain и незавершённый журнал."
+      ],
+      "target": "Rust: проверяемый account-deletion state machine и scoped cleanup plan; platform adapter: адресное удаление файлов/Keychain/preferences. Старые purger-функции переиспользуются только после анализа области удаления."
+    }
+  ]
+}

@@ -1,0 +1,1806 @@
+{
+  "features": [
+    {
+      "id": "FEED-001",
+      "area": "Лента",
+      "name": "Режимы «Для вас» и «Подписки»",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Переключение режимов сохраняет текущий вид компактного переключателя; подписки включают выбранных авторов и сообщества.",
+        "Состав и порядок определяются локальными данными; отсутствие серверной рекомендательной модели не выдаётся за персонализацию сервера."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-002",
+      "area": "Лента",
+      "name": "Категории и интересы",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedSettingsView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Категории «Технологии», «Дизайн», «Жизнь», «Вопросы» фильтруют публикации и имеют доступное состояние выбора.",
+        "Интересы сохраняются после перезапуска и влияют на локальную выдачу, сохраняя возможность открыть другие категории."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-003",
+      "area": "Лента",
+      "name": "Текстовый поиск публикаций",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Поиск сопоставляет заголовок, текст, автора и темы; очистка возвращает соответствующую выдачу.",
+        "Запоздалый результат предыдущего запроса не заменяет новый; поиск не меняет независимую позицию основной ленты."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-004",
+      "area": "Лента",
+      "name": "Поиск по теме и автору; начальные подсказки",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedTimelineSupport.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Выбор темы или автора задаёт явный фильтр по идентификатору; его можно снять.",
+        "Пустой поиск показывает локальные темы, авторов и историю, без фиктивных результатов сетевого поиска."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-005",
+      "area": "Лента",
+      "name": "Недавние поисковые запросы",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Сохраняются не более 20 недавних запросов текущего аккаунта; повтор не создаёт дубликат.",
+        "Выбор повторяет запрос, очистка удаляет историю и переживает перезапуск."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-006",
+      "area": "Лента",
+      "name": "Постраничная загрузка и устойчивые идентификаторы",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Догрузка сохраняет порядок и не дублирует идентификаторы.",
+        "Курсор другого аккаунта или запроса отклоняется; конец списка и ошибка отличаются визуально."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-007",
+      "area": "Лента",
+      "name": "Позиция чтения отдельно для каждого режима",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift"
+      ],
+      "acceptance": [
+        "После переключения режимов и перезапуска восстанавливается доступный пост своего режима.",
+        "Скрытый, удалённый или исключённый запросом якорь сбрасывается; далёкий допустимый якорь не теряется из-за произвольного лимита страницы."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-008",
+      "area": "Лента",
+      "name": "Баннер новых публикаций и обновление",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift"
+      ],
+      "acceptance": [
+        "Поступившие данные не сдвигают читаемый список без действия пользователя.",
+        "Нажатие баннера применяет новые публикации и обновляет счётчик; повторный выбор вкладки предсказуемо возвращает к началу."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-009",
+      "area": "Лента",
+      "name": "Компактная карточка и раскрытие публикации",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedUIComponents.swift"
+      ],
+      "acceptance": [
+        "Сохраняются автор, контекст сообщества, категория, время, краткий текст и действия в текущей визуальной иерархии.",
+        "Длинный текст раскрывается без изменения идентификатора поста; пустой необязательный заголовок не оставляет пустую строку."
+      ],
+      "target": "Собственный нативный UI: размеры, текстовая вёрстка, материалы и карточки; Rust: содержимое и состояния."
+    },
+    {
+      "id": "FEED-010",
+      "area": "Лента",
+      "name": "Реакции на публикацию",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCoreModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Поддерживаются ❤️, 👍, 🔥, 😂, 😮; у текущего пользователя одна выбранная реакция, доступна смена и снятие.",
+        "Счётчики и совместимость старого heart/isLiked сохраняются; успешная анимация возникает после записи, VoiceOver сообщает выбор и число."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-011",
+      "area": "Лента",
+      "name": "Закладки публикаций",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedLibraryView.swift"
+      ],
+      "acceptance": [
+        "Добавление и снятие закладки синхронно отражается в карточке и библиотеке.",
+        "Закладка сохраняется после перезапуска в пределах аккаунта."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-012",
+      "area": "Лента",
+      "name": "Коллекции сохранённых публикаций",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedLibraryView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Можно создать, переименовать и удалить коллекцию, добавить или убрать пост.",
+        "Обложки, количество и пустое состояние соответствуют содержимому; удаление коллекции не удаляет публикацию."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-013",
+      "area": "Лента",
+      "name": "Автор и сообщество; подписки",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedAuthorView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Страница показывает автора либо сообщество и все доступные локальные публикации соответствующего источника.",
+        "Подписка на автора и подписка на сообщество независимы и сразу меняют режим «Подписки»."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-014",
+      "area": "Лента",
+      "name": "Скрытие, «Неинтересно» и блокировка автора",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedAuthorView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedSettingsView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Действия исключают соответствующие публикации из выдачи и сохраняются после перезапуска.",
+        "В интересах можно восстановить скрытые посты, сбросить «Неинтересно» и разблокировать автора."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-015",
+      "area": "Лента",
+      "name": "Создание заметки, медиа, вопроса и опроса",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Каждый формат имеет явные требования; вопрос требует заголовок, медиа — вложение, опрос — валидные варианты.",
+        "Необязательный заголовок обычного поста можно не добавлять; успешная локальная публикация появляется в выдаче и очищает свой черновик."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-016",
+      "area": "Лента",
+      "name": "Редактор текста, форматирование и предпросмотр",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedEditorSupport.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedComposerView.swift"
+      ],
+      "acceptance": [
+        "Жирный, курсив, зачёркивание, цитата, список, код и ссылка применяются к выделению, сохраняя остальной текст.",
+        "Предпросмотр показывает фактический текст и вложения; изменение формата не создаёт пустой опрос и не теряет введённый."
+      ],
+      "target": "Собственный нативный текстовый редактор и предпросмотр; Rust: каноническое содержимое и валидация."
+    },
+    {
+      "id": "FEED-017",
+      "area": "Лента",
+      "name": "Темы и параметры публикации",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Можно выбрать категорию и до пяти непустых тем длиной до 32 символов.",
+        "Заголовок до 140 и текст до 8000 символов проверяются при записи; ошибки не закрывают форму и не теряют ввод."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-018",
+      "area": "Лента",
+      "name": "Постоянный черновик публикации",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Закрытие, смена экрана и перезапуск сохраняют текст, формат, темы, опрос и вложения.",
+        "При ошибке сохранения пользователь остаётся в редакторе; поздний autosave не воскрешает уже опубликованный черновик."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-019",
+      "area": "Лента",
+      "name": "Редактирование и удаление собственного поста",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedEditPostView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Автор может менять заголовок, текст, темы и порядок/состав вложений; чужой пост изменить или удалить нельзя.",
+        "После подтверждённого удаления пост исключается из выдач и коллекций; недоступный источник нельзя переслать."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-020",
+      "area": "Лента",
+      "name": "Импорт фото и порядок вложений",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedPhotoImportUI.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedEditorSupport.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Пользователь выбирает фото, видит превью, меняет порядок и удаляет вложения; максимум шесть вложений публикации.",
+        "Файлы копируются в хранилище аккаунта; JPEG/PNG до 12 МБ и общий локальный лимит проверяются, исходный picker URL не сохраняется."
+      ],
+      "target": "Rust: каталог, квоты и принадлежность медиа; платформенные Photos/декодеры и собственный UI."
+    },
+    {
+      "id": "FEED-021",
+      "area": "Лента",
+      "name": "Полноэкранные фотографии",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedMediaViewerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedMediaPresentation.swift"
+      ],
+      "acceptance": [
+        "Открывается выбранное фото, доступны листание, подпись, номер страницы, увеличение и возврат.",
+        "Масштаб ограничен; доступные действия увеличения и переключения работают без жестов."
+      ],
+      "target": "Собственный нативный просмотрщик и платформенный декодер; Rust: упорядоченные ссылки на принадлежащие аккаунту файлы."
+    },
+    {
+      "id": "FEED-022",
+      "area": "Лента",
+      "name": "Локальные видео и аудиовложения публикации",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedMediaPresentation.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "MP4/MOV и M4A/MP3/WAV проходят проверку содержимого, размера до 64 МБ и длительности до десяти минут.",
+        "Воспроизведение использует собственный локальный файл; неизвестная waveform не изображается как измеренная."
+      ],
+      "target": "Платформенные AVFoundation/аудиосессия и собственный UI; Rust: метаданные, квоты и каталог."
+    },
+    {
+      "id": "FEED-023",
+      "area": "Лента",
+      "name": "Опросы и смена голоса",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCoreModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedEditorSupport.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedTimelineSupport.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "При публикации вопрос непустой, вариантов от 2 до 10 без повторов, каждый до 100 символов; вопрос до 300.",
+        "Выбор одного варианта, смена и снятие голоса сохраняют корректные локальные счётчики; черновик не содержит заранее выбранного голоса."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-024",
+      "area": "Лента",
+      "name": "Обсуждение со свёрнутым исходным постом",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift"
+      ],
+      "acceptance": [
+        "Экран открывает нужный пост и комментарии; исходный пост можно раскрыть и свернуть без сброса позиции.",
+        "Вложенный экран-источник имеет доступную кнопку закрытия; обычная sheet сохраняет текущий вариант панели."
+      ],
+      "target": "Собственный нативный экран обсуждения; Rust: состояние конкретного поста."
+    },
+    {
+      "id": "FEED-025",
+      "area": "Лента",
+      "name": "Группировка комментариев, даты и время",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentGrouping.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift"
+      ],
+      "acceptance": [
+        "Соседние комментарии одного автора в один календарный день с интервалом не более пяти минут группируются без перестановки исходного массива.",
+        "Смена автора/дня, обратная дата и удалённая запись разрывают группу; время и отметка изменения не перекрывают текст."
+      ],
+      "target": "Rust: чистые правила группировки; собственный нативный UI: пузырьки, даты, время и адаптивные размеры."
+    },
+    {
+      "id": "FEED-026",
+      "area": "Лента",
+      "name": "Текстовый комментарий и атомарная отправка",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Непустой комментарий до 2000 символов создаётся один раз под стабильным ID; повтор операции не дублирует его.",
+        "Запись комментария и очистка отправленного черновика атомарны; ошибка не очищает ввод."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-027",
+      "area": "Лента",
+      "name": "Ответ с цитатой и переход к источнику",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift"
+      ],
+      "acceptance": [
+        "Ответ доступен свайпом и явным пунктом меню; превью цитаты можно отменить.",
+        "Цитата хранит автора и снимок текста из того же поста; нажатие прокручивает к исходному комментарию и временно выделяет его."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-028",
+      "area": "Лента",
+      "name": "Реакции на комментарии",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCoreModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Набор пяти реакций, переключение и снятие аналогичны публикации; удалённая запись не принимает новые реакции.",
+        "Выбор, счётчик и состояние ожидания записи доступны VoiceOver; ошибка не показывает успешное сохранение."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-029",
+      "area": "Лента",
+      "name": "Редактирование собственного комментария",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Изменить текст может только автор; сохраняются ID, дата создания, вложения и ссылки ответов.",
+        "Успешное изменение получает editedAt и видимую отметку; ошибка оставляет редактор с введённым текстом."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-030",
+      "area": "Лента",
+      "name": "Удаление комментария с устойчивой заглушкой",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Удаление требует подтверждения и права автора; остаётся запись с тем же ID и deletedAt.",
+        "Ссылки/цитаты остаются разрешимыми; удалённый текст и ненужные вложения не выдаются как действующий комментарий."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-031",
+      "area": "Лента",
+      "name": "Принятие ответа на вопрос",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Автор вопроса либо разрешённая роль может принять один ответ и снять отметку.",
+        "Операция для обычного поста, чужого вопроса без прав или недоступного комментария отклоняется."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-032",
+      "area": "Лента",
+      "name": "Черновик комментария отдельно для каждого поста",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Текст, ответ, фото, стикер или голос восстанавливаются у своего поста; не более 20 сохранённых черновиков.",
+        "Устаревшее сохранение после успешной отправки не восстанавливает отправленный черновик; черновик другого поста не изменяется."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-033",
+      "area": "Лента",
+      "name": "Безопасное закрытие и пересылка при незавершённом комментарии",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift"
+      ],
+      "acceptance": [
+        "Перед закрытием или переходом в пересылку сохраняется текущий черновик и позиция; повторное нажатие не запускает второй переход.",
+        "Ошибка сохранения предлагает повтор или явно выбранный выход без последних изменений; автоматического молчаливого удаления нет."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-034",
+      "area": "Лента",
+      "name": "Позиция чтения и баннер новых комментариев",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Для каждого поста сохраняется допустимый comment ID и восстанавливается при возврате.",
+        "Новые чужие комментарии показывают баннер, не сдвигая читаемый список; собственная успешная отправка переводит к своему комментарию без ложного баннера."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-035",
+      "area": "Лента",
+      "name": "Фото в комментариях",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Можно приложить до четырёх фото, открыть превью и удалить выбранное до отправки.",
+        "Нельзя смешать фотографии со стикером или голосом; отмена импорта сохраняет остальной черновик."
+      ],
+      "target": "Rust: допустимые комбинации и каталог; платформенный Photos и собственный нативный UI."
+    },
+    {
+      "id": "FEED-036",
+      "area": "Лента",
+      "name": "Локальные стикеры и emoji-панель комментария",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentStickerUI.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift"
+      ],
+      "acceptance": [
+        "Панель позволяет вставить emoji или выбрать один из восьми локальных стикеров с постоянным ID; выбранный стикер можно убрать.",
+        "Локальные изображения не выдаются за серверный каталог; смена панели не теряет текст или ответ."
+      ],
+      "target": "Собственные векторные ресурсы и нативная панель; Rust: стабильный каталог и сохранённый выбор."
+    },
+    {
+      "id": "FEED-037",
+      "area": "Лента",
+      "name": "Запись, отмена и воспроизведение голосового комментария",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentAudio.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentVoiceView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Микрофон запрашивается по действию; запись до двух минут можно остановить, прослушать и удалить или отменить.",
+        "Моно AAC до 4 МБ и waveform до 96 отсчётов проверяются; фон/прерывание/ошибка не отправляют запись автоматически."
+      ],
+      "target": "Платформенные микрофон, AVAudioSession, кодек и плеер; Rust: состояние записи и принадлежность готового файла."
+    },
+    {
+      "id": "FEED-038",
+      "area": "Лента",
+      "name": "Контекстные действия и доступный эквивалент жестов",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift"
+      ],
+      "acceptance": [
+        "Для комментария доступны ответ, реакция, пересылка, копирование и разрешённые собственные действия.",
+        "Действия не доступны во время защищённого перехода/отзыва сессии; свайп и долгое нажатие имеют доступную альтернативу."
+      ],
+      "target": "Собственный нативный UI/буфер обмена; Rust: разрешения и блокировки операций."
+    },
+    {
+      "id": "FEED-039",
+      "area": "Лента",
+      "name": "Структурированный снимок для пересылки",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedForwardPayload.swift"
+      ],
+      "acceptance": [
+        "Снимок публикации или комментария содержит источник, автора, контекст поста, фактический текст, цитату и вложения.",
+        "Незавершённый черновик никогда не входит в payload; изменение источника после выбора требует повторной проверки."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-040",
+      "area": "Лента",
+      "name": "Нативный выбор получателя и просмотр перед пересылкой",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "telegram-ios/NexusBridge/Sources/NexusFeedForwarding.swift"
+      ],
+      "acceptance": [
+        "Выбирается доступный для записи чат и при необходимости тема форума; перед записью есть обзор и необязательное сообщение.",
+        "Отмена на любом шаге ничего не отправляет; запись возможна только по явному Send в актуальной сессии."
+      ],
+      "target": "Собственный нативный выбор/обзор; Rust: состояние операции и проверка получателя; будущая серверная отправка отдельна."
+    },
+    {
+      "id": "FEED-041",
+      "area": "Лента",
+      "name": "Локальная пересылка с оригинальными вложениями",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift",
+        "telegram-ios/NexusBridge/Sources/NexusFeedForwarding.swift",
+        "telegram-integration/FEED_LOCAL_HANDOFF.md"
+      ],
+      "acceptance": [
+        "Карточка источника и принадлежащие аккаунту байты фото/видео/аудио записываются в изолированный локальный чат; стикер преобразуется в изображение.",
+        "Существующий черновик получателя сохраняется; локальная вставка не выдаётся за сетевую доставку и не создаёт сетевую очередь."
+      ],
+      "target": "Rust: независимая локальная БД и атомарная вставка; собственный нативный UI; перенос текущего Postbox-кода требует отдельного анализа происхождения."
+    },
+    {
+      "id": "FEED-042",
+      "area": "Лента",
+      "name": "Открытие пересланного поста или точного комментария",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedForwardPayload.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "telegram-ios/NexusBridge/Sources/NexusFeedForwarding.swift"
+      ],
+      "acceptance": [
+        "Внутренняя ссылка разрешается только для своего account scope; открывает правильный пост и при наличии comment ID выделяет нужный комментарий.",
+        "Закрытие возвращает в исходный чат с сохранённым черновиком комментария; внешние, неоднозначные, чужие или удалённые источники отклоняются."
+      ],
+      "target": "Rust: строгий парсер и проверка источника; собственный нативный маршрутизатор."
+    },
+    {
+      "id": "FEED-043",
+      "area": "Лента",
+      "name": "Совместимый текстовый маршрут пересылки",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedShareDraftText.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift"
+      ],
+      "acceptance": [
+        "Если используется старый String callback, выдерживается лимит и текущий состав черновика получателя, исходный текст не перезаписывается.",
+        "Текстовый маршрут не заявляет перенос бинарных вложений и не отправляет сообщение сам."
+      ],
+      "target": "Rust: безопасное объединение черновика; собственный нативный UI; историческую совместимость сохранять только для действующих вызовов."
+    },
+    {
+      "id": "FEED-044",
+      "area": "Лента",
+      "name": "Жалоба и локальный журнал",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedSettingsView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Можно выбрать причину и комментарий до 1000 символов; повторная открытая жалоба на тот же пост ограничена.",
+        "UI ясно сообщает о локальном журнале, не о доставке в поддержку; запись ошибки не закрывает форму."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-045",
+      "area": "Лента",
+      "name": "Модерация, решение и обжалование",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedSettingsView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Разрешённый модератор видит жалобу, оставляет обязательное обоснование и принимает допустимое решение.",
+        "Автор/заявитель видят только разрешённые записи; обжалование сохраняется один раз, восстановление не отменяет удаление самим автором."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-046",
+      "area": "Лента",
+      "name": "Кураторские подборки",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedSettingsView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Роль с подходящей областью может установить и снять кураторскую отметку.",
+        "Пользователь без соответствующего разрешения не меняет подборку обходом UI."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-047",
+      "area": "Лента",
+      "name": "Роли и область полномочий",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedSettingsView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"
+      ],
+      "acceptance": [
+        "Редактор, владелец, куратор, модератор и администратор ограничены сообществом/категорией; проверка проводится в репозитории.",
+        "Выдача/отзыв сохраняются; владелец назначается конкретному сообществу, локальная demo-роль не переносится на реальный аккаунт."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-048",
+      "area": "Лента",
+      "name": "Изоляция аккаунтов, миграция данных и атомарная запись",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCoreModels.swift"
+      ],
+      "acceptance": [
+        "Аккаунты не читают чужие посты, черновики, предпочтения и медиа; старые Codable-снимки открываются с безопасными defaults.",
+        "При отказе файловой записи прежние данные остаются согласованными; успешная запись переживает перезапуск."
+      ],
+      "target": "Rust: версионируемое хранилище, миграции, атомарность и идентичность аккаунта."
+    },
+    {
+      "id": "FEED-049",
+      "area": "Лента",
+      "name": "Принадлежность медиа, квоты и очистка сирот",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Нельзя прочитать произвольный внешний путь или файл другого аккаунта через FeedMedia.",
+        "Неиспользуемые вложения освобождаются без удаления файлов, на которые ещё ссылается пост/черновик; лимиты 256 МБ медиа и 64 МБ манифеста имеют понятную ошибку."
+      ],
+      "target": "Rust: пути, каталог ссылок, квоты и сборка мусора; платформенные защищённые каталоги."
+    },
+    {
+      "id": "FEED-050",
+      "area": "Лента",
+      "name": "Отзыв сессии, очереди мутаций и запоздалые результаты",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "После отзыва сессии новые действия блокируются и старые задачи не обновляют UI другого владельца.",
+        "Последовательные мутации и проекция поиска отражают один канонический снимок без потери более нового черновика."
+      ],
+      "target": "Rust: сериализация операций, generation tokens, отмена и барьер завершения I/O."
+    },
+    {
+      "id": "FEED-051",
+      "area": "Лента",
+      "name": "Ошибки, пустые состояния и повтор",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedUIComponents.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedInterfaceCopy.swift"
+      ],
+      "acceptance": [
+        "Пустая выдача, загрузка, локальное уведомление и ошибка различимы и локализованы.",
+        "Повтор не создаёт дубликаты; вторичные формы сохраняют ввод при ошибке, недоступный репозиторий не подменяется фиктивным успехом."
+      ],
+      "target": "Rust: модель, проверки и локальное хранилище; собственный нативный UI: текущий вид и взаимодействия."
+    },
+    {
+      "id": "FEED-052",
+      "area": "Лента",
+      "name": "Обсуждение следует реальному оформлению чатов",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedConversationStyle.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift"
+      ],
+      "acceptance": [
+        "Сохраняются текущие входящие/исходящие цвета, шрифт, скругление, обои, компактная панель и положение своих сообщений справа.",
+        "Отдельный экран не забирает wallpaper view у чата; короткое время располагается в строке только при достаточном месте, длинный текст имеет отдельный footer."
+      ],
+      "target": "Собственный нативный UI и независимый движок оформления; Rust хранит настройки, но не заменяет нативную вёрстку."
+    },
+    {
+      "id": "FEED-053",
+      "area": "Лента",
+      "name": "Доступность, крупный шрифт и Reduce Motion",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedGlassModePicker.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedMediaViewerView.swift"
+      ],
+      "acceptance": [
+        "Контролы имеют подписи, выбранные состояния, счётчики и действия без жестов; крупный шрифт перестраивает панели без скрытых действий.",
+        "Системное и внутриприложенное снижение движения отключает лишние анимации; клавиатура скрывается без зависания и потери черновика."
+      ],
+      "target": "Собственный нативный UI/VoiceOver/Dynamic Type и платформенные настройки; Rust: семантическое состояние."
+    },
+    {
+      "id": "FEED-054",
+      "area": "Лента",
+      "name": "Серверная лента и публичные ссылки",
+      "status": "backend_pending",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedForwardPayload.swift"
+      ],
+      "acceptance": [
+        "До появления адаптера отсутствие сервера явно отражается статусом; локальные account-scoped ссылки не обещают открытие на другом устройстве.",
+        "Для включения сети нужны реальные ID/права, пагинация, идемпотентные мутации, загрузка медиа и подтверждённые публичные ссылки."
+      ],
+      "target": "Rust: новый серверный адаптер и контракты; сохранить интерфейс репозитория и локальный режим."
+    },
+    {
+      "id": "AUTH-001",
+      "area": "Авторизация",
+      "name": "Приветствие, вход и регистрация по email",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/NexusAuthView.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthOnboardingViews.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthOnboardingPresentation.swift"
+      ],
+      "acceptance": [
+        "Собственный экран сохраняет текущую типографику, иллюстративные элементы, порядок шагов и переключение вход/регистрация.",
+        "Переход назад и повторный вход в форму не смешивают режимы; наличие исходника не считается доступным live-сценарием beta."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-002",
+      "area": "Авторизация",
+      "name": "Нормализация email и код подтверждения",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthValidation.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift"
+      ],
+      "acceptance": [
+        "Email нормализуется и валидируется до запроса; допустимый код обрабатывается без потери ведущих нулей.",
+        "Некорректные значения дают локальную понятную ошибку, не запускают запрос и не очищают соседние поля."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-003",
+      "area": "Авторизация",
+      "name": "Запрос OTP и повторная отправка",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthRemoteAPI.swift"
+      ],
+      "acceptance": [
+        "Запрос использует выбранный режим и серверный контракт; успех показывает состояние отправленного кода.",
+        "Серверный cooldown и ограничение повторов не обходятся быстрыми нажатиями, сменой экрана или конкурентными задачами."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-004",
+      "area": "Авторизация",
+      "name": "Подтверждение кода и состояния ошибок",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthRemoteAPI.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthUserMessage.swift"
+      ],
+      "acceptance": [
+        "Неверный/истёкший код, отсутствующий аккаунт, занятый email, блокировка и временный сбой различимы.",
+        "Успешный OTP переводит только в подтверждённое сервером состояние; ошибка не даёт доступ к чужому или demo-аккаунту."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-005",
+      "area": "Авторизация",
+      "name": "Смена email и перезапуск регистрации",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift",
+        "nexus-chat-swift/Sources/NexusAuth/NexusAuthView.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift"
+      ],
+      "acceptance": [
+        "Возврат к email отменяет прежний challenge; поздний ответ не восстанавливает старый шаг.",
+        "Перезапуск завершает/очищает соответствующий незавершённый сценарий по текущим правилам и сохраняет понятный путь назад."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-006",
+      "area": "Авторизация",
+      "name": "Имя пользователя и отображаемое имя",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthValidation.swift",
+        "nexus-chat-swift/Sources/NexusAuth/NexusAuthView.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift"
+      ],
+      "acceptance": [
+        "Новый пользователь заполняет валидные username и displayName; занятое имя не закрывает шаг.",
+        "После подтверждённого профиля отображаются данные этого пользователя, не fixture-профиль."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-007",
+      "area": "Авторизация",
+      "name": "Восстановление профиля после принятого OTP",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift"
+      ],
+      "acceptance": [
+        "Если сервер принял OTP и credentials сохранены, но загрузка профиля не завершилась, открывается sessionRecovery.",
+        "Повтор запрашивает профиль и не пересылает уже принятый OTP; таймаут не уничтожает рабочую сессию."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-008",
+      "area": "Авторизация",
+      "name": "Восстановление сохранённой сессии и offline-профиля",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift"
+      ],
+      "acceptance": [
+        "При запуске различаются signedOut, незавершённый challenge/profile setup, authenticated и допустимый offline-профиль.",
+        "Временная сеть/бизнес-ошибка не очищает credentials; подтверждённая ошибка авторизации приводит к контролируемому выходу."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-009",
+      "area": "Авторизация",
+      "name": "Безопасное хранение credentials и идентичности устройства",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift",
+        "nexus-chat-swift/Sources/NexusAuth/DeviceIdentity.swift"
+      ],
+      "acceptance": [
+        "Токены сохраняются через защищённый платформенный адаптер и не попадают в описание UI или логи.",
+        "Идентичность устройства устойчива в разрешённом scope; ошибка безопасного хранилища не объявляется успешной авторизацией."
+      ],
+      "target": "Rust: модели сессии и операции без раскрытия секретов; платформенный Keychain/идентичность устройства."
+    },
+    {
+      "id": "AUTH-010",
+      "area": "Авторизация",
+      "name": "Выход с барьером сохранения и ошибкой удаления",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift"
+      ],
+      "acceptance": [
+        "Перед сменой владельца отзываются старые задачи и заканчивается согласованная запись локальных данных.",
+        "Если удалить credentials не удалось, UI сообщает ошибку и не подтверждает ложный успешный выход."
+      ],
+      "target": "Rust: состояние авторизации и сетевой контракт; платформенный Keychain и собственный нативный UI."
+    },
+    {
+      "id": "AUTH-011",
+      "area": "Авторизация",
+      "name": "Отмена конкурентных операций авторизации",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift"
+      ],
+      "acceptance": [
+        "Двойное нажатие не создаёт два активных запроса; отменённый или устаревший ответ не меняет новый шаг.",
+        "Смена challenge/session generation изолирует таймеры, notice и загрузку профиля."
+      ],
+      "target": "Rust: автомат состояний, cancellation и generation; собственный нативный UI."
+    },
+    {
+      "id": "AUTH-012",
+      "area": "Авторизация",
+      "name": "Доступность и локализация авторизации",
+      "status": "source_present_unverified",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusAuth/NexusAuthView.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthOnboardingPresentation.swift",
+        "nexus-chat-swift/Sources/NexusAuth/AuthUserMessage.swift"
+      ],
+      "acceptance": [
+        "RU/EN показывают понятный шаг, подписи, ошибки и состояние занятости; клавиатура не перекрывает основную кнопку.",
+        "VoiceOver читает поля и сообщения, Dynamic Type сохраняет доступ к отправке/назад, Reduce Motion убирает необязательное движение."
+      ],
+      "target": "Собственный нативный UI и каталог переводов; платформенные text input/OTP autofill."
+    },
+    {
+      "id": "AUTH-013",
+      "area": "Авторизация",
+      "name": "Запрет реального входа в offline TestFlight",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Сборка NEXUS_LOCAL_PREVIEW остаётся локальной независимо от launch arguments и не запускает AuthRemoteAPI.",
+        "Ни fixture-профиль, ни флаг персонализации не считаются подтверждённой учётной записью Nexus."
+      ],
+      "target": "Rust: явная конфигурация режима; собственная платформа сборки и изолированный bootstrap."
+    },
+    {
+      "id": "AUTH-014",
+      "area": "Авторизация",
+      "name": "Шлюз после входа до подключения транспорта",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeViews.swift"
+      ],
+      "acceptance": [
+        "Успешная Nexus email-сессия не создаёт Telegram/MTProto account и не передаёт токены в старый транспорт.",
+        "Пока независимый серверный адаптер отсутствует, показывается честный экран недоступного транспорта с разрешённым выходом."
+      ],
+      "target": "Rust: собственная сессия, протокол и серверный адаптер; собственный нативный gate UI."
+    },
+    {
+      "id": "AUTH-015",
+      "area": "Авторизация",
+      "name": "Обязательное обновление и отзыв серверной сессии",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "nexus-chat-swift/Sources/NexusNetworking/MandatoryUpdateRelay.swift"
+      ],
+      "acceptance": [
+        "Подтверждённое требование обновления/инвалидация отзывает доступ и текущие операции без показа старого аккаунта.",
+        "В offline preview автоматическая проверка обновлений не активируется."
+      ],
+      "target": "Rust: типизированная обработка ответа API; собственный нативный экран обязательного обновления."
+    },
+    {
+      "id": "SETTINGS-001",
+      "area": "Настройки и внешний вид",
+      "name": "Основная страница настроек и локальная идентичность",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
+      ],
+      "acceptance": [
+        "Сохраняются группы, иконки, заголовки и текущая визуальная иерархия Settings.",
+        "Локальный профиль явно отличается от настоящего Nexus-аккаунта; номер/переключение Telegram-аккаунтов не подставляются вместо email."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-002",
+      "area": "Настройки и внешний вид",
+      "name": "Редактирование профиля: границы локального и сетевого",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
+      ],
+      "acceptance": [
+        "Экран редактирования сохраняет имя, описание и доступные поля, но не обещает изменение Nexus-аккаунта через fixture peer.",
+        "Для реального сохранения имени/avatar/bio/birthday требуется собственный контракт и подтверждённый ответ; без него состояние не выдаётся за синхронизированное."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-003",
+      "area": "Настройки и внешний вид",
+      "name": "Светлая/тёмная тема и акцент",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift"
+      ],
+      "acceptance": [
+        "Выбранное локальное оформление применяется к вкладкам, поиску, Feed и sheets без перезапуска.",
+        "После перезапуска восстанавливается выбранная встроенная тема/акцент; недоступные облачные темы не считаются загруженными."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-004",
+      "area": "Настройки и внешний вид",
+      "name": "Автоматическая ночная тема",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/ThemeAutoNightSettingsController.swift"
+      ],
+      "acceptance": [
+        "Сохранённый режим автоночи и параметры корректно меняют локальную тему при наступлении условия.",
+        "Ручной и системный режимы не конфликтуют; сценарии времени/яркости должны быть заново проверены на устройстве."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-005",
+      "area": "Настройки и внешний вид",
+      "name": "Размер текста и геометрия пузырьков",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Text Size/TextSizeSelectionController.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/BubbleSettings/BubbleSettingsController.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedConversationStyle.swift"
+      ],
+      "acceptance": [
+        "Размер текста и скругление сохраняются и отображаются в предпросмотре, чате и обсуждении Feed.",
+        "Шрифт масштабируется один раз; крупные размеры не перекрывают время, кнопки или содержимое."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-006",
+      "area": "Настройки и внешний вид",
+      "name": "Обои и предпросмотр оформления",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/CustomWallpaperPicker.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift"
+      ],
+      "acceptance": [
+        "Пользователь может предварительно посмотреть выбранные доступные локальные обои и применить их.",
+        "Обсуждение получает отдельный renderer того же оформления; удалённые каталоги и загрузка облачных обоев требуют отдельного адаптера."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-007",
+      "area": "Настройки и внешний вид",
+      "name": "Альтернативные значки приложения",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/ThemeSettingsAppIconItem.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift",
+        "telegram-ios/Telegram/BUILD",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Выбор поддерживаемого значка выполняется через платформенный API с обратной связью об ошибке.",
+        "Основной и все двенадцать альтернативных значков содержат корректные iPhone/iPad ресурсы, в том числе 152/167; выбор переживает перезапуск."
+      ],
+      "target": "Платформенные icon API/asset packaging и собственный нативный UI; Rust хранит предпочтение при необходимости."
+    },
+    {
+      "id": "SETTINGS-008",
+      "area": "Настройки и внешний вид",
+      "name": "Энергосбережение и снижение движения",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift"
+      ],
+      "acceptance": [
+        "Системное и нативное снижение движения отражается в Feed, обсуждении и анимации вкладки.",
+        "Остальные настройки энергосбережения сохраняются; их действие на видео/stickers нужно подтвердить отдельными платформенными сценариями."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-009",
+      "area": "Настройки и внешний вид",
+      "name": "Язык нативного интерфейса без сети",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Language Selection/NexusBundledLocalizations.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Language Selection/LocalizationListController.swift",
+        "telegram-integration/localization-provenance.json"
+      ],
+      "acceptance": [
+        "Каталог English и 49 включённых переводов открывается без ожидания сети; можно найти, выбрать и сохранить язык.",
+        "Неполные plural families и отсутствующие/несовместимые строки получают безопасный English fallback; список не содержит недоставленных pack-файлов."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-010",
+      "area": "Настройки и внешний вид",
+      "name": "Язык Feed/Auth и предпочтения аккаунта",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusLocalization/NexusLocalization.swift",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift"
+      ],
+      "acceptance": [
+        "RU/EN синхронно меняются в Feed, поиске и вторичных формах; иной нативный язык даёт English, не старый случайный язык.",
+        "Гостевой и аккаунтный выбор сохраняются раздельно; запоздалое обновление прошлого аккаунта не меняет текущий."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-011",
+      "area": "Настройки и внешний вид",
+      "name": "Поиск по настройкам",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift"
+      ],
+      "acceptance": [
+        "Поиск с синонимами и нормализацией открывает нужный экран и позволяет вернуться.",
+        "В локальном режиме исключены недоступные маршруты добавления аккаунта, logout/change number/login email/delete account и devices; поиск не обходит ограничения основного меню."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-012",
+      "area": "Настройки и внешний вид",
+      "name": "Бесплатный локальный emoji-статус",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift",
+        "telegram-integration/README.md"
+      ],
+      "acceptance": [
+        "В точном изолированном fixture можно выбрать/снять один из трёх локальных статусов и сохранить его после перезапуска.",
+        "Изменение не создаёт сетевой account request и не выдаёт реальные collectible-права."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-013",
+      "area": "Настройки и внешний вид",
+      "name": "Бесплатные локальные цвета профиля и имени",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift",
+        "telegram-integration/README.md"
+      ],
+      "acceptance": [
+        "Доступные preset-цвета применяются и сохраняются локально без платёжного окна.",
+        "Флаг возможностей распространяется только на fixture; права реального аккаунта и collectible ownership не фабрикуются."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-014",
+      "area": "Настройки и внешний вид",
+      "name": "Бесплатное форматирование, emoji и эффекты в fixture",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-integration/README.md",
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift"
+      ],
+      "acceptance": [
+        "Текущий локальный composer не блокирует богатое форматирование, emoji и эффекты подпиской.",
+        "Разрешения получателя и реальные платёжные условия не отключаются вне точного fixture; серверные функции не считаются реализованными из-за снятого UI gate."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-015",
+      "area": "Настройки и внешний вид",
+      "name": "Информационный Nexus Premium без покупки",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/PremiumUI/Sources/PremiumIntroScreen.swift",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
+      ],
+      "acceptance": [
+        "Экран доступно объясняет будущие дополнительные функции и не показывает активные цены или покупку в local preview.",
+        "Переход и возврат не запускают StoreKit и не меняют реальные права аккаунта."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-016",
+      "area": "Настройки и внешний вид",
+      "name": "Отсутствие Business, AI и системных маскотов",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift",
+        "telegram-integration/README.md",
+        "telegram-integration/scripts/generate_neutral_ui_animations.py"
+      ],
+      "acceptance": [
+        "В основных настройках отсутствует Business, в composer нет AI-входов; удалённые системные утки/Nix не возвращаются.",
+        "Функциональные иконки, пользовательские stickers и тексты сохраняются; оригинальные нейтральные векторные анимации сохраняют семантику прогресса/успеха."
+      ],
+      "target": "Собственные нативные экраны и оригинальные ресурсы; сохранить пользовательский контент и отдельный аудит лицензий."
+    },
+    {
+      "id": "SETTINGS-017",
+      "area": "Настройки и внешний вид",
+      "name": "Справка, FAQ и советы: честная заглушка",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift"
+      ],
+      "acceptance": [
+        "Все три входа показывают понятное сообщение о недоступной поддержке Nexus и локальном режиме.",
+        "Они не открывают чужую поддержку и не подтверждают отправку обращения."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-018",
+      "area": "Настройки и внешний вид",
+      "name": "Устройства и управление сессиями",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Privacy and Security/Recent Sessions/RecentSessionsController.swift"
+      ],
+      "acceptance": [
+        "В preview Devices показывает ограничение, а не вымышленные устройства Nexus.",
+        "После подключения сервера нужны список реальных сессий и подтверждённый отзыв выбранной; код старого UI не считается готовым Nexus-контрактом."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-019",
+      "area": "Настройки и внешний вид",
+      "name": "Уведомления и звуки",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Notifications/NotificationsAndSoundsController.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Сохраняется иерархия настроек категорий/звуков/исключений с понятным системным статусом разрешения.",
+        "Пока APNs и сервер не подключены, настройки не обещают доставку уведомлений; отдельный сценарий должен подтвердить локальную часть."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-020",
+      "area": "Настройки и внешний вид",
+      "name": "Приватность: видимость, блокировки и разрешения получателей",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Privacy and Security/SelectivePrivacySettingsController.swift"
+      ],
+      "acceptance": [
+        "Собственный контракт должен поддержать соответствующие области: видимость номера/статуса/аватара/bio, пересылки, приглашения, звонки и сообщения.",
+        "UI подтверждает изменение только после сервера и сохраняет исключения; унаследованное наличие экранов не считается работающей Nexus-приватностью."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-021",
+      "area": "Настройки и внешний вид",
+      "name": "Код-пароль и биометрическая блокировка",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift"
+      ],
+      "acceptance": [
+        "Нативные code/biometry controls требуют проверки локального lock/unlock, background и безопасного восстановления.",
+        "Перед live-доступом новая политика app lock должна быть связана с собственной сессией; текущий transport gate не обходится."
+      ],
+      "target": "Rust: политика блокировки и жизненный цикл; платформенные LocalAuthentication/Keychain и собственный UI."
+    },
+    {
+      "id": "SETTINGS-022",
+      "area": "Настройки и внешний вид",
+      "name": "Двухэтапная проверка, passkeys, email и удаление аккаунта",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift"
+      ],
+      "acceptance": [
+        "Каждый чувствительный маршрут требует отдельного Nexus-контракта, проверки текущего владельца и подтверждения результата.",
+        "Недоступные маршруты не открываются обходом через поиск; локальный UI не меняет удалённый аккаунт."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-023",
+      "area": "Настройки и внешний вид",
+      "name": "Автоудаление сообщений и неактивного аккаунта",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Privacy and Security/PrivacyAndSecurityController.swift"
+      ],
+      "acceptance": [
+        "Будущая реализация различает локальную очистку, таймер сообщений и серверное удаление аккаунта.",
+        "Изменение таймера без подтверждённого серверного сохранения не отображается как действующая политика."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-024",
+      "area": "Настройки и внешний вид",
+      "name": "Данные и хранилище: объём, очистка, автозагрузка",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Data and Storage/DataAndStorageSettingsController.swift"
+      ],
+      "acceptance": [
+        "Экран сохраняет группы storage/network usage, cellular/Wi-Fi, autosave и background download.",
+        "Очистка локального кэша не удаляет нужные черновики/собственные файлы; сетевые счётчики и загрузки не выдумываются в offline preview."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-025",
+      "area": "Настройки и внешний вид",
+      "name": "Воспроизведение, запись и параметры клавиатуры",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Data and Storage/DataAndStorageSettingsController.swift",
+        "telegram-ios/submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift"
+      ],
+      "acceptance": [
+        "Параметры pause music on recording, raise to listen, save edited photos, следующее медиа по нажатию и Cmd-Enter сохраняются раздельно.",
+        "Действие каждого параметра проверяется на соответствующем платформенном сценарии, а не только по состоянию переключателя."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-026",
+      "area": "Настройки и внешний вид",
+      "name": "Прокси и сетевые настройки",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/SettingsUI/Sources/Data and Storage/DataAndStorageSettingsController.swift",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
+      ],
+      "acceptance": [
+        "Существующий экран прокси не подключает MTProto к Nexus и не снимает offline-изоляцию.",
+        "Для будущего собственного транспорта поддерживаемые типы/валидация/ошибки соединения определяются явно."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-027",
+      "area": "Настройки и внешний вид",
+      "name": "Быстрые переходы: избранное, звонки и папки",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
+      ],
+      "acceptance": [
+        "Из Settings доступны текущие нативные назначения Saved Messages, Recent Calls и Chat Folders с корректным возвратом.",
+        "Переход не выдаёт локальные данные за синхронизированные; доменная реализация этих сущностей входит в отдельную карту чатов/звонков."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "SETTINGS-028",
+      "area": "Настройки и внешний вид",
+      "name": "Облачные темы, перевод/транскрипция, покупки и дополнительные сервисы",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-integration/README.md",
+        "telegram-ios/submodules/SettingsUI/Sources/Language Selection/TranslatonSettingsController.swift",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
+      ],
+      "acceptance": [
+        "Сервисные элементы не признаются работающими по одному наличию старого UI; у каждого есть собственный контракт и статус готовности.",
+        "StoreKit, облачное хранение и серверная транскрипция остаются неактивны в offline beta; будущий UI не имитирует успешный ответ."
+      ],
+      "target": "Rust: сохраняемые предпочтения; собственный нативный UI и платформенные адаптеры."
+    },
+    {
+      "id": "NAV-001",
+      "area": "Навигация и доступность",
+      "name": "Четыре вкладки и сохранение текущего визуального языка",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/NexusHostController.swift"
+      ],
+      "acceptance": [
+        "Сохраняется порядок Feed → Calls → Chats → Settings при включённой вкладке звонков; настройка showCallsTab, размеры, материалы, safe area и выбранные состояния остаются эквивалентны эталону.",
+        "Переключение и возврат сохраняют собственные состояния экранов; переписывание ядра не заменяет текущий интерфейс унифицированным Rust-рендерером."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-002",
+      "area": "Навигация и доступность",
+      "name": "Повторный выбор Feed и стабильная геометрия",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "telegram-ios/submodules/Display/Source/TabBarController.swift"
+      ],
+      "acceptance": [
+        "Повторный выбор Feed возвращает к началу без гонки восстановления scroll anchor.",
+        "Отступы слева/справа и положение compose-кнопки не скачут после возврата и повторного выбора."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-003",
+      "area": "Навигация и доступность",
+      "name": "Поиск, ограниченный текущей вкладкой Feed",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeViews.swift",
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift"
+      ],
+      "acceptance": [
+        "Нативная кнопка поиска в Feed открывает отдельную Feed-проекцию, а не общий поиск чатов.",
+        "Закрытие сохраняет основную ленту, обновляет общие мутации и не теряет черновики."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-004",
+      "area": "Навигация и доступность",
+      "name": "Нативные sheets и pushed-экраны SwiftUI",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/NexusHostController.swift",
+        "telegram-ios/submodules/Display/Source/ViewController.swift",
+        "telegram-ios/submodules/Display/Source/Navigation/NavigationController.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift"
+      ],
+      "acceptance": [
+        "Закрытие корректно работает и для sheet-компоновки, и для источника пересылки, размещённого в стеке.",
+        "UIKit-owned presented controller закрывается через системный путь с completion; собственная навигация не теряет исходный стек."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-005",
+      "area": "Навигация и доступность",
+      "name": "Возврат, отмена и безопасный жизненный цикл пересылки",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift"
+      ],
+      "acceptance": [
+        "Выход из выбора чата/темы/обзора возвращает в исходный Feed/source screen без фантомных окон.",
+        "Устаревшая подготовка чата, смена сессии, повторное нажатие и уход со вкладки не завершают чужую операцию."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-006",
+      "area": "Навигация и доступность",
+      "name": "Глобальное оформление и передача темы в собственные модули",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedConversationStyle.swift"
+      ],
+      "acceptance": [
+        "Изменение темы, языка, шрифта и Reduce Motion доходит до основной ленты, поиска, sheets и обсуждения.",
+        "Каждый новый экран получает актуальное оформление; нет двойного масштабирования шрифта или перетягивания единственного wallpaper view."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-007",
+      "area": "Навигация и доступность",
+      "name": "Анимация оригинального значка Feed",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Resources/Animations/NexusFeedTab.json",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift",
+        "telegram-integration/README.md"
+      ],
+      "acceptance": [
+        "Сохраняются три карточки, компактный размер, тема/tint и согласованные начало/конец анимации при выборе.",
+        "При Reduce Motion виден статический значок; анимация не меняет размер tab bar и контентные inset."
+      ],
+      "target": "Собственный оригинальный вектор и платформенный renderer; независимость используемых библиотек проверяется отдельно."
+    },
+    {
+      "id": "NAV-008",
+      "area": "Навигация и доступность",
+      "name": "Доступные подтверждения и основные действия",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/AlertComponent/Sources/AlertComponent.swift",
+        "telegram-integration/README.md"
+      ],
+      "acceptance": [
+        "VoiceOver получает заголовок, содержание, действия и disabled-состояние подтверждений без изменения внешнего дизайна.",
+        "Кнопки закрытия/сохранения/отправки имеют понятные подписи; действие доступно не только через координату или жест."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-009",
+      "area": "Навигация и доступность",
+      "name": "Клавиатура, safe area и крупный текст",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentComposerView.swift"
+      ],
+      "acceptance": [
+        "При появлении клавиатуры поле и send-кнопка видимы; скрытие клавиатуры и прокрутка не зависают и не теряют ввод.",
+        "Портрет/ландшафт, iPad и accessibility text size сохраняют доступ к меню, режимам, Close и публикации."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-010",
+      "area": "Навигация и доступность",
+      "name": "Изолированный offline bootstrap и постоянные demo-данные",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/AppDelegate.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Запуск beta открывает локальный интерфейс без входа и хранит данные в Application Support/nexus-testflight-preview-v1.",
+        "Повторный запуск не перезаписывает пользовательские локальные изменения fixture seed и не мигрирует старую клиентскую БД."
+      ],
+      "target": "Rust: собственный bootstrap, namespace и идемпотентный seed; платформа: sandbox и конфигурация сборки."
+    },
+    {
+      "id": "NAV-011",
+      "area": "Навигация и доступность",
+      "name": "Demo-истории и локальная персонализация без подмены аккаунта",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-integration/README.md",
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift"
+      ],
+      "acceptance": [
+        "Локальные истории Anna и явно обозначенного demo-канала добавляются, не заменяя существующее содержимое.",
+        "Показ sample-истории или Premium-compatible UI flag не считается серверной публикацией или приобретённым правом."
+      ],
+      "target": "Собственный нативный UI: навигация, жизненный цикл и системная интеграция; Rust: безопасное состояние сессии."
+    },
+    {
+      "id": "NAV-012",
+      "area": "Навигация и доступность",
+      "name": "Отключённые сетевые и фоновые службы offline beta",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-integration/TESTFLIGHT.md",
+        "telegram-integration/tests/check_local_preview_guards.py"
+      ],
+      "acceptance": [
+        "Нет реальной email-авторизации, транспорта сообщений, live calls, APNs/PushKit, analytics startup, StoreKit и automatic updates.",
+        "Загрузка старых экранов не включает отключённую службу; сетевое подключение вводится отдельными проверяемыми этапами."
+      ],
+      "target": "Rust: явные capabilities и сетевой gate; платформенная конфигурация background/entitlements."
+    },
+    {
+      "id": "NAV-013",
+      "area": "Навигация и доступность",
+      "name": "Системные разрешения по действию пользователя",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-integration/TESTFLIGHT.md",
+        "nexus-chat-swift/Sources/NexusFeed/FeedCommentAudio.swift",
+        "nexus-chat-swift/Sources/NexusFeed/FeedPhotoImportUI.swift"
+      ],
+      "acceptance": [
+        "Фото, камера и микрофон запрашиваются в ответ на соответствующее действие; отказ даёт понятный безопасный результат.",
+        "Отказ/отмена выбора не удаляют текст и ранее выбранные вложения и не включают серверную передачу."
+      ],
+      "target": "Платформенные permission/picker/capture API; Rust: состояние операции и локальный каталог."
+    },
+    {
+      "id": "NAV-014",
+      "area": "Навигация и доступность",
+      "name": "Внутренние ссылки и границы внешних переходов",
+      "status": "local_implemented",
+      "evidence": [
+        "nexus-chat-swift/Sources/NexusFeed/FeedForwardPayload.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/TelegramRootController.swift"
+      ],
+      "acceptance": [
+        "Строгий внутренний парсер отклоняет неверную схему, повторяющиеся/лишние параметры и чужой scope.",
+        "Открытие ссылки не запускает авторизацию, отправку или удаление и не раскрывает файлы другого аккаунта."
+      ],
+      "target": "Rust: парсинг маршрутов и проверка владельца; собственный нативный router."
+    },
+    {
+      "id": "NAV-015",
+      "area": "Навигация и доступность",
+      "name": "Платформенный релиз: app-only beta и сохранение sandbox",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-integration/TESTFLIGHT.md",
+        "telegram-ios/Telegram/BUILD"
+      ],
+      "acceptance": [
+        "В текущей preview-сборке нет extensions, App Groups, APNs, Siri/iCloud entitlement; установка обновляет binary, не стирает sandbox.",
+        "Новая независимая сборка отдельно проверяет подписи, privacy manifest, ресурсы и миграцию данных; исходники/CI не заменяют запуск на устройстве."
+      ],
+      "target": "Платформенный packaging/signing/privacy; Rust: совместимая миграция собственных локальных данных."
+    },
+    {
+      "id": "QR-001",
+      "area": "QR-коды",
+      "name": "Профильная QR-карточка с оригинальным N",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift",
+        "telegram-ios/submodules/TelegramUI/Images.xcassets/Share/NexusQrIcon.imageset/Contents.json",
+        "telegram-integration/assets/nexus-qr-n.svg"
+      ],
+      "acceptance": [
+        "В центре кода сразу виден исходный векторный N, без пустого первого кадра или внешнего логотипа.",
+        "Сканируемая геометрия, контекст профиля и доступная кнопка Close сохраняются в светлом/тёмном оформлении."
+      ],
+      "target": "Собственный нативный UI и платформенный экспорт; Rust: типизированный адрес и проверка принадлежности."
+    },
+    {
+      "id": "QR-002",
+      "area": "QR-коды",
+      "name": "Оформление QR и экспорт изображения",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift"
+      ],
+      "acceptance": [
+        "Сохраняются текущие выбор оформления/фон, предпросмотр и системный share/export.",
+        "Экспорт содержит статический N и тот же payload; анимация не делает изображение пустым и не портит код."
+      ],
+      "target": "Собственный нативный UI и платформенный экспорт; Rust: типизированный адрес и проверка принадлежности."
+    },
+    {
+      "id": "QR-003",
+      "area": "QR-коды",
+      "name": "Явный локальный payload QR",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift"
+      ],
+      "acceptance": [
+        "QR fixture кодирует nexus-telegram-preview://local-profile/<peerId>, а не публичную Telegram-ссылку.",
+        "Пользователь не получает обещания открытия этого локального peer на другом устройстве или входа в реальный аккаунт."
+      ],
+      "target": "Собственный нативный UI и платформенный экспорт; Rust: типизированный адрес и проверка принадлежности."
+    },
+    {
+      "id": "QR-004",
+      "area": "QR-коды",
+      "name": "Сканирование и серверные профильные/входные QR",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift"
+      ],
+      "acceptance": [
+        "Наличие Scan UI не считается рабочей авторизацией Nexus; камера и отказ разрешения должны проверяться отдельно.",
+        "Публичный профиль, добавление устройства и login QR требуют серверного протокола, сроков действия и проверки назначения."
+      ],
+      "target": "Платформенная камера/сканер и собственный UI; Rust: безопасный формат, validation и будущий серверный протокол."
+    },
+    {
+      "id": "QR-005",
+      "area": "QR-коды",
+      "name": "Доступность и статический режим QR",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift"
+      ],
+      "acceptance": [
+        "VoiceOver находит Close и действия карточки; при Reduce Motion код остаётся полностью видимым.",
+        "Статический export совпадает по смыслу с текущим экраном, без зависимости от проигранного кадра анимации."
+      ],
+      "target": "Собственный нативный UI и платформенный экспорт; Rust: типизированный адрес и проверка принадлежности."
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce the additive phase-one Rust migration boundary (Python 3.11+).
+"""Enforce the additive, isolated P2 Rust migration boundary (Python 3.11+).
 
 This does not qualify app behaviour, licensing, cryptography or a release.
 The native source-replay workflow separately checks the canonical Telegram
@@ -20,6 +20,9 @@ import tomllib
 CHECKPOINT = "d99a1e7282567de49d2fc83d2119232684ead876"
 CHECKPOINT_TREE = "4005d895aeb4db0249ab670fd6d229ee7112b7a8"
 NATIVE_PIN = "6ad963e5b62d354da79040f388ae2b9132fb17b8"
+BASELINE_SHA256 = "e065c94533764b13a0890fdef989b59d400bc65f3806d8a44e8e71be6ff215ac"
+DEPENDENCIES_SHA256 = "75bebbdea07676da79c9c012504b4780c30236ebb3a307fdcec1de5fab0622fa"
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 ALLOWED_PREFIXES = ("nexus-core/", "nexus-migration/")
 ALLOWED_FILES = (".github/workflows/independent-rust-core-ci.yml",)
 
@@ -102,7 +105,9 @@ def sha256(path: Path) -> str:
 
 
 def check_baseline(root: Path) -> dict:
-    baseline = json.loads((root / "nexus-migration/baseline.json").read_text())
+    baseline_path = root / "nexus-migration/baseline.json"
+    require(sha256(baseline_path) == BASELINE_SHA256, "Immutable pre-migration baseline changed")
+    baseline = json.loads(baseline_path.read_text())
     require(baseline.get("schemaVersion") == 1, "Unsupported baseline schema")
     checkpoint = baseline["checkpoint"]
     require(checkpoint["commit"] == CHECKPOINT and checkpoint["tree"] == CHECKPOINT_TREE,
@@ -161,6 +166,62 @@ def strip_rust_comments_and_strings(source: str) -> str:
     return "".join(output)
 
 
+def approved_dependencies() -> dict:
+    path = Path(__file__).resolve().with_name("approved-dependencies.json")
+    require(not path.is_symlink() and sha256(path) == DEPENDENCIES_SHA256,
+            "Dependency approval record changed; review and explicitly repin the graph")
+    approval = json.loads(path.read_text())
+    require(approval["schemaVersion"] == 1, "Unsupported dependency approval schema")
+    return approval
+
+
+def check_lock(core: Path, approval: dict) -> None:
+    path = core / "Cargo.lock"
+    require(sha256(path) == approval["lockSHA256"], "Lockfile differs from the approved P2 graph")
+    packages = tomllib.loads(path.read_text())["package"]
+    external = [p for p in packages if p.get("source") is not None]
+    expected = [{key: p[key] for key in ("name", "version", "source", "checksum")} for p in approval["packages"]]
+    actual = [{key: p.get(key) for key in ("name", "version", "source", "checksum")} for p in external]
+    require(sorted(actual, key=lambda p: (p["name"], p["version"])) == expected,
+            "Lockfile registry packages/checksums differ from approval")
+    local = [p for p in packages if p.get("source") is None]
+    require(len(local) == 1 and local[0]["name"] == "nexus-core" and local[0]["version"] == "0.1.0",
+            "Lockfile includes an unapproved local/legacy package")
+    require(all(p["source"] == REGISTRY for p in external), "Only the approved crates.io source is permitted")
+
+
+def check_rust_effects(source: str, relative: Path) -> None:
+    """A conservative source gate, not a Rust compiler or filesystem sandbox."""
+    parts = relative.parts
+    storage = relative == Path("src/storage.rs") or parts[:2] == ("src", "storage")
+    storage_test = len(parts) == 2 and parts[0] == "tests" and relative.name.startswith("storage_")
+    filesystem = {"fs", "io", "path", "os"}
+    ambient = {"env", "process", "thread"}
+    forbidden = {"net"} | (set() if storage or storage_test else filesystem) | (set() if storage_test else ambient)
+    # Include grouped use trees as well as fully qualified paths. Do not let a
+    # root alias/glob hide an effect from this deliberately limited scanner.
+    require(not re.search(r"\buse\s+(?:::)?std\s*(?:as\b|;|::\s*\*)", source),
+            f"Root std aliases/globs are not permitted: {relative}")
+    references = re.findall(r"\bstd\s*::\s*((?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_]\w*)", source)
+    references += re.findall(r"\buse\s+(?:::)?std\s*::\s*\{([^;]*)\}\s*;", source)
+    for reference in references:
+        words = set(re.findall(r"[A-Za-z_]\w*", reference))
+        require(not words.intersection(forbidden), f"Unapproved filesystem/network/process/environment effect: {relative}")
+        require(not re.search(r"(?:^|[,{}])\s*(?:self\b|\*)", reference),
+                f"Grouped std root alias/glob is not permitted: {relative}")
+    # `os` exposes filesystem and socket APIs; allow only its concrete fs branch.
+    for reference in references:
+        if re.search(r"\bos\b", reference):
+            require(re.search(r"\bos\s*::\s*(?:unix|windows)\s*::\s*fs\s*::", reference) is not None,
+                    f"Only explicit std::os platform fs imports are permitted: {relative}")
+    require(not re.search(r"\b(?:rusqlite|fs2)\b", source) or storage or storage_test,
+            f"SQLite/file-lock dependency must remain inside storage or storage integration tests: {relative}")
+    # Compiler environment/source expansion and root crate aliases would bypass
+    # source isolation; ordinary strings (including SQL/JSON/URLs) are not paths.
+    require(not re.search(r"\b(?:env|option_env|concat_idents)\s*!", source),
+            f"Ambient compiler environment/source expansion is not permitted: {relative}")
+
+
 def check_core_sources(core: Path) -> None:
     require(core.is_dir() and not core.is_symlink(), "Missing standalone nexus-core directory")
     for path in core.rglob("*"):
@@ -182,57 +243,96 @@ def check_core_sources(core: Path) -> None:
                 workspace.get("members") == ["."] and workspace.get("default-members", ["."]) == ["."] and
                 workspace.get("resolver", "3") == "3", "Core workspace must contain only the current package")
 
-    def no_dependencies(value):
+    approval = approved_dependencies()
+    require(manifest.get("dependencies") == approval["directDependencies"],
+            "Direct dependencies/versions/features differ from the approved P2 graph")
+    require(not manifest.get("features"), "Core feature switches are not approved")
+
+    def no_extra_dependencies(value, root=False):
         if isinstance(value, dict):
             for key, child in value.items():
-                require(not key.endswith("dependencies") or not child, "Independent core must have no external, dev, build or target-specific dependencies")
-                no_dependencies(child)
+                if root and key == "dependencies":
+                    continue
+                require(not key.endswith("dependencies") or not child,
+                        "Extra dev/build/target/workspace dependencies are not permitted")
+                no_extra_dependencies(child)
         elif isinstance(value, list):
             for child in value:
-                no_dependencies(child)
+                no_extra_dependencies(child)
 
-    no_dependencies(manifest)
+    no_extra_dependencies(manifest, root=True)
     require(set(manifest.get("lib", {}).get("crate-type", [])) == {"rlib", "staticlib"}, "Core library types changed")
     require(manifest.get("lib", {}).get("path", "src/lib.rs") == "src/lib.rs", "Core library source must remain inside src/lib.rs")
     require(not any(key in manifest for key in ("bin", "example", "test", "bench")), "Explicit target source paths are not permitted")
-    lock = tomllib.loads((core / "Cargo.lock").read_text())
-    require(lock.get("package") == [{"name": "nexus-core", "version": "0.1.0"}], "Lockfile contains another package or dependency source")
+    check_lock(core, approval)
     library = strip_rust_comments_and_strings((core / "src/lib.rs").read_text())
     require(re.search(r"#!\s*\[\s*forbid\s*\(\s*unsafe_code\s*\)\s*\]", library), "Core must forbid unsafe code at crate level")
     for path in sorted(core.rglob("*.rs")):
         if path.relative_to(core).parts[0] == "target":
             continue
         source = strip_rust_comments_and_strings(path.read_text())
-        forbidden = re.search(r"\b(?:unsafe|extern|no_mangle)\b|\b(?:export_name|link|path)\s*(?:=|\()|\binclude(?:_str|_bytes)?\s*!", source)
+        forbidden = re.search(r"\b(?:unsafe|extern|no_mangle)\b|#\s*\[[^]]*\b(?:export_name|link|path)\s*(?:=|\()|\binclude(?:_str|_bytes)?\s*!", source)
         require(forbidden is None, f"Core contains forbidden unsafe/FFI/external-source token in {path.relative_to(core)}")
-        require(not re.search(r"\bstd\s*::\s*(?:fs|net|process|thread|env)\b|\buse\s+std\s*::\s*\{[^;]*(?:\bfs\b|\bnet\b|\bprocess\b|\bthread\b|\benv\b)", source),
-                f"Phase-one core must not import filesystem/network/process/environment effects: {path.relative_to(core)}")
+        check_rust_effects(source, path.relative_to(core))
+
+
+def validate_cargo_metadata(core: Path, metadata: dict, approval: dict) -> None:
+    core = core.resolve()
+    require(Path(metadata["workspace_root"]).resolve() == core.resolve(), "Cargo escaped the standalone core workspace")
+    packages = metadata["packages"]
+    local = [p for p in packages if p["source"] is None]
+    require(len(local) == 1 and local[0]["name"] == "nexus-core" and local[0]["version"] == "0.1.0" and
+            Path(local[0]["manifest_path"]).resolve() == core / "Cargo.toml",
+            "Cargo graph includes a local/legacy package")
+    require(metadata["workspace_members"] == [local[0]["id"]], "Unexpected workspace members")
+    for target in local[0]["targets"]:
+        require((set(target["kind"]) == {"rlib", "staticlib"} and
+                 Path(target["src_path"]).resolve().is_relative_to(core / "src")) or
+                (target["kind"] == ["test"] and Path(target["src_path"]).resolve().is_relative_to(core / "tests")),
+                "Core target source/build script escaped the permitted library/tests")
+    expected = {(p["name"], p["version"]): p for p in approval["packages"]}
+    external = [p for p in packages if p["source"] is not None]
+    require(len(external) == len(expected) and {(p["name"], p["version"]) for p in external} == set(expected),
+            "Cargo registry graph differs from approved packages")
+    for package in external:
+        approved = expected[(package["name"], package["version"])]
+        require(package["source"] == approved["source"] == REGISTRY, "Unapproved Cargo registry/git source")
+        manifest = Path(package["manifest_path"])
+        require(not manifest.resolve().is_relative_to(core.parent) and sha256(manifest) == approved["manifestSHA256"],
+                f"Dependency manifest differs from registry approval: {package['name']}")
+        require(package["license"] == approved["license"], f"Declared dependency license changed: {package['name']}")
+        targets = []
+        for target in package["targets"]:
+            if "custom-build" in target["kind"] or "proc-macro" in target["kind"]:
+                source = Path(target["src_path"]).resolve()
+                require(source.is_relative_to(manifest.parent.resolve()), "Dependency build target escaped its package")
+                targets.append({"kind": target["kind"], "name": target["name"],
+                                "path": str(source.relative_to(manifest.parent.resolve())), "sha256": sha256(source)})
+        require(sorted(targets, key=lambda t: (t["kind"], t["name"])) == approved["buildTargets"],
+                f"Unapproved dependency build script/procedural macro: {package['name']}")
 
 
 def check_cargo_graph(core: Path) -> None:
     metadata = json.loads(command(["cargo", "metadata", "--manifest-path", "Cargo.toml", "--locked", "--offline", "--format-version", "1"], core))
-    require(Path(metadata["workspace_root"]).resolve() == core.resolve(), "Cargo escaped the standalone core workspace")
-    packages = metadata["packages"]
-    require(len(packages) == 1 and packages[0]["name"] == "nexus-core" and not packages[0]["dependencies"] and
-            packages[0]["source"] is None and Path(packages[0]["manifest_path"]).resolve() == core / "Cargo.toml",
-            "Cargo graph includes an external or legacy package")
-    require(metadata["workspace_members"] == [packages[0]["id"]], "Unexpected workspace members")
-    for target in packages[0]["targets"]:
-        require("custom-build" not in target["kind"] and Path(target["src_path"]).resolve().is_relative_to(core),
-                "Cargo target source/build script escaped the standalone core")
+    validate_cargo_metadata(core, metadata, approved_dependencies())
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--pre-fetch", action="store_true",
+                        help="Validate source/lock approvals before download; does not claim a full metadata-graph PASS")
     args = parser.parse_args()
     root = args.root.resolve()
     baseline = check_baseline(root)
     result = check_tree_boundary(root, CHECKPOINT)
     check_core_sources(root / "nexus-core")
-    check_cargo_graph(root / "nexus-core")
-    print(json.dumps({"result": "PASS", "checkpoint": CHECKPOINT, **result,
-                      "independentCargoPackages": 1, "externalDependencies": 0,
+    if not args.pre_fetch:
+        check_cargo_graph(root / "nexus-core")
+    print(json.dumps({"result": "PREFETCH_VALIDATED" if args.pre_fetch else "PASS", "checkpoint": CHECKPOINT, **result,
+                      "independentWorkspacePackages": 1,
+                      "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
+                      "downloadedMetadataVerified": not args.pre_fetch,
                       "preservedSharedFiles": len(baseline["native"]["sourceManifest"]["files"]),
                       "scope": "source boundary only; no UI integration or release qualification"}, indent=2))
 

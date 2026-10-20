@@ -9,9 +9,17 @@ Created: 2026-10-20. Baseline product: native Nexus build 259.
 - No native-source files, message serializers, Postbox code, transport protocol,
   old Swift reducer, E2EE implementation, UI implementation or assets were copied
   or mechanically translated into this crate.
-- The package has no third-party Cargo dependencies, build script, network
-  fetcher, FFI or unsafe block. Rust's standard library/toolchain and OS/runtime
-  dependencies retain their respective terms.
+- Phase one had no third-party Cargo dependencies. Phase two adds independently
+  authored `storage`, `feed` and `feed_repository` implementations, synthetic
+  contract tests, and explicitly reviewed rusqlite/fs2/Serde dependencies.
+  No current client database decoder, serializer or source implementation was
+  copied into these modules. The new snapshot format is not a legacy importer.
+- The core has no own build script, network fetcher, FFI or unsafe block.
+  Storage alone performs explicit local I/O. Approved dependencies do contain
+  native/unsafe code and build scripts; this is recorded, not hidden.
+  Rust's standard library/toolchain and OS/runtime retain their respective terms.
+  Dependency versions/checksums/build targets are pinned in
+  `../nexus-migration/approved-dependencies.json`; notices are in `THIRD_PARTY.md`.
 - The current app and the earlier Rust E2EE module are outside this crate.
   Their licences, provenance records, obligations and history remain intact.
 - No claim of a legally certified clean-room process is made. Participants have

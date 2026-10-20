@@ -1,0 +1,1645 @@
+{
+  "features": [
+    {
+      "id": "CHAT-001",
+      "area": "Чаты",
+      "name": "Список локальных демонстрационных чатов и открытие беседы",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift:872",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:72"
+      ],
+      "acceptance": [
+        "При автономном запуске видны сохранённые диалоги; открытие «Анна · Демо» и возврат сохраняют выбранную вкладку.",
+        "Сохранить текущие строки списка, аватары, отступы, меню и нативную анимацию перехода; наличие теста в evidence не означает новый прогон."
+      ],
+      "target": "Rust: локальный каталог бесед и хранилище; собственный нативный UI списка и навигации"
+    },
+    {
+      "id": "CHAT-002",
+      "area": "Чаты",
+      "name": "История сообщений, группировка пузырей и переход к сообщению",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatHistoryNode.swift",
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerNavigateToMessage.swift"
+      ],
+      "acceptance": [
+        "История сохраняет порядок, даты, авторов, подписи и визуальную группировку личной беседы, группы и канала.",
+        "Переход к цитируемому сообщению и возврат восстанавливают позицию; большая история подгружается порциями без загрузки всех медиа в память."
+      ],
+      "target": "Rust: сообщения, индексы и курсорная выборка; собственный нативный список пузырей"
+    },
+    {
+      "id": "CHAT-003",
+      "area": "Чаты",
+      "name": "Закрепление, архив, прочитано/непрочитано и массовый выбор в списке",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:4944",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:5369",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:6085"
+      ],
+      "acceptance": [
+        "Проверить одиночный свайп и массовое действие на выбранных беседах, отмену и сохранение результата после перезапуска.",
+        "Локальные отметки отделены от подтверждения сервером; недоступная синхронизация не обозначается как завершённая."
+      ],
+      "target": "Rust: локальные метки и очередь изменений; нативные свайпы, меню и режим выбора"
+    },
+    {
+      "id": "CHAT-004",
+      "area": "Чаты",
+      "name": "Папки и фильтры списка чатов",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:4006",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:4132",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:4528",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:6279"
+      ],
+      "acceptance": [
+        "Создание, изменение состава, переименование, порядок и удаление папки не удаляют сами беседы.",
+        "Переключение папок сохраняет выбранный фильтр и позицию; счётчики соответствуют доступной локальной истории."
+      ],
+      "target": "Rust: фильтры и сохранённые представления; собственный нативный переключатель папок"
+    },
+    {
+      "id": "CHAT-005",
+      "area": "Чаты",
+      "name": "Совместное использование папки по приглашению",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:4198",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift",
+        "telegram-integration/TESTFLIGHT.md"
+      ],
+      "acceptance": [
+        "Создание и открытие ссылки на папку требуют собственного серверного контракта доступа и согласия на присоединение.",
+        "В автономном режиме не выдавать рабочую публичную ссылку и не имитировать вступление."
+      ],
+      "target": "Rust: приглашения и политика доступа; собственный backend и нативный экран подтверждения"
+    },
+    {
+      "id": "CHAT-006",
+      "area": "Чаты",
+      "name": "Поиск по доступным чатам и сообщениям",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:4665",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9990",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatHistoryNode.swift"
+      ],
+      "acceptance": [
+        "Поиск по локальным текстам, людям и текущей беседе открывает точное совпадение; очистка запроса возвращает прежнее состояние.",
+        "Проверить пустой запрос, отсутствие результатов, RU/EN, отмену и независимость поиска Feed от поиска чатов."
+      ],
+      "target": "Rust: локальный поисковый индекс; нативные поисковые панели"
+    },
+    {
+      "id": "CHAT-007",
+      "area": "Чаты",
+      "name": "Глобальный поиск пользователей, публичных групп и каналов",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:4689",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9466",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9535",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Удалённые результаты и разрешение имени пользователя приходят только из собственного сервиса, с пагинацией и обработкой удаления/переименования.",
+        "При недоступном сервере локальные результаты остаются полезными, а удалённый раздел не обещает найденные данные."
+      ],
+      "target": "Rust: поиск и разрешение идентификаторов; собственный backend/API"
+    },
+    {
+      "id": "CHAT-008",
+      "area": "Чаты",
+      "name": "Отправка и получение обычных сообщений, доставка и прочтение",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8977",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9046",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift:974",
+        "telegram-integration/TESTFLIGHT.md:3"
+      ],
+      "acceptance": [
+        "Два реальных клиента обмениваются сообщениями; повтор запроса и переподключение не создают дубликатов.",
+        "Очередь, ошибка, доставлено и прочитано различаются; offline preview не выдаёт локальную запись за доставку собеседнику."
+      ],
+      "target": "Rust: message/outbox/sync state machines и хранилище; собственный backend и push adapter"
+    },
+    {
+      "id": "CHAT-009",
+      "area": "Чаты",
+      "name": "Ответ, цитирование фрагмента и переход к исходному сообщению",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift:359",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift:631",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerNavigateToMessage.swift"
+      ],
+      "acceptance": [
+        "Ответ на текст и медиа показывает автора и выбранную цитату; отмена ответа не стирает набранный текст.",
+        "Переход открывает исходное сообщение либо понятное состояние «недоступно»; серверная доставка ответа относится к CHAT-008."
+      ],
+      "target": "Rust: ссылки на сообщения и цитаты; собственный нативный reply UI"
+    },
+    {
+      "id": "CHAT-010",
+      "area": "Чаты",
+      "name": "Пересылка обычных сообщений и выбор адресата",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerForwardMessages.swift:18",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift:151",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift:355",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Выбор одного или нескольких допустимых адресатов сохраняет порядок сообщений и настройки подписи/автора; отмена не отправляет.",
+        "Защита от копирования, права получателя и подтверждение отправки соблюдаются; не путать этот маршрут с локальным Feed forward."
+      ],
+      "target": "Rust: forward intent и права; собственные transport API и нативный selector"
+    },
+    {
+      "id": "CHAT-011",
+      "area": "Чаты",
+      "name": "Локальная пересылка публикации/комментария Feed в нативный чат",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift:9",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "telegram-integration/README.md:70",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:113",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:475"
+      ],
+      "acceptance": [
+        "Явное подтверждение создаёт локальную карточку источника, заметку и принадлежащие аккаунту фото/видео/аудио; отмена не пишет сообщения.",
+        "Черновик адресата не изменяется; недоступный источник, чужой аккаунт, запрещённый адресат и secret chat отклоняются; сетевой enqueue не вызывается."
+      ],
+      "target": "Rust: account-scoped forward validation и атомарная локальная запись; нативный selector и отображение карточки"
+    },
+    {
+      "id": "CHAT-012",
+      "area": "Чаты",
+      "name": "Возврат из карточки к публикации или точному комментарию Feed",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9864",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift",
+        "telegram-integration/README.md:78",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:475"
+      ],
+      "acceptance": [
+        "Нажатие ссылки открывает точный источник в том же аккаунте, а Close возвращает в исходный чат.",
+        "Черновик комментария сохраняется; удалённый либо чужой источник открывает состояние недоступности без утечки данных."
+      ],
+      "target": "Rust: собственные локальные deep links и проверка владельца; нативный navigation adapter"
+    },
+    {
+      "id": "CHAT-013",
+      "area": "Чаты",
+      "name": "Контекстное меню: выбор, копирование, системная отправка и ссылки",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift:23",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift:494",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerQuickShare.swift"
+      ],
+      "acceptance": [
+        "Долгое нажатие открывает действия для конкретного сообщения; выделение части текста, копирование и системная отправка используют фактический контент.",
+        "Copy protection и ephemeral ограничения сохраняются; локальный идентификатор не превращается в вымышленную публичную ссылку."
+      ],
+      "target": "Rust: capability policy и link model; собственный нативный context menu и share-sheet adapter"
+    },
+    {
+      "id": "CHAT-014",
+      "area": "Чаты",
+      "name": "Редактирование и удаление сообщений",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift:52",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8478",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8509",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8437",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Редактирование текста/подписи/разрешённого медиа сохраняет id, метку изменения и историю ответа; отмена возвращает исходное.",
+        "Удаление для себя и для всех различается, проверяет роль/срок и требует реального серверного подтверждения."
+      ],
+      "target": "Rust: message mutations, authorization и sync; собственный нативный editor/confirmation"
+    },
+    {
+      "id": "CHAT-015",
+      "area": "Чаты",
+      "name": "Закреплённые сообщения и навигация по ним",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10532",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8242",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift"
+      ],
+      "acceptance": [
+        "Закрепление и снятие учитывают права; переход из панели открывает нужное сообщение без потери позиции.",
+        "При удалении/изменении закреплённого сообщения панель обновляется; offline UI не имитирует серверное закрепление."
+      ],
+      "target": "Rust: pinned-message state и permissions; собственный backend и нативная панель"
+    },
+    {
+      "id": "CHAT-016",
+      "area": "Чаты",
+      "name": "Реакции на сообщения и список отреагировавших",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift:517",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift:626",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Добавление, замена и снятие реакции синхронизируют один голос пользователя и корректный счётчик между клиентами.",
+        "Разрешённый набор реакций, платные реакции и недоступный сервер обрабатываются явно; локальный UI не фабрикует чужие реакции."
+      ],
+      "target": "Rust: reactions и права; собственный backend; нативные picker/animation adapters"
+    },
+    {
+      "id": "CHAT-017",
+      "area": "Чаты",
+      "name": "Избранное / сообщения самому себе",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8181",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift"
+      ],
+      "acceptance": [
+        "Чат с собой имеет отдельную историю и черновик; локальное сохранение можно открыть после перезапуска.",
+        "Облачная доступность между устройствами и разделение по источникам принимаются только после интеграции синхронизации."
+      ],
+      "target": "Rust: self-conversation и локальное хранилище; собственный native UI"
+    },
+    {
+      "id": "CHAT-018",
+      "area": "Чаты",
+      "name": "Сохранение черновика, языка ввода и позиции истории",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8145",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8181",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:113",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:475"
+      ],
+      "acceptance": [
+        "Выход из беседы, переход к источнику Feed и возврат не изменяют текст, reply/edit контекст и выбранный язык ввода.",
+        "После фона/перезапуска восстановить сохранённый черновик и позицию для той же беседы и темы; не переносить их в другой аккаунт."
+      ],
+      "target": "Rust: durable compose/interface state по account/chat/thread; нативный lifecycle adapter"
+    },
+    {
+      "id": "CHAT-019",
+      "area": "Чаты",
+      "name": "Пустая беседа с квадратной карточкой Nexus",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift:168",
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift:292",
+        "telegram-integration/README.md:131"
+      ],
+      "acceptance": [
+        "Сохранить округлённую квадратную карточку с центральными NEXUS и RU/EN приглашением начать беседу, без маскота и пустой области под него.",
+        "При клавиатуре, малой высоте и крупном тексте карточка вмещается; пользовательские/business introductions не подменяются стандартной."
+      ],
+      "target": "Собственный нативный empty-state UI и локализованная копия"
+    },
+    {
+      "id": "CHAT-020",
+      "area": "Чаты",
+      "name": "Фон, возврат в приложение и память длинной истории",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:6857",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8181",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:7017",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatHistoryNode.swift"
+      ],
+      "acceptance": [
+        "При уходе в фон сохранить draft/scroll и завершить либо приостановить запись согласно состоянию; при возврате не сбрасывать выбранную беседу.",
+        "Прогнать длинную историю и многократное открытие/закрытие: невидимые анимации останавливаются, подписки и медиа освобождаются; текущий аудит не является memory benchmark."
+      ],
+      "target": "Rust: bounded history/cache и lifecycle state; собственный iOS lifecycle/UI adapter"
+    },
+    {
+      "id": "CHAT-021",
+      "area": "Чаты",
+      "name": "Настройки уведомлений, звука и mute отдельной беседы",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3121",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3320",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3358",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3378",
+        "telegram-integration/TESTFLIGHT.md:18"
+      ],
+      "acceptance": [
+        "Локальные выбранные mute/sound/preview значения сохраняются и отображаются последовательно в списке и профиле.",
+        "Реальные push и межустройственная синхронизация проверяются отдельно; текущая TestFlight preview не регистрирует APNs."
+      ],
+      "target": "Rust: per-conversation preferences; собственный notifications/push adapter и backend"
+    },
+    {
+      "id": "CHAT-022",
+      "area": "Чаты",
+      "name": "Блокировка, жалоба, удаление и очистка беседы",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3479",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3603",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8437",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9700",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerReport.swift"
+      ],
+      "acceptance": [
+        "У каждого разрушительного действия есть точная область и подтверждение; отмена сохраняет историю и контакты.",
+        "Блокировка/жалоба/удаление для всех подтверждаются сервером, с понятной ошибкой и без автоматической повторной жалобы."
+      ],
+      "target": "Rust: moderation/privacy intents и permissions; собственный backend и native confirmations"
+    },
+    {
+      "id": "CHAT-023",
+      "area": "Чаты",
+      "name": "Секретная беседа, ключи и эфемерная история",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3160",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3654",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:6876",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift"
+      ],
+      "acceptance": [
+        "Создание защищённой сессии и сравнение ключей требуют отдельно спроектированного протокола; не заявлять защиту по наличию экрана.",
+        "TTL, очистка ключей, блокировка preview/screenshot и отсутствие обычной пересылки проверяются сквозными сценариями на двух устройствах."
+      ],
+      "target": "Rust: отдельно проверяемая криптография и жизненный цикл ключей; secure-storage и screen-privacy adapters"
+    },
+    {
+      "id": "CHAT-024",
+      "area": "Чаты",
+      "name": "Боты, inline-результаты, mini apps и быстрые ответы",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8516",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9309",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:930",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextQueries.swift"
+      ],
+      "acceptance": [
+        "Inline-поиск, кнопки бота, открытие приложения и разрешения используют собственный API и подтверждённую идентичность источника.",
+        "Доступ к контактам, оплатам и внешним ссылкам не наследуется из видимой кнопки; offline preview не имитирует ответ бота."
+      ],
+      "target": "Rust: bot/app contracts и capability boundaries; собственный backend и sandboxed web/platform adapter"
+    },
+    {
+      "id": "CHAT-025",
+      "area": "Чаты",
+      "name": "Перевод текста и расшифровка речи",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift:673",
+        "telegram-ios/submodules/TranslateUI/Sources/TranslateScreen.swift",
+        "telegram-integration/README.md:157"
+      ],
+      "acceptance": [
+        "Перевод и транскрипция показывают действительный результат с языком, ошибкой и отменой запроса.",
+        "Пока сервис не подключён, не выдавать исходный текст/заглушку за перевод и не обещать расшифровку; offline packs интерфейса — отдельная возможность."
+      ],
+      "target": "Rust: service contracts и cache; собственный translation/transcription backend либо лицензированный локальный движок"
+    },
+    {
+      "id": "CHAT-026",
+      "area": "Чаты",
+      "name": "Изоляция offline preview от реального транспорта",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift:8",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift:974",
+        "telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift:176",
+        "telegram-integration/TESTFLIGHT.md:3",
+        "telegram-integration/tests/check_local_preview_guards.py"
+      ],
+      "acceptance": [
+        "Preview никогда не открывает прежний MTProto transport, не посылает push registration и не использует реальные аккаунты для демонстрационных данных.",
+        "Новая реализация различает local-only и connected mode; отсутствие backend остаётся явной границей, а не скрытым успехом."
+      ],
+      "target": "Rust: mode/capability gate и изолированное хранилище; собственный transport adapter"
+    },
+    {
+      "id": "CHAT-027",
+      "area": "Чаты",
+      "name": "Новая личная беседа и выбор контакта",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ComposeController.swift:98",
+        "telegram-ios/submodules/TelegramUI/Sources/ComposeController.swift:294",
+        "telegram-ios/submodules/TelegramUI/Sources/ComposeController.swift:312"
+      ],
+      "acceptance": [
+        "Открыть новый диалог через compose/contact selector, найти доступного локального собеседника и вернуться без создания пустых дубликатов.",
+        "Разрешение удалённого пользователя и первая фактическая доставка требуют backend; отмена выбора не изменяет текущий чат или draft."
+      ],
+      "target": "Rust: conversation identity и локальный каталог; собственный нативный selector и contact/resolver adapter"
+    },
+    {
+      "id": "CHAT-028",
+      "area": "Чаты",
+      "name": "Профиль собеседника и действия с контактом",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:2917",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3388",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3461",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4369"
+      ],
+      "acceptance": [
+        "Открыть профиль из заголовка, просмотреть доступные данные/общие материалы, добавить или удалить контакт с понятной областью изменения.",
+        "Системная адресная книга и серверный контакт различаются; permission denial, скрытый номер и недоступный профиль не раскрывают отсутствующие данные."
+      ],
+      "target": "Rust: peer/contact model и privacy policy; собственный нативный профиль, Contacts adapter и backend"
+    },
+    {
+      "id": "CHAT-029",
+      "area": "Чаты",
+      "name": "Индивидуальная тема и обои беседы",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerThemeManagement.swift:125",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerThemeManagement.swift:218",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerThemeManagement.swift:254"
+      ],
+      "acceptance": [
+        "Предпросмотр темы/обоев сохраняет читаемость текущих пузырей и composer в Light/Dark; отмена не заменяет выбранное оформление.",
+        "Локальная персонализация отделена от серверной установки для обоих собеседников; выбор/сброс не подтверждают удалённое изменение без API."
+      ],
+      "target": "Rust: per-chat appearance preferences; собственный нативный theme/wallpaper renderer и upload adapter"
+    },
+    {
+      "id": "COMPOSER-001",
+      "area": "Редактор сообщения",
+      "name": "Компактный многострочный ввод и клавиатура",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerNode.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift"
+      ],
+      "acceptance": [
+        "Сохранить текущий внешний вид нативного composer: поле около 40 pt, согласованные 44 pt touch targets, attach/emoji/mic/send, плавный рост строк.",
+        "Проверить RU/EN, emoji, IME, selection, аппаратную клавиатуру, поворот, safe area, Dynamic Type и VoiceOver без потери текста."
+      ],
+      "target": "Собственный нативный text-input UI; Rust: compose state и validation"
+    },
+    {
+      "id": "COMPOSER-002",
+      "area": "Редактор сообщения",
+      "name": "Форматирование и бесплатные локальные возможности",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerNode.swift:4876",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerNode.swift:4907",
+        "telegram-ios/submodules/AccountContext/Sources/AccountContext.swift:1778",
+        "telegram-integration/README.md:131"
+      ],
+      "acceptance": [
+        "Bold/italic/underline/strike/code/link/quote и поддерживаемое rich content сохраняют диапазоны Unicode и доступны без покупки в собственном local fixture.",
+        "Политика бесплатных базовых функций не выдаёт подписку реальным сторонним аккаунтам и не снимает права адресата или реальные платёжные условия."
+      ],
+      "target": "Rust: собственная модель formatted text и feature policy; нативное меню форматирования"
+    },
+    {
+      "id": "COMPOSER-003",
+      "area": "Редактор сообщения",
+      "name": "Emoji, стикеры, GIF и пользовательские emoji",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:2299",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:2577",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerNode.swift:4955",
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift:4300"
+      ],
+      "acceptance": [
+        "Переключение text/emoji/sticker/GIF сохраняет draft; доступные локальные элементы вставляются и корректно отображаются.",
+        "Поиск, загрузка и синхронизация каталога требуют сервиса; не удалять пользовательские стикеры вместе с запрещёнными системными маскотами."
+      ],
+      "target": "Rust: entity/catalogue/cache model; нативные keyboard/media pickers и собственный catalogue backend"
+    },
+    {
+      "id": "COMPOSER-004",
+      "area": "Редактор сообщения",
+      "name": "Подсказки упоминаний, hashtags и команд",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextQueries.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9466",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9535"
+      ],
+      "acceptance": [
+        "Выбор локальной подсказки вставляет правильный entity, учитывая курсор и частично введённое слово.",
+        "Удалённые имена/команды не появляются из вымышленных данных; отмена поиска не стирает введённое."
+      ],
+      "target": "Rust: text entities и локальные suggestions; собственный resolver API и native popup"
+    },
+    {
+      "id": "COMPOSER-005",
+      "area": "Редактор сообщения",
+      "name": "Панели reply, forward, edit и предпросмотр ссылки",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateAccessoryPanels.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateInputPanels.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift:450"
+      ],
+      "acceptance": [
+        "Переход между режимами сохраняет текст и точный источник; cancel панели отменяет только соответствующий режим.",
+        "Удалённый источник и недоступное link preview не ломают отправку обычного текста; сетевой preview не маскируется под локально проверенный."
+      ],
+      "target": "Rust: compose mode state machine; собственные нативные accessory panels"
+    },
+    {
+      "id": "COMPOSER-006",
+      "area": "Редактор сообщения",
+      "name": "Долгое нажатие Send, визуальные эффекты и rich preview",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift:34",
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift:174",
+        "telegram-ios/submodules/AccountContext/Sources/AccountContext.swift:1778"
+      ],
+      "acceptance": [
+        "Preview соответствует реально подготовленному тексту/медиа и выбранному эффекту; dismiss не очищает draft.",
+        "В local fixture визуальные эффекты не требуют покупки; применение в удалённом сообщении проверяется только вместе с реальной отправкой."
+      ],
+      "target": "Rust: send intent/effect metadata; собственный нативный preview и animation adapter"
+    },
+    {
+      "id": "COMPOSER-007",
+      "area": "Редактор сообщения",
+      "name": "Тихая и отложенная отправка",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10507",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10655",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Дата/часовой пояс, отправка сейчас, изменение и отмена расписания согласуются между клиентами и сервером.",
+        "При отсутствии сервера не обещать фоновую доставку; draft остаётся доступным после закрытия picker."
+      ],
+      "target": "Rust: scheduled outbox и idempotent delivery; собственный scheduler backend и native date picker"
+    },
+    {
+      "id": "COMPOSER-008",
+      "area": "Редактор сообщения",
+      "name": "Права отправки, slow mode, блокировки и реальные платежи",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10477",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:174",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:259",
+        "telegram-ios/submodules/AccountContext/Sources/AccountContext.swift:1778"
+      ],
+      "acceptance": [
+        "Недоступные text/photo/video/file/poll действия объясняют конкретное ограничение адресата; slow mode имеет корректный срок.",
+        "Бесплатная локальная персонализация не отменяет permissions, business/Stars/paid-message условия реального аккаунта; платёж не выполняется без явного согласия."
+      ],
+      "target": "Rust: explicit permission/payment capability model; native disabled/confirmation UI и собственный backend"
+    },
+    {
+      "id": "COMPOSER-009",
+      "area": "Редактор сообщения",
+      "name": "Rich text: статьи, формулы и расширенный редактор",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:949",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1091",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1116",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift:27"
+      ],
+      "acceptance": [
+        "Расширенный текст, формула и вложения возвращаются в исходный composer без потери структуры и Unicode.",
+        "Preview и итоговый payload совпадают; неподдерживаемые элементы дают явную совместимость/ошибку, а не молча исчезают."
+      ],
+      "target": "Rust: собственный rich document schema; нативный editor/renderer и платформенный formula adapter"
+    },
+    {
+      "id": "COMPOSER-010",
+      "area": "Редактор сообщения",
+      "name": "Вставка фото, GIF, видео и sticker data из буфера",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerPaste.swift:14",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerPaste.swift:57",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerPaste.swift:80",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerPaste.swift:103"
+      ],
+      "acceptance": [
+        "Вставка показывает фактическое вложение и допускает отмену; медиа импортируется в собственное account-scoped хранилище.",
+        "Ограничить размер/тип и обработать отказ системного paste permission; чужие файловые пути не принимаются как доверенные."
+      ],
+      "target": "Rust: attachment validation/ownership; iOS pasteboard adapter и native preview"
+    },
+    {
+      "id": "COMPOSER-011",
+      "area": "Редактор сообщения",
+      "name": "Отсутствие AI-кнопок и зарезервированного места",
+      "status": "disabled_by_design",
+      "evidence": [
+        "telegram-integration/README.md:131",
+        "telegram-ios/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerNode.swift"
+      ],
+      "acceptance": [
+        "В обычном, расширенном, caption и reply composer нет AI-кнопки, скрытой hit area или пустого места под неё.",
+        "Удаление AI не меняет доступность форматирования, сохранение draft и расположение оставшихся действий."
+      ],
+      "target": "Собственный нативный UI без AI entry point; Rust compose model без фиктивного AI действия"
+    },
+    {
+      "id": "COMPOSER-012",
+      "area": "Редактор сообщения",
+      "name": "Независимые черновики по беседе и теме",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8181",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:9442",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:113",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:475"
+      ],
+      "acceptance": [
+        "Текст, reply, selection и вложения одной беседы не переносятся в другую; смена аккаунта изолирует draft.",
+        "Отмена picker/forward и закрытие источника не очищают draft; сохранение при background выполняется атомарно."
+      ],
+      "target": "Rust: per-account/chat/thread draft storage; собственный native input adapter"
+    },
+    {
+      "id": "MEDIA-001",
+      "area": "Медиа",
+      "name": "Выбор фото и видео из системной медиатеки",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:453",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1578"
+      ],
+      "acceptance": [
+        "Выбрать одно/несколько фото и видео, получить limited Photos access, отменить и вернуться с тем же draft.",
+        "Порядок, ориентация, подпись и реальные media permissions сохраняются; выбор не означает удалённую отправку."
+      ],
+      "target": "Rust: attachment metadata/ownership; Photos adapter и собственный native media picker"
+    },
+    {
+      "id": "MEDIA-002",
+      "area": "Медиа",
+      "name": "Камера: фото и видео",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:2013",
+        "telegram-ios/submodules/TelegramUI/Components/CameraScreen/Sources/CameraScreen.swift",
+        "telegram-integration/TESTFLIGHT.md:21"
+      ],
+      "acceptance": [
+        "Разрешить/запретить камеру, сменить камеру, снять/переснять материал и подтвердить только выбранный результат.",
+        "Запись корректно завершается при фоне/прерывании; камера не включается при простом открытии беседы."
+      ],
+      "target": "Собственный AVFoundation/camera adapter; Rust: recording/attachment state"
+    },
+    {
+      "id": "MEDIA-003",
+      "area": "Медиа",
+      "name": "Редактирование медиа: crop, поворот, подпись, рисунок и стикеры",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/MediaEditorScreen/Sources/MediaEditorScreen.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1994",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:2109"
+      ],
+      "acceptance": [
+        "Crop/rotate/mirror/drawing/caption и undo/redo дают соответствующий preview и экспорт; отмена сохраняет исходник.",
+        "Сохранить оригинал и метаданные отдельно; экспорт больших изображений/видео ограничивает память и допускает отмену."
+      ],
+      "target": "Rust: edit recipe и attachment metadata; собственные native/GPU/media-export adapters"
+    },
+    {
+      "id": "MEDIA-004",
+      "area": "Медиа",
+      "name": "Файлы, системный document picker и сканирование в PDF",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1426",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1436",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenDocumentScanner.swift:14"
+      ],
+      "acceptance": [
+        "Выбор локального файла или скан нескольких страниц создаёт доступный preview/PDF с правильным именем и порядком страниц.",
+        "Security-scoped доступ закрывается после импорта; недоступный iCloud-файл, отказ камеры и превышение размера не теряют draft."
+      ],
+      "target": "Rust: file metadata/limits; document picker, VisionKit и local-copy adapters"
+    },
+    {
+      "id": "MEDIA-005",
+      "area": "Медиа",
+      "name": "Музыка и аудиофайлы как вложения",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:530",
+        "telegram-ios/submodules/TelegramUI/Sources/MediaManager.swift:484",
+        "telegram-ios/submodules/Postbox/Sources/MediaBox.swift"
+      ],
+      "acceptance": [
+        "Аудиофайл импортируется с реальным MIME/длительностью; play/pause/seek работают для полного локального ресурса.",
+        "Системная библиотека и DRM/недоступный файл не обходятся; отправка файла требует CHAT-008."
+      ],
+      "target": "Rust: audio attachment model; собственный AVFoundation/file adapter"
+    },
+    {
+      "id": "MEDIA-006",
+      "area": "Медиа",
+      "name": "Запись голосового сообщения с preview, паузой и обрезкой",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift:124",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift:460",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift:675"
+      ],
+      "acceptance": [
+        "Удержание/lock, pause/resume, прослушивание, trim, discard и send используют один согласованный draft записи.",
+        "Отказ микрофона, interruption, background и закрытие экрана не оставляют активную скрытую запись; send не выдаёт локальный файл за доставку."
+      ],
+      "target": "Rust: recording state machine и owned media; собственный AVAudioSession/encoder adapter"
+    },
+    {
+      "id": "MEDIA-007",
+      "area": "Медиа",
+      "name": "Круглые видеосообщения",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift:148",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift:685"
+      ],
+      "acceptance": [
+        "Переключение voice/video, запись, cancel, preview и отправка сохраняют правильные длительность/ориентацию.",
+        "Проверить permissions, interruption и ограничения адресата; реальную удалённую доставку принимать только вместе с CHAT-008."
+      ],
+      "target": "Rust: recording/attachment state; собственный camera/audio/codec adapter и круглый native preview"
+    },
+    {
+      "id": "MEDIA-008",
+      "area": "Медиа",
+      "name": "Фотогалерея: открытие, zoom, перелистывание и закрытие",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/OpenChatMessage.swift:32",
+        "telegram-ios/submodules/GalleryUI/Sources/GalleryController.swift:1512",
+        "telegram-ios/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift:30"
+      ],
+      "acceptance": [
+        "Открыть принадлежащее аккаунту локальное фото, pinch/double-tap zoom, перейти к соседнему и закрыть в исходную позицию истории.",
+        "Защищённые/удалённые ресурсы обрабатываются явно; галерея не декодирует одновременно весь альбом в полном разрешении."
+      ],
+      "target": "Rust: gallery selection и bounded cache; собственный native image/gesture adapter"
+    },
+    {
+      "id": "MEDIA-009",
+      "area": "Медиа",
+      "name": "Видео: playback, seek, скорость, качество и picture-in-picture",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/GalleryUI/Sources/GalleryController.swift:1981",
+        "telegram-ios/submodules/GalleryUI/Sources/GalleryController.swift:1991",
+        "telegram-ios/submodules/GalleryUI/Sources/GalleryController.swift:2064",
+        "telegram-ios/submodules/TelegramUI/Sources/OpenChatMessage.swift:374"
+      ],
+      "acceptance": [
+        "Локальное видео запускается, останавливается, перематывается и закрывается без потери состояния; PiP возвращает в правильное сообщение.",
+        "Сетевой streaming/quality не объявляется доступным offline; audio session и память освобождаются при окончательном закрытии."
+      ],
+      "target": "Rust: playback/cache state; собственные AVPlayer/PiP/codec adapters"
+    },
+    {
+      "id": "MEDIA-010",
+      "area": "Медиа",
+      "name": "Голосовые/музыка: playlist и управление с системного плеера",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/MediaManager.swift:484",
+        "telegram-ios/submodules/TelegramUI/Sources/MediaManager.swift:587",
+        "telegram-ios/submodules/TelegramUI/Sources/MediaManager.swift:657",
+        "telegram-ios/submodules/TelegramUI/Sources/SharedMediaPlayer.swift"
+      ],
+      "acceptance": [
+        "Play/pause/seek/следующий элемент и системные remote controls управляют текущим локальным ресурсом, а не другой беседой.",
+        "Проверить headphones/interruption/background и возврат в приложение; download и серверные play-count/read states не фабрикуются."
+      ],
+      "target": "Rust: playlist/playback state; собственные AVAudioSession/NowPlaying adapters"
+    },
+    {
+      "id": "MEDIA-011",
+      "area": "Медиа",
+      "name": "Сохранение и системный share медиа",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/OpenChatMessage.swift",
+        "telegram-ios/submodules/GalleryUI/Sources/GalleryController.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift"
+      ],
+      "acceptance": [
+        "Экспорт передаёт реальные принадлежащие аккаунту байты и корректный MIME/имя; отмена системного share не удаляет источник.",
+        "Учитывать copy protection, ephemeral media, Photos permission и отсутствие полного файла; не экспортировать чужой private path."
+      ],
+      "target": "Rust: export capability и ownership checks; собственные system share/Photos adapters"
+    },
+    {
+      "id": "MEDIA-012",
+      "area": "Медиа",
+      "name": "Медиакэш, загрузка, отмена и очистка",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/Postbox/Sources/MediaBox.swift:520",
+        "telegram-ios/submodules/Postbox/Sources/MediaBox.swift:903",
+        "telegram-ios/submodules/Postbox/Sources/MediaBox.swift:1770"
+      ],
+      "acceptance": [
+        "Локально завершённый ресурс доступен offline; неполный не отображается как готовый, повтор загрузки не создаёт дубликаты.",
+        "Очистка освобождает кэш, не уничтожая пользовательский оригинал/draft; проверять квоты, отмену и восстановление после нехватки места."
+      ],
+      "target": "Rust: account-scoped blob store, integrity, quotas и eviction; собственный downloader adapter"
+    },
+    {
+      "id": "MEDIA-013",
+      "area": "Медиа",
+      "name": "Общие фото, видео, файлы, музыка и ссылки в профиле беседы",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoVisualMediaPaneNode.swift",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Panes/PeerInfoListPaneNode.swift",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift"
+      ],
+      "acceptance": [
+        "Каждая вкладка показывает только соответствующие сообщения выбранной беседы; нажатие открывает ресурс и точный контекст.",
+        "Фильтры, сортировка и пагинация корректны после удаления/импорта; пустые состояния не содержат маскотов."
+      ],
+      "target": "Rust: media/link indexes и paginated queries; собственные native profile panes"
+    },
+    {
+      "id": "MEDIA-014",
+      "area": "Медиа",
+      "name": "Отправка контакта и геопозиции, live location",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:580",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:640",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1798",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:1843",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Выбор контакта/координат показывает точный payload и требует явного подтверждения; можно отказаться от permissions.",
+        "Live location требует собственного сервера, времени действия, stop и фоновой политики; offline не показывает вымышленное обновление адресату."
+      ],
+      "target": "Rust: contact/location messages; собственные Contacts/CoreLocation adapters и location backend"
+    },
+    {
+      "id": "MEDIA-015",
+      "area": "Медиа",
+      "name": "Нативные опросы и викторины в сообщениях",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:2197",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenPollContextMenu.swift:26",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Вопрос, варианты, quiz/correct answer, сроки и разрешённые настройки валидируются; голос/отмена/закрытие синхронизируются между клиентами.",
+        "Не путать native poll с работающим локальным Feed poll; отсутствие сервера не создаёт чужие голоса или итоговые результаты."
+      ],
+      "target": "Rust: poll domain, voting и permissions; собственный backend и native poll UI"
+    },
+    {
+      "id": "MEDIA-016",
+      "area": "Медиа",
+      "name": "Нативные списки задач в сообщениях",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:2271",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:2317",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenTodoContextMenu.swift:25"
+      ],
+      "acceptance": [
+        "Создание/добавление/редактирование/отметка задач сохраняют авторство и права участника; конфликт обновлений разрешается предсказуемо.",
+        "Маршрут присутствует в исходниках, но local end-to-end не подтверждён; server/premium условия не обходятся чужой подпиской."
+      ],
+      "target": "Rust: task-list domain и collaborative sync; собственный native checklist UI"
+    },
+    {
+      "id": "MEDIA-017",
+      "area": "Медиа",
+      "name": "Просмотр один раз, таймер медиа и защита от копирования",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenViewOnceMediaMessage.swift",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10707",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift:167",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift:334"
+      ],
+      "acceptance": [
+        "Эфемерный ресурс открывается по разрешённому сценарию, истекает и очищает локальный доступ после просмотра/TTL.",
+        "Повторный запуск, пересылка, export и screen capture не обходят политику; отдельная серверная/криптографическая проверка обязательна."
+      ],
+      "target": "Rust: ephemeral-resource lifecycle и authorization; собственный secure media/native privacy adapter"
+    },
+    {
+      "id": "MEDIA-018",
+      "area": "Медиа",
+      "name": "Платные медиа, подарки и коммерческие вложения",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:352",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift:863",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift:112",
+        "telegram-integration/TESTFLIGHT.md:18"
+      ],
+      "acceptance": [
+        "Коммерческое действие показывает действительную цену/получателя и требует подтверждённого платежа до предоставления доступа.",
+        "В preview нет StoreKit покупки и выдуманного владения; бесплатные локальные UI возможности не дают платный чужой контент."
+      ],
+      "target": "Rust: entitlements/payment domain; собственный backend и platform payment adapter"
+    },
+    {
+      "id": "GROUP-001",
+      "area": "Группы",
+      "name": "Открытие группового чата и отображение участников",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift:872",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Panes/PeerInfoMembersPane.swift"
+      ],
+      "acceptance": [
+        "Открыть настоящую локальную/серверную сущность группы и проверить авторов, участников, права и навигацию с сохранением draft.",
+        "Текущий «Команда Nexus · Демо» создаётся как TelegramUser, а не TelegramGroup/групповой канал; этот fixture не доказывает паритет группового чата."
+      ],
+      "target": "Rust: group conversation model и local fixtures; собственный native group chat UI"
+    },
+    {
+      "id": "GROUP-002",
+      "area": "Группы",
+      "name": "Создание группы и выбор участников",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ComposeController.swift:138",
+        "telegram-ios/submodules/TelegramUI/Sources/CreateGroupController.swift:541",
+        "telegram-ios/submodules/TelegramUI/Sources/CreateGroupController.swift:700"
+      ],
+      "acceptance": [
+        "Выбрать участников, имя и аватар, подтвердить создание и получить один серверный group id при повторе запроса.",
+        "Отмена не создаёт группу; недоступный сервер/недостаточные права не завершаются фиктивным успехом."
+      ],
+      "target": "Rust: group creation и membership; собственный backend и native contact selector"
+    },
+    {
+      "id": "GROUP-003",
+      "area": "Группы",
+      "name": "Профиль группы: имя, описание и изображение",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:1930",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:1938",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:2705",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4649"
+      ],
+      "acceptance": [
+        "Уполномоченный участник меняет имя/описание/аватар; все клиенты видят подтверждённое значение.",
+        "Пустое/слишком длинное значение, failed upload и отсутствие роли сохраняют исходные данные и дают понятный отказ."
+      ],
+      "target": "Rust: group profile/permissions; собственный backend и native editing UI"
+    },
+    {
+      "id": "GROUP-004",
+      "area": "Группы",
+      "name": "Участники, администраторы, приглашение и исключение",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4282",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4376",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4663",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/Panes/PeerInfoMembersPane.swift"
+      ],
+      "acceptance": [
+        "Добавление, удаление, назначение/снятие администратора и ограничения работают в пределах прав текущего участника.",
+        "Отображать реальные роли и результат сервера; повтор действия и изменение роли во время запроса не повышают полномочия."
+      ],
+      "target": "Rust: membership/roles policy; собственный backend и native member screens"
+    },
+    {
+      "id": "GROUP-005",
+      "area": "Группы",
+      "name": "Разрешения группы, slow mode и видимость истории",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4329",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4302",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10477"
+      ],
+      "acceptance": [
+        "Настройки отправки текстов/медиа, ограничения участников, slow mode и история для новых членов применяются одинаково у всех клиентов.",
+        "Нельзя обходить запрещённую операцию через альтернативный composer или пересылку; ошибки не сбрасывают остальные настройки."
+      ],
+      "target": "Rust: group permission matrix и backend enforcement; собственный native settings UI"
+    },
+    {
+      "id": "GROUP-006",
+      "area": "Группы",
+      "name": "Пригласительные ссылки и запросы на вступление",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4065",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4282"
+      ],
+      "acceptance": [
+        "Создать, скопировать, отозвать ссылку; принять/отклонить конкретный join request с актуальным сроком и лимитом.",
+        "Открытие отозванной/истёкшей ссылки и повторное принятие не создают участие; offline не выпускает рабочие ссылки."
+      ],
+      "target": "Rust: invite/join-request state; собственный backend и native review UI"
+    },
+    {
+      "id": "GROUP-007",
+      "area": "Группы",
+      "name": "Темы форума и навигация по веткам",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4219",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4227",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:5787",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:5874",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:5878",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:5882"
+      ],
+      "acceptance": [
+        "Создать/переименовать/закрыть/закрепить разрешённую тему, открыть её историю и сохранить отдельный draft/scroll.",
+        "Удаление, права администратора и unread по темам синхронизируются; обычная группа не получает темы без подтверждения изменения типа."
+      ],
+      "target": "Rust: thread model и permissions; собственный backend и native topic lists"
+    },
+    {
+      "id": "GROUP-008",
+      "area": "Группы",
+      "name": "Автоудаление и очистка истории группы",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3092",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3140",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4320",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10772"
+      ],
+      "acceptance": [
+        "Выбранный TTL влияет только на определённую политикой область и сохраняется после перезапуска; участникам виден срок.",
+        "Очистка/TTL учитывают права и серверный clock, не удаляют чужую историю по ошибке и не обещают удаление при offline."
+      ],
+      "target": "Rust: retention policy и server-coordinated deletion; native timer/confirmation UI"
+    },
+    {
+      "id": "GROUP-009",
+      "area": "Группы",
+      "name": "Выход, удаление группы и общая модерация",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4532",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4577",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4629",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3603"
+      ],
+      "acceptance": [
+        "Выход участника отличается от удаления владельцем; подтверждение называет точную группу и последствия.",
+        "Отмена сохраняет участие, повторный запрос идемпотентен; жалобы/блокировки/админские действия требуют собственного сервиса."
+      ],
+      "target": "Rust: membership lifecycle и moderation; собственный backend и native confirmations"
+    },
+    {
+      "id": "GROUP-010",
+      "area": "Группы",
+      "name": "Статистика, boosts и дополнительные серверные настройки",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3551",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3570",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4173"
+      ],
+      "acceptance": [
+        "Счётчики статистики, boost-права и доступные реакции основаны на серверных данных и роли пользователя.",
+        "Наличие исходного экрана не означает готовность в Nexus; offline не подставляет вымышленные показатели или оплаты."
+      ],
+      "target": "Rust: group capability/statistics contracts; собственный backend и native conditional screens"
+    },
+    {
+      "id": "CHANNEL-001",
+      "area": "Каналы",
+      "name": "Официальный локальный демонстрационный канал Nexus",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift:174",
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift:192"
+      ],
+      "acceptance": [
+        "Локальный канал содержит собственную приветственную публикацию и доступную демоисторию; повторный запуск не дублирует их.",
+        "Сохранить маркировку демонстрационного происхождения; verified UI у fixture не является серверной верификацией реального канала."
+      ],
+      "target": "Rust: account-scoped channel fixture; собственный native channel UI"
+    },
+    {
+      "id": "CHANNEL-002",
+      "area": "Каналы",
+      "name": "Создание публичного/частного канала",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ComposeController.swift:240",
+        "telegram-ios/submodules/TelegramUI/Sources/CreateChannelController.swift:355",
+        "telegram-ios/submodules/TelegramUI/Sources/CreateChannelController.swift:443"
+      ],
+      "acceptance": [
+        "Создание канала с названием/описанием и выбором видимости возвращает действительный id и права владельца.",
+        "Занятое имя, отмена, отсутствие сети и повтор запроса не создают несколько каналов либо ложный успех."
+      ],
+      "target": "Rust: channel creation/naming; собственный backend и native creation flow"
+    },
+    {
+      "id": "CHANNEL-003",
+      "area": "Каналы",
+      "name": "Публикации, редактирование и запланированные посты",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:8977",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10507",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:10655",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:1988"
+      ],
+      "acceptance": [
+        "Администратор с правом post/edit публикует текст/альбом/опрос, изменяет или удаляет его и управляет расписанием.",
+        "Подписчик не получает редактор отправки без права; просмотры и доставка публикации не фабрикуются offline."
+      ],
+      "target": "Rust: channel posting/outbox/permissions; собственный backend и native composer"
+    },
+    {
+      "id": "CHANNEL-004",
+      "area": "Каналы",
+      "name": "Подписка, отписка и уведомления канала",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4577",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3121",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Вступление/выход и mute синхронизируют членство и список бесед; закрытый канал требует действительного приглашения.",
+        "Offline browsing локальной истории не подразумевает подписку на сервере или работающие push."
+      ],
+      "target": "Rust: subscription/membership; собственный backend и notifications adapter"
+    },
+    {
+      "id": "CHANNEL-005",
+      "area": "Каналы",
+      "name": "Профиль, публичная ссылка, администраторы и права",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:1988",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:1996",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3804",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4282",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4329"
+      ],
+      "acceptance": [
+        "Имя, описание, username, изображение и роли обновляются только авторизованным пользователем и отражаются на другом клиенте.",
+        "Публичная ссылка разрешается собственным сервисом; запрет forwarding/copy и права публикации применяются не только в UI."
+      ],
+      "target": "Rust: channel profile/roles/link policy; собственный backend и native profile screens"
+    },
+    {
+      "id": "CHANNEL-006",
+      "area": "Каналы",
+      "name": "Связанная группа обсуждений и комментарии к посту",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4069",
+        "telegram-ios/submodules/TelegramUI/Sources/ChatController.swift:11096",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerNavigateToMessage.swift"
+      ],
+      "acceptance": [
+        "Связать разрешённую группу, открыть комментарии конкретной публикации и вернуться к ней с сохранённым draft.",
+        "Членство, ограничения и id ветки проверяются сервером; native channel comments не следует считать реализованными локальными Feed comments."
+      ],
+      "target": "Rust: channel-thread linkage и permissions; собственный backend и native thread UI"
+    },
+    {
+      "id": "CHANNEL-007",
+      "area": "Каналы",
+      "name": "Просмотры, статистика и разрешённые реакции",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3551",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4173",
+        "telegram-ios/submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift:517"
+      ],
+      "acceptance": [
+        "Просмотры/реакции/статистика соответствуют реальным данным с доступом по роли и без двойного учёта повторов.",
+        "В preview отсутствие статистики не заменяется декоративными числами; анимация реакции сама по себе не подтверждает голос."
+      ],
+      "target": "Rust: analytics/reaction contracts; собственный backend и native presentation"
+    },
+    {
+      "id": "CHANNEL-008",
+      "area": "Каналы",
+      "name": "Доходы, Stars, предложения публикаций и коммерческие настройки",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4140",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4157",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4166",
+        "telegram-integration/TESTFLIGHT.md:18"
+      ],
+      "acceptance": [
+        "Денежные балансы, оплаченные предложения и действия имеют отдельный серверный/payment контракт и подтверждённые права.",
+        "Offline preview не покупает, не выводит средства и не создаёт владение; видимые upstream маршруты не считаются работающим Nexus бизнесом."
+      ],
+      "target": "Rust: коммерческие права и транзакционная модель; собственный backend/payment adapter"
+    },
+    {
+      "id": "CHANNEL-009",
+      "area": "Каналы",
+      "name": "Истории от имени канала и права публикации",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4769",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:6019",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:7055"
+      ],
+      "acceptance": [
+        "Публикация/редактирование/удаление от имени канала проверяет отдельные story rights и отображает правильного автора.",
+        "Локальная демоистория канала остаётся fixture; публикация нового содержимого и boost/server eligibility требуют backend."
+      ],
+      "target": "Rust: channel-story authorization; собственный stories backend и native editor"
+    },
+    {
+      "id": "CALL-001",
+      "area": "Звонки",
+      "name": "Вкладка звонков, история и фильтр пропущенных",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:156",
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:347",
+        "telegram-integration/UITests/NexusTelegramSmokeTests.swift:32"
+      ],
+      "acceptance": [
+        "Сохранить визуальный вид вкладки, состояния all/missed, пустое состояние без маскота и переход к контакту.",
+        "Записи истории отображают реальные сохранённые события; доступность вкладки не является доказательством состоявшегося звонка."
+      ],
+      "target": "Rust: call log storage/query; собственный native call list UI"
+    },
+    {
+      "id": "CALL-002",
+      "area": "Звонки",
+      "name": "Исходящий личный аудио- и видеозвонок",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:719",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift:430",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift:580",
+        "telegram-integration/TESTFLIGHT.md:3"
+      ],
+      "acceptance": [
+        "Два клиента проходят outgoing/ringing/connected/ended; cancel, busy, timeout и отказ показываются точно.",
+        "Без backend не запускать фиктивный connected state; отдельно требуются signaling, media transport, NAT traversal и авторизация."
+      ],
+      "target": "Rust: call signaling/state; собственный backend и media/WebRTC/audio-video adapters"
+    },
+    {
+      "id": "CALL-003",
+      "area": "Звонки",
+      "name": "Входящий звонок, ответ, отклонение и системный экран",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift:319",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCall.swift:1438",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCall.swift:1515",
+        "telegram-integration/TESTFLIGHT.md:18"
+      ],
+      "acceptance": [
+        "Входящий вызов достоверно доставляется на активное/фоновое устройство, принимается или отклоняется один раз и согласуется на двух сторонах.",
+        "CallKit/PushKit интеграция и entitlement проверяются отдельно; текущий offline TestFlight не регистрирует входящие VoIP push."
+      ],
+      "target": "Rust: incoming call lifecycle; собственные CallKit/PushKit adapters и signaling backend"
+    },
+    {
+      "id": "CALL-004",
+      "area": "Звонки",
+      "name": "Управление активным звонком: mute, маршрут, камера",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCall.swift:1546",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCall.swift:1566",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCall.swift:1607",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCall.swift:1733",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCall.swift:1864"
+      ],
+      "acceptance": [
+        "Mute, speaker/headset, video on/off, pause и смена камеры меняют действительные аудио/видеопотоки.",
+        "Проверить permission denial, Bluetooth, interruption, background и hang up без оставшейся активной камеры/микрофона."
+      ],
+      "target": "Rust: call control model; собственные AVAudioSession/camera/media adapters"
+    },
+    {
+      "id": "CALL-005",
+      "area": "Звонки",
+      "name": "Групповые аудио- и видеозвонки",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:239",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift:973",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:3045",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:3765"
+      ],
+      "acceptance": [
+        "Создание/вход/приглашение/выход с несколькими участниками синхронизируют список, активного говорящего и завершение.",
+        "Роли ведущего и права приглашения проверяются backend; локальный список не заменяет многопользовательский media session."
+      ],
+      "target": "Rust: conference state/permissions; собственный signaling backend и group media adapter"
+    },
+    {
+      "id": "CALL-006",
+      "area": "Звонки",
+      "name": "Групповые права: поднятая рука, mute участников и запись",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:3196",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:3625",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:3663",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:4002"
+      ],
+      "acceptance": [
+        "Raise/lower hand, запрет речи и запись доступны правильной роли и видимы участникам с действительными состояниями.",
+        "Запись требует явного уведомления/разрешения и реального артефакта; не показывать запись, если поток не записывается."
+      ],
+      "target": "Rust: conference moderation/recording policy; собственный backend и recording adapter"
+    },
+    {
+      "id": "CALL-007",
+      "area": "Звонки",
+      "name": "Запланированные звонки и приглашение по ссылке",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift:923",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationCallManager.swift:1139"
+      ],
+      "acceptance": [
+        "Расписание и invite link приводят в конкретную разрешённую сессию с корректным временем, отменой и истечением.",
+        "Offline не создаёт действительную ссылку или напоминание о несуществующей серверной сессии."
+      ],
+      "target": "Rust: scheduled call/invite domain; собственный backend и native schedule/join UI"
+    },
+    {
+      "id": "CALL-008",
+      "area": "Звонки",
+      "name": "Демонстрация экрана",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:3441",
+        "telegram-ios/submodules/TelegramCallsUI/Sources/PresentationGroupCall.swift:3472",
+        "telegram-integration/TESTFLIGHT.md:18"
+      ],
+      "acceptance": [
+        "Системное согласие запускает фактическую трансляцию выбранного экрана, остановка и disconnect прекращают захват.",
+        "Нужен собственный ReplayKit/extension deployment и media route; offline TestFlight без extensions не считать рабочей демонстрацией."
+      ],
+      "target": "Rust: screen-share session state; собственный ReplayKit/broadcast adapter и media backend"
+    },
+    {
+      "id": "CALL-009",
+      "area": "Звонки",
+      "name": "Редактирование/очистка истории и повторный набор",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:476",
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:666",
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:702",
+        "telegram-ios/submodules/CallListUI/Sources/CallListController.swift:719"
+      ],
+      "acceptance": [
+        "Выбор и очистка затрагивают только указанную историю с подтверждением; отмена сохраняет записи.",
+        "Повторный набор обращается к правильному собеседнику/типу вызова; удаление истории не завершает чужую активную сессию."
+      ],
+      "target": "Rust: call log mutations; собственный native list actions и call adapter"
+    },
+    {
+      "id": "STORY-001",
+      "area": "Истории",
+      "name": "Две собственные локальные демонстрационные истории",
+      "status": "local_implemented",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift:150",
+        "telegram-ios/submodules/TelegramUI/Sources/SharedAccountContext.swift:174",
+        "telegram-integration/README.md:148"
+      ],
+      "acceptance": [
+        "Истории Анны и официального демоканала открываются из локальных ресурсов без сети и без замены уже существующего содержимого.",
+        "После повторного запуска нет дубликатов; демо не изображает реальную публикацию или аудиторию."
+      ],
+      "target": "Rust: local story fixture/resource ownership; собственный native story UI"
+    },
+    {
+      "id": "STORY-002",
+      "area": "Истории",
+      "name": "Просмотр, перелистывание, пауза и закрытие",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:835",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:921",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:942",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:1197",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:2264"
+      ],
+      "acceptance": [
+        "Tap/swipe/long press/close управляют текущей историей и возвращают в правильный экран без смены вкладки.",
+        "Проверить autoplay progression, звук, keyboard shortcuts, safe area, VoiceOver и Reduce Motion; удалённый media resource не заменять фиктивным."
+      ],
+      "target": "Rust: story playback state; собственный native gesture/timer/media adapter"
+    },
+    {
+      "id": "STORY-003",
+      "area": "Истории",
+      "name": "Создание и редактирование фото- или видеоистории",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:4769",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:5730",
+        "telegram-ios/submodules/TelegramUI/Components/MediaEditorScreen/Sources/MediaEditorScreen.swift"
+      ],
+      "acceptance": [
+        "Camera/library, crop/drawing/text/sticker/music/cover и draft сохраняют исходники; cancel не публикует.",
+        "Публикация/обновление требует реального upload и server id; созданный локально preview не становится успешно опубликованной историей."
+      ],
+      "target": "Rust: story/edit/upload domain; собственный media editor adapter и stories backend"
+    },
+    {
+      "id": "STORY-004",
+      "area": "Истории",
+      "name": "Аудитория, срок действия и privacy истории",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:5376",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:5424",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:5468"
+      ],
+      "acceptance": [
+        "Выбор аудитории, включений/исключений и срока ограничивает фактическое чтение на других аккаунтах.",
+        "Изменение privacy проверяется backend; локальный переключатель без enforce не называется защитой доступа."
+      ],
+      "target": "Rust: story audience/expiration policy; собственный backend и native privacy selector"
+    },
+    {
+      "id": "STORY-005",
+      "area": "Истории",
+      "name": "Ответ на историю текстом, стикером, медиа или голосом",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:675",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:886",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:1084",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:1666"
+      ],
+      "acceptance": [
+        "Ответ сохраняет связь с конкретной историей и автором; draft, reply media и cancel изолированы между историями.",
+        "Доставка и paid-message ограничения используют реальные chat API; offline не очищает draft после фиктивного успеха."
+      ],
+      "target": "Rust: story reply intent/drafts; собственный messaging backend и native reply composer"
+    },
+    {
+      "id": "STORY-006",
+      "area": "Истории",
+      "name": "Реакции, лайк и взаимодействия с областями истории",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:6190",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:3618",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:3791"
+      ],
+      "acceptance": [
+        "Лайк/реакция и media-area action привязаны к нужной истории, синхронизируются и допускают корректную отмену.",
+        "Счётчики/платные реакции и действия внешних областей не подделываются; соблюдаются права и подтверждение перехода."
+      ],
+      "target": "Rust: story reactions/actions; собственный backend и native hit-target/animation UI"
+    },
+    {
+      "id": "STORY-007",
+      "area": "Истории",
+      "name": "Просмотры и список зрителей",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetViewListComponent.swift",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift",
+        "telegram-ios/submodules/TelegramCore/Sources/Network/Network.swift"
+      ],
+      "acceptance": [
+        "Владелец получает реальные просмотры/реакции с допустимой политикой доступа и пагинацией.",
+        "В offline preview список не заполняется выдуманными людьми; screen presence не является доказательством серверного просмотра."
+      ],
+      "target": "Rust: story view receipts/query policy; собственный backend и native viewer list"
+    },
+    {
+      "id": "STORY-008",
+      "area": "Истории",
+      "name": "Архив, сохранение в профиль и удаление",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift:3547",
+        "telegram-ios/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoStoryPaneNode.swift",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:6416",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:6783"
+      ],
+      "acceptance": [
+        "Архив/профиль/удаление отражают собственную историю и права; подтверждение удаления не затрагивает соседние истории.",
+        "Срок жизни, закрепление и удаление согласованы с сервером; локальные fixture-ресурсы не подтверждают работающий cloud archive."
+      ],
+      "target": "Rust: story lifecycle/archive storage; собственный backend и native profile/archive panes"
+    },
+    {
+      "id": "STORY-009",
+      "area": "Истории",
+      "name": "Пересылка, repost, ссылка и сохранение истории",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:1261",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:1621",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:5730",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:5968"
+      ],
+      "acceptance": [
+        "Разрешённое содержимое пересылается/сохраняется с правильным источником; repost не теряет авторство и контекст.",
+        "Частная/защищённая история не экспортируется обходным путём; public link и repost publication требуют действительного сервера."
+      ],
+      "target": "Rust: share/repost capabilities и provenance; собственный backend и system export adapter"
+    },
+    {
+      "id": "STORY-010",
+      "area": "Истории",
+      "name": "Меню автора/чужой истории, жалоба и скрытие",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:6000",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:6416",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerComponent.swift:7117",
+        "telegram-ios/submodules/ChatListUI/Sources/ChatListController.swift:3403"
+      ],
+      "acceptance": [
+        "Меню показывает только допустимые edit/delete/report/mute действия для владельца, администратора и зрителя.",
+        "Скрытие подписок сохраняется, жалоба требует явного выбора причины; offline не показывает отправленную жалобу без сервера."
+      ],
+      "target": "Rust: story moderation/subscriptions; собственный backend и native contextual menus"
+    },
+    {
+      "id": "STORY-011",
+      "area": "Истории",
+      "name": "Stealth, повышенное качество и платные story-действия",
+      "status": "backend_pending",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:3427",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:3547",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:3594",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetContainerViewSendMessage.swift:3901",
+        "telegram-integration/README.md:157"
+      ],
+      "acceptance": [
+        "Серверные режимы приватности, качество и платежи доступны только при действительной поддержке/праве, без выдуманной подписки.",
+        "Локальные бесплатные визуальные возможности не обещают серверный stealth, облачное качество или реальный перевод Stars."
+      ],
+      "target": "Rust: explicit story capabilities/payment policy; собственный backend и native explanatory UI"
+    },
+    {
+      "id": "STORY-012",
+      "area": "Истории",
+      "name": "Фокус, фон и освобождение ресурсов просмотра",
+      "status": "source_present_unverified",
+      "evidence": [
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:1135",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:1508",
+        "telegram-ios/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryContainerScreen.swift:2284",
+        "telegram-ios/submodules/Postbox/Sources/MediaBox.swift"
+      ],
+      "acceptance": [
+        "При потере фокуса, появлении другого экрана и фоне приостанавливать требуемые media/timers; возврат сохраняет текущую историю.",
+        "Повторное открытие/закрытие длинной последовательности не оставляет звук, listeners и декодированные кадры; нужен отдельный memory/runtime прогон."
+      ],
+      "target": "Rust: bounded story preload/cache и lifecycle; собственный native media adapter"
+    }
+  ]
+}

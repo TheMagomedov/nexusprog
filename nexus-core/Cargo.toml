@@ -1,0 +1,23 @@
+[package]
+name = "nexus-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Independent Nexus domain engine; not connected to the shipping client"
+
+[workspace]
+members = ["."]
+resolver = "3"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+
+[lints.rust]
+unsafe_code = "forbid"

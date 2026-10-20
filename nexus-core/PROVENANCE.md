@@ -1,0 +1,28 @@
+# Provenance of the new domain module
+
+Created: 2026-10-20. Baseline product: native Nexus build 259.
+
+- `src/lib.rs`, `src/outbox.rs` and `tests/outbox_contract.rs` were newly authored
+  for this migration from generic requirements: account-scoped identity,
+  idempotent submission, explicit authoritative acknowledgement, stale-response
+  rejection, cancellation, and reconciliation of ambiguous outcomes.
+- No native-source files, message serializers, Postbox code, transport protocol,
+  old Swift reducer, E2EE implementation, UI implementation or assets were copied
+  or mechanically translated into this crate.
+- The package has no third-party Cargo dependencies, build script, network
+  fetcher, FFI or unsafe block. Rust's standard library/toolchain and OS/runtime
+  dependencies retain their respective terms.
+- The current app and the earlier Rust E2EE module are outside this crate.
+  Their licences, provenance records, obligations and history remain intact.
+- No claim of a legally certified clean-room process is made. Participants have
+  inspected the existing project. Source separation and original implementation
+  must be assessed along with contributors' provenance before an independent
+  commercial distribution is claimed.
+- The repository's existing derivative application is not relicensed by creating
+  this directory. No final distribution licence or copyright ownership of
+  unrelated contributors is assigned here.
+
+Future changes must record the source of algorithms, dependencies, bindings,
+schemas and assets. A rewrite in a different language is not by itself evidence
+of independent authorship. Reference implementations belong outside production
+dependencies. Behavioural parity tests must use synthetic, non-personal data.

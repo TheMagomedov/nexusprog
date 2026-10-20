@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 import NexusDomain
 import NexusDesignSystem
 import Observation
@@ -46,11 +47,28 @@ public struct NexusAudioPlaybackItem: Equatable, Sendable {
     }
 
     func hasSameResource(as other: Self) -> Bool {
+        hasSameAttachment(as: other)
+            && documentRevision == other.documentRevision
+    }
+
+    func hasSameAttachment(as other: Self) -> Bool {
         destination.accountID == other.destination.accountID
             && destination.chatID == other.destination.chatID
             && destination.clientMessageID == other.destination.clientMessageID
             && assetID == other.assetID
-            && documentRevision == other.documentRevision
+            && isVoice == other.isVoice
+    }
+}
+
+/// The resolver returns the canonical metadata belonging to this exact URL.
+/// A signed-resource refresh can legitimately advance the document revision.
+public struct NexusAudioPlaybackResolution: Sendable {
+    public let item: NexusAudioPlaybackItem
+    public let url: URL
+
+    public init(item: NexusAudioPlaybackItem, url: URL) {
+        self.item = item
+        self.url = url
     }
 }
 
@@ -86,7 +104,11 @@ public final class NexusAudioPlaybackSession {
     public private(set) var durationSeconds = 0.0
     public private(set) var playbackRate: Float = 1
     public private(set) var hasPlaybackError = false
+    public private(set) var hasPlaylistError = false
     public private(set) var isRevoked = false
+    public private(set) var playlist: [NexusAudioPlaybackItem] = []
+
+    public var hasNext: Bool { nextPlaylistItem != nil }
 
     @ObservationIgnored let coordinator: MediaPlaybackCoordinator
     public var audioFocus: NexusAudioFocusCoordinator { coordinator }
@@ -97,6 +119,10 @@ public final class NexusAudioPlaybackSession {
     @ObservationIgnored private var isSeeking = false
     @ObservationIgnored private var failure: (@MainActor () -> Void)?
     @ObservationIgnored private var revokedChats: Set<ChatID> = []
+    @ObservationIgnored private var playlistGeneration: UInt64 = 0
+    @ObservationIgnored private var advanceTask: Task<Void, Never>?
+    @ObservationIgnored private var playlistResolver: (@MainActor (NexusAudioPlaybackItem) async throws -> NexusAudioPlaybackResolution)?
+    @ObservationIgnored private var playlistFailure: (@MainActor (NexusAudioPlaybackItem) -> Void)?
 
     public convenience init(accountID: AccountID) {
         self.init(accountID: accountID, driver: AVFoundationAudioPlaybackDriver())
@@ -113,6 +139,24 @@ public final class NexusAudioPlaybackSession {
 
     func isCurrent(_ item: NexusAudioPlaybackItem) -> Bool {
         current?.hasSameResource(as: item) == true
+    }
+
+    /// Only metadata is retained. The caller must resolve each next item
+    /// through the current authorized ordinary-media store, including a fresh
+    /// attachment/revocation check. No signed URL is cached by the queue.
+    public func configurePlaylist(
+        _ items: [NexusAudioPlaybackItem], startingAt item: NexusAudioPlaybackItem,
+        resolve: @escaping @MainActor (NexusAudioPlaybackItem) async throws -> NexusAudioPlaybackResolution,
+        failure: @escaping @MainActor (NexusAudioPlaybackItem) -> Void
+    ) {
+        guard !isRevoked, item.destination.accountID == accountID,
+              !revokedChats.contains(item.destination.chatID) else { return }
+        cancelAdvance()
+        playlistGeneration &+= 1
+        playlist = AudioPlaybackPlaylistPolicy.items(items, startingAt: item)
+        playlistResolver = resolve
+        playlistFailure = failure
+        hasPlaylistError = false
     }
 
     /// URLs have already passed the ordinary-media resolver. This layer does
@@ -134,17 +178,13 @@ public final class NexusAudioPlaybackSession {
               !revokedChats.contains(item.destination.chatID)
         else { return false }
         if !isCurrent(item) || hasPlaybackError {
-            close()
+            if !playlist.contains(where: { $0.hasSameResource(as: item) }) { clearPlaylist() }
+            clearPlayer()
             generation &+= 1
-            let expectedGeneration = generation
             current = item
             durationSeconds = item.durationSeconds
             self.failure = failure
-            driver.onUpdate = { [weak self] update in
-                guard let self, self.generation == expectedGeneration,
-                      !self.isRevoked else { return }
-                self.receive(update)
-            }
+            bindDriverEvents()
             driver.load(url, isVoice: item.isVoice)
         }
         refreshCurrentItem(item, failure: failure)
@@ -172,6 +212,8 @@ public final class NexusAudioPlaybackSession {
         guard !isRevoked, let current,
               !revokedChats.contains(current.destination.chatID),
               !hasPlaybackError else { return }
+        bindDriverEvents()
+        hasPlaylistError = false
         coordinator.activate(token) { [weak self] in self?.pause() }
         if durationSeconds > 0, positionSeconds >= durationSeconds - 0.05 {
             positionSeconds = 0
@@ -182,6 +224,7 @@ public final class NexusAudioPlaybackSession {
     }
 
     public func pause() {
+        cancelAdvance()
         driver.pause()
         isPlaying = false
         isBuffering = false
@@ -189,6 +232,11 @@ public final class NexusAudioPlaybackSession {
     }
 
     public func close() {
+        clearPlaylist()
+        clearPlayer()
+    }
+
+    private func clearPlayer() {
         generation &+= 1
         seekTask?.cancel()
         seekTask = nil
@@ -201,6 +249,7 @@ public final class NexusAudioPlaybackSession {
         durationSeconds = 0
         playbackRate = 1
         hasPlaybackError = false
+        hasPlaylistError = false
         isSeeking = false
     }
 
@@ -214,10 +263,99 @@ public final class NexusAudioPlaybackSession {
     public func revoke(chatID: ChatID) {
         revokedChats.insert(chatID)
         if current?.destination.chatID == chatID { close() }
+        else if playlist.contains(where: { $0.destination.chatID == chatID }) { clearPlaylist() }
     }
 
     func conversationDidDisappear() {
         coordinator.stopAll(except: token)
+    }
+
+    public func playNext() {
+        guard !isRevoked, let next = nextPlaylistItem,
+              let resolve = playlistResolver, let failed = playlistFailure else { return }
+        let rate = playbackRate
+        pause()
+        seekTask?.cancel()
+        seekTask = nil
+        isSeeking = false
+        // Silence callbacks from the finished/paused AV item during lookup.
+        generation &+= 1
+        let expectedGeneration = generation
+        let expectedPlaylist = playlistGeneration
+        hasPlaylistError = false
+        isPlaying = true
+        isBuffering = true
+        coordinator.activate(token) { [weak self] in self?.pause() }
+        advanceTask = Task { @MainActor [weak self] in
+            do {
+                let resolved = try await resolve(next)
+                guard !Task.isCancelled, let self,
+                      !self.isRevoked, !self.revokedChats.contains(next.destination.chatID),
+                      self.generation == expectedGeneration,
+                      self.playlistGeneration == expectedPlaylist,
+                      self.coordinator.activeToken == self.token else { return }
+                guard resolved.item.hasSameAttachment(as: next) else {
+                    self.advanceTask = nil
+                    self.pause()
+                    self.hasPlaylistError = true
+                    failed(next)
+                    return
+                }
+                self.advanceTask = nil
+                // Keep queue identity and bubble identity aligned with the
+                // resource which actually won the authorized refresh.
+                if let index = self.playlist.firstIndex(where: { $0.hasSameResource(as: next) }) {
+                    self.playlist[index] = resolved.item
+                }
+                guard self.prepare(resolved.item, url: resolved.url, failure: { failed(resolved.item) }) else { return }
+                self.playbackRate = rate
+                self.resume()
+            } catch {
+                guard !Task.isCancelled, let self, !self.isRevoked,
+                      self.generation == expectedGeneration,
+                      self.playlistGeneration == expectedPlaylist else { return }
+                self.advanceTask = nil
+                self.pause()
+                if error is CancellationError || (error as? NexusError) == .cancelled { return }
+                self.hasPlaylistError = true
+                failed(next)
+            }
+        }
+    }
+
+    private var nextPlaylistItem: NexusAudioPlaybackItem? {
+        guard let current, let index = playlist.firstIndex(where: { $0.hasSameResource(as: current) }),
+              playlist.indices.contains(index + 1) else { return nil }
+        return playlist[index + 1]
+    }
+
+    private func cancelAdvance() {
+        guard let advanceTask else { return }
+        advanceTask.cancel()
+        self.advanceTask = nil
+        // A non-cooperative resolver cannot win against a later pause/play.
+        generation &+= 1
+        isBuffering = false
+        isPlaying = false
+        coordinator.deactivate(token)
+    }
+
+    private func clearPlaylist() {
+        cancelAdvance()
+        playlistGeneration &+= 1
+        playlist = []
+        playlistResolver = nil
+        playlistFailure = nil
+        hasPlaylistError = false
+    }
+
+    private func bindDriverEvents() {
+        let expectedGeneration = generation
+        driver.onUpdate = { [weak self] update in
+            guard let self, self.generation == expectedGeneration,
+                  !self.isRevoked else { return }
+            self.receive(update)
+        }
     }
 
     func advancePlaybackRate() {
@@ -263,8 +401,10 @@ public final class NexusAudioPlaybackSession {
             if duration.isFinite, duration > 0 { durationSeconds = duration }
             if !isSeeking, position.isFinite { positionSeconds = max(0, position) }
         case .ended:
+            guard isPlaying else { return }
             pause()
             positionSeconds = durationSeconds
+            if hasNext { playNext() }
         case .failed:
             pause()
             hasPlaybackError = true

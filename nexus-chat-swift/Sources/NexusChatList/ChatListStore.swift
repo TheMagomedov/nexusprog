@@ -13,6 +13,17 @@ private enum RemoteSearchFetch<Value: Sendable>: Sendable {
 @MainActor
 @Observable
 public final class ChatListStore {
+    public struct ArchiveUndo: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let chat: ChatSummary
+    }
+
+    public private(set) var archiveUndo: ArchiveUndo?
+    public private(set) var hasMutationFailure = false
+    public private(set) var draftPreviews: [ChatID: String] = [:]
+    @ObservationIgnored private var archiveUndoRequests: Set<UUID> = []
+    @ObservationIgnored private var completedArchiveUndo: (id: UUID, chat: ChatSummary)?
+
     public let accountID: AccountID
     public let mutationPolicy: ChatListMutationPolicy
     public let managementStore: ChatManagementStore?
@@ -24,6 +35,13 @@ public final class ChatListStore {
             scheduleGlobalSearch()
         }
     }
+    public var globalSearchFilters: GlobalSearchFilters = .all {
+        didSet {
+            guard globalSearchFilters != oldValue else { return }
+            scheduleGlobalSearch()
+        }
+    }
+    public var supportsAdvancedSearchFilters: Bool { globalSearch?.supportsAdvancedFilters == true }
     public var filter: ChatListFilter = .all
     public private(set) var chats: [ChatSummary] = []
     public private(set) var phase: ChatListPhase = .idle
@@ -58,8 +76,12 @@ public final class ChatListStore {
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var authoritativeLoadGeneration: UUID?
     @ObservationIgnored private var globalSearchGeneration = UUID()
-    @ObservationIgnored private var globalSearchCache: [String: GlobalSearchResults] = [:]
-    @ObservationIgnored private var globalSearchCacheOrder: [String] = []
+    private struct SearchCacheKey: Hashable {
+        let query: String
+        let filters: GlobalSearchFilters
+    }
+    @ObservationIgnored private var globalSearchCache: [SearchCacheKey: GlobalSearchResults] = [:]
+    @ObservationIgnored private var globalSearchCacheOrder: [SearchCacheKey] = []
 
     public init(
         accountID: AccountID,
@@ -138,29 +160,96 @@ public final class ChatListStore {
         return mutationPolicy.availability(for: mutation, chat: chat)
     }
 
+    /// Account-local display projection only: the existing draft store remains
+    /// authoritative and owns persistence. Never send this text to search APIs.
+    public func updateDraftPreview(chatID: ChatID, text: String?) {
+        guard !chatID.isEmpty else { return }
+        let clean = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let preview = clean.isEmpty ? nil : String(clean.prefix(512))
+        guard draftPreviews[chatID] != preview else { return }
+        draftPreviews[chatID] = preview
+    }
+
     public func apply(_ mutation: ChatListMutation, to chat: ChatSummary) {
-        guard mutationTasks[chat.chatID] == nil,
-              case .enabled = mutationPolicy.availability(
-                  for: mutation,
-                  chat: chat
-              )
+        apply(mutation, to: chat, offersUndo: true)
+    }
+
+    private func apply(_ mutation: ChatListMutation, to chat: ChatSummary, offersUndo: Bool) {
+        guard chat.accountID == accountID,
+              mutationTasks[chat.chatID] == nil,
+              case .enabled = mutationPolicy.availability(for: mutation, chat: chat)
         else { return }
 
+        hasMutationFailure = false
+        if let previous = archiveUndo, previous.chat.chatID == chat.chatID {
+            dismissArchiveUndo(id: previous.id)
+        }
         let original = chat
+        let undoID = mutation == .archive && offersUndo ? UUID() : nil
+        if let undoID {
+            archiveUndo = ArchiveUndo(id: undoID, chat: original)
+            completedArchiveUndo = nil
+        }
         applyOptimistic(mutation, to: chat)
         let task = Task { [weak self, repository] in
             do {
                 let updated = try await repository.apply(mutation, to: original)
                 guard !Task.isCancelled, let self else { return }
-                self.commit(updated, mutation: mutation)
+                if let undoID, self.archiveUndoRequests.remove(undoID) != nil {
+                    // Serialize the inverse behind the first request: two
+                    // concurrent toggles could otherwise finish out of order.
+                    do {
+                        let restored = try await repository.apply(.archive, to: updated)
+                        guard !Task.isCancelled else { return }
+                        self.commit(restored, mutation: .archive)
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        self.commit(updated, mutation: .archive)
+                        self.lastErrorMessage = Self.message(for: error)
+                        self.hasMutationFailure = true
+                    }
+                } else {
+                    self.commit(updated, mutation: mutation)
+                    if let undoID, self.archiveUndo?.id == undoID {
+                        self.completedArchiveUndo = (undoID, updated)
+                    }
+                }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.restore(original)
                 self.lastErrorMessage = Self.message(for: error)
+                self.hasMutationFailure = true
+                if let undoID {
+                    self.archiveUndoRequests.remove(undoID)
+                    self.dismissArchiveUndo(id: undoID)
+                }
             }
             self?.mutationTasks[original.chatID] = nil
         }
         mutationTasks[chat.chatID] = task
+    }
+
+    public func undoArchive(id: UUID) {
+        guard let undo = archiveUndo, undo.id == id else { return }
+        let completed = completedArchiveUndo
+        archiveUndo = nil
+        completedArchiveUndo = nil
+        if let completed, completed.id == id {
+            apply(.archive, to: completed.chat, offersUndo: false)
+        } else if mutationTasks[undo.chat.chatID] != nil {
+            archiveUndoRequests.insert(id)
+            restore(undo.chat)
+        }
+    }
+
+    public func dismissMutationFailure() {
+        hasMutationFailure = false
+    }
+
+    public func dismissArchiveUndo(id: UUID) {
+        guard archiveUndo?.id == id else { return }
+        archiveUndo = nil
+        completedArchiveUndo = nil
     }
 
     /// Starts one cache-then-network load. Repeated view appearances do not
@@ -219,9 +308,13 @@ public final class ChatListStore {
 
     public func selectScope(_ next: ChatListScope) {
         guard next != scope else { return }
-        cancel()
+        // Switching Inbox/Archive is presentation, not account teardown. An
+        // already accepted Undo must finish its ordered compensation even if
+        // the user navigates to the other list before the first request ends.
+        cancelReadTasks()
         scope = next
         searchQuery = ""
+        globalSearchFilters = .all
         filter = .all
         chats = []
         phase = .idle
@@ -231,17 +324,28 @@ public final class ChatListStore {
         scheduleLoad()
     }
 
-    /// Used by account/session teardown. Cancellation never clears already
-    /// rendered content; the owning coordinator decides when the store dies.
-    public func cancel() {
+    private func cancelReadTasks() {
         generation = UUID()
         globalSearchGeneration = UUID()
         loadTask?.cancel()
         loadTask = nil
         globalSearchTask?.cancel()
         globalSearchTask = nil
+        isRefreshing = false
+        isGlobalSearchLoading = false
+    }
+
+    /// Account/session teardown cancels mutations as well as readers. Scope
+    /// navigation only cancels readers so acknowledged Undo work survives.
+    public func cancel() {
+        cancelReadTasks()
         for task in mutationTasks.values { task.cancel() }
         mutationTasks.removeAll()
+        archiveUndo = nil
+        completedArchiveUndo = nil
+        archiveUndoRequests.removeAll()
+        hasMutationFailure = false
+        draftPreviews.removeAll()
         managementStore?.cancel()
         isRefreshing = false
         isGlobalSearchLoading = false
@@ -310,7 +414,9 @@ public final class ChatListStore {
             return
         }
 
-        if let cached = globalSearchCache[query] {
+        let filters = globalSearchFilters
+        let cacheKey = SearchCacheKey(query: query, filters: filters)
+        if let cached = globalSearchCache[cacheKey] {
             globalSearchResults = cached
         } else {
             globalSearchResults = .empty
@@ -321,7 +427,7 @@ public final class ChatListStore {
         let globalLimit = globalSearchLimit
         let userLimit = globalUserSearchLimit
         let debounce = globalSearchDebounce
-        let globalUserSearch = globalUserSearch
+        let globalUserSearch = filters.isMessageOnly ? nil : globalUserSearch
         globalSearchTask = Task {
             [weak self, globalSearch, globalUserSearch] in
             do {
@@ -334,7 +440,8 @@ public final class ChatListStore {
                 from: globalSearch,
                 query: query,
                 accountID: accountID,
-                limit: globalLimit
+                limit: globalLimit,
+                filters: filters
             )
             async let userAttempt = Self.fetchUserResults(
                 from: globalUserSearch,
@@ -347,7 +454,7 @@ public final class ChatListStore {
             guard let self, self.isCurrentGlobalSearch(nextGeneration)
             else { return }
 
-            let cached = self.globalSearchCache[query] ?? .empty
+            let cached = self.globalSearchCache[cacheKey] ?? .empty
             var messages = cached.messages
             var groups = cached.groups
             var channels = cached.channels
@@ -359,9 +466,9 @@ public final class ChatListStore {
             switch globalFetch {
             case let .success(results):
                 messages = results.messages
-                groups = results.groups
-                channels = results.channels
-                globalUsers = results.users
+                groups = filters.isMessageOnly ? [] : results.groups
+                channels = filters.isMessageOnly ? [] : results.channels
+                globalUsers = filters.isMessageOnly ? [] : results.users
                 receivedFreshData = true
             case let .failure(message):
                 errors.append(message)
@@ -392,7 +499,7 @@ public final class ChatListStore {
                 users: users
             )
             self.globalSearchResults = results
-            if receivedFreshData { self.remember(results, for: query) }
+            if receivedFreshData { self.remember(results, for: cacheKey) }
             self.isGlobalSearchLoading = false
             self.isShowingCachedSearchFallback =
                 !errors.isEmpty && !cached.isEmpty
@@ -409,14 +516,16 @@ public final class ChatListStore {
         from source: (any GlobalSearchRemoteSource)?,
         query: String,
         accountID: AccountID,
-        limit: Int
+        limit: Int,
+        filters: GlobalSearchFilters
     ) async -> RemoteSearchFetch<GlobalSearchResults> {
         guard let source else { return .unavailable }
         do {
             return .success(try await source.search(
                     query: query,
                     accountID: accountID,
-                    limit: limit
+                    limit: limit,
+                    filters: filters
                 ))
         } catch {
             if isCancellation(error) { return .cancelled }
@@ -461,7 +570,7 @@ public final class ChatListStore {
         !Task.isCancelled && globalSearchGeneration == expectedGeneration
     }
 
-    private func remember(_ results: GlobalSearchResults, for query: String) {
+    private func remember(_ results: GlobalSearchResults, for query: SearchCacheKey) {
         globalSearchCache[query] = results
         globalSearchCacheOrder.removeAll { $0 == query }
         globalSearchCacheOrder.append(query)

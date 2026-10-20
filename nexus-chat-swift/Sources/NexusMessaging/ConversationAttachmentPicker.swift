@@ -3,8 +3,8 @@ import SwiftUI
 #if canImport(PhotosUI)
 import PhotosUI
 
-/// The system picker owns the library and its thumbnails. Only one selected
-/// item crosses into the existing file-backed attachment staging pipeline.
+/// The system picker owns the library and its thumbnails. Only explicitly
+/// confirmed items cross into the file-backed attachment staging pipeline.
 /// No broad Photos permission or asset enumeration is needed by the app.
 struct ConversationAttachmentPicker: View {
     @Environment(\.dismiss) private var dismiss
@@ -17,10 +17,33 @@ struct ConversationAttachmentPicker: View {
     let chooseDocument: () -> Void
     let chooseVoice: () -> Void
     let chooseVideoNote: () -> Void
+    let selectPhotos: (([PhotosPickerItem]) -> Void)?
+    let maxSelectionCount: Int
+    let chooseCamera: (() -> Void)?
 
     @State private var scope: ConversationAttachmentGalleryScope = .recents
     @State private var selection: [PhotosPickerItem] = []
     @State private var hasCompletedSelection = false
+
+    init(capabilities: MessagingCapabilityPolicy,
+         copy: @escaping (String, String) -> String,
+         selectPhoto: @escaping (PhotosPickerItem) -> Void,
+         chooseDocument: @escaping () -> Void,
+         chooseVoice: @escaping () -> Void,
+         chooseVideoNote: @escaping () -> Void,
+         selectPhotos: (([PhotosPickerItem]) -> Void)? = nil,
+         maxSelectionCount: Int = 10,
+         chooseCamera: (() -> Void)? = nil) {
+        self.capabilities = capabilities
+        self.copy = copy
+        self.selectPhoto = selectPhoto
+        self.chooseDocument = chooseDocument
+        self.chooseVoice = chooseVoice
+        self.chooseVideoNote = chooseVideoNote
+        self.selectPhotos = selectPhotos
+        self.maxSelectionCount = selectPhotos == nil ? 1 : min(10, max(1, maxSelectionCount))
+        self.chooseCamera = chooseCamera
+    }
 
     private var scopes: [ConversationAttachmentGalleryScope] {
         ConversationAttachmentGalleryScope.available(in: capabilities)
@@ -52,13 +75,15 @@ struct ConversationAttachmentPicker: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            categoryRail
-                .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
+            VStack(spacing: 8) {
+                if selectPhotos != nil, !selection.isEmpty { selectionConfirmation }
+                categoryRail
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
         }
         .onChange(of: selection) { _, items in
             guard !hasCompletedSelection,
+                  selectPhotos == nil,
                   effectiveScope != nil,
                   let item = items.first else { return }
             hasCompletedSelection = true
@@ -135,8 +160,8 @@ struct ConversationAttachmentPicker: View {
             PhotosPicker(
                 "",
                 selection: $selection,
-                maxSelectionCount: 1,
-                selectionBehavior: .continuous,
+                maxSelectionCount: maxSelectionCount,
+                selectionBehavior: .continuousAndOrdered,
                 matching: scope.filter,
                 preferredItemEncoding: .current
             )
@@ -153,7 +178,7 @@ struct ConversationAttachmentPicker: View {
         NexusLiquidCapsule {
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
-                    ForEach(ComposerAttachmentAction.available(in: capabilities)) { action in
+                    ForEach(availableActions) { action in
                         categoryButton(action)
                     }
                 }
@@ -167,7 +192,7 @@ struct ConversationAttachmentPicker: View {
     private func categoryButton(_ action: ComposerAttachmentAction) -> some View {
         Button {
             guard !hasCompletedSelection,
-                  ComposerAttachmentAction.available(in: capabilities).contains(action)
+                  availableActions.contains(action)
             else { return }
             if action == .gallery {
                 scope = .recents
@@ -175,6 +200,7 @@ struct ConversationAttachmentPicker: View {
                 hasCompletedSelection = true
                 switch action {
                 case .gallery: break
+                case .camera: chooseCamera?()
                 case .document: chooseDocument()
                 case .voice: chooseVoice()
                 case .videoNote: chooseVideoNote()
@@ -207,7 +233,7 @@ struct ConversationAttachmentPicker: View {
         .accessibilityIdentifier(categoryIdentifier(action))
         .accessibilityAddTraits(action == .gallery ? [.isSelected] : [])
         .accessibilityHint(action == .gallery
-            ? copy("Выберите один файл для предпросмотра", "Choose one item to preview")
+            ? copy("Выберите файлы для предпросмотра", "Choose items to preview")
             : "")
     }
 
@@ -222,6 +248,7 @@ struct ConversationAttachmentPicker: View {
     private func categoryTitle(_ action: ComposerAttachmentAction) -> String {
         switch action {
         case .gallery: copy("Галерея", "Gallery")
+        case .camera: copy("Камера", "Camera")
         case .document: copy("Файл", "File")
         case .voice: copy("Голос", "Voice")
         case .videoNote: copy("Кружок", "Video note")
@@ -231,6 +258,7 @@ struct ConversationAttachmentPicker: View {
     private func categorySymbol(_ action: ComposerAttachmentAction) -> String {
         switch action {
         case .gallery: "photo.on.rectangle.angled"
+        case .camera: "camera"
         case .document: "doc"
         case .voice: "waveform"
         case .videoNote: "video"
@@ -240,10 +268,35 @@ struct ConversationAttachmentPicker: View {
     private func categoryIdentifier(_ action: ComposerAttachmentAction) -> String {
         switch action {
         case .gallery: "attachment-picker-photos"
+        case .camera: "attachment-picker-camera"
         case .document: "attachment-picker-document"
         case .voice: "attachment-picker-voice"
         case .videoNote: "attachment-picker-video-note"
         }
+    }
+
+    private var availableActions: [ComposerAttachmentAction] {
+        ComposerAttachmentAction.available(in: capabilities).filter { action in
+            action != .camera || (chooseCamera != nil && ConversationCameraAvailability.isAvailable)
+        }
+    }
+
+    private var selectionConfirmation: some View {
+        Button {
+            guard !hasCompletedSelection, effectiveScope != nil,
+                  !selection.isEmpty, let selectPhotos else { return }
+            hasCompletedSelection = true
+            selectPhotos(Array(selection.prefix(maxSelectionCount)))
+        } label: {
+            Text(copy("Добавить: \(selection.count)", "Add \(selection.count)"))
+                .font(.body.weight(.semibold)).foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(NexusColor.electricBlue, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(NexusLiquidPressStyle()).disabled(hasCompletedSelection)
+        .accessibilityIdentifier("attachment-picker-confirm-selection")
+        .accessibilityHint(copy("Порядок соответствует номерам на фото", "Items keep their numbered selection order"))
     }
 }
 

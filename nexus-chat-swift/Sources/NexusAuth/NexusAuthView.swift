@@ -41,6 +41,8 @@ public struct NexusAuthView: View {
     @FocusState private var focusedField: AuthFocusField?
     @State private var confirmsRegistrationRestart = false
     @State private var confirmsSessionRestart = false
+    @State private var hasEnteredFlow = false
+    @State private var showsEmailHelp = false
     @ScaledMetric(relativeTo: .body) private var brandSize = 76
 
     public init(store: AuthStore) {
@@ -49,8 +51,7 @@ public struct NexusAuthView: View {
 
     public var body: some View {
         ZStack {
-            authBackground
-                .ignoresSafeArea()
+            NexusFormBackground()
 
             switch store.route {
             case .bootstrapping:
@@ -58,7 +59,11 @@ public struct NexusAuthView: View {
             case .authenticated:
                 EmptyView()
             default:
-                authFlow
+                if showsWelcome {
+                    AuthWelcomeView(signIn: { enterFlow(.signIn) }, register: { enterFlow(.registration) })
+                } else {
+                    authFlow
+                }
             }
         }
         .onAppear(perform: store.start)
@@ -71,6 +76,11 @@ public struct NexusAuthView: View {
             store.retrySessionRecovery()
         }
         .onChange(of: routeKey, initial: true) { _, value in
+            if value == "code" || value == "profile" || value == "session-recovery" || store.userMessage != nil {
+                hasEnteredFlow = true
+            }
+        }
+        .onChange(of: presentationKey, initial: true) { _, value in
             switch value {
             case let route where route.hasPrefix("email-"):
                 focusedField = .email
@@ -82,6 +92,7 @@ public struct NexusAuthView: View {
                 focusedField = nil
             }
         }
+        .sheet(isPresented: $showsEmailHelp) { AuthEmailHelpView() }
         .toolbar {
             #if os(iOS)
             if focusedField == .code {
@@ -128,7 +139,7 @@ public struct NexusAuthView: View {
         }
         .animation(
             NexusMotion.resolved(.standard, reduceMotion: reduceMotion),
-            value: routeKey
+            value: presentationKey
         )
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
@@ -146,22 +157,95 @@ public struct NexusAuthView: View {
 
             ScrollView {
                 routeContent
-                    .frame(maxWidth: 390)
+                    .frame(maxWidth: 410)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, NexusSpacing.lg)
-                    .padding(.top, 18)
+                    .padding(.top, 24)
                     .padding(.bottom, NexusSpacing.xl)
             }
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("auth-form-scroll")
+
+            flowFooter
         }
+    }
+
+    private var onboardingCopy: AuthOnboardingCopy { .init(locale: locale) }
+    private var showsWelcome: Bool {
+        AuthOnboardingPresentation.showsWelcome(route: store.route, hasEnteredFlow: hasEnteredFlow, hasError: store.userMessage != nil, isWorking: store.isWorking)
+    }
+    private var presentationKey: String { showsWelcome ? "welcome" : routeKey }
+
+    private func enterFlow(_ mode: AuthMode) {
+        guard !store.isWorking else { return }
+        hasEnteredFlow = true
+        store.chooseMode(mode)
+    }
+
+    private var flowFooter: some View {
+        VStack(spacing: 8) {
+            switch store.route {
+            case let .email(mode):
+                primaryButton(title: sendCodeActionTitle, isLoading: store.activeOperation == .sendEmail,
+                              isDisabled: store.isWorking || store.sendCodeCooldownSeconds > 0 || !store.canSubmitEmail,
+                              action: store.submitEmail)
+                Button {
+                    store.chooseMode(mode == .signIn ? .registration : .signIn)
+                } label: {
+                    Text(AuthCopy.emailModeSwitch(signingIn: mode == .signIn, locale: locale))
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .disabled(store.isWorking)
+                .accessibilityIdentifier("auth-mode-switch")
+            case .code:
+                primaryButton(title: verificationActionTitle, isLoading: store.activeOperation == .verifyCode,
+                              isDisabled: store.isWorking || store.verificationCooldownSeconds > 0 || !store.canSubmitCode,
+                              action: store.submitCode)
+            case .profileSetup:
+                primaryButton(title: profileActionTitle, isLoading: store.activeOperation == .completeProfile,
+                              isDisabled: store.isWorking || store.verificationCooldownSeconds > 0 || !store.canSubmitProfile,
+                              action: store.submitProfile)
+            case .sessionRecovery:
+                primaryButton(title: AuthCopy.retryLoading(locale: locale), isLoading: store.activeOperation == .recoverSession,
+                              isDisabled: store.isWorking, action: store.retrySessionRecovery)
+            case .bootstrapping, .authenticated:
+                EmptyView()
+            }
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .foregroundStyle(.primary)
+        .frame(maxWidth: 410)
+        .padding(.horizontal, 24)
+        .padding(.top, 12)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity)
+        .background(authBackground.opacity(0.94))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("auth-action-area")
     }
 
     @ViewBuilder
     private var navigationBar: some View {
         HStack(spacing: 0) {
             Group {
-                if case .code = store.route {
+                if case .email = store.route {
+                    Button {
+                        focusedField = nil
+                        hasEnteredFlow = false
+                    } label: {
+                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .disabled(store.isWorking || store.userMessage != nil)
+                    .accessibilityLabel(AuthCopy.back(locale: locale))
+                    .accessibilityIdentifier("auth-welcome-back")
+                } else if case .code = store.route {
                     Button(action: store.changeEmail) {
                         Image(systemName: "chevron.left")
                             .font(.body.weight(.semibold))
@@ -171,7 +255,7 @@ public struct NexusAuthView: View {
                             )
                     }
                     .buttonStyle(NexusLiquidPressStyle())
-                    .foregroundStyle(NexusColor.electricBlue)
+                    .foregroundStyle(.primary)
                     .disabled(store.isWorking)
                     .accessibilityLabel(AuthCopy.back(locale: locale))
                 } else if case .profileSetup = store.route {
@@ -184,7 +268,7 @@ public struct NexusAuthView: View {
                             )
                     }
                     .buttonStyle(NexusLiquidPressStyle())
-                    .foregroundStyle(NexusColor.electricBlue)
+                    .foregroundStyle(.primary)
                     .disabled(store.isWorking)
                     .accessibilityLabel(
                         AuthCopy.registrationRestartAccessibility(
@@ -201,10 +285,18 @@ public struct NexusAuthView: View {
                 }
             }
 
-            Text(navigationTitle)
-                .font(.headline)
+            VStack(spacing: 2) {
+                Text(navigationTitle).font(.headline)
+                if let progress = AuthOnboardingPresentation.progress(for: store.route) {
+                    Text(onboardingCopy.step(progress.step, of: progress.total))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("auth-step-progress")
+                }
+            }
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity)
                 .contentTransition(
                     reduceMotion ? .identity : .interpolate
@@ -225,11 +317,8 @@ public struct NexusAuthView: View {
                 .accessibilityHidden(true)
         }
         .frame(minHeight: NexusControlMetric.minimumTouch)
-        .padding(.horizontal, NexusSpacing.xs)
-        .background(authBackground.opacity(0.96))
-        .overlay(alignment: .bottom) {
-            Divider().opacity(0.45)
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder
@@ -273,16 +362,9 @@ public struct NexusAuthView: View {
 
     private func emailStep(mode: AuthMode) -> some View {
         VStack(spacing: 0) {
-            NexusBrandMark(size: min(92, brandSize))
+            NexusBrandMark(size: min(64, brandSize))
                 .padding(.top, NexusSpacing.xs)
                 .nexusStaggeredEntrance(index: 0, offset: 8)
-
-            Text("Nexus")
-                .font(.title.bold())
-                .foregroundStyle(.primary)
-                .padding(.top, NexusSpacing.sm)
-                .padding(.bottom, NexusSpacing.lg)
-                .nexusStaggeredEntrance(index: 1, offset: 8)
 
             stepHeading(
                 title: mode == .signIn
@@ -290,13 +372,15 @@ public struct NexusAuthView: View {
                     : AuthCopy.emailTitle(signingIn: false, locale: locale),
                 subtitle: AuthCopy.emailSubtitle(locale: locale)
             )
+            .padding(.top, 22)
             .nexusStaggeredEntrance(index: 2, offset: 8)
 
             AuthTextField(
                 title: AuthCopy.emailField(locale: locale),
                 systemImage: "envelope",
                 text: $store.email,
-                kind: .email
+                kind: .email,
+                identifier: "auth-email-field"
             )
             .focused($focusedField, equals: .email)
             .disabled(store.activeOperation == .sendEmail)
@@ -307,39 +391,17 @@ public struct NexusAuthView: View {
             }
             .padding(.top, NexusSpacing.lg)
 
+            Text(onboardingCopy.codeExplanation)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12)
+
             errorNotice
                 .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.sm)
 
-            primaryButton(
-                title: sendCodeActionTitle,
-                isLoading: store.activeOperation == .sendEmail,
-                isDisabled: store.isWorking
-                    || store.sendCodeCooldownSeconds > 0
-                    || !store.canSubmitEmail,
-                action: store.submitEmail
-            )
-            .padding(.top, NexusSpacing.lg)
-
-            Button {
-                store.chooseMode(mode == .signIn ? .registration : .signIn)
-            } label: {
-                Text(mode == .signIn
-                     ? AuthCopy.emailModeSwitch(
-                        signingIn: true,
-                        locale: locale
-                     )
-                     : AuthCopy.emailModeSwitch(
-                        signingIn: false,
-                        locale: locale
-                     ))
-                    .font(.subheadline.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, minHeight: NexusControlMetric.minimumTouch)
-            }
-            .buttonStyle(NexusLiquidPressStyle())
-            .foregroundStyle(NexusColor.electricBlue)
-            .disabled(store.isWorking)
-            .padding(.top, NexusSpacing.sm)
+            helpButton.padding(.top, 12)
         }
     }
 
@@ -378,7 +440,8 @@ public struct NexusAuthView: View {
                 systemImage: "number",
                 text: $store.code,
                 kind: .oneTimeCode,
-                centered: true
+                centered: true,
+                identifier: "auth-code-field"
             )
             .focused($focusedField, equals: .code)
             .disabled(store.activeOperation == .verifyCode)
@@ -389,20 +452,16 @@ public struct NexusAuthView: View {
             }
             .padding(.top, NexusSpacing.sm)
 
+            Text(onboardingCopy.codeHint)
+                .font(.footnote).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
+
             successNotice
                 .padding(.top, store.successNotice == nil ? 0 : NexusSpacing.sm)
             errorNotice
                 .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.sm)
-
-            primaryButton(
-                title: verificationActionTitle,
-                isLoading: store.activeOperation == .verifyCode,
-                isDisabled: store.isWorking
-                    || store.verificationCooldownSeconds > 0
-                    || !store.canSubmitCode,
-                action: store.submitCode
-            )
-            .padding(.top, NexusSpacing.lg)
 
             Button(action: store.resendCode) {
                 HStack(spacing: NexusSpacing.xs) {
@@ -442,6 +501,8 @@ public struct NexusAuthView: View {
             .buttonStyle(NexusLiquidPressStyle())
             .disabled(store.isWorking || store.sendCodeCooldownSeconds > 0)
             .padding(.top, NexusSpacing.sm)
+            .accessibilityIdentifier("auth-resend-code")
+            helpButton
         }
     }
 
@@ -467,7 +528,8 @@ public struct NexusAuthView: View {
                     systemImage: "person",
                     text: $store.displayName,
                     kind: .displayName,
-                    grouped: true
+                    grouped: true,
+                    identifier: "auth-name-field"
                 )
                 .focused($focusedField, equals: .displayName)
                 .disabled(store.activeOperation == .completeProfile)
@@ -486,7 +548,8 @@ public struct NexusAuthView: View {
                     text: $store.username,
                     kind: .username,
                     grouped: true,
-                    trailingText: "4–20"
+                    trailingText: "4–20",
+                    identifier: "auth-username-field"
                 )
                 .focused($focusedField, equals: .username)
                 .disabled(store.activeOperation == .completeProfile)
@@ -516,15 +579,11 @@ public struct NexusAuthView: View {
             errorNotice
                 .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.sm)
 
-            primaryButton(
-                title: profileActionTitle,
-                isLoading: store.activeOperation == .completeProfile,
-                isDisabled: store.isWorking
-                    || store.verificationCooldownSeconds > 0
-                    || !store.canSubmitProfile,
-                action: store.submitProfile
-            )
-            .padding(.top, NexusSpacing.lg)
+            Text(onboardingCopy.profileHint)
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 16)
         }
     }
 
@@ -546,14 +605,6 @@ public struct NexusAuthView: View {
 
             errorNotice
                 .padding(.top, store.userMessage == nil ? 0 : NexusSpacing.lg)
-
-            primaryButton(
-                title: AuthCopy.retryLoading(locale: locale),
-                isLoading: store.activeOperation == .recoverSession,
-                isDisabled: store.isWorking,
-                action: store.retrySessionRecovery
-            )
-            .padding(.top, NexusSpacing.lg)
 
             Button {
                 confirmsSessionRestart = true
@@ -593,10 +644,23 @@ public struct NexusAuthView: View {
         .nexusEntrance(offset: 8)
     }
 
+    private var helpButton: some View {
+        Button { showsEmailHelp = true } label: {
+            Text(onboardingCopy.help)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NexusLiquidPressStyle())
+        .accessibilityIdentifier("auth-email-help")
+    }
+
     private func stepHeading(title: String, subtitle: String) -> some View {
         VStack(spacing: NexusSpacing.xs) {
             Text(title)
-                .font(.title2.bold())
+                .font(.title.bold())
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.center)
             Text(subtitle)
@@ -647,17 +711,18 @@ public struct NexusAuthView: View {
             .font(.headline)
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 50)
+            .frame(minHeight: 54)
             .padding(.horizontal, NexusSpacing.sm)
             .background(
                 (isDisabled && !isLoading
                     ? Color.secondary : NexusColor.electricBlue),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                in: Capsule()
             )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Capsule())
         }
         .buttonStyle(NexusLiquidPressStyle())
         .disabled(isLoading || isDisabled)
+        .accessibilityIdentifier("auth-continue")
         .animation(
             NexusMotion.resolved(.quick, reduceMotion: reduceMotion),
             value: isLoading
@@ -872,43 +937,52 @@ private struct AuthTextField: View {
     var centered = false
     var grouped = false
     var trailingText: String?
+    var identifier: String = ""
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
 
     var body: some View {
-        HStack(spacing: NexusSpacing.sm) {
-            Image(systemName: systemImage)
-                .font(.body.weight(.medium))
-                .foregroundStyle(NexusColor.electricBlue)
-                .frame(width: 24)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
+            HStack(spacing: NexusSpacing.sm) {
+                Image(systemName: systemImage)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
 
-            TextField(title, text: $text)
+                TextField(title, text: $text, prompt: Text(title).foregroundStyle(.secondary))
                 .font(centered ? .title3.monospacedDigit() : .body)
                 .multilineTextAlignment(centered ? .center : .leading)
                 .autocorrectionDisabled(kind != .displayName)
                 .modifier(AuthInputBehavior(kind: kind))
                 .frame(maxWidth: .infinity, minHeight: NexusControlMetric.minimumTouch)
                 .accessibilityLabel(title)
+                .accessibilityIdentifier(identifier)
+                .privacySensitive()
 
-            if let trailingText {
-                Text(trailingText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                if let trailingText {
+                    Text(trailingText)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
         }
         .padding(.horizontal, NexusSpacing.md)
-        .padding(.vertical, grouped ? NexusSpacing.xxs : NexusSpacing.xs)
+        .padding(.vertical, 10)
         .background {
             if !grouped {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(fieldBackground)
             }
         }
         .overlay {
             if !grouped {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(
                         Color.primary.opacity(differentiate ? 0.28 : 0.14),
                         lineWidth: differentiate ? 1.5 : 0.75

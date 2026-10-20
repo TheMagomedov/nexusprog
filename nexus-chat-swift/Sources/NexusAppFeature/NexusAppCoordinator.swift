@@ -780,6 +780,13 @@ public final class NexusAppCoordinator {
         AppNavigationRestorationPersistenceLane()
     private var chatListStores: [AccountID: ChatListStore] = [:]
     private var messagingStores: [ConversationKey: MessagingStore] = [:]
+    private struct VerifiedConversationPeer {
+        let context: MessagingContext
+        let peerID: String
+    }
+    private var verifiedConversationPeers: [ConversationKey: VerifiedConversationPeer] = [:]
+    @ObservationIgnored private var verifiedPeerGeneration = UUID()
+    @ObservationIgnored private var draftProjectionRevisions: [ConversationKey: UUID] = [:]
     private var audioPlaybackSessions: [UserID: NexusAudioPlaybackSession] = [:]
     @ObservationIgnored
     private var messagingStoreAccess: [ConversationKey: UInt64] = [:]
@@ -803,6 +810,7 @@ public final class NexusAppCoordinator {
     private var notificationSettingsStores:
         [AccountID: NotificationSettingsStore] = [:]
     private var storyStores: [AccountID: NexusStoriesStore] = [:]
+    @ObservationIgnored private var storyPreferenceGenerations: [AccountID: UUID] = [:]
     private var feedStores: [AccountID: NexusFeedStore] = [:]
     #if DEBUG
     private let developmentPreviewMessagePersistence =
@@ -1043,6 +1051,9 @@ public final class NexusAppCoordinator {
         e2eeHealthTask = nil
         authStore.cancel()
         for store in chatListStores.values { store.cancel() }
+        verifiedConversationPeers.removeAll()
+        verifiedPeerGeneration = UUID()
+        draftProjectionRevisions.removeAll()
         for store in messagingStores.values { store.cancelAllTasks() }
         for store in accountDeletionStores.values { store.cancel() }
         for store in callHistoryStores.values { store.cancel() }
@@ -1051,6 +1062,7 @@ public final class NexusAppCoordinator {
         for store in notificationSettingsStores.values { store.cancel() }
         for store in storyStores.values { store.revoke() }
         storyStores.removeAll()
+        storyPreferenceGenerations.removeAll()
         for store in feedStores.values { store.revoke() }
         feedStores.removeAll()
         realtimeRefreshQueue.cancelAll()
@@ -1299,6 +1311,111 @@ public final class NexusAppCoordinator {
         return store
     }
 
+    /// This read path intentionally never creates or starts a MessagingStore.
+    /// Context equality rejects previews from an earlier membership/kind.
+    public func cachedMessagingPreview(for userID: UserID, chat: ChatSummary) -> [ChatListPreviewMessage] {
+        guard let store = authorizedCachedMessagingStore(for: userID, chat: chat),
+              chat.kind != .secret else { return [] }
+        let english = profileLanguage == .english
+        return store.messages.suffix(4).compactMap { message in
+            guard message.accountID == chat.accountID, message.chatID == chat.chatID else { return nil }
+            let text: String
+            switch message.content {
+            case let .text(value), let .system(value): text = value
+            case let .media(caption, attachments):
+                // View-once/protected content never leaves its actual viewer.
+                guard !attachments.contains(where: { $0.isViewOnce || $0.isProtected }) else { return nil }
+                text = caption?.isEmpty == false ? caption! : (english ? "Attachment" : "Вложение")
+            case .deleted: text = english ? "Message deleted" : "Сообщение удалено"
+            case .unsupported: text = english ? "Message" : "Сообщение"
+            }
+            guard !text.isEmpty else { return nil }
+            return ChatListPreviewMessage(id: message.id, text: text, isOutgoing: message.isOutgoing)
+        }
+    }
+
+    /// Only a receipt belonging to the summary's current, authorized last message
+    /// can decorate a row. An unloaded or stale history must not imply delivery.
+    public func cachedLastMessageDelivery(for userID: UserID, chat: ChatSummary) -> MessageDeliveryState? {
+        guard chat.kind != .secret, let lastMessageAt = chat.lastMessageAt,
+              let store = authorizedCachedMessagingStore(for: userID, chat: chat),
+              let latest = store.messages.max(by: { $0.createdAt < $1.createdAt }),
+              latest.accountID == chat.accountID, latest.chatID == chat.chatID,
+              latest.isOutgoing, latest.senderID == userID,
+              latest.createdAt == lastMessageAt,
+              store.messages.lazy.filter({ $0.createdAt == lastMessageAt }).prefix(2).count == 1
+        else { return nil }
+        switch latest.content {
+        case .deleted, .unsupported, .system:
+            return nil
+        case let .media(_, attachments):
+            guard !attachments.contains(where: { $0.isViewOnce || $0.isProtected }) else { return nil }
+        case .text:
+            break
+        }
+        return latest.deliveryState
+    }
+
+    public func cachedConversationPeerID(for userID: UserID, chat: ChatSummary) -> String? {
+        guard chat.kind == .personal, authorizesLocalChatProjection(userID, chat: chat) else { return nil }
+        let key = ConversationKey(accountID: chat.accountID, chatID: chat.chatID)
+        let context = MessagingContext(accountID: chat.accountID, chatID: chat.chatID,
+                                       currentUserID: userID, chatKind: chat.kind, role: chat.role)
+        if let peer = verifiedConversationPeers[key], peer.context == context { return peer.peerID }
+        guard let store = authorizedCachedMessagingStore(for: userID, chat: chat) else { return nil }
+        // A personal chat's actual incoming sender is a verified user ID. A
+        // title, avatar URL, chat ID or forwarded original author is not.
+        let senders = Set(store.messages.lazy.filter {
+            $0.accountID == chat.accountID && $0.chatID == chat.chatID
+                && !$0.isOutgoing && $0.senderID != userID && !$0.senderID.isEmpty
+        }.map { $0.senderID.rawValue })
+        return senders.count == 1 ? senders.first : nil
+    }
+
+    public func hydrateChatListDraftPreviews(for userID: UserID) async {
+        let accountID = AccountID(userID.rawValue)
+        guard let list = chatListStores[accountID] else { return }
+        for chat in list.chats.prefix(500) {
+            guard !Task.isCancelled, authorizesLocalChatProjection(userID, chat: chat),
+                  chatListStores[accountID] === list else { return }
+            let key = ConversationKey(accountID: accountID, chatID: chat.chatID)
+            if let current = authorizedCachedMessagingStore(for: userID, chat: chat),
+               draftProjectionRevisions[key] != nil || current.phase == .ready || current.phase == .empty {
+                list.updateDraftPreview(chatID: chat.chatID, text: current.draft)
+                continue
+            }
+            let revision = draftProjectionRevisions[key]
+            let draft = try? await database.draft(accountID: accountID, chatID: chat.chatID)
+            guard !Task.isCancelled, authorizesLocalChatProjection(userID, chat: chat),
+                  chatListStores[accountID] === list else { return }
+            guard draftProjectionRevisions[key] == revision else { continue }
+            if let current = authorizedCachedMessagingStore(for: userID, chat: chat),
+               current.phase == .ready || current.phase == .empty {
+                list.updateDraftPreview(chatID: chat.chatID, text: current.draft)
+                continue
+            }
+            list.updateDraftPreview(chatID: chat.chatID, text: draft)
+        }
+    }
+
+    private func authorizedCachedMessagingStore(for userID: UserID, chat: ChatSummary) -> MessagingStore? {
+        guard authorizesLocalChatProjection(userID, chat: chat) else { return nil }
+        let key = ConversationKey(accountID: chat.accountID, chatID: chat.chatID)
+        let context = MessagingContext(accountID: chat.accountID, chatID: chat.chatID,
+                                       currentUserID: userID, chatKind: chat.kind, role: chat.role)
+        guard messagingStoreContexts[key] == context,
+              let store = messagingStores[key], !store.isRevoked else { return nil }
+        return store
+    }
+
+    private func authorizesLocalChatProjection(_ userID: UserID, chat: ChatSummary) -> Bool {
+        guard !isTerminatingSession, !isPrivacyCleanupBlocked,
+              chat.accountID == AccountID(userID.rawValue), !chat.chatID.isEmpty,
+              case let .authenticated(profile) = authStore.route,
+              profile.userID == userID else { return false }
+        return true
+    }
+
     public func messagingStore(
         for userID: UserID,
         chat: ChatSummary
@@ -1321,6 +1438,9 @@ public final class NexusAppCoordinator {
             return existing
         }
         if let stale = messagingStores.removeValue(forKey: key) {
+            verifiedConversationPeers[key] = nil
+            draftProjectionRevisions[key] = UUID()
+            chatListStores[accountID]?.updateDraftPreview(chatID: chatID, text: nil)
             // A destination can retain this exact reference after the
             // server-authoritative kind/role changes. Cancellation is
             // reversible from that caller's point of view; revocation is not.
@@ -1490,6 +1610,14 @@ public final class NexusAppCoordinator {
                 )
             }
         )
+        store.onDraftChanged = { [weak self, weak store] text in
+            guard let self, let store, !store.isRevoked,
+                  self.authorizesLocalChatProjection(userID, chat: chat),
+                  self.messagingStores[key] === store,
+                  self.messagingStoreContexts[key] == context else { return }
+            self.draftProjectionRevisions[key] = UUID()
+            self.chatListStores[accountID]?.updateDraftPreview(chatID: chatID, text: text)
+        }
         messagingStores[key] = store
         messagingStoreContexts[key] = context
         touchMessagingStore(key)
@@ -1640,6 +1768,9 @@ public final class NexusAppCoordinator {
         let accountID = AccountID(userID.rawValue)
         let key = ConversationKey(accountID: accountID, chatID: chatID)
         audioPlaybackSessions[userID]?.revoke(chatID: chatID)
+        verifiedConversationPeers[key] = nil
+        draftProjectionRevisions[key] = UUID()
+        chatListStores[accountID]?.updateDraftPreview(chatID: chatID, text: nil)
         messagingStores.removeValue(forKey: key)?.revoke()
         messagingStoreContexts.removeValue(forKey: key)
         messagingStoreAccess.removeValue(forKey: key)
@@ -2133,13 +2264,29 @@ public final class NexusAppCoordinator {
         )
         #endif
         let storyRoute = rollout.route(for: .nativeStoriesV1)
+        let preferenceKey = "nexus.stories.hidden.v1." + userID.rawValue
+        let preferences = languagePreferences.suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
+        let hidden = NexusAccountIdentifierPolicy.isValid(userID.rawValue)
+            ? Set((preferences.stringArray(forKey: preferenceKey) ?? []).prefix(500)) : []
+        let preferenceGeneration = UUID()
+        storyPreferenceGenerations[accountID] = preferenceGeneration
         let store = NexusStoriesStore(
             currentUserID: userID.rawValue,
             api: api,
             publishingCapabilities: StoryPublishingCapabilities(
                 allowsTextStories:
                     storyRoute == .native || storyRoute == .canary
-            )
+            ),
+            hiddenGroupIDs: hidden,
+            onHiddenGroupsChange: { [weak self] ids in
+                guard let self, !self.isTerminatingSession, !self.isPrivacyCleanupBlocked,
+                      case let .authenticated(profile) = self.authStore.route,
+                      profile.userID == userID,
+                      NexusAccountIdentifierPolicy.isValid(userID.rawValue),
+                      self.storyPreferenceGenerations[accountID] == preferenceGeneration,
+                      self.storyStores[accountID]?.isRevoked == false else { return }
+                preferences.set(ids.sorted(), forKey: preferenceKey)
+            }
         )
         storyStores[accountID] = store
         resumePendingRealtimeReconciliation(accountID: accountID)
@@ -2246,10 +2393,23 @@ public final class NexusAppCoordinator {
         in chat: ChatSummary,
         currentUserID: UserID
     ) async throws -> String {
+        guard chat.kind == .personal, authorizesLocalChatProjection(currentUserID, chat: chat) else {
+            throw NexusOutgoingCallError.unsupportedConversation
+        }
+        let generation = verifiedPeerGeneration
         let target = try await outgoingCallTargetResolver.resolve(
             chatID: chat.chatID.rawValue,
             currentUserID: currentUserID.rawValue,
             accountID: AccountID(currentUserID.rawValue)
+        )
+        guard generation == verifiedPeerGeneration,
+              authorizesLocalChatProjection(currentUserID, chat: chat) else {
+            throw NexusOutgoingCallError.unsupportedConversation
+        }
+        verifiedConversationPeers[ConversationKey(accountID: chat.accountID, chatID: chat.chatID)] = VerifiedConversationPeer(
+            context: MessagingContext(accountID: chat.accountID, chatID: chat.chatID,
+                                      currentUserID: currentUserID, chatKind: chat.kind, role: chat.role),
+            peerID: target.peerID.rawValue
         )
         return target.peerID.rawValue
     }
@@ -2313,10 +2473,19 @@ public final class NexusAppCoordinator {
         currentUserID: UserID
     ) async throws -> ChatSummary {
         let accountID = AccountID(currentUserID.rawValue)
+        let generation = verifiedPeerGeneration
         let chat = try await personalChatService.findOrCreate(
             peerID: peerID,
             accountID: accountID
         )
+        if generation == verifiedPeerGeneration,
+           authorizesLocalChatProjection(currentUserID, chat: chat), chat.kind == .personal {
+            verifiedConversationPeers[ConversationKey(accountID: accountID, chatID: chat.chatID)] = VerifiedConversationPeer(
+                context: MessagingContext(accountID: accountID, chatID: chat.chatID,
+                                          currentUserID: currentUserID, chatKind: chat.kind, role: chat.role),
+                peerID: peerID
+            )
+        }
         let store = chatListStore(for: currentUserID)
         if store.scope != .inbox {
             store.selectScope(.inbox)
@@ -3592,6 +3761,9 @@ public final class NexusAppCoordinator {
         chatListStores.removeAll()
         messagingStores.removeAll()
         messagingStoreContexts.removeAll()
+        verifiedConversationPeers.removeAll()
+        verifiedPeerGeneration = UUID()
+        draftProjectionRevisions.removeAll()
         messagingStoreAccess.removeAll()
         attachmentUploadLimitProviders.removeAll()
         for store in accountDeletionStores.values { store.cancel() }
@@ -3607,6 +3779,7 @@ public final class NexusAppCoordinator {
         notificationSettingsStores.removeAll()
         for store in storyStores.values { store.revoke() }
         storyStores.removeAll()
+        storyPreferenceGenerations.removeAll()
         for store in feedStores.values { store.revoke() }
         feedStores.removeAll()
     }
@@ -3665,6 +3838,9 @@ public final class NexusAppCoordinator {
         chatListStores.removeAll()
         messagingStores.removeAll()
         messagingStoreContexts.removeAll()
+        verifiedConversationPeers.removeAll()
+        verifiedPeerGeneration = UUID()
+        draftProjectionRevisions.removeAll()
         messagingStoreAccess.removeAll()
         attachmentUploadLimitProviders.removeAll()
         accountDeletionStores.removeAll()
@@ -3674,6 +3850,7 @@ public final class NexusAppCoordinator {
         profileStoreLocaleGenerations.removeAll()
         notificationSettingsStores.removeAll()
         storyStores.removeAll()
+        storyPreferenceGenerations.removeAll()
         feedStores.removeAll()
 
         let backgroundNotificationProcessor = backgroundNotificationProcessor

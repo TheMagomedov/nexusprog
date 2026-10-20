@@ -379,6 +379,22 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         try requireStatus(response, allowed: [200, 204])
     }
 
+    public func fetchMessageWindow(context: MessagingContext, messageID: MessageID, before: Int, after: Int) async throws -> MessagingMessageWindow? {
+        try MessageHistoryWindowCodec.requireContext(context)
+        guard UUID(uuidString: messageID.rawValue) != nil else { throw NexusError.decoding }
+        let before = max(0, min(100, before))
+        let after = max(0, min(100, after))
+        let response = try await client.send(APIRequest(
+            method: .get, path: "/messages/window/\(messageID.rawValue)",
+            query: [URLQueryItem(name: "before_limit", value: String(before)), URLQueryItem(name: "after_limit", value: String(after))],
+            expectedAccountID: context.accountID
+        ))
+        try Task.checkCancellation()
+        if response.statusCode == 404 { return nil }
+        try response.requireSuccess()
+        return try MessageHistoryWindowCodec.decode(response.body, context: context, target: messageID, before: before, after: after, mediaBaseURL: mediaBaseURL)
+    }
+
     public func searchMessages(
         context: MessagingContext,
         query: String,

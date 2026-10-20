@@ -567,6 +567,17 @@ public struct ActiveSessionsView: View {
 
   public var body: some View {
     List {
+      Section {
+        VStack(spacing: 14) {
+          Image(systemName: "laptopcomputer.and.iphone")
+            .font(.system(size: 56, weight: .regular)).foregroundStyle(NexusColor.electricBlue)
+            .accessibilityHidden(true)
+          Text(copy("Здесь показаны устройства, на которых выполнен вход в ваш аккаунт Nexus.",
+                    "These are the devices signed in to your Nexus account."))
+            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity).padding(.vertical, 12)
+      }.listRowBackground(Color.clear)
       localMessage
       sessionContent
     }
@@ -646,7 +657,10 @@ public struct ActiveSessionsView: View {
   ) -> some View {
     Section(title) {
       ForEach(sessions) { session in
-        sessionRow(session)
+        NavigationLink {
+          ProfileSessionDetailsView(store: store, sessionID: session.id)
+        } label: { sessionRow(session) }
+        .accessibilityIdentifier("profile-device-\(session.id)")
       }
     }
   }
@@ -697,33 +711,9 @@ public struct ActiveSessionsView: View {
 
       Spacer(minLength: NexusSpacing.xs)
 
-      if session.isCurrent && !dynamicTypeSize.isAccessibilitySize {
-        currentSessionBadge
-      } else if !session.isCurrent {
-        Button(role: .destructive) {
-          store.revokeSession(session)
-        } label: {
-          Group {
-            if store.revokingSessionIDs.contains(session.id) {
-              ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
-            } else {
-              Image(systemName: "xmark.shield.fill")
-            }
-          }
-          .frame(
-            minWidth: NexusControlMetric.minimumTouch,
-            minHeight: NexusControlMetric.minimumTouch
-          )
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.bordered)
-        .disabled(store.revokingSessionIDs.contains(session.id))
-        .accessibilityLabel(copy("Завершить сессию", "End session"))
-        .accessibilityHint(session.deviceName)
-      }
+      if session.isCurrent && !dynamicTypeSize.isAccessibilitySize { currentSessionBadge }
     }
-    .padding(.horizontal, NexusSpacing.xs)
-    .padding(.vertical, 8)
+    .padding(.vertical, 4)
     .frame(minHeight: 68)
   }
 
@@ -739,7 +729,7 @@ public struct ActiveSessionsView: View {
 
   private func sessionSubtitle(_ session: ActiveSession) -> String {
     let activity = session.lastActiveAt.map { $0.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale)) } ?? copy("активность не указана", "last activity unavailable")
-    return "\(session.deviceType) • \(activity) • \(notificationTitle(session.notificationStatus))"
+    return "Nexus · \(session.deviceType)\n\(activity)"
   }
 
   @ViewBuilder
@@ -938,11 +928,13 @@ public struct PrivacySettingsView: View {
             .multilineTextAlignment(.trailing)
         }
       }
-      .frame(minHeight: 50)
+      .frame(minHeight: 52)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
     .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("privacy.category.\(category.rawValue)")
     .accessibilityHint(copy("Изменяет видимость", "Changes visibility"))
   }
 
@@ -1078,6 +1070,7 @@ public struct PrivacySettingsView: View {
           showsChevron: false
         )
       }
+      .accessibilityIdentifier("privacy.blocked.open")
       NavigationLink {
         ProfileAppLockView(store: store)
       } label: {
@@ -1090,8 +1083,19 @@ public struct PrivacySettingsView: View {
           showsChevron: false
         )
       }
+      .accessibilityIdentifier("privacy.passcode.open")
+      NavigationLink {
+        ProfileTwoFactorSetupView(store: store)
+      } label: {
+        ProfileSettingsRow(title: copy("Двухэтапная проверка", "Two-step verification"),
+          subtitle: copy("Дополнительная защита входа", "Additional sign-in protection"),
+          systemImage: "checkmark.shield.fill", tint: Color(red: 0.18, green: 0.72, blue: 0.45),
+          showsChevron: false)
+      }
+      .accessibilityIdentifier("privacy.two-factor.open")
     }
     .buttonStyle(.plain)
+    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
   }
 
   private var blockedValue: String {
@@ -1136,6 +1140,7 @@ public struct PrivacySettingsView: View {
 
 public struct ProfileAppearanceView: View {
   @Environment(\.locale) private var locale
+  @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Bindable private var store: ProfileStore
   @AppStorage private var chatBackgroundRawValue: String
   @State private var appIconStore: NexusAppIconStore
@@ -1151,31 +1156,25 @@ public struct ProfileAppearanceView: View {
 
   public var body: some View {
     ProfilePreferencesCanvas(identifier: "profile-appearance-scroll") {
-      Text(copy("Выберите настроение Nexus. Тема и фон сохраняются для этого аккаунта.",
-                "Make Nexus your own. The theme and wallpaper are saved for this account."))
-        .font(.subheadline).foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
       ProfilePreferenceFeedback(store: store)
-      ProfilePreferenceSection(title: copy("Тема", "Theme")) {
-        NexusLiquidPanel(cornerRadius: 26) {
-          VStack(spacing: 0) {
-            ForEach(ProfileAppearance.allCases) { appearance in
-              if appearance != ProfileAppearance.allCases.first {
-                Divider().padding(.leading, 72)
-              }
-              selectionCard(appearance)
-            }
-          }
+      ProfilePreferenceSection(title: copy("Цветовая тема", "Color theme")) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
+        layout {
+          ForEach(ProfileAppearance.allCases) { appearance in selectionCard(appearance) }
         }
+        Text(copy("Тема сохраняется для этого аккаунта. Выбранный фон чатов остаётся прежним.",
+                  "The theme is saved for this account. Your chosen chat wallpaper stays the same."))
+          .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16)
       }
       ProfilePreferenceSection(title: copy("Фон чатов", "Chat wallpaper")) {
-        NexusLiquidPanel(cornerRadius: 26) {
+        ProfileGroupedSurface(cornerRadius: 26) {
           NavigationLink {
             ProfileChatBackgroundView(accountID: store.accountID?.rawValue)
           } label: {
             HStack(spacing: 14) {
               NexusLiveChatBackground(accountID: store.accountID?.rawValue)
-                .frame(width: 46, height: 62)
+                .frame(width: 38, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 11))
                 .accessibilityHidden(true)
               VStack(alignment: .leading, spacing: 4) {
@@ -1188,7 +1187,7 @@ public struct ProfileAppearanceView: View {
               Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            .foregroundStyle(.primary).padding(16).contentShape(Rectangle())
+            .foregroundStyle(.primary).padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 52).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("appearance.wallpaper.open")
@@ -1196,13 +1195,13 @@ public struct ProfileAppearanceView: View {
       }
       #if os(iOS)
       ProfilePreferenceSection(title: copy("Иконка приложения", "App icon")) {
-        NexusLiquidPanel(cornerRadius: 26) {
+        ProfileGroupedSurface(cornerRadius: 26) {
           NavigationLink {
             ProfileAppIconView(store: appIconStore)
           } label: {
             HStack(spacing: 14) {
               Image(appIconStore.currentChoice.previewAssetName)
-                .resizable().scaledToFill().frame(width: 52, height: 52)
+                .resizable().scaledToFill().frame(width: 38, height: 38)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
               VStack(alignment: .leading, spacing: 4) {
@@ -1215,7 +1214,7 @@ public struct ProfileAppearanceView: View {
               Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary).accessibilityHidden(true)
             }
-            .foregroundStyle(.primary).padding(16).contentShape(Rectangle())
+            .foregroundStyle(.primary).padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 52).contentShape(Rectangle())
           }
           .buttonStyle(.plain)
           .accessibilityIdentifier("appearance.appIcon.open")
@@ -1231,30 +1230,28 @@ public struct ProfileAppearanceView: View {
   private func selectionCard(_ appearance: ProfileAppearance) -> some View {
     let selected = store.localPreferences.appearance == appearance
     return Button { store.setAppearance(appearance) } label: {
-      HStack(spacing: 14) {
-        Image(systemName: appearance.systemImage)
-          .font(.system(size: 21, weight: .medium))
-          .foregroundStyle(NexusColor.electricBlue)
-          .frame(width: 42, height: 42)
-          .background(NexusColor.electricBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 4) {
+      VStack(spacing: 12) {
+        ProfileThemePreview(appearance: appearance, accountID: store.accountID?.rawValue)
+          .overlay {
+            RoundedRectangle(cornerRadius: 18)
+              .stroke(selected ? NexusColor.electricBlue : Color.primary.opacity(0.10), lineWidth: selected ? 2.5 : 1)
+          }
+        HStack(spacing: 8) {
+          Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 22))
+            .foregroundStyle(selected ? NexusColor.electricBlue : Color.secondary.opacity(0.45))
+            .accessibilityHidden(true)
           Text(ProfileSettingsCopy.appearance(appearance, locale: locale))
-            .font(.body.weight(.medium)).foregroundStyle(.primary)
-          Text(appearance == .dark
-            ? copy("Глубокий фон и мягкое свечение", "Deep backgrounds and a soft glow")
-            : copy("Светлый фон и лёгкое стекло", "Light backgrounds and delicate glass"))
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.body).foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 8)
-        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-          .font(.system(size: 23)).foregroundStyle(selected ? NexusColor.electricBlue : Color.secondary.opacity(0.4))
-          .accessibilityHidden(true)
+        .frame(minHeight: 44)
       }
-      .frame(minHeight: 56).padding(16).contentShape(Rectangle())
+      .frame(maxWidth: .infinity)
+      .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .accessibilityLabel(ProfileSettingsCopy.appearance(appearance, locale: locale))
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier("appearance.theme.\(appearance.rawValue)")
     .disabled(store.isPreferenceMutationRunning)
@@ -1529,7 +1526,7 @@ public struct ProfileLanguageView: View {
         .fixedSize(horizontal: false, vertical: true)
       ProfilePreferenceFeedback(store: store)
       ProfilePreferenceSection(title: copy("Язык интерфейса", "Interface language")) {
-        NexusLiquidPanel(cornerRadius: 26) {
+        ProfileGroupedSurface(cornerRadius: 26) {
           VStack(spacing: 0) {
             ForEach(ProfileLanguage.allCases) { language in
               if language != ProfileLanguage.allCases.first { Divider().padding(.leading, 72) }
@@ -1578,12 +1575,15 @@ public struct ProfileDataSettingsView: View {
   @Environment(\.locale) private var locale
   @Bindable private var store: ProfileStore
   @State private var confirmsClearAll = false
+  @State private var selectedCategories = Set<ProfileDataCategory>()
+  @State private var initializedSelection = false
 
   public init(store: ProfileStore) { self.store = store }
 
   public var body: some View {
     ProfilePreferencesCanvas(identifier: "profile-storage-scroll") {
       ProfilePreferenceFeedback(store: store)
+      if let result = store.lastDataClearResult { clearResult(result) }
       dataContent
     }
     .navigationTitle(copy("Данные и память", "Data and storage"))
@@ -1599,16 +1599,23 @@ public struct ProfileDataSettingsView: View {
       .accessibilityIdentifier("profile-storage-refresh")
     }
     .task { if store.dataPhase == .idle { store.loadDataSnapshot() } }
-    .alert(copy("Очистить доступные категории?", "Clear available categories?"),
+    .onChange(of: store.dataSnapshot, initial: true) { _, snapshot in
+      guard let snapshot else { return }
+      let available = Set(snapshot.items.filter(\.canClear).map(\.category))
+      if initializedSelection { selectedCategories.formIntersection(available) }
+      else { selectedCategories = available; initializedSelection = true }
+    }
+    .alert(copy("Очистить выбранные категории?", "Clear selected categories?"),
            isPresented: $confirmsClearAll) {
       Button(copy("Отмена", "Cancel"), role: .cancel) {}
       Button(copy("Очистить", "Clear"), role: .destructive) {
         store.clearMessages()
-        store.clearAllData()
+        store.clearSelectedData(selectedCategories)
       }
     } message: {
-      Text(copy("Будут очищены только категории, отмеченные как доступные для очистки.",
-                "Only categories marked as available to clear will be removed."))
+      Text(ProfileDataCategory.allCases.filter { selectedCategories.contains($0) }
+        .map { ProfileSettingsCopy.category($0, locale: locale) }.joined(separator: ", ")
+        + "\n" + copy("Сообщения на сервере останутся.", "Messages on the server will remain."))
     }
   }
 
@@ -1616,7 +1623,7 @@ public struct ProfileDataSettingsView: View {
   private var dataContent: some View {
     switch store.dataPhase {
     case .idle, .loading:
-      NexusLiquidPanel(cornerRadius: 26) {
+      ProfileGroupedSurface(cornerRadius: 26) {
         VStack(alignment: .leading, spacing: 14) {
           ProgressView().tint(NexusColor.loadingIndicator)
           Text(copy("Считаем объём", "Calculating storage")).font(.headline)
@@ -1626,7 +1633,7 @@ public struct ProfileDataSettingsView: View {
       }
       .accessibilityIdentifier("profile-storage-loading")
     case .failed(let message):
-      NexusLiquidPanel(cornerRadius: 26) {
+      ProfileGroupedSurface(cornerRadius: 26) {
         VStack(alignment: .leading, spacing: 12) {
           Image(systemName: "externaldrive.badge.exclamationmark")
             .font(.system(size: 28)).foregroundStyle(NexusColor.warning)
@@ -1644,21 +1651,37 @@ public struct ProfileDataSettingsView: View {
             Text(copy("Пока нет категорий с измеренным объёмом.", "No measured categories are available yet."))
               .foregroundStyle(.secondary)
           }
-          ForEach(snapshot.items) { item in
-            NexusLiquidPanel(cornerRadius: 22) { dataRow(item) }
+          ProfileGroupedSurface {
+            VStack(spacing: 0) {
+              ForEach(snapshot.items) { item in
+                if item.id != snapshot.items.first?.id { Divider().padding(.leading, 74) }
+                dataRow(item)
+              }
+            }
           }
         }
         if snapshot.items.contains(where: \.canClear) {
+          HStack {
+            Text(copy("Выбрано: \(byteCount(selectedBytes(in: snapshot)))", "Selected: \(byteCount(selectedBytes(in: snapshot)))"))
+              .font(.subheadline.weight(.medium))
+              .accessibilityIdentifier("profile-storage-selected-size")
+            Spacer(minLength: 8)
+            Button(copy("Выбрать всё", "Select all")) {
+              selectedCategories = Set(snapshot.items.filter(\.canClear).map(\.category))
+            }
+            .frame(minHeight: 44).disabled(isBusy)
+            .accessibilityIdentifier("profile-storage-select-all")
+          }
           Button(role: .destructive) { confirmsClearAll = true } label: {
             HStack(spacing: 10) {
               if store.isClearingAllData { ProgressView().tint(NexusColor.loadingIndicator) }
-              Text(copy("Очистить доступные данные", "Clear available data"))
+              Text(copy("Очистить выбранное", "Clear selected data"))
                 .font(.body.weight(.semibold)).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, minHeight: 44).padding(.vertical, 6)
           }
-          .buttonStyle(.bordered).disabled(isBusy)
+          .buttonStyle(.bordered).disabled(isBusy || selectedCategories.isEmpty)
           .accessibilityIdentifier("profile-storage-clear-all")
         }
       }
@@ -1666,7 +1689,7 @@ public struct ProfileDataSettingsView: View {
   }
 
   private func storageSummary(_ snapshot: ProfileDataSnapshot) -> some View {
-    NexusLiquidPanel(cornerRadius: 28) {
+    ProfileGroupedSurface(cornerRadius: 28) {
       VStack(alignment: .leading, spacing: 14) {
         Label(copy("Учтённые данные", "Measured data"), systemImage: "internaldrive")
           .font(.subheadline.weight(.medium)).foregroundStyle(NexusColor.electricBlue)
@@ -1707,12 +1730,27 @@ public struct ProfileDataSettingsView: View {
   private func dataRow(_ item: ProfileDataItem) -> some View {
     let title = ProfileSettingsCopy.category(item.category, locale: locale)
     return HStack(spacing: 14) {
-      Image(systemName: item.category.systemImage)
-        .font(.system(size: 19, weight: .medium))
-        .foregroundStyle(categoryColor(item.category))
-        .frame(width: 42, height: 42)
-        .background(categoryColor(item.category).opacity(0.12), in: RoundedRectangle(cornerRadius: 13))
-        .accessibilityHidden(true)
+      if item.canClear {
+        Button {
+          if selectedCategories.contains(item.category) { selectedCategories.remove(item.category) }
+          else { selectedCategories.insert(item.category) }
+        } label: {
+          Image(systemName: selectedCategories.contains(item.category) ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 23, weight: .medium))
+            .foregroundStyle(selectedCategories.contains(item.category) ? categoryColor(item.category) : .secondary)
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(isBusy)
+        .accessibilityLabel(copy("Выбрать: \(title)", "Select: \(title)"))
+        .accessibilityAddTraits(selectedCategories.contains(item.category) ? .isSelected : [])
+        .accessibilityIdentifier("profile-storage-select-\(item.category.rawValue)")
+      } else {
+        Image(systemName: item.category.systemImage)
+          .font(.system(size: 19, weight: .medium))
+          .foregroundStyle(categoryColor(item.category))
+          .frame(width: 44, height: 44)
+          .accessibilityHidden(true)
+      }
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.body.weight(.medium))
         Text(byteCount(item.byteCount)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -1728,7 +1766,7 @@ public struct ProfileDataSettingsView: View {
       if item.canClear {
         Button(role: .destructive) {
           store.clearMessages()
-          store.clearData(item.category)
+          store.clearSelectedData([item.category])
         } label: {
           Group {
             if store.clearingDataCategories.contains(item.category) {
@@ -1744,7 +1782,32 @@ public struct ProfileDataSettingsView: View {
         .accessibilityIdentifier("profile-storage-clear-\(item.category.rawValue)")
         .disabled(isBusy)
       }
-    }.frame(minHeight: 58).padding(16)
+    }.frame(minHeight: 58).padding(.horizontal, 12).padding(.vertical, 8)
+  }
+
+  private func selectedBytes(in snapshot: ProfileDataSnapshot) -> Int64 {
+    snapshot.items.filter { $0.canClear && selectedCategories.contains($0.category) }.reduce(0) { total, item in
+      let (sum, overflow) = total.addingReportingOverflow(item.byteCount)
+      return overflow ? Int64.max : sum
+    }
+  }
+
+  private func clearResult(_ result: ProfileDataClearResult) -> some View {
+    let message: String
+    if result.clearedCategories.isEmpty {
+      message = copy("Выбранные категории не удалось очистить. Данные сохранены.", "Couldn't clear the selected categories. Your data was kept.")
+    } else if let reduction = result.measuredReduction {
+      message = copy("Объём учтённых данных уменьшился на \(byteCount(reduction)).", "Measured data decreased by \(byteCount(reduction)).")
+        + (result.failedCategories.isEmpty ? "" : copy(" Часть категорий не удалось очистить.", " Some categories could not be cleared."))
+    } else {
+      message = copy("Очистка выполнена. Не удалось обновить измеренный объём — повторите обновление.", "Cleanup completed. The new size could not be measured; refresh to try again.")
+    }
+    return NexusStatusNotice(
+      message: message,
+      tone: result.failedCategories.isEmpty && result.measuredReduction != nil ? .success : .warning,
+      accessibilityIdentifier: "profile-storage-clear-result",
+      dismiss: store.dismissDataClearResult
+    )
   }
 
   private var isBusy: Bool {
@@ -1772,7 +1835,7 @@ private struct ProfilePreferencesCanvas<Content: View>: View {
 
   var body: some View {
     ZStack {
-      NexusFormBackground()
+      ProfileGroupedBackground()
       ScrollView {
         VStack(alignment: .leading, spacing: 24) { content }
           .frame(maxWidth: 620).frame(maxWidth: .infinity, alignment: .center)
@@ -1785,13 +1848,14 @@ private struct ProfilePreferencesCanvas<Content: View>: View {
 }
 
 private struct ProfilePreferenceSection<Content: View>: View {
+  @Environment(\.locale) private var locale
   let title: String
   @ViewBuilder var content: Content
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text(title).font(.headline).foregroundStyle(.secondary)
-        .accessibilityAddTraits(.isHeader).padding(.horizontal, 6)
+      Text(title.uppercased(with: locale)).font(.footnote).foregroundStyle(.secondary)
+        .accessibilityAddTraits(.isHeader).padding(.horizontal, 16)
       content
     }
   }
@@ -1803,7 +1867,7 @@ private struct ProfilePreferenceFeedback: View {
 
   var body: some View {
     if let message = store.errorMessage ?? store.noticeMessage {
-      NexusLiquidPanel(cornerRadius: 22) {
+      ProfileGroupedSurface(cornerRadius: 22) {
         HStack(alignment: .top, spacing: 12) {
           Image(systemName: store.errorMessage == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
             .font(.system(size: 19)).foregroundStyle(store.errorMessage == nil ? NexusColor.success : NexusColor.danger)
@@ -2132,248 +2196,6 @@ private struct ProfileQRCodeImage: View {
         .createCGImage(output, from: output.extent)
     else { return nil }
     return Image(decorative: cgImage, scale: 1)
-  }
-}
-
-public struct ProfileSubscriptionsView: View {
-  @Environment(\.locale) private var locale
-  @Environment(\.openURL) private var openURL
-  @Bindable private var store: ProfileStore
-
-  public init(store: ProfileStore) {
-    self.store = store
-  }
-
-  public var body: some View {
-    List {
-      localMessage
-      subscriptionStatus
-      productContent
-    }
-    .profileGroupedListStyle()
-    .navigationTitle("Подписки Nexus")
-    .profileCompactNavigationTitle()
-    .task {
-      if store.entitlementsPhase == .idle { store.loadEntitlements() }
-      if store.billingPhase == .idle { store.loadBillingProducts() }
-    }
-    .onChange(of: store.checkoutURL) { _, url in
-      guard let url else { return }
-      openURL(url) { accepted in
-        if !accepted {
-          store.presentLocalError("Не удалось открыть страницу оплаты")
-        }
-        store.consumeCheckoutURL()
-      }
-    }
-  }
-
-  @ViewBuilder
-  private var subscriptionStatus: some View {
-    switch store.entitlementsPhase {
-    case .idle, .loading:
-      ProfileStatusPanel(
-        title: "Проверяем подписку",
-        message: "Получаем актуальные права и лимиты Nexus",
-        systemImage: "sparkles",
-        showsProgress: true
-      )
-    case .failed(let message):
-      ProfileStatusPanel(
-        title: "Статус недоступен",
-        message: message,
-        systemImage: "exclamationmark.shield.fill",
-        retry: store.refreshEntitlements
-      )
-    case .loaded:
-      if let value = store.entitlements {
-        Section("Текущий план") {
-          VStack(alignment: .leading, spacing: NexusSpacing.md) {
-            Label(
-              value.plan.title,
-              systemImage: entitlementPlanIcon(value.plan)
-            )
-            .font(.title2.bold())
-            .foregroundStyle(NexusColor.electricBlue)
-            if value.maximumFileSizeBytes > 0 {
-              entitlementMetric(
-                "Максимальный файл",
-                ByteCountFormatter.string(
-                  fromByteCount: value.maximumFileSizeBytes,
-                  countStyle: .file
-                )
-              )
-            }
-            if value.maximumBioLength > 0 {
-              entitlementMetric(
-                "Описание профиля",
-                "до \(value.maximumBioLength) символов"
-              )
-            }
-            if let expiresAt = value.expiresAt {
-              entitlementMetric(
-                "Действует до",
-                expiresAt.formatted(date: .abbreviated, time: .omitted)
-              )
-            }
-            if !value.enabledCapabilities.isEmpty {
-              Divider().overlay(NexusColor.separator)
-              Text("Доступные возможности")
-                .font(.subheadline.weight(.semibold))
-              ForEach(value.enabledCapabilities.sorted(), id: \.self) {
-                capability in
-                Label(capabilityTitle(capability), systemImage: "checkmark.circle.fill")
-                  .font(.footnote)
-                  .foregroundStyle(NexusColor.success)
-              }
-            } else if value.maximumFileSizeBytes == 0,
-              value.maximumBioLength == 0
-            {
-              Text("Для этого аккаунта не указаны отдельные возможности или лимиты.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, NexusSpacing.xs)
-        }
-      }
-    }
-  }
-
-  @ViewBuilder
-  private var productContent: some View {
-    switch store.billingPhase {
-    case .idle, .loading:
-      ProfileInlineNotice(
-        message: "Загружаем доступные планы…",
-        tint: NexusColor.cyan,
-        systemImage: "cart.fill"
-      )
-    case .failed(let message):
-      ProfileInlineNotice(
-        message: "Каталог планов недоступен: \(message)",
-        tint: NexusColor.warning,
-        systemImage: "cart.badge.questionmark"
-      )
-    case .loaded:
-      if store.billingProducts.isEmpty {
-        ProfileInlineNotice(
-          message: "Сейчас нет доступных планов для покупки. Активный тариф продолжает работать.",
-          tint: NexusColor.warning,
-          systemImage: "cart.badge.questionmark"
-        )
-      } else {
-        Section("Доступные планы") {
-          ForEach(store.billingProducts) { product in
-            VStack(alignment: .leading, spacing: NexusSpacing.sm) {
-              Label(product.title, systemImage: "cart.fill")
-                .font(.headline)
-              if let details = product.details {
-                Text(details)
-                  .font(.subheadline)
-                  .foregroundStyle(.secondary)
-              }
-              if product.priceText != nil || product.billingPeriod != nil {
-                HStack(spacing: NexusSpacing.xs) {
-                  if let price = product.priceText {
-                    Text(price).fontWeight(.semibold)
-                  }
-                  if let period = product.billingPeriod {
-                    Text(period).foregroundStyle(.secondary)
-                  }
-                }
-                .font(.subheadline)
-              }
-              Text("Состав возможностей и лимиты подтверждаются сервером после активации.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-              if store.capabilities.webCheckout.isAvailable {
-                Button {
-                  store.createSubscriptionCheckout(product)
-                } label: {
-                  if store.isCreatingCheckout {
-                    ProgressView().tint(NexusColor.loadingIndicator).controlSize(.small)
-                  } else {
-                    Text("Перейти к оформлению")
-                  }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.isCreatingCheckout)
-              } else if let reason = store.capabilities
-                .webCheckout.unavailableReason
-              {
-                Label(ProfileSettingsCopy.notice(reason, locale: locale), systemImage: "lock.fill")
-                  .font(.footnote)
-                  .foregroundStyle(.secondary)
-              }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, NexusSpacing.xs)
-          }
-        }
-      }
-    }
-  }
-
-  private func entitlementMetric(_ title: String, _ value: String) -> some View {
-    HStack(alignment: .firstTextBaseline) {
-      Text(title).foregroundStyle(.secondary)
-      Spacer()
-      Text(value).multilineTextAlignment(.trailing)
-    }
-    .font(.footnote)
-    .accessibilityElement(children: .combine)
-  }
-
-  private func entitlementPlanIcon(_ plan: ProfileSubscriptionPlan) -> String {
-    switch plan {
-    case .free: "checkmark.shield.fill"
-    case .plus, .businessCreator: "sparkles"
-    case .unverified: "questionmark.shield.fill"
-    }
-  }
-
-  private func capabilityTitle(_ value: String) -> String {
-    switch value {
-    case "animated_avatar": "Анимированный аватар"
-    case "hidden_chats": "Скрытые чаты"
-    case "individual_chat_lock": "Блокировка отдельных чатов"
-    case "public_page": "Публичная страница канала"
-    case "subscriber_stats": "Статистика подписчиков"
-    case "paid_private_channels": "Платные приватные каналы"
-    case "broadcasts": "Рассылки"
-    case "team_roles": "Командные роли"
-    case "branded_profile": "Брендированный профиль"
-    case "scheduled_posts": "Отложенные публикации"
-    case "autoposting": "Автопостинг"
-    case "custom_channel_link": "Своя ссылка канала"
-    case "advanced_analytics": "Расширенная аналитика"
-    default: value.replacingOccurrences(of: "_", with: " ").capitalized
-    }
-  }
-
-  @ViewBuilder
-  private var localMessage: some View {
-    if let error = store.errorMessage {
-      ProfileMessageBanner(
-        message: error,
-        tint: NexusColor.danger,
-        systemImage: "exclamationmark.triangle.fill",
-        dismiss: store.clearMessages
-      )
-      .listRowBackground(Color.clear)
-      .listRowSeparator(.hidden)
-    } else if let notice = store.noticeMessage {
-      ProfileMessageBanner(
-        message: notice,
-        tint: NexusColor.success,
-        systemImage: "checkmark.circle.fill",
-        dismiss: store.clearMessages
-      )
-      .listRowBackground(Color.clear)
-      .listRowSeparator(.hidden)
-    }
   }
 }
 

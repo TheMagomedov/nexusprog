@@ -370,6 +370,102 @@ struct NexusStoriesTests {
         #expect(await api.viewedIDs == [story.id])
     }
 
+    @Test("Hiding a story is reversible, local and never marks it viewed")
+    @MainActor
+    func hidingStoryIsLocalAndSurvivesRefresh() async throws {
+        let story = fixtureStory()
+        let group = StoryGroup(
+            owner: StoryOwnerSummary(id: "peer", displayName: "Peer"),
+            sourceType: "user", stories: [story], latestAt: story.createdAt
+        )
+        let api = StoriesAPISpy(page: StoryPage(
+            groups: [group], nextCursor: nil,
+            serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+        ))
+        var changes: [Set<String>] = []
+        let store = NexusStoriesStore(
+            currentUserID: "me", api: api,
+            onHiddenGroupsChange: { changes.append($0) },
+            now: { Date(timeIntervalSince1970: 1_752_600_000) }
+        )
+        await store.load()
+        store.hideGroup(id: group.id)
+        store.hideGroup(id: group.id)
+        #expect(store.visibleGroups.isEmpty)
+        #expect(store.hiddenGroups.map(\.id) == [group.id])
+        #expect(store.story(id: story.id)?.viewedByMe == false)
+        #expect(await api.viewedIDs.isEmpty)
+        #expect(changes == [Set([group.id])])
+        await store.load()
+        #expect(store.visibleGroups.isEmpty)
+        #expect(store.groups.count == 1)
+        store.showGroup(id: group.id)
+        #expect(store.visibleGroups.map(\.id) == [group.id])
+        #expect(store.hiddenGroups.isEmpty)
+        #expect(changes == [Set([group.id]), Set<String>()])
+        #expect(await api.viewedIDs.isEmpty)
+    }
+
+    @Test("Hidden story preference never hides own group or leaks between stores")
+    @MainActor
+    func hidingStoriesRespectsAccountAndOwnGroup() async {
+        let story = fixtureStory()
+        let group = StoryGroup(
+            owner: StoryOwnerSummary(id: "peer", displayName: "Peer"),
+            sourceType: "user", stories: [story], latestAt: story.createdAt
+        )
+        let api = StoriesAPISpy(page: StoryPage(
+            groups: [group], nextCursor: nil,
+            serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+        ))
+        let owner = NexusStoriesStore(
+            currentUserID: "peer", api: api, hiddenGroupIDs: [group.id],
+            now: { Date(timeIntervalSince1970: 1_752_600_000) }
+        )
+        await owner.load()
+        owner.hideGroup(id: group.id)
+        #expect(owner.visibleGroups.map(\.id) == [group.id])
+        #expect(owner.hiddenGroups.isEmpty)
+        let other = NexusStoriesStore(
+            currentUserID: "other", api: api,
+            now: { Date(timeIntervalSince1970: 1_752_600_000) }
+        )
+        await other.load()
+        #expect(other.hiddenGroupIDs.isEmpty)
+        other.hideGroup(id: group.id)
+        #expect(other.visibleGroups.isEmpty)
+        #expect(owner.visibleGroups.count == 1)
+    }
+
+    @Test("Revocation clears hidden projection without rewriting persisted preference")
+    @MainActor
+    func hiddenStoryRevocationDoesNotResurrectOrRewritePreferences() async {
+        let story = fixtureStory()
+        let group = StoryGroup(
+            owner: StoryOwnerSummary(id: "peer", displayName: "Peer"),
+            sourceType: "user", stories: [story], latestAt: story.createdAt
+        )
+        let api = StoriesAPISpy(page: StoryPage(
+            groups: [group], nextCursor: nil,
+            serverTime: Date(timeIntervalSince1970: 1_752_600_000)
+        ))
+        var writes = 0
+        let store = NexusStoriesStore(
+            currentUserID: "me", api: api, hiddenGroupIDs: [group.id],
+            onHiddenGroupsChange: { _ in writes += 1 },
+            now: { Date(timeIntervalSince1970: 1_752_600_000) }
+        )
+        await store.load()
+        store.revoke()
+        store.showGroup(id: group.id)
+        store.hideGroup(id: group.id)
+        await store.load()
+        #expect(store.visibleGroups.isEmpty)
+        #expect(store.hiddenGroups.isEmpty)
+        #expect(store.hiddenGroupIDs.isEmpty)
+        #expect(writes == 0)
+    }
+
     @Test("View sync failure rolls back silently without covering the story")
     @MainActor
     func storeViewFailureIsNonBlocking() async throws {

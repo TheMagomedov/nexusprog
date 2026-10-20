@@ -9,6 +9,39 @@ public final class NexusStoriesStore {
     public let publishingCapabilities: StoryPublishingCapabilities
     public private(set) var phase: StoriesPhase = .idle
     public private(set) var groups: [StoryGroup] = []
+    public private(set) var hiddenGroupIDs: Set<String>
+    @ObservationIgnored private let onHiddenGroupsChange: ((Set<String>) -> Void)?
+
+    /// Client-local presentation preference; hiding never marks a story read
+    /// or claims to mute notifications on the server.
+    public var visibleGroups: [StoryGroup] {
+        groups.filter {
+            !hiddenGroupIDs.contains($0.id)
+                || (!$0.isChannel && $0.owner?.id == currentUserID)
+        }
+    }
+
+    public var hiddenGroups: [StoryGroup] {
+        groups.filter {
+            hiddenGroupIDs.contains($0.id)
+                && ($0.isChannel || $0.owner?.id != currentUserID)
+        }
+    }
+
+    public func hideGroup(id: String) {
+        guard !isRevoked, hiddenGroupIDs.count < 500,
+              !id.isEmpty, id.utf8.count <= 512,
+              let group = group(id: id),
+              group.isChannel || group.owner?.id != currentUserID,
+              hiddenGroupIDs.insert(id).inserted else { return }
+        onHiddenGroupsChange?(hiddenGroupIDs)
+    }
+
+    public func showGroup(id: String) {
+        guard !isRevoked, hiddenGroupIDs.remove(id) != nil else { return }
+        onHiddenGroupsChange?(hiddenGroupIDs)
+    }
+
     public private(set) var nextCursor: String?
     public private(set) var busyStoryIDs: Set<String> = []
     public private(set) var isPublishing = false
@@ -37,6 +70,8 @@ public final class NexusStoriesStore {
         currentUserID: String,
         api: any NexusStoriesAPI,
         publishingCapabilities: StoryPublishingCapabilities = .failClosed,
+        hiddenGroupIDs: Set<String> = [],
+        onHiddenGroupsChange: ((Set<String>) -> Void)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.currentUserID = currentUserID.trimmingCharacters(
@@ -44,6 +79,8 @@ public final class NexusStoriesStore {
         )
         self.api = api
         self.publishingCapabilities = publishingCapabilities
+        self.hiddenGroupIDs = Set(hiddenGroupIDs.filter { !$0.isEmpty && $0.utf8.count <= 512 }.prefix(500))
+        self.onHiddenGroupsChange = onHiddenGroupsChange
         self.now = now
     }
 
@@ -54,6 +91,7 @@ public final class NexusStoriesStore {
         loadGeneration = UUID()
         for request in requests.values { request.cancel() }
         groups = []; archivedStories = []; nextCursor = nil
+        hiddenGroupIDs = []
         viewersByStoryID = [:]; viewerPhaseByStoryID = [:]
         busyStoryIDs = []; submittedViews = []; viewerLoadsInFlight = []
         phase = .idle; archivePhase = .idle

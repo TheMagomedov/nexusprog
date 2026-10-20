@@ -74,6 +74,61 @@ final class GlobalSearchRemoteTests: XCTestCase {
         )
     }
 
+    func testVerifiedFileLinkAndDateFiltersKeepExactAccountGatedContract() async throws {
+        let body = Data("{\"messages\":[{\"id\":\"m\",\"chat_id\":\"c\",\"preview\":\"file\"}],\"users\":[{\"id\":\"unexpected\",\"display_name\":\"User\"}]}".utf8)
+        let client = GlobalSearchRecordingClient(responses: [
+            HTTPResponse(statusCode: 200, headers: [:], body: body),
+            HTTPResponse(statusCode: 200, headers: [:], body: body),
+        ])
+        let remote = LiveGlobalSearchRemoteSource(client: client)
+        let account = AccountID("owner")
+        let from = Date(timeIntervalSince1970: 1_700_000_000)
+        let to = from.addingTimeInterval(86_400)
+        let files = try await remote.search(query: "Nexus", accountID: account, limit: 20,
+            filters: .init(content: .files, dateFrom: from, dateTo: to))
+        let links = try await remote.search(query: "Nexus", accountID: account, limit: 20,
+            filters: .init(content: .links))
+        XCTAssertEqual(files.messages.map(\.messageID), ["m"])
+        XCTAssertTrue(files.users.isEmpty)
+        XCTAssertTrue(links.users.isEmpty)
+        let requests = await client.requests
+        let fileQuery = Dictionary(uniqueKeysWithValues: requests[0].query.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(fileQuery, ["q": "nexus", "type": "files", "only_files": "true", "only_links": "false", "limit": "20", "date_from": from.ISO8601Format(), "date_to": to.ISO8601Format()])
+        let linkQuery = Dictionary(uniqueKeysWithValues: requests[1].query.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(linkQuery, ["q": "nexus", "type": "links", "only_files": "false", "only_links": "true", "limit": "20"])
+        XCTAssertTrue(requests.allSatisfy { $0.expectedAccountID == account && $0.path == "/search" })
+        XCTAssertFalse(requests.contains { $0.query.contains { $0.name == "chat_id" } })
+    }
+
+    func testInvalidDateRangeAndUnsupportedAdapterFailBeforeNetwork() async {
+        let client = GlobalSearchRecordingClient(responses: [])
+        let remote = LiveGlobalSearchRemoteSource(client: client)
+        do {
+            _ = try await remote.search(query: "Nexus", accountID: AccountID("account"), limit: 10,
+                filters: .init(dateFrom: Date(timeIntervalSince1970: 200), dateTo: Date(timeIntervalSince1970: 100)))
+            XCTFail("Reversed dates must not silently drop the filter on the server")
+        } catch { XCTAssertEqual(error as? GlobalSearchContractError, .invalidFilters) }
+        do {
+            _ = try await MergeGlobalSearchSource().search(query: "Nexus", accountID: AccountID("account"), limit: 10,
+                filters: .init(content: .files))
+            XCTFail("Old adapters may not pass unfiltered rows off as files")
+        } catch { XCTAssertEqual(error as? GlobalSearchContractError, .unsupportedFilters) }
+        let requests = await client.requests
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testRelativeSearchPeriodResolvesStableCalendarBoundaries() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 3, day: 31, hour: 12))!
+        let month = ChatListSearchPeriod.month.filters(content: .links, now: now, calendar: calendar)
+        XCTAssertEqual(month.dateFrom, calendar.date(from: DateComponents(year: 2026, month: 2, day: 28, hour: 12)))
+        XCTAssertEqual(month.dateTo, now)
+        XCTAssertEqual(month.content, .links)
+        XCTAssertTrue(month.isMessageOnly)
+        XCTAssertEqual(ChatListSearchPeriod.anytime.filters(content: .files, now: now, calendar: calendar), .init(content: .files))
+    }
+
     func testSeparateUserSearchHasExactShapeFiltersSelfAndDeduplicates() async throws {
         let client = GlobalSearchRecordingClient(
             responses: [
@@ -296,6 +351,55 @@ final class GlobalSearchStoreTests: XCTestCase {
             ["user-beta"]
         )
         XCTAssertFalse(store.isGlobalSearchLoading)
+    }
+
+    func testChangingFilterRejectsStaleResultAndDoesNotSearchPeople() async {
+        let remote = SuspendedFilteredSearchSource()
+        let users = CountingFilteredUserSource()
+        let store = ChatListStore(accountID: AccountID("account"), repository: EmptyGlobalSearchRepository(),
+            globalSearch: remote, globalUserSearch: users, globalSearchDebounce: .zero)
+        store.searchQuery = "nexus"
+        await remote.waitForAllRequest()
+        store.globalSearchFilters = .init(content: .files)
+        await store.waitForCurrentGlobalSearch()
+        XCTAssertEqual(store.globalSearchResults.messages.map(\.messageID), ["files"])
+        XCTAssertTrue(store.globalSearchResults.users.isEmpty)
+        await remote.releaseAll()
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(store.globalSearchResults.messages.map(\.messageID), ["files"])
+        XCTAssertTrue(store.globalSearchResults.users.isEmpty)
+        let userRequests = await users.callCount
+        XCTAssertEqual(userRequests, 1, "Only the initial unfiltered request may query people")
+    }
+
+    func testFilteredCacheFallbackNeverMixesContentOrDateRanges() async {
+        func response(_ id: String) -> HTTPResponse {
+            HTTPResponse(statusCode: 200, headers: [:], body: Data("{\"messages\":[{\"id\":\"\(id)\",\"chat_id\":\"chat\",\"preview\":\"Nexus\"}]}".utf8))
+        }
+        let failure = HTTPResponse(statusCode: 503, headers: [:], body: Data())
+        let client = GlobalSearchRecordingClient(responses: [response("all"), response("files"), failure, failure, failure, failure])
+        let store = ChatListStore(accountID: AccountID("account"), repository: EmptyGlobalSearchRepository(),
+            globalSearch: LiveGlobalSearchRemoteSource(client: client), globalSearchDebounce: .zero)
+        store.searchQuery = "Nexus"
+        await store.waitForCurrentGlobalSearch()
+        store.globalSearchFilters = .init(content: .files)
+        XCTAssertTrue(store.globalSearchResults.isEmpty, "Unfiltered cache must not flash under Files")
+        await store.waitForCurrentGlobalSearch()
+        store.retryGlobalSearch()
+        await store.waitForCurrentGlobalSearch()
+        XCTAssertEqual(store.globalSearchResults.messages.map(\.messageID), ["files"])
+        XCTAssertTrue(store.isShowingCachedSearchFallback)
+        store.globalSearchFilters = .init(content: .links)
+        await store.waitForCurrentGlobalSearch()
+        XCTAssertTrue(store.globalSearchResults.isEmpty)
+        XCTAssertFalse(store.isShowingCachedSearchFallback)
+        store.globalSearchFilters = .init(content: .files, dateFrom: Date(timeIntervalSince1970: 10))
+        await store.waitForCurrentGlobalSearch()
+        XCTAssertTrue(store.globalSearchResults.isEmpty, "A date-filtered search may not reuse unbounded files")
+        store.globalSearchFilters = .all
+        await store.waitForCurrentGlobalSearch()
+        XCTAssertEqual(store.globalSearchResults.messages.map(\.messageID), ["all"])
+        XCTAssertTrue(store.isShowingCachedSearchFallback)
     }
 
     func testDedicatedAndGlobalUsersMergeWithDedicatedPriority() async {
@@ -555,4 +659,40 @@ private enum GlobalSearchTestFailure: Error, Equatable, Sendable {
 
 private extension Array {
     var single: Element? { count == 1 ? self[0] : nil }
+}
+
+private actor SuspendedFilteredSearchSource: GlobalSearchRemoteSource {
+    nonisolated var supportsAdvancedFilters: Bool { true }
+    private var allGate: CheckedContinuation<Void, Never>?
+    private var entered: CheckedContinuation<Void, Never>?
+
+    func search(query: String, accountID: AccountID, limit: Int) async throws -> GlobalSearchResults {
+        try await search(query: query, accountID: accountID, limit: limit, filters: .all)
+    }
+
+    func search(query: String, accountID: AccountID, limit: Int, filters: GlobalSearchFilters) async throws -> GlobalSearchResults {
+        if filters == .all {
+            await withCheckedContinuation { continuation in
+                allGate = continuation
+                entered?.resume()
+                entered = nil
+            }
+        }
+        return GlobalSearchResults(messages: [.init(messageID: filters.content.rawValue, chatID: "chat", title: "Result")],
+            users: [.init(userID: "unexpected", displayName: "Unexpected unfiltered user")])
+    }
+
+    func waitForAllRequest() async {
+        guard allGate == nil else { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+    func releaseAll() { allGate?.resume(); allGate = nil }
+}
+
+private actor CountingFilteredUserSource: GlobalUserSearchRemoteSource {
+    private(set) var callCount = 0
+    func searchUsers(query: String, accountID: AccountID, currentUserID: String, limit: Int) -> [GlobalSearchUserResult] {
+        callCount += 1
+        return [.init(userID: "person", displayName: "Person")]
+    }
 }

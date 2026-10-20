@@ -7,6 +7,108 @@ import Testing
 
 @Suite("Durable ordinary attachment outbox", .serialized)
 struct OrdinaryAttachmentOutboxTests {
+    @Test("A crash after enqueue restores only unsent composer slots, preserving order and metadata")
+    func enqueueAtomicallyConsumesOnlyItsComposerSlotAcrossRestart() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let path = fixture.databasePath("composer-consume")
+        let database = try NexusDatabase(path: path)
+        let repository = makeRepository(database: database, remote: DurableAttachmentRemote(outcomes: []))
+        var selections: [MessagingFileAttachmentDraft] = []
+        for index in 0..<3 {
+            let source = try fixture.file(name: "photo-\(index).jpg", bytes: [UInt8(index + 1)])
+            selections.append(.init(kind: .photo, localFileURL: source, mimeType: "image/jpeg", fileName: "photo-\(index).jpg", caption: "caption-\(index)", width: index + 10, height: 20))
+        }
+        let saved = try await repository.saveComposerMediaDraft(selections, id: UUID())
+        // Consume a middle slot to verify metadata is selected by original
+        // slot, rather than zipping a shorter file list with the old payload.
+        let queued = try await repository.prepareAttachment(.file(saved.attachments[1]))
+        let reopened = try NexusDatabase(path: path)
+        let restoredRepository = makeRepository(database: reopened, remote: DurableAttachmentRemote(outcomes: []))
+        let restored = try #require(try await restoredRepository.loadComposerMediaDraft())
+        #expect(restored.id == saved.id)
+        #expect(restored.attachments.map(\.caption) == ["caption-0", "caption-2"])
+        #expect(restored.attachments.map(\.width) == [10, 12])
+        #expect(!FileManager.default.fileExists(atPath: saved.attachments[1].localFileURL.path))
+        let pending = try await reopened.ordinaryAttachments(accountID: Self.context.accountID, chatID: Self.context.chatID)
+        #expect(pending.map(\.clientMessageID) == [queued.clientMessageID])
+        #expect(try Data(contentsOf: pending[0].fileURL) == Data([2]))
+
+        _ = try await restoredRepository.prepareAttachment(.file(restored.attachments[0]))
+        let remaining = try #require(try await restoredRepository.loadComposerMediaDraft())
+        #expect(remaining.attachments.map(\.caption) == ["caption-2"])
+        _ = try await restoredRepository.prepareAttachment(.file(remaining.attachments[0]))
+        let finalDatabase = try NexusDatabase(path: path)
+        let finalRepository = makeRepository(database: finalDatabase, remote: DurableAttachmentRemote(outcomes: []))
+        #expect(try await finalRepository.loadComposerMediaDraft() == nil)
+        #expect(try await finalDatabase.ordinaryAttachments(accountID: Self.context.accountID, chatID: Self.context.chatID).count == 3)
+        #expect(try await finalDatabase.messages(accountID: Self.context.accountID, chatID: Self.context.chatID, beforeSequence: nil, limit: 10).count == 3)
+    }
+
+    @Test("A failed outbox transaction cannot consume the composer item")
+    func duplicateOutboxIdentityRollsBackComposerConsumption() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let database = try NexusDatabase(path: fixture.databasePath("composer-rollback"))
+        let repository = makeRepository(database: database, remote: DurableAttachmentRemote(outcomes: []))
+        let firstURL = try fixture.file(name: "first.jpg", bytes: [1])
+        let queued = try await repository.prepareAttachment(draft(firstURL, kind: .photo, mimeType: "image/jpeg"))
+        let source = try fixture.file(name: "second.jpg", bytes: [2])
+        let saved = try await repository.saveComposerMediaDraft([.init(kind: .photo, localFileURL: source, mimeType: "image/jpeg")], id: UUID())
+        await #expect(throws: (any Error).self) {
+            try await database.stageOrdinaryAttachment(sourceFileURL: saved.attachments[0].localFileURL, expectedByteCount: 1, message: queued, payload: Data([1]))
+        }
+        #expect(try await repository.loadComposerMediaDraft() == saved)
+        #expect(try Data(contentsOf: saved.attachments[0].localFileURL) == Data([2]))
+        #expect(try await database.ordinaryAttachments(accountID: Self.context.accountID, chatID: Self.context.chatID).count == 1)
+    }
+
+    @Test("Unsent media survives restart and moves to a separate durable outbox copy")
+    func composerDraftRestoresMetadataAndSendingDoesNotDependOnOriginalFile() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let path = fixture.databasePath("composer")
+        let database = try NexusDatabase(path: path)
+        let repository = makeRepository(database: database, remote: DurableAttachmentRemote(outcomes: []))
+        let source = try fixture.file(name: "voice.m4a", bytes: [1, 2, 3])
+        let selection = MessagingFileAttachmentDraft(kind: .voice, localFileURL: source, mimeType: "audio/mp4", caption: "Draft caption", durationSeconds: 12, waveformSamples: [0.1, 0.8, 0.3])
+        let saved = try await repository.saveComposerMediaDraft([selection], id: UUID())
+        try FileManager.default.removeItem(at: source)
+        let reopened = try NexusDatabase(path: path)
+        let restoredRepository = makeRepository(database: reopened, remote: DurableAttachmentRemote(outcomes: [.success]))
+        let restored = try #require(try await restoredRepository.loadComposerMediaDraft())
+        #expect(restored == saved)
+        #expect(restored.attachments[0].waveformSamples == [0.1, 0.8, 0.3])
+        #expect(restored.attachments[0].caption == "Draft caption")
+        let message = try await restoredRepository.prepareAttachment(.file(restored.attachments[0]))
+        let outgoing = try #require(try await restoredRepository.pendingAttachmentDraft(clientMessageID: message.clientMessageID))
+        let outboxURL = try #require(outgoing.fileURL)
+        #expect(outboxURL != restored.attachments[0].localFileURL)
+        try await restoredRepository.clearComposerMediaDraft(id: restored.id)
+        #expect(!FileManager.default.fileExists(atPath: restored.attachments[0].localFileURL.path))
+        #expect(FileManager.default.fileExists(atPath: outboxURL.path))
+        guard case .accepted = await restoredRepository.submitAttachment(message, draft: outgoing) else {
+            Issue.record("Clearing the composer broke its already durable outbox copy")
+            return
+        }
+    }
+
+    @Test("A secret context cannot read or write a plaintext composer media draft")
+    func secretContextRejectsPlaintextComposerDraft() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let database = try NexusDatabase(path: fixture.databasePath("secret-composer"))
+        let remote = DurableAttachmentRemote(outcomes: [])
+        let ordinary = makeRepository(database: database, remote: remote)
+        let source = try fixture.file(name: "private.bin", bytes: [1])
+        let selection = MessagingFileAttachmentDraft(kind: .document, localFileURL: source, mimeType: "application/octet-stream")
+        _ = try await ordinary.saveComposerMediaDraft([selection], id: UUID())
+        let secret = MessagingRepository(context: .init(accountID: Self.context.accountID, chatID: Self.context.chatID, currentUserID: Self.context.currentUserID, chatKind: .secret), remote: remote, cache: database, drafts: database)
+        #expect(try await secret.loadComposerMediaDraft() == nil)
+        await #expect(throws: (any Error).self) { try await secret.saveComposerMediaDraft([selection], id: UUID()) }
+        #expect(await remote.clientMessageIDs.isEmpty)
+    }
+
     @Test("Retry reuses the durable file and exact client identity")
     func retryReusesDurableIdentity() async throws {
         let fixture = try Fixture()

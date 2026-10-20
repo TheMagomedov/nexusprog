@@ -451,10 +451,13 @@ private struct ConversationReplyPresentation {
     let thumbnailURL: URL?
     let mediaSystemImage: String?
     let targetMessageID: String?
+    let serverTargetID: MessageID?
+
+    var canOpen: Bool { targetMessageID != nil || serverTargetID != nil }
 }
 
 private enum ConversationAttachmentDestination {
-    case photos, document, voice, videoNote
+    case photos, camera, document, voice, videoNote
 }
 
 /// The safe-area bars register the real controls with the native edge effect.
@@ -602,8 +605,8 @@ enum ConversationRestorationAnchorPolicy {
 
 /// Search and backend routes carry server message IDs, while SwiftUI rows are
 /// keyed by immutable client IDs. Resolve either namespace to the row key and
-/// stop waiting once the initial load reaches a terminal phase; there is no
-/// verified targeted-fetch contract that could materialize it later.
+/// resolve local identity first. The view loads a verified history window
+/// before accepting a missing server target as unavailable.
 enum ConversationInitialMessageTargetPolicy {
     static func resolve(
         _ identifier: String,
@@ -681,6 +684,18 @@ public struct NexusConversationView: View {
 
     @State private var localMediaPlaybackCoordinator = MediaPlaybackCoordinator()
     @State private var pendingAttachment: PendingFileAttachment?
+    @State private var queuedComposerAttachments: [PendingFileAttachment] = []
+    @State private var isSendingAttachmentBatch = false
+    @State private var composerMediaDraftID = UUID()
+    @State private var composerMediaGeneration = UUID()
+    @State private var attachmentSendTask: Task<Void, Never>?
+    @State private var showsCamera = false
+    @State private var composerSelection: NSRange?
+    @State private var composerSelectionRevision: UInt64 = 0
+    @State private var composerKeyboardHeight: CGFloat = 346
+    @State private var emojiAvailableHeight: CGFloat = 720
+    @State private var isTimelineScrolling = false
+    @State private var returnReadingPositions: [ConversationKeyboardReadingAnchor] = []
     @State private var inspectedAttachment: PendingFileAttachment?
 #if DEBUG && targetEnvironment(simulator)
     @State private var hasInstalledPreviewAttachment = false
@@ -692,12 +707,15 @@ public struct NexusConversationView: View {
     @State private var showsVideoNoteRecorder: Bool
     @State private var videoNoteUsesHandsFreeControls: Bool
     @State private var videoNoteCaptureCommand = VideoNoteCaptureCommand.none
+    @State private var showsVideoNoteCameraChoice = false
+    @State private var preferredVideoNoteCamera = VideoNoteCameraPosition.front
     @State private var isImportingAttachment = false
     @State private var editingMessage: Message?
     @State private var deletingMessage: Message?
     @State private var showsMessageSearch = false
     @State private var searchText = ""
     @State private var requestedMessageID: String?
+    @State private var composerInputCommitter = ComposerInputCommitter()
     @State private var highlightedMessageID: String?
     @State private var callErrorMessage: String?
     @State private var isStartingCall = false
@@ -715,6 +733,9 @@ public struct NexusConversationView: View {
     @State private var composerFocusTask: Task<Void, Never>?
     @State private var keyboardAnchorTask: Task<Void, Never>?
     @State private var initialPositionCommitTask: Task<Void, Never>?
+    @State private var initialHistoryTask: Task<Void, Never>?
+    @State private var attemptedInitialHistoryIDs: Set<String> = []
+    @State private var replyHistoryTask: Task<Void, Never>?
     @State private var finishVoiceAfterStart = false
     @State private var captureDragState = ComposerCaptureDragState()
     @State private var captureHaptics = CaptureHapticEngine()
@@ -768,7 +789,11 @@ public struct NexusConversationView: View {
     @State private var keyboardReadingAnchor:
         ConversationKeyboardReadingAnchor?
     @Namespace private var composerActionNamespace
+    #if canImport(UIKit)
+    @State private var isComposerFocused = false
+    #else
     @FocusState private var isComposerFocused: Bool
+    #endif
 #if canImport(PhotosUI)
     @State private var showsPhotoPicker = false
     @State private var photoSelection: PhotosPickerItem?
@@ -905,6 +930,7 @@ public struct NexusConversationView: View {
             Group {
                 if showsVideoNoteRecorder {
                     VideoNoteRecordingSheet(
+                        preferredCamera: preferredVideoNoteCamera,
                         command: videoNoteCaptureCommand,
                         isLocked: videoNoteCaptureIsLocked,
                         isCancelArmed: captureDragState.isCancelArmed,
@@ -990,6 +1016,12 @@ public struct NexusConversationView: View {
             updateTimelineBottomState()
             markVisibleIncomingRead(timelineMessageFrames)
         }
+        .modifier(ComposerKeyboardHeightObserver(height: $composerKeyboardHeight))
+        .onChange(of: store.isPreparingSend) { _, preparing in
+            if !preparing, pendingAttachment == nil, isConversationPresented {
+                restoreComposerAttachments()
+            }
+        }
 #if os(iOS)
         .background {
             ConversationControlGestureGuard(regions: controlGestureRegions)
@@ -1008,6 +1040,7 @@ public struct NexusConversationView: View {
         )
         .environment(\.conversationControlGestureRegions, controlGestureRegions)
         .environment(\.nexusAudioPlaybackSession, audioPlaybackSession)
+        .environment(\.composerMediaPreviewAccess, store.composerMediaPreviewAccess)
     }
 
     private var timelineTopBar: some View {
@@ -1062,6 +1095,7 @@ public struct NexusConversationView: View {
             messageHaptics.prepare()
             seedTimelineMotionIfPossible()
             store.activatePresentation()
+            restoreComposerAttachments()
             installPreviewAttachmentIfRequested()
             markVisibleIncomingRead(timelineMessageFrames)
             if accessoryMachine.surface == .attachment {
@@ -1140,6 +1174,10 @@ public struct NexusConversationView: View {
             releaseKeyboardTimelineAnchor()
             initialPositionCommitTask?.cancel()
             initialPositionCommitTask = nil
+            initialHistoryTask?.cancel()
+            initialHistoryTask = nil
+            replyHistoryTask?.cancel()
+            replyHistoryTask = nil
             if let audioPlaybackSession {
                 audioPlaybackSession.conversationDidDisappear()
             } else {
@@ -1147,7 +1185,10 @@ public struct NexusConversationView: View {
             }
             store.persistDraftNow()
             store.deactivatePresentation()
-            discardPendingAttachment()
+            if !store.isPreparingSend { persistComposerAttachments() }
+            attachmentSendTask?.cancel()
+            attachmentSendTask = nil
+            discardAllComposerAttachments()
             attachmentImportTask?.cancel()
             attachmentImportTask = nil
             captureHoldTask?.cancel()
@@ -1202,7 +1243,13 @@ public struct NexusConversationView: View {
                         },
                         chooseDocument: { chooseAttachmentDestination(.document) },
                         chooseVoice: { chooseAttachmentDestination(.voice) },
-                        chooseVideoNote: { chooseAttachmentDestination(.videoNote) }
+                        chooseVideoNote: { chooseAttachmentDestination(.videoNote) },
+                        selectPhotos: { items in
+                            showsAttachmentPicker = false
+                            attachmentImportTask?.cancel()
+                            attachmentImportTask = Task { await importPhotos(items) }
+                        },
+                        chooseCamera: { chooseAttachmentDestination(.camera) }
                     )
 #else
                     AttachmentPickerSheet(
@@ -1229,9 +1276,32 @@ public struct NexusConversationView: View {
 #endif
         }
         .sheet(item: $inspectedAttachment) { attachment in
-            SelectedAttachmentInspectionSheet(attachment: attachment, copy: copy)
+            SelectedAttachmentInspectionSheet(attachment: attachment, copy: copy) { replacement in
+                guard isConversationPresented, !store.isRevoked,
+                      !attachmentPreparation.owns(attachment.id) else {
+                    AttachmentDraftStager.discard(replacement)
+                    return
+                }
+                var items = [pendingAttachment].compactMap { $0 } + queuedComposerAttachments
+                guard let index = items.firstIndex(where: { $0.id == attachment.id }) else {
+                    AttachmentDraftStager.discard(replacement)
+                    return
+                }
+                items[index] = replacement
+                replaceComposerQueue(items)
+            }
+                .environment(\.composerMediaPreviewAccess, store.composerMediaPreviewAccess)
                 .presentationDetents([.large])
         }
+#if canImport(UIKit)
+        .fullScreenCover(isPresented: $showsCamera) {
+            ConversationCameraCaptureView(capabilities: capabilities, copy: copy) { attachment in
+                showsCamera = false
+                if let attachment { installPendingAttachment(attachment) }
+            }
+            .ignoresSafeArea()
+        }
+#endif
         .sheet(isPresented: $showsVoiceRecorder) {
             VoiceRecordingSheet(copy: copy) { draft in
                 showsVoiceRecorder = false
@@ -1284,6 +1354,12 @@ public struct NexusConversationView: View {
 #if os(iOS)
                 .presentationCornerRadius(NexusRadius.panel)
 #endif
+        }
+        .confirmationDialog(copy("Камера для видеосообщения", "Video message camera"),
+                            isPresented: $showsVideoNoteCameraChoice, titleVisibility: .visible) {
+            Button(copy("Фронтальная камера", "Front camera")) { beginVideoNoteFromPicker(camera: .front) }
+            Button(copy("Основная камера", "Back camera")) { beginVideoNoteFromPicker(camera: .back) }
+            Button(copy("Отмена", "Cancel"), role: .cancel) {}
         }
         .confirmationDialog(
             copy("Удалить сообщение?", "Delete message?"),
@@ -1512,10 +1588,11 @@ public struct NexusConversationView: View {
 
         return MessageContextOverlay(
             message: message,
+            sourceFrame: timelineMessageFrames[message.id],
             metadata: metadata,
             exportPayload: store.exportPayload(for: message),
             replyPreview: replyPreview(for: message),
-            canReact: store.canReact(to: message),
+            canReact: store.canUpdateReaction(to: message),
             capabilities: NexusMessageContextCapabilities(
                 canReply: store.canReply(to: message),
                 canCopy: store.exportPayload(for: message) != nil,
@@ -1528,6 +1605,7 @@ public struct NexusConversationView: View {
             isActionPending: isPending,
             copy: copy,
             dismiss: { dismissMessageContext() },
+            retry: { dismissMessageContext { retryMessage(message) } },
             reply: {
                 dismissMessageContext {
                     store.beginReply(to: message)
@@ -1765,14 +1843,12 @@ public struct NexusConversationView: View {
                 systemName: "arrowshape.turn.up.right",
                 label: copy("Переслать", "Forward"),
                 isDestructive: false,
-                enabled: selectedMessages.count == 1
-                    && selectedMessages.first.map {
-                        store.canForward($0)
-                    } == true
+                enabled: !selectedMessages.isEmpty
+                    && selectedMessages.allSatisfy { store.canForward($0) }
             ) {
-                guard let message = selectedMessages.first else { return }
+                let messages = selectedMessages
                 messageSelection.cancel()
-                store.beginForward(message)
+                store.beginForward(messages)
             }
         }
         .padding(.horizontal, 28)
@@ -1817,6 +1893,7 @@ public struct NexusConversationView: View {
         GeometryReader { proxy in
             ZStack {
                 headerIdentity
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(
                         maxWidth: min(
                             NexusConversationMetric.toolbarTitleMaximumWidth,
@@ -2008,6 +2085,7 @@ public struct NexusConversationView: View {
             )
             .padding(.vertical, NexusConversationMetric.toolbarTitleVerticalInset)
             .frame(height: NexusConversationMetric.toolbarContentHeight)
+            .fixedSize(horizontal: false, vertical: true)
             .background(
                 conversationChromeMaterialTint,
                 in: Capsule(style: .continuous)
@@ -2416,8 +2494,7 @@ public struct NexusConversationView: View {
                                                 replyThumbnailURL:
                                                     replyPresentation?.thumbnailURL,
                                                 replyCanOpen:
-                                                    replyPresentation?
-                                                        .targetMessageID != nil,
+                                                    replyPresentation?.canOpen == true,
                                                 isHighlighted:
                                                     highlightedMessageID == message.id,
                                                 isContextPresented:
@@ -2425,7 +2502,7 @@ public struct NexusConversationView: View {
                                                         == message.clientMessageID,
                                                 canReply: store.canReply(to: message),
                                                 canEdit: store.canEdit(message),
-                                                canReact: store.canReact(to: message),
+                                                canReact: store.canUpdateReaction(to: message),
                                                 canPin: store.canPin(message),
                                                 canForward: store.canForward(message),
                                                 exportPayload: store.exportPayload(
@@ -2437,11 +2514,7 @@ public struct NexusConversationView: View {
                                                 copy: copy,
                                                 retry: { retryMessage(message) },
                                                 openReply: {
-                                                    guard let targetID =
-                                                        replyPresentation?
-                                                            .targetMessageID
-                                                    else { return }
-                                                    requestMessageFocus(targetID)
+                                                    openReply(replyPresentation)
                                                 },
                                                 reply: {
                                                     store.beginReply(to: message)
@@ -2594,6 +2667,11 @@ public struct NexusConversationView: View {
                     bottomClearance: timelineBottomClearance
                 ))
                 .scrollDismissesKeyboard(.interactively)
+                .modifier(ConversationScrollActivity { scrolling in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        isTimelineScrolling = scrolling
+                    }
+                })
                 .modifier(ConversationTimelineScrollAnchor())
                 .onChange(of: store.messages.last?.id) { _, newID in
                     guard let newID,
@@ -2614,6 +2692,10 @@ public struct NexusConversationView: View {
                 }
                 .onChange(of: requestedMessageID) { _, value in
                     guard let value else { return }
+                    if let position = latestTimelineReadingAnchor, position.messageID != value {
+                        returnReadingPositions.append(position)
+                        if returnReadingPositions.count > 20 { returnReadingPositions.removeFirst() }
+                    }
                     releaseKeyboardTimelineAnchor()
                     withAnimation(reduceMotion ? nil : NexusMotion.quick) {
                         proxy.scrollTo(value, anchor: .center)
@@ -2703,6 +2785,42 @@ public struct NexusConversationView: View {
                 }
                 .onAppear {
                     resolveInitialTimelinePosition(proxy)
+                }
+                .overlay(alignment: .top) {
+                    if isTimelineScrolling, let position = latestTimelineReadingAnchor,
+                       let message = store.message(clientMessageIDRawValue: position.messageID) {
+                        Text(message.createdAt.formatted(.dateTime.day().month(.wide)))
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .padding(.top, timelineTopClearance + 6)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if let position = returnReadingPositions.last {
+                        Button {
+                            _ = returnReadingPositions.popLast()
+                            releaseKeyboardTimelineAnchor()
+                            withAnimation(reduceMotion ? nil : NexusMotion.quick) {
+                                proxy.scrollTo(position.messageID, anchor: UnitPoint(
+                                    x: 0.5, y: position.normalizedAnchor(in: timelineViewportHeight,
+                                                                       topInset: timelineTopClearance,
+                                                                       bottomInset: timelineBottomClearance)
+                                ))
+                            }
+                        } label: {
+                            NexusLiquidOrb {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .frame(width: 46, height: 46)
+                            }
+                        }
+                        .buttonStyle(NexusLiquidPressStyle())
+                        .padding(.leading, 16).padding(.bottom, timelineBottomClearance + 12)
+                        .accessibilityLabel(copy("Вернуться к месту чтения", "Return to reading position"))
+                        .accessibilityIdentifier("conversation-return-to-reading")
+                    }
                 }
                 .overlay(alignment: .bottomTrailing) {
                     Group {
@@ -2941,7 +3059,7 @@ public struct NexusConversationView: View {
             pendingAttachment == nil ? 0 : 60,
             composerVoiceRecorder.isRecording || showsDraftCounter ? 20 : 0,
             accessoryMachine.surface == .emojiCompact
-                ? NexusConversationMetric.emojiCompactHeight + 8 : 0,
+                ? compactEmojiHeight + 8 : 0,
         ]
     }
 
@@ -2967,6 +3085,7 @@ public struct NexusConversationView: View {
     ) {
         guard !hasCommittedInitialTimelinePosition,
               initialPositionCommitTask == nil,
+              initialHistoryTask == nil,
               !initialGeometryGate.isAwaitingFreshGeometry
         else { return }
 
@@ -2987,6 +3106,7 @@ public struct NexusConversationView: View {
                 )
                 return
             case .bottom:
+                if loadInitialHistoryIfNeeded(initialMessageID, proxy: proxy) { return }
                 pendingInitialMessageID = nil
                 pendingInitialUnreadCount = 0
                 performInitialTimelineBottomCommit(proxy)
@@ -3011,6 +3131,8 @@ public struct NexusConversationView: View {
                 )
                 return
             case .bottom:
+                if case let .serverMessageID(identifier) = restorationAnchor,
+                   loadInitialHistoryIfNeeded(identifier, proxy: proxy) { return }
                 pendingRestorationAnchor = nil
                 pendingInitialUnreadCount = 0
                 performInitialTimelineBottomCommit(proxy)
@@ -3057,6 +3179,22 @@ public struct NexusConversationView: View {
             timelineMessageFrames,
             generation: timelineMessageFrameGeneration
         )
+    }
+
+    private func loadInitialHistoryIfNeeded(_ identifier: String, proxy: ScrollViewProxy) -> Bool {
+        guard isConversationPresented,
+              ConversationRestorationAnchorPolicy.isValidIdentifier(identifier),
+              attemptedInitialHistoryIDs.insert(identifier).inserted else { return false }
+        initialHistoryTask = Task { @MainActor in
+            _ = await store.loadMessageWindow(messageID: MessageID(identifier))
+            guard !Task.isCancelled, isConversationPresented, !store.isRevoked else { return }
+            initialHistoryTask = nil
+            // Message installation precedes the next layout pass. Existing
+            // initial-position geometry gating still owns the actual scroll.
+            await Task.yield()
+            resolveInitialTimelinePosition(proxy)
+        }
+        return true
     }
 
     private func performInitialTimelineScroll(
@@ -3423,7 +3561,8 @@ public struct NexusConversationView: View {
                 preview: copy("Исходное сообщение", "Original message"),
                 thumbnailURL: nil,
                 mediaSystemImage: nil,
-                targetMessageID: nil
+                targetMessageID: nil,
+                serverTargetID: replyID
             )
         }
         return replyPresentation(forSource: source)
@@ -3492,7 +3631,8 @@ public struct NexusConversationView: View {
             preview: preview,
             thumbnailURL: thumbnailURL,
             mediaSystemImage: mediaSystemImage,
-            targetMessageID: source.id
+            targetMessageID: source.id,
+            serverTargetID: source.messageID
         )
     }
 
@@ -3542,6 +3682,21 @@ public struct NexusConversationView: View {
             return "GIF"
         case .unknown:
             return attachment.fileName ?? copy("Медиа", "Media")
+        }
+    }
+
+    private func openReply(_ presentation: ConversationReplyPresentation?) {
+        replyHistoryTask?.cancel()
+        if let target = presentation?.targetMessageID {
+            requestMessageFocus(target)
+        } else if let serverID = presentation?.serverTargetID {
+            replyHistoryTask = Task { @MainActor in
+                let message = await store.loadMessageWindow(messageID: serverID)
+                guard !Task.isCancelled, isConversationPresented, !store.isRevoked,
+                      let message else { return }
+                await Task.yield()
+                requestMessageFocus(message.clientMessageID.rawValue)
+            }
         }
     }
 
@@ -3700,6 +3855,26 @@ public struct NexusConversationView: View {
                         ? .opacity
                         : .move(edge: .bottom).combined(with: .opacity)
                 )
+                if !queuedComposerAttachments.isEmpty {
+                    ComposerAttachmentQueueView(
+                        attachments: [pendingAttachment] + queuedComposerAttachments,
+                        isEnabled: !isSendingAttachmentBatch && !store.isPreparingSend,
+                        copy: copy,
+                        inspect: { inspectedAttachment = $0 },
+                        move: { from, to in
+                            var items = [pendingAttachment] + queuedComposerAttachments
+                            let moved = items.remove(at: from)
+                            items.insert(moved, at: to)
+                            replaceComposerQueue(items)
+                        },
+                        remove: { index in
+                            var items = [pendingAttachment] + queuedComposerAttachments
+                            items.remove(at: index)
+                            replaceComposerQueue(items)
+                        }
+                    )
+                    .padding(.horizontal, NexusConversationMetric.writeBarHorizontalInset)
+                }
             }
 
             NexusLiquidContainer(spacing: NexusConversationMetric.writeBarSpacing) {
@@ -3808,15 +3983,7 @@ public struct NexusConversationView: View {
                                 }
 
                             HStack(alignment: .bottom, spacing: 0) {
-                                TextField(
-                                    copy("Сообщение", "Message"),
-                                    text: $store.draft,
-                                    axis: .vertical
-                                )
-                                .lineLimit(
-                                    1...NexusConversationMetric
-                                        .writeBarMaximumVisibleLines
-                                )
+                                composerEditableField
                                 .font(.body)
                                 .submitLabel(.send)
                                 .padding(.leading, 6)
@@ -3835,8 +4002,7 @@ public struct NexusConversationView: View {
                                     vertical: true
                                 )
                                 .onSubmit(sendComposerContent)
-                                .disabled(!store.sendPolicy.allowsPlaintext)
-                                .focused($isComposerFocused)
+                                    .disabled(!store.sendPolicy.allowsPlaintext || isSendingAttachmentBatch)
                                 .accessibilityIdentifier(
                                     "message-composer-field"
                                 )
@@ -4101,6 +4267,27 @@ public struct NexusConversationView: View {
     }
 
     @ViewBuilder
+    private var composerEditableField: some View {
+#if canImport(UIKit)
+        ComposerTextInput(
+            text: $store.draft,
+            selection: $composerSelection,
+            selectionRevision: composerSelectionRevision,
+            isFocused: Binding(get: { isComposerFocused }, set: { isComposerFocused = $0 }),
+            placeholder: copy("Сообщение", "Message"),
+            isEnabled: store.sendPolicy.allowsPlaintext && !isSendingAttachmentBatch,
+            maximumLines: NexusConversationMetric.writeBarMaximumVisibleLines,
+            committer: composerInputCommitter,
+            submit: sendComposerContent
+        )
+#else
+        TextField(copy("Сообщение", "Message"), text: $store.draft, axis: .vertical)
+            .lineLimit(1...NexusConversationMetric.writeBarMaximumVisibleLines)
+            .focused($isComposerFocused)
+#endif
+    }
+
+    @ViewBuilder
     private var emojiPicker: some View {
         NexusEmojiPickerPanel(
             isExpanded: accessoryMachine.surface == .emojiFull,
@@ -4109,7 +4296,10 @@ public struct NexusConversationView: View {
             copy: copy,
             select: { emoji in
                 guard store.sendPolicy.allowsPlaintext else { return }
-                store.draft.append(emoji)
+                let edit = ComposerTextEditing.replace(store.draft, selection: composerSelection, with: emoji)
+                composerSelection = edit.selection
+                composerSelectionRevision &+= 1
+                store.draft = edit.text
             },
             selectGIF: { item in
                 store.sendGIF(item)
@@ -4119,7 +4309,10 @@ public struct NexusConversationView: View {
             },
             deleteBackward: {
                 guard !store.draft.isEmpty else { return }
-                store.draft.removeLast()
+                let edit = ComposerTextEditing.deleteBackward(store.draft, selection: composerSelection)
+                composerSelection = edit.selection
+                composerSelectionRevision &+= 1
+                store.draft = edit.text
             },
             expand: {
                 withAnimation(accessoryAnimation) {
@@ -4141,13 +4334,20 @@ public struct NexusConversationView: View {
         )
         .frame(
             height: accessoryMachine.surface == .emojiFull
-                ? nil : NexusConversationMetric.emojiCompactHeight
+                ? nil : compactEmojiHeight
         )
         .frame(maxHeight: accessoryMachine.surface == .emojiFull
-            ? .infinity : NexusConversationMetric.emojiCompactHeight)
+            ? .infinity : compactEmojiHeight)
+    }
+
+    private var compactEmojiHeight: CGFloat {
+        min(max(200, composerKeyboardHeight), max(180, emojiAvailableHeight * 0.58))
     }
 
     private func toggleEmojiPicker() {
+        if !accessoryMachine.surface.isEmoji {
+            emojiAvailableHeight = max(320, timelineViewportHeight + (isComposerFocused ? composerKeyboardHeight : 0))
+        }
         let effect = withAnimation(accessoryAnimation) {
             accessoryMachine.toggleEmoji()
         }
@@ -4195,15 +4395,23 @@ public struct NexusConversationView: View {
 #if canImport(PhotosUI)
             showsPhotoPicker = true
 #endif
+        case .camera:
+            showsCamera = true
         case .document:
             showsFileImporter = true
         case .voice:
             showsVoiceRecorder = true
         case .videoNote:
-            videoNoteCaptureCommand = .none
-            videoNoteUsesHandsFreeControls = true
-            showsVideoNoteRecorder = true
+            showsVideoNoteCameraChoice = true
         }
+    }
+
+    private func beginVideoNoteFromPicker(camera: VideoNoteCameraPosition) {
+        guard isConversationPresented, !store.isRevoked else { return }
+        preferredVideoNoteCamera = camera
+        videoNoteCaptureCommand = .none
+        videoNoteUsesHandsFreeControls = true
+        showsVideoNoteRecorder = true
     }
 
     private var accessoryAnimation: Animation? {
@@ -4681,11 +4889,26 @@ public struct NexusConversationView: View {
                     barCount: 30,
                     tint: captureDragState.isCancelArmed
                         ? NexusColor.danger : NexusColor.electricBlue,
-                    isActive: true
+                    isActive: !composerVoiceRecorder.isPaused
                 )
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
                 .offset(x: -captureCancelProgress * 6)
+
+                if isCaptureLocked {
+                    Button {
+                        if composerVoiceRecorder.isPaused {
+                            _ = composerVoiceRecorder.resume(audioFocus: mediaPlaybackCoordinator)
+                        } else { composerVoiceRecorder.pause() }
+                    } label: {
+                        Image(systemName: composerVoiceRecorder.isPaused ? "mic.fill" : "pause.fill")
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .accessibilityLabel(copy(composerVoiceRecorder.isPaused ? "Продолжить запись" : "Пауза",
+                                             composerVoiceRecorder.isPaused ? "Resume recording" : "Pause"))
+                    .accessibilityIdentifier("composer-voice-pause")
+                }
 
                 if captureDragState.isCancelArmed {
                     Image(systemName: "trash.fill")
@@ -4926,6 +5149,19 @@ public struct NexusConversationView: View {
     }
 
     private func reconcileUnexpectedVoiceStop() {
+        if let draft = composerVoiceRecorder.consumeCompletedDraft() {
+            finishVoiceAfterStart = false
+            invalidateVoiceCaptureStart()
+            _ = captureMachine.cancel()
+            captureDragState.reset()
+            installPendingAttachment(PendingFileAttachment(
+                kind: .voice, fileURL: draft.fileURL, mimeType: "audio/mp4",
+                fileName: draft.fileURL.lastPathComponent,
+                byteCount: AttachmentDraftStager.fileByteCount(draft.fileURL),
+                durationSeconds: draft.durationSeconds, waveformSamples: draft.waveformSamples
+            ))
+            return
+        }
         guard captureMachine.phase == .recording(.voice),
               let error = composerVoiceRecorder.errorMessage
         else { return }
@@ -4945,7 +5181,8 @@ public struct NexusConversationView: View {
         if composerVoiceRecorder.isRecording
             || composerVoiceRecorder.isPreparing
         {
-            composerVoiceRecorder.cancel()
+            composerVoiceRecorder.preserveInterruptedRecording()
+            reconcileUnexpectedVoiceStop()
         }
         if showsVideoNoteRecorder {
             videoNoteCaptureCommand = .cancel
@@ -5021,12 +5258,25 @@ public struct NexusConversationView: View {
     }
 
     private func sendComposerContent() {
+        composerInputCommitter.commit()
+        if pendingAttachment != nil,
+           store.isSavingComposerMediaDraft || store.isRestoringComposerMediaDraft {
+            guard attachmentSendTask == nil else { return }
+            attachmentSendTask = Task { @MainActor in
+                let ready = await store.awaitComposerMediaDraftPersistence()
+                attachmentSendTask = nil
+                guard ready, !Task.isCancelled, isConversationPresented else { return }
+                sendComposerContent()
+            }
+            return
+        }
         guard canSendComposerContent else { return }
         messageHaptics.play(.messageSent)
         guard let pendingAttachment else {
             store.send()
             return
         }
+        isSendingAttachmentBatch = !queuedComposerAttachments.isEmpty
         let draft = MessagingFileAttachmentDraft(
             kind: pendingAttachment.kind,
             localFileURL: pendingAttachment.fileURL,
@@ -5039,8 +5289,15 @@ public struct NexusConversationView: View {
             waveformSamples: pendingAttachment.waveformSamples
         )
         let attachmentID = pendingAttachment.id
+        let sentComposerDraftID = composerMediaDraftID
+        let remainingAfterSend = queuedComposerAttachments
         guard attachmentPreparation.begin(attachmentID) else { return }
         store.sendComposerAttachment(.file(draft)) { outcome in
+            if outcome == .enqueued {
+                if remainingAfterSend.isEmpty {
+                    store.clearComposerMediaDraft(id: sentComposerDraftID)
+                }
+            }
             let disposition = attachmentPreparation.resolve(
                 outcome,
                 attachmentID: attachmentID,
@@ -5051,8 +5308,25 @@ public struct NexusConversationView: View {
                 || (outcome == .cancelled
                     && self.pendingAttachment?.id == attachmentID)
             {
-                self.pendingAttachment = nil
+                self.pendingAttachment = queuedComposerAttachments.isEmpty
+                    ? nil : queuedComposerAttachments.removeFirst()
+                if outcome == .enqueued, self.pendingAttachment != nil {
+                    persistComposerAttachments()
+                }
+                if outcome == .enqueued, isSendingAttachmentBatch, self.pendingAttachment != nil {
+                    Task { @MainActor in
+                        await Task.yield()
+                        guard isConversationPresented, !store.isRevoked else {
+                            isSendingAttachmentBatch = false
+                            return
+                        }
+                        sendComposerContent()
+                    }
+                } else {
+                    isSendingAttachmentBatch = false
+                }
             }
+            if outcome != .enqueued { isSendingAttachmentBatch = false }
             return disposition
         }
     }
@@ -5090,13 +5364,37 @@ public struct NexusConversationView: View {
             pendingAttachment.id,
             conversationClosed: !isConversationPresented
         )
-        self.pendingAttachment = nil
+        self.pendingAttachment = queuedComposerAttachments.isEmpty
+            ? nil : queuedComposerAttachments.removeFirst()
         if !attachmentPreparation.owns(pendingAttachment.id) {
             AttachmentDraftStager.discard(pendingAttachment)
         }
+        if isConversationPresented { persistComposerAttachments() }
+    }
+
+    private func discardAllComposerAttachments() {
+        isSendingAttachmentBatch = false
+        for attachment in queuedComposerAttachments { AttachmentDraftStager.discard(attachment) }
+        queuedComposerAttachments = []
+        discardPendingAttachment()
+    }
+
+    private func replaceComposerQueue(_ attachments: [PendingFileAttachment]) {
+        let retained = Set(attachments.map { $0.fileURL.standardizedFileURL })
+        for old in ([pendingAttachment].compactMap { $0 } + queuedComposerAttachments)
+            where !retained.contains(old.fileURL.standardizedFileURL)
+                && !attachmentPreparation.owns(old.id) {
+            AttachmentDraftStager.discard(old)
+        }
+        store.composerAttachmentSelectionDidChange()
+        pendingAttachment = attachments.first
+        queuedComposerAttachments = Array(attachments.dropFirst())
+        persistComposerAttachments()
     }
 
     private func installPendingAttachment(_ attachment: PendingFileAttachment) {
+        for queued in queuedComposerAttachments { AttachmentDraftStager.discard(queued) }
+        queuedComposerAttachments = []
         store.composerAttachmentSelectionDidChange()
         attachmentPreparation.selectionReplaced()
         if let current = pendingAttachment,
@@ -5107,6 +5405,59 @@ public struct NexusConversationView: View {
             AttachmentDraftStager.discard(current)
         }
         pendingAttachment = attachment
+        persistComposerAttachments()
+    }
+
+    private func restoreComposerAttachments() {
+        guard pendingAttachment == nil, !store.isPreparingSend else { return }
+        let generation = composerMediaGeneration
+        store.restoreComposerMediaDraft { saved in
+            guard let saved, isConversationPresented, !store.isRevoked,
+                  composerMediaGeneration == generation, pendingAttachment == nil else { return }
+            composerMediaDraftID = saved.id
+            let items = saved.attachments.map(Self.pendingComposerAttachment)
+            pendingAttachment = items.first
+            queuedComposerAttachments = Array(items.dropFirst())
+        }
+    }
+
+    private func persistComposerAttachments(_ explicitItems: [PendingFileAttachment]? = nil,
+                                           excludingPreparing: Bool = false) {
+        guard store.supportsComposerMediaDraftPersistence, !store.isRevoked else { return }
+        let items = (explicitItems ?? ([pendingAttachment].compactMap { $0 } + queuedComposerAttachments))
+            .filter { !excludingPreparing || !attachmentPreparation.owns($0.id) }
+        let generation = UUID()
+        composerMediaGeneration = generation
+        guard !items.isEmpty else {
+            store.clearComposerMediaDraft(id: composerMediaDraftID)
+            return
+        }
+        let id = UUID()
+        composerMediaDraftID = id
+        let snapshot = items.enumerated().map { index, item in
+            MessagingFileAttachmentDraft(
+                kind: item.kind, localFileURL: item.fileURL, mimeType: item.mimeType,
+                fileName: item.fileName, caption: index == 0 ? store.draft : "",
+                width: item.width, height: item.height, durationSeconds: item.durationSeconds,
+                waveformSamples: item.waveformSamples
+            )
+        }
+        store.persistComposerMediaDraft(snapshot, id: id) { saved in
+            guard let saved, isConversationPresented, !store.isRevoked,
+                  composerMediaGeneration == generation, !store.isPreparingSend else { return }
+            let restored = saved.attachments.map(Self.pendingComposerAttachment)
+            pendingAttachment = restored.first
+            queuedComposerAttachments = Array(restored.dropFirst())
+            for old in items { AttachmentDraftStager.discard(old) }
+        }
+    }
+
+    private static func pendingComposerAttachment(_ draft: MessagingFileAttachmentDraft) -> PendingFileAttachment {
+        PendingFileAttachment(kind: draft.kind, fileURL: draft.localFileURL,
+                              mimeType: draft.mimeType, fileName: draft.fileName,
+                              byteCount: AttachmentDraftStager.fileByteCount(draft.localFileURL),
+                              width: draft.width, height: draft.height,
+                              durationSeconds: draft.durationSeconds, waveformSamples: draft.waveformSamples)
     }
 
     private func accessibilityToggleCapture() {
@@ -5128,6 +5479,31 @@ public struct NexusConversationView: View {
     }
 
 #if canImport(PhotosUI)
+    @MainActor
+    private func importPhotos(_ selections: [PhotosPickerItem]) async {
+        isImportingAttachment = true
+        var staged: [PendingFileAttachment] = []
+        defer {
+            for unclaimed in staged { AttachmentDraftStager.discard(unclaimed) }
+            isImportingAttachment = false
+        }
+        do {
+            for selection in selections.prefix(10) {
+                try Task.checkCancellation()
+                guard let transfer = try await selection.loadTransferable(type: StagedPhotoPickerAttachment.self)
+                else { throw AttachmentImportError.unreadable }
+                staged.append(transfer.draft)
+                try Task.checkCancellation()
+            }
+            guard isConversationPresented, !store.isRevoked else { return }
+            replaceComposerQueue(staged)
+            staged = []
+        } catch {
+            guard !Task.isCancelled else { return }
+            store.presentLocalError(AttachmentDraftStager.errorCopy(error))
+        }
+    }
+
     @MainActor
     private func importPhoto(_ selection: PhotosPickerItem) async {
         isImportingAttachment = true
@@ -5398,13 +5774,6 @@ private struct ConversationLiveSubtitle: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if kind == .online {
-                Circle()
-                    .fill(NexusColor.electricBlue)
-                    .frame(width: 5, height: 5)
-                    .accessibilityHidden(true)
-            }
-
             Text(baseText)
 
             switch kind {
@@ -5416,7 +5785,6 @@ private struct ConversationLiveSubtitle: View {
                 EmptyView()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(subtitle)
     }
@@ -5698,10 +6066,10 @@ private struct MessageBubble: View {
                     ReactionBar(
                         reactions: reactions,
                         isOutgoing: message.isOutgoing,
-                        isToggleEnabled: canReact && !isActionPending,
+                        isToggleEnabled: canReact,
                         palette: reactionBarPalette,
                         onToggle: { reaction in
-                            guard canReact, !isActionPending else { return }
+                            guard canReact else { return }
                             react(reaction.emoji)
                         },
                         onLongPress: { _ in presentContext() },
@@ -5763,6 +6131,9 @@ private struct MessageBubble: View {
             clientMessageID: message.clientMessageID,
             chatTitle: conversationTitle
         ))
+        .environment(\.conversationAudioPlaylist, { session, item in
+            ConversationAudioPlaylist.configure(session: session, store: store, startingAt: item)
+        })
         .accessibilityElement(children: .contain)
     }
 
@@ -6207,16 +6578,10 @@ private struct MessageBubble: View {
            metadata.structuredContent == nil,
            MessageLinkPresentation.first(in: text) == nil
         {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .lastTextBaseline, spacing: 6) {
-                    messageText(text)
-                        .fixedSize(horizontal: true, vertical: true)
-                    footer
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    messageText(text)
-                    footer.frame(maxWidth: .infinity, alignment: .trailing)
-                }
+            MessageTextWithMetadata(text: text) {
+                messageText(text)
+            } metadata: {
+                footer
             }
         } else if usesMediaOverlayFooter {
             content
@@ -6492,16 +6857,15 @@ private struct MessageBubble: View {
 }
 
 private enum MessageContextLayout {
-    /// Native iOS 26 glass refracts beyond its layout bounds. A 32 pt logical
-    /// inset leaves an optical margin close to the 16 pt messenger grid.
-    static let horizontalInset: CGFloat = NexusSpacing.xl
+    static let horizontalInset: CGFloat = 16
     static let bottomInset: CGFloat = 34
     static let maximumWidth: CGFloat = 354
-    static let quickReactionWidth: CGFloat = 40
+    static let quickReactionWidth: CGFloat = 44
 }
 
 private struct MessageContextOverlay: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -6509,6 +6873,7 @@ private struct MessageContextOverlay: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     let message: Message
+    let sourceFrame: CGRect?
     let metadata: MessageActionMetadata
     let exportPayload: MessageExportPayload?
     let replyPreview: String?
@@ -6517,6 +6882,7 @@ private struct MessageContextOverlay: View {
     let isActionPending: Bool
     let copy: (String, String) -> String
     let dismiss: () -> Void
+    let retry: () -> Void
     let reply: () -> Void
     let edit: () -> Void
     let react: (String) -> Void
@@ -6526,10 +6892,12 @@ private struct MessageContextOverlay: View {
     let select: () -> Void
 
     @State private var showsExtendedReactions = false
+    @State private var measuredPanelHeight: CGFloat = 430
+    @State private var showsTextSelection = false
     @State private var haptics = MessageInteractionHapticEngine()
 
-    private let quickReactions = ["😀", "👋", "🤝", "🥰", "🐵", "❤️", "🥳"]
-    private let extendedReactions = ["👍", "🔥", "😂", "😮", "😢", "🎉", "🤔"]
+    private let quickReactions = ["👍", "❤️", "🔥", "🥰", "👏", "😁"]
+    private let extendedReactions = ["😂", "😮", "😢", "🎉", "🤔", "👋"]
 
     var body: some View {
         GeometryReader { geometry in
@@ -6550,7 +6918,8 @@ private struct MessageContextOverlay: View {
 
                 positionedPanel(
                     width: contextWidth,
-                    availableHeight: geometry.size.height
+                    availableHeight: geometry.size.height,
+                    globalOriginY: geometry.frame(in: .global).minY
                 )
             }
         }
@@ -6564,12 +6933,29 @@ private struct MessageContextOverlay: View {
         )
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, dismiss)
+        .sheet(isPresented: $showsTextSelection) {
+            NavigationStack {
+                ScrollView {
+                    Text(exportPayload?.text ?? "")
+                        .font(.body).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                }
+                .navigationTitle(copy("Текст сообщения", "Message text"))
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(copy("Готово", "Done")) { showsTextSelection = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 
     @ViewBuilder
     private func positionedPanel(
         width: CGFloat,
-        availableHeight: CGFloat
+        availableHeight: CGFloat,
+        globalOriginY: CGFloat
     ) -> some View {
         if dynamicTypeSize.isAccessibilitySize
             || verticalSizeClass == .compact
@@ -6601,13 +6987,17 @@ private struct MessageContextOverlay: View {
                     maxWidth: .infinity,
                     maxHeight: .infinity,
                     alignment: message.isOutgoing
-                        ? .bottomTrailing : .bottomLeading
+                        ? .topTrailing : .topLeading
                 )
                 .padding(
                     .horizontal,
                     MessageContextLayout.horizontalInset
                 )
-                .padding(.bottom, MessageContextLayout.bottomInset)
+                .padding(.top, max(8, min(
+                    (sourceFrame.map { $0.minY - globalOriginY }
+                        ?? (availableHeight - measuredPanelHeight)) - (canReact ? 59 : 0),
+                    availableHeight - measuredPanelHeight - MessageContextLayout.bottomInset
+                )))
         }
     }
 
@@ -6618,7 +7008,7 @@ private struct MessageContextOverlay: View {
                 spacing: 7
             ) {
                 if canReact {
-                    reactionStrip
+                    reactionStrip(width: width)
                     if showsExtendedReactions {
                         extendedReactionStrip
                             .transition(.opacity.combined(
@@ -6627,6 +7017,7 @@ private struct MessageContextOverlay: View {
                     }
                 }
                 preview
+                    .accessibilityIdentifier("message-context-preview")
                 actionMenu
             }
         }
@@ -6634,6 +7025,13 @@ private struct MessageContextOverlay: View {
             width: width,
             alignment: message.isOutgoing ? .trailing : .leading
         )
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.height, initial: true) { _, height in
+                    if height > 0 { measuredPanelHeight = height }
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -6647,14 +7045,14 @@ private struct MessageContextOverlay: View {
         }
     }
 
-    private var reactionStrip: some View {
+    private func reactionStrip(width: CGFloat) -> some View {
         NexusLiquidSurface(
             shape: Capsule(style: .continuous),
             isInteractive: true
         ) {
             HStack(spacing: 0) {
                 ForEach(
-                    Array(quickReactions.enumerated()),
+                    Array(quickReactions.prefix(max(1, Int((width - 8) / 44) - 1)).enumerated()),
                     id: \.element
                 ) { index, emoji in
                     Button {
@@ -6670,7 +7068,7 @@ private struct MessageContextOverlay: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(NexusLiquidPressStyle())
-                    .disabled(isActionPending)
+                    .disabled(!canReact)
                     .nexusStaggeredEntrance(index: index, offset: 5)
                 }
                 Button {
@@ -6723,9 +7121,10 @@ private struct MessageContextOverlay: View {
             shape: Capsule(style: .continuous),
             isInteractive: true
         ) {
+            ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 ForEach(
-                    Array(extendedReactions.enumerated()),
+                    Array((quickReactions + extendedReactions).enumerated()),
                     id: \.element
                 ) { index, emoji in
                     Button {
@@ -6741,10 +7140,12 @@ private struct MessageContextOverlay: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(NexusLiquidPressStyle())
-                    .disabled(isActionPending)
+                    .disabled(!canReact)
                     .nexusStaggeredEntrance(index: index, offset: 5)
                 }
             }
+            }
+            .scrollIndicators(.hidden)
             .padding(.horizontal, 4)
             .padding(.vertical, 4)
             .frame(
@@ -6794,27 +7195,18 @@ private struct MessageContextOverlay: View {
                         .lineLimit(2)
                 }
             }
-            Label {
-                Text(previewText)
-                    .font(.body)
-                    .foregroundStyle(NexusColor.textPrimary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 8)
-                    .multilineTextAlignment(.leading)
-            } icon: {
-                if let previewIcon {
-                    Image(systemName: previewIcon)
-                        .foregroundStyle(previewAccent)
+            if let previewIcon {
+                Label { previewMessageText } icon: {
+                    Image(systemName: previewIcon).foregroundStyle(previewAccent)
+                }
+                previewMetadata.frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                MessageTextWithMetadata(text: previewText) {
+                    previewMessageText
+                } metadata: {
+                    previewMetadata
                 }
             }
-            HStack(spacing: 3) {
-                Spacer(minLength: 10)
-                if metadata.isPinned {
-                    Image(systemName: "pin.fill")
-                }
-                Text(message.createdAt.formatted(date: .omitted, time: .shortened))
-                    .font(.caption2.monospacedDigit())
-            }
-            .foregroundStyle(previewSecondary)
         }
         .padding(
             .leading,
@@ -6824,8 +7216,8 @@ private struct MessageContextOverlay: View {
             .trailing,
             11 + (message.isOutgoing ? NexusMessageMetrics.tailWidth : 0)
         )
-        .padding(.vertical, 8)
-        .frame(maxWidth: 310, alignment: .leading)
+        .padding(.vertical, NexusMessageMetrics.contentVerticalPadding)
+        .frame(maxWidth: NexusMessageMetrics.maximumBubbleWidth, alignment: .leading)
         .background { previewBackground }
         .clipShape(previewShape)
         .overlay {
@@ -6834,6 +7226,42 @@ private struct MessageContextOverlay: View {
         }
         .shadow(color: Color.black.opacity(0.18), radius: 18, y: 8)
         .nexusEntrance(offset: 9, delay: 0.035)
+    }
+
+    private var previewMessageText: some View {
+        Text(previewText)
+            .font(NexusConversationTypography.message)
+            .foregroundStyle(previewPalette.primaryText(for: previewDirection))
+            .lineSpacing(1)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 8)
+            .multilineTextAlignment(.leading)
+    }
+
+    private var previewMetadata: some View {
+        HStack(spacing: 2) {
+            if metadata.isPinned { Image(systemName: "pin.fill") }
+            if message.editedAt != nil { Text(copy("изм.", "edited")) }
+            MessageMetaView(
+                timestamp: message.createdAt,
+                deliveryState: message.deliveryState,
+                isOutgoing: message.isOutgoing,
+                timestampColor: previewSecondary,
+                statusColor: previewSecondary,
+                readStatusColor: previewPalette.accent,
+                errorColor: NexusColor.danger,
+                labels: MessageDeliveryStatusLabels(
+                    pending: copy("В очереди", "Queued"),
+                    sending: copy("Отправляется", "Sending"),
+                    sent: copy("Отправлено", "Sent"),
+                    delivered: copy("Доставлено", "Delivered"),
+                    read: copy("Прочитано", "Read"),
+                    retry: copy("Повторить отправку", "Retry send")
+                ),
+                onRetry: retry
+            )
+        }
+        .font(.caption2)
+        .foregroundStyle(previewSecondary)
     }
 
     private var actionMenu: some View {
@@ -6848,6 +7276,12 @@ private struct MessageContextOverlay: View {
                 ForEach(capabilities.orderedActions) { action in
                     if action == .select { menuDivider }
                     contextAction(for: action)
+                }
+                if let exportPayload, !exportPayload.text.isEmpty {
+                    menuDivider
+                    contextAction(copy("Выделить текст", "Select text"), systemName: "text.cursor") {
+                        showsTextSelection = true
+                    }
                 }
             }
             .padding(.vertical, NexusSpacing.xs)
@@ -6977,32 +7411,19 @@ private struct MessageContextOverlay: View {
 
     @ViewBuilder
     private var previewBackground: some View {
-        if message.isOutgoing {
-            Rectangle().fill(colorScheme == .dark
-                ? Color(red: 0.16, green: 0.35, blue: 0.28)
-                : Color(red: 0.79, green: 0.94, blue: 0.70))
-        } else if reduceTransparency {
-            Rectangle().fill(colorScheme == .dark
-                ? Color(red: 0.14, green: 0.16, blue: 0.17)
-                : Color.white)
-        } else {
-            Rectangle().fill(.regularMaterial)
-        }
+        Rectangle().fill(previewPalette.bubble(for: previewDirection))
     }
 
-    private var previewAccent: Color {
-        if !message.isOutgoing { return NexusColor.electricBlue }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.90)
-            : Color(red: 0.13, green: 0.49, blue: 0.31)
+    private var previewPalette: NexusMessagePalette {
+        .resolved(colorScheme: colorScheme, contrast: colorSchemeContrast)
     }
 
-    private var previewSecondary: Color {
-        if !message.isOutgoing { return NexusColor.textSecondary }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.72)
-            : Color(red: 0.22, green: 0.40, blue: 0.28)
+    private var previewDirection: NexusMessageBubbleDirection {
+        message.isOutgoing ? .outgoing : .incoming
     }
+
+    private var previewAccent: Color { previewPalette.replyAccent }
+    private var previewSecondary: Color { previewPalette.metadataText }
 
     private var previewText: String {
         switch message.content {
@@ -9135,9 +9556,19 @@ private struct VoiceRecordingSheet: View {
                     )
                     .accessibilityIdentifier("voice-recorder-primary")
 
-                    Color.clear
-                        .frame(width: 54, height: 54)
-                        .accessibilityHidden(true)
+                    Button {
+                        if recorder.isPaused { _ = recorder.resume(audioFocus: audioFocus) }
+                        else { recorder.pause() }
+                    } label: {
+                        NexusLiquidOrb {
+                            Image(systemName: recorder.isPaused ? "mic.fill" : "pause.fill")
+                                .frame(width: 54, height: 54)
+                        }
+                    }
+                    .buttonStyle(NexusLiquidPressStyle())
+                    .disabled(!recorder.isRecording)
+                    .accessibilityLabel(copy(recorder.isPaused ? "Продолжить запись" : "Пауза",
+                                             recorder.isPaused ? "Resume recording" : "Pause"))
                     }
                     Text(recorder.isRecording
                         ? copy(
@@ -9165,6 +9596,11 @@ private struct VoiceRecordingSheet: View {
             captureScenePhase = scenePhase
         }
         .onChange(of: recorder.isRecording) { oldValue, newValue in
+            if oldValue, !newValue, let draft = recorder.consumeCompletedDraft() {
+                completion(draft)
+                dismiss()
+                return
+            }
             guard oldValue, !newValue, recorder.errorMessage != nil else {
                 return
             }
@@ -9176,7 +9612,12 @@ private struct VoiceRecordingSheet: View {
                     && (recorder.isRecording || recorder.isPreparing))
                     || (phase == .inactive && recorder.isRecording)
             else { return }
-            cancel(feedback: false)
+            invalidateStart()
+            recorder.preserveInterruptedRecording()
+            if let draft = recorder.consumeCompletedDraft() {
+                completion(draft)
+                dismiss()
+            }
         }
         .onDisappear {
             invalidateStart()
@@ -9192,7 +9633,7 @@ private struct VoiceRecordingSheet: View {
             barCount: 48,
             tint: recorder.isRecording
                 ? NexusColor.electricBlue : NexusColor.textSecondary,
-            isActive: recorder.isRecording
+            isActive: recorder.isRecording && !recorder.isPaused
         )
     }
 
@@ -9386,6 +9827,7 @@ private enum VideoNotePresentationPhase: Equatable {
 }
 
 private struct VideoNoteRecordingSheet: View {
+    @Environment(\.nexusAudioFocus) private var audioFocus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -9398,6 +9840,7 @@ private struct VideoNoteRecordingSheet: View {
     @State private var pendingCommand = VideoNoteCaptureCommand.none
     @State private var didComplete = false
     @State private var captureScenePhase = ScenePhase.active
+    let preferredCamera: VideoNoteCameraPosition
     let command: VideoNoteCaptureCommand
     let isLocked: Bool
     let isCancelArmed: Bool
@@ -9474,7 +9917,8 @@ private struct VideoNoteRecordingSheet: View {
             accessibilityFocus = .status
             receive(command)
             guard pendingCommand != .cancel, !didComplete else { return }
-            await recorder.start()
+            _ = recorder.selectCamera(preferredCamera)
+            await recorder.start(audioFocus: audioFocus)
             guard !Task.isCancelled, !didComplete else { return }
             hasStartedRecording = recorder.isRecording
             if hasStartedRecording, captureScenePhase != .active {
@@ -9520,7 +9964,8 @@ private struct VideoNoteRecordingSheet: View {
                     && (recorder.isRecording || recorder.isPreparing))
                     || (phase == .inactive && recorder.isRecording)
             else { return }
-            cancel(feedback: false)
+            if recorder.isRecording { recorder.preserveInterruptedRecording() }
+            else { cancel(feedback: false) }
         }
         .onDisappear {
             if recorder.isRecording || recorder.isPreparing {
@@ -9770,7 +10215,21 @@ private struct VideoNoteRecordingSheet: View {
     }
 
     private var recordingControls: some View {
-        Group {
+        VStack(spacing: NexusSpacing.sm) {
+            if recorder.canAdjustZoom {
+                HStack(spacing: 10) {
+                    Image(systemName: "minus.magnifyingglass")
+                    Slider(value: Binding(get: { Double(recorder.zoomFactor) },
+                                          set: { _ = recorder.setZoomFactor(CGFloat($0)) }),
+                           in: Double(recorder.supportedZoomRange.lowerBound)...Double(recorder.supportedZoomRange.upperBound))
+                        .tint(.white)
+                        .accessibilityLabel(copy("Приближение камеры", "Camera zoom"))
+                    Text(String(format: "%.1f×", Double(recorder.zoomFactor)))
+                        .font(.caption.monospacedDigit())
+                }
+                .frame(maxWidth: 300, minHeight: NexusControlMetric.minimumTouch)
+                .accessibilityIdentifier("video-note-zoom")
+            }
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(spacing: NexusSpacing.sm) {
                     videoCaptureGuidance
@@ -10365,6 +10824,7 @@ private struct MediaAttachmentCard: View {
     @State private var requestedDocumentPreview = false
     @State private var previewDocument: OrdinaryDocumentPreview?
     @State private var imagePreview: OrdinaryImagePreview?
+    @State private var gallerySelection: AssetID
     @Namespace private var mediaViewerTransitionNamespace
 
     init(
@@ -10380,6 +10840,7 @@ private struct MediaAttachmentCard: View {
     ) {
         self.store = store
         self.attachment = attachment
+        _gallerySelection = State(initialValue: attachment.assetID)
         self.viewerTitle = viewerTitle
         self.messageDate = messageDate
         self.canDelete = canDelete
@@ -10457,20 +10918,63 @@ private struct MediaAttachmentCard: View {
             }
         }
         .ordinaryImagePreview(item: $imagePreview) { preview in
-            OrdinaryImagePreviewSheet(
-                preview: preview,
-                store: store,
-                attachment: attachment,
-                canDelete: canDelete,
-                delete: delete,
-                copy: copy,
-                failure: { store.mediaPlaybackFailed(attachment) }
-            )
+            photoGallery(preview)
             .nexusMediaZoomTransition(
                 sourceID: attachment.assetID,
                 namespace: mediaViewerTransitionNamespace
             )
         }
+    }
+
+    private var galleryPhotos: [MediaAttachment] {
+        guard !store.isRevoked else { return [] }
+        let photos = store.messages.flatMap { message -> [MediaAttachment] in
+            guard case let .media(_, items) = message.content else { return [] }
+            return items.filter { $0.kind == .photo && !$0.isProtected && !$0.isViewOnce }
+        }
+        guard let index = photos.firstIndex(where: { $0.assetID == attachment.assetID }) else { return [attachment] }
+        let start = max(0, min(index - 49, photos.count - 100))
+        return Array(photos[start..<min(photos.count, start + 100)])
+    }
+
+    @ViewBuilder
+    private func photoGallery(_ initial: OrdinaryImagePreview) -> some View {
+        if attachment.kind == .photo {
+            ConversationMediaGallery(attachments: galleryPhotos, selection: $gallerySelection, copy: copy) { item, _ in
+                Group {
+                    if case let .ready(url) = store.mediaResourcePhase(for: item) {
+                        OrdinaryImagePreviewSheet(
+                            preview: OrdinaryImagePreview(url: url, title: viewerTitle,
+                                date: galleryDate(for: item) ?? initial.date),
+                            store: store, attachment: item,
+                            canDelete: item.assetID == attachment.assetID && canDelete,
+                            delete: delete, copy: copy,
+                            failure: { store.mediaPlaybackFailed(item) }
+                        )
+                    } else if case .failed = store.mediaResourcePhase(for: item) {
+                        VStack(spacing: 16) {
+                            Text(copy("Не удалось загрузить фото", "Could not load photo"))
+                            Button(copy("Повторить", "Retry")) { store.prepareMedia(item, forceRefresh: true) }
+                        }
+                        .foregroundStyle(.white)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+                .task(id: item.assetID) { store.prepareMedia(item) }
+            }
+        } else {
+            OrdinaryImagePreviewSheet(preview: initial, store: store, attachment: attachment,
+                                      canDelete: canDelete, delete: delete, copy: copy,
+                                      failure: { store.mediaPlaybackFailed(attachment) })
+        }
+    }
+
+    private func galleryDate(for item: MediaAttachment) -> Date? {
+        store.messages.first { message in
+            guard case let .media(_, items) = message.content else { return false }
+            return items.contains { $0.assetID == item.assetID }
+        }?.createdAt
     }
 
     private var photo: some View {
@@ -10479,6 +10983,7 @@ private struct MediaAttachmentCard: View {
             switch phase {
             case let .ready(url):
                 Button {
+                    gallerySelection = attachment.assetID
                     imagePreview = OrdinaryImagePreview(
                         url: url,
                         title: viewerTitle,
@@ -11877,6 +12382,7 @@ private struct NativeAudioAttachment: View {
 }
 
 private struct PreparedAudioAttachment: View {
+    @Environment(\.conversationAudioPlaylist) private var configurePlaylist
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
@@ -12170,6 +12676,7 @@ private struct PreparedAudioAttachment: View {
         if isPlaying {
             session.pause()
         } else {
+            configurePlaylist?(session, item)
             session.play(item, url: url, failure: failure)
         }
     }

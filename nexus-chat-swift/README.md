@@ -88,6 +88,40 @@ Implemented in the current native targets:
   target chats, copied and shared. Strict contact/location/poll/checklist
   documents are decoded and rendered receive-only; typed structured creation
   remains fail-closed because its server DTOs are not authoritative.
+- The composer uses native selection/IME handling for cursor-aware emoji entry.
+  Up to ten ordered media drafts persist in account-scoped SQLite storage;
+  enqueue consumes the corresponding draft slot in the same transaction as the
+  durable outbox insert. Inspection, camera capture, photo crop/quality, document
+  Markup copies and video trim/quality operate on app-owned files. Selected media
+  are sent as individual messages, with the caption on the first item.
+- Forwarding supports a reviewed recipient and sequential batches with stable
+  retry identities. Reactions serialize the latest selection, so rapid changes
+  do not lose the user's final intent. Reply/search restoration can fetch the
+  verified handoff-0061 message window without replacing retained timeline pages
+  or marking unseen messages read. A return control restores the earlier reading
+  position after an in-chat jump.
+- Voice recording supports pause/resume and interruption recovery. Voice playback
+  retains an account/chat-scoped queue across navigation and supports the next
+  item; the receiver proximity route is limited to eligible built-in audio
+  routes. Video notes support camera choice before recording and bounded live
+  zoom. Live camera switching within one recording is not implemented because
+  changing the AVCaptureMovieFileOutput device ends its file.
+- Chat-list presentation includes local draft previews, read-only long-press
+  previews, muted unread badges, archive undo and removable recent searches.
+  Verified search filters cover messages, attachments, links and time periods;
+  unsupported adapters do not advertise those controls. Story hiding is local
+  and account-scoped. Storage settings support selected categories and report
+  measured released bytes after each operation.
+- Email authentication has a native welcome screen and distinct email, code and
+  profile steps, with persistent drafts, keyboard-aware actions and contextual
+  help. Existing challenges and session recovery bypass the welcome screen;
+  the server remains authoritative for verification and account creation.
+- Archive help explains the actual manual archive, restore and notification
+  behavior. Settings retain their Nexus icons and routes with clearer groups;
+  Nexus Premium displays verified account entitlements and actual billing
+  availability. Calls have localized filters, status text and accessible
+  controls. These presentations support both themes and large text without
+  introducing simulated purchases or changing call/authentication protocols.
 - Conservative text admission guards: non-empty trimmed input, at most 16,384
   Unicode scalars, a local rolling window of 120 submissions per 60 seconds,
   and no plaintext fallback for secret chats or restricted channel roles.
@@ -285,6 +319,33 @@ may still attempt network requests; preview stubs are not a universal network
 deny. Use unit/integration tests and an approved backend environment for those
 checks. SQL benchmarks can be reproduced with
 `NEXUS_HISTORY_BENCHMARK=1 swift test --filter MessageHistoryBenchmarkTests`.
+
+### Chat and settings reference pass (2026-10-04)
+
+The local Telegram checkout was used to inspect layout and interaction behavior.
+The Nexus implementation retains its wallpaper, Feed tab, settings icons and
+email identity. No Telegram source or assets were imported in this pass.
+
+- Chat rows use 60 pt avatars, a 76 pt minimum row, two-line previews, a separate
+  draft label and reversible native swipe actions. Delivery indicators require
+  a unique, current, authorized cached outgoing message matching the summary;
+  unloaded, ambiguous and protected records never imply a delivery state.
+- Conversation chrome uses compact intrinsic title/status labels and 40 pt
+  composer visuals within 44 pt controls. Message runs use 16/8 pt corners,
+  compact spacing and a ten-minute boundary that also separates threads/days.
+- Plain text can share its last line with time/status when measured glyphs fit.
+  RTL, uncertain text metrics and interactive retry controls retain a separate
+  footer. The native editor distinguishes explicit emoji selection commands
+  from UIKit caret observations, avoiding replay during composer resizing.
+- Settings use flat grouped surfaces and the reference section hierarchy.
+  Appearance previews render the chosen Nexus wallpaper and message palette;
+  devices expose actual session details, and notifications expose only the four
+  categories supported by the existing contract, with Russian/English labels.
+- `TelegramChatListParityUITests`, `TelegramConversationParityUITests` and
+  `TelegramSettingsParityUITests` exercise compact/large-text layouts, draft
+  preservation, explicit forward review and real settings routes. The suite
+  names describe reference-based regression checks, not certification of full
+  Telegram feature or pixel parity.
 
 ### Local Feed and Stories
 

@@ -9,6 +9,9 @@ public struct NexusActiveCallView: View {
     private let videoTracks: NexusCallVideoTrackBridge
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(
         model: NexusCallPresentationModel,
@@ -70,10 +73,12 @@ public struct NexusActiveCallView: View {
             )
             .ignoresSafeArea()
 
-            VStack(spacing: 18) {
+            GeometryReader { geometry in
+              ScrollView {
+               VStack(spacing: 18) {
                 VStack(spacing: 8) {
                     Text(state.peerLabel)
-                        .font(.system(size: 29, weight: .semibold, design: .rounded))
+                        .font(.largeTitle.weight(.semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.center)
                     phaseStatus(state)
@@ -81,7 +86,11 @@ public struct NexusActiveCallView: View {
                 .padding(.top, 42)
                 .padding(.horizontal, 28)
 
-                Spacer()
+                Spacer(minLength: 12)
+                if !showsRemoteVideo(state) {
+                    peerPresentation(state)
+                    Spacer(minLength: 12)
+                }
 
                 if state.mediaType == .video,
                    state.isCameraEnabled,
@@ -104,12 +113,18 @@ public struct NexusActiveCallView: View {
                                 : .scale(scale: 0.92, anchor: .bottomTrailing)
                                     .combined(with: .opacity)
                         )
-                        .accessibilityLabel("Предпросмотр вашей камеры")
+                        .accessibilityLabel(copy("Предпросмотр вашей камеры", "Your camera preview"))
                 }
 
                 controls(state)
                     .padding(.horizontal, 22)
-                    .padding(.bottom, 34)
+                    .padding(.bottom, 28)
+               }
+               .frame(maxWidth: .infinity)
+               .frame(minHeight: geometry.size.height)
+              }
+              .scrollIndicators(.hidden)
+              .scrollBounceBehavior(.basedOnSize)
             }
         }
         .animation(
@@ -130,40 +145,35 @@ public struct NexusActiveCallView: View {
         .opacity(state.phase == .ended ? 0.32 : 1)
     }
 
+    private func showsRemoteVideo(_ state: NexusActiveCallState) -> Bool {
+        state.mediaType == .video && videoTracks.remoteTrack != nil && RTCMTLVideoView.isMetalAvailable()
+    }
+
     @ViewBuilder
     private func mediaBackground(_ state: NexusActiveCallState) -> some View {
-        if state.mediaType == .video,
-           let remote = videoTracks.remoteTrack,
-           RTCMTLVideoView.isMetalAvailable()
-        {
+        if showsRemoteVideo(state), let remote = videoTracks.remoteTrack {
             NexusRTCVideoRenderer(reference: remote, mirrored: false)
                 .ignoresSafeArea()
                 .transition(.opacity)
-                .accessibilityLabel("Видео собеседника")
+                .accessibilityLabel(copy("Видео собеседника", "Remote video"))
         } else {
-            VStack(spacing: 20) {
-                NexusPulseHalo(
-                    isActive: NexusCallMotionPolicy.showsHalo(
-                        for: state.phase
-                    ),
-                    color: state.phase == .connecting
-                        ? NexusColor.violet : NexusColor.electricBlue,
-                    lineWidth: 2,
-                    scale: 1.16
-                ) {
-                    peerAvatar(state)
-                }
-                Text(state.mediaType == .video ? "Ожидаем видео" : "Аудиозвонок")
-                    .font(.headline)
-                    .foregroundStyle(.white.opacity(0.7))
-            }
-            .transition(
-                NexusMotion.popTransition(
-                    reduceMotion: reduceMotion
-                )
-            )
-            .accessibilityElement(children: .combine)
+            LinearGradient(colors: [Color(red: 0.09, green: 0.14, blue: 0.24), .black],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
         }
+    }
+
+    private func peerPresentation(_ state: NexusActiveCallState) -> some View {
+        VStack(spacing: 20) {
+            NexusPulseHalo(isActive: NexusCallMotionPolicy.showsHalo(for: state.phase),
+                           color: state.phase == .connecting ? NexusColor.violet : NexusColor.electricBlue,
+                           lineWidth: 2, scale: 1.16) { peerAvatar(state) }
+            Text(state.mediaType == .video ? copy("Ожидаем видео", "Waiting for video") : copy("Аудиозвонок", "Voice call"))
+                .font(.subheadline).foregroundStyle(.white.opacity(0.72))
+                .multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
     }
 
     private func peerAvatar(_ state: NexusActiveCallState) -> some View {
@@ -185,12 +195,8 @@ public struct NexusActiveCallView: View {
         HStack(spacing: 7) {
             phaseLabel(state)
             if state.phase == .connected {
-                NexusConnectedCallActivity()
-                    .transition(
-                        NexusMotion.popTransition(
-                            reduceMotion: reduceMotion
-                        )
-                    )
+                Circle().fill(NexusColor.success).frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
             }
         }
         .font(.callout.monospacedDigit())
@@ -208,9 +214,9 @@ public struct NexusActiveCallView: View {
     private func phaseLabel(_ state: NexusActiveCallState) -> some View {
         switch state.phase {
         case .ringing:
-            Text(state.direction == .incoming ? "Входящий звонок" : "Вызов…")
+            Text(state.direction == .incoming ? copy("Входящий звонок", "Incoming call") : copy("Вызов…", "Calling…"))
         case .connecting:
-            Text("Соединение…")
+            Text(copy("Соединение…", "Connecting…"))
         case .connected:
             if let connectedAt = state.connectedAt {
                 TimelineView(.periodic(from: connectedAt, by: 1)) { context in
@@ -226,113 +232,102 @@ public struct NexusActiveCallView: View {
                         )
                 }
             } else {
-                Text("Соединение…")
+                Text(copy("Соединение…", "Connecting…"))
             }
         case .ended:
-            Text("Звонок завершён")
+            Text(CallStatusPresentation.ended(state.endDisposition, locale: locale))
         }
     }
 
     private func controls(_ state: NexusActiveCallState) -> some View {
-        HStack(spacing: 16) {
-            if state.phase != .ringing {
-                controlButton(
-                    title: state.isMuted ? "Включить микрофон" : "Выключить микрофон",
-                    systemImage: state.isMuted ? "mic.slash.fill" : "mic.fill",
-                    selected: state.isMuted
-                ) {
-                    await model.toggleMute()
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 20) {
+                    controlItems(state)
                 }
-                .transition(controlTransition)
-
-                controlButton(
-                    title: state.isSpeakerEnabled ? "Выключить динамик" : "Включить динамик",
-                    systemImage: state.isSpeakerEnabled ? "speaker.wave.3.fill" : "speaker.fill",
-                    selected: state.isSpeakerEnabled
-                ) {
-                    await model.toggleSpeaker()
-                }
-                .transition(controlTransition)
-
-                if state.mediaType == .video {
-                    controlButton(
-                        title: state.isCameraEnabled ? "Выключить камеру" : "Включить камеру",
-                        systemImage: state.isCameraEnabled ? "video.fill" : "video.slash.fill",
-                        selected: !state.isCameraEnabled
-                    ) {
-                        await model.toggleCamera()
-                    }
-                    .transition(controlTransition)
-                }
+            } else {
+                HStack(alignment: .top, spacing: 12) { controlItems(state) }
             }
-
-            controlButton(
-                title: "Завершить звонок",
-                systemImage: "phone.down.fill",
-                selected: true,
-                destructive: true
-            ) {
-                await model.end()
-            }
-            .transition(controlTransition)
         }
         .frame(maxWidth: .infinity)
-        .animation(
-            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
-            value: state.phase
-        )
-        .animation(
-            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
-            value: state.mediaType
-        )
+        .disabled(state.phase == .ended)
+        .animation(NexusLiquidMotion.morph(reduceMotion: reduceMotion), value: state.phase)
+        .animation(NexusLiquidMotion.morph(reduceMotion: reduceMotion), value: state.mediaType)
+    }
+
+    @ViewBuilder private func controlItems(_ state: NexusActiveCallState) -> some View {
+        if state.phase != .ringing {
+            controlButton(
+                caption: state.isMuted ? copy("Без звука", "Muted") : copy("Микрофон", "Microphone"),
+                title: state.isMuted ? copy("Включить микрофон", "Unmute microphone") : copy("Выключить микрофон", "Mute microphone"),
+                systemImage: state.isMuted ? "mic.slash.fill" : "mic.fill",
+                selected: state.isMuted, identifier: "active-call-microphone"
+            ) { await model.toggleMute() }
+            .transition(controlTransition)
+
+            controlButton(
+                caption: copy("Динамик", "Speaker"),
+                title: state.isSpeakerEnabled ? copy("Выключить динамик", "Turn speaker off") : copy("Включить динамик", "Turn speaker on"),
+                systemImage: state.isSpeakerEnabled ? "speaker.wave.3.fill" : "speaker.fill",
+                selected: state.isSpeakerEnabled, identifier: "active-call-speaker"
+            ) { await model.toggleSpeaker() }
+            .transition(controlTransition)
+
+            if state.mediaType == .video {
+                controlButton(
+                    caption: copy("Камера", "Camera"),
+                    title: state.isCameraEnabled ? copy("Выключить камеру", "Turn camera off") : copy("Включить камеру", "Turn camera on"),
+                    systemImage: state.isCameraEnabled ? "video.fill" : "video.slash.fill",
+                    selected: !state.isCameraEnabled, identifier: "active-call-camera"
+                ) { await model.toggleCamera() }
+                .transition(controlTransition)
+            }
+        }
+        controlButton(caption: copy("Завершить", "End call"), title: copy("Завершить звонок", "End call"),
+                      systemImage: "phone.down.fill", selected: false, destructive: true,
+                      identifier: "active-call-end") { await model.end() }
+            .transition(controlTransition)
     }
 
     private func controlButton(
-        title: String,
-        systemImage: String,
-        selected: Bool,
-        destructive: Bool = false,
+        caption: String, title: String, systemImage: String, selected: Bool,
+        destructive: Bool = false, identifier: String,
         action: @escaping @MainActor () async -> Void
     ) -> some View {
         Button {
             Task { await action() }
         } label: {
-            Image(systemName: systemImage)
-                .font(.system(size: 21, weight: .semibold))
-                .contentTransition(
-                    reduceMotion ? .identity : .symbolEffect(.replace)
-                )
-                .frame(width: 58, height: 58)
-                .background(
-                    destructive ? Color.red : Color.white.opacity(selected ? 0.28 : 0.16),
-                    in: Circle()
-                )
-                .overlay {
-                    Circle()
-                        .stroke(
-                            .white.opacity(
-                                selected && !destructive ? 0.32 : 0
-                            ),
-                            lineWidth: 1
-                        )
-                        .scaleEffect(selected ? 1 : 0.9)
-                }
-                .scaleEffect(
-                    selected && !destructive && !reduceMotion ? 1.035 : 1
-                )
+            VStack(spacing: 9) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 22, weight: .medium))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                    .foregroundStyle(selected && !destructive ? Color.black : Color.white)
+                    .frame(width: 58, height: 58)
+                    .background(controlColor(selected: selected, destructive: destructive), in: Circle())
+                    .overlay { Circle().stroke(.white.opacity(destructive ? 0 : 0.12), lineWidth: 1) }
+                Text(caption).font(.caption.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(NexusLiquidPressStyle())
         .foregroundStyle(.white)
-        .animation(
-            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
-            value: selected
-        )
-        .animation(
-            NexusLiquidMotion.morph(reduceMotion: reduceMotion),
-            value: systemImage
-        )
+        .animation(NexusLiquidMotion.morph(reduceMotion: reduceMotion), value: selected)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func controlColor(selected: Bool, destructive: Bool) -> Color {
+        if destructive { return .red }
+        if selected { return .white }
+        return reduceTransparency ? Color(white: 0.22) : Color.white.opacity(0.16)
+    }
+
+    private func copy(_ ru: String, _ en: String) -> String {
+        locale.language.languageCode?.identifier == "ru" ? ru : en
     }
 
     private var controlTransition: AnyTransition {
@@ -357,41 +352,6 @@ public struct NexusActiveCallView: View {
             return String(format: "%d:%02d:%02d", hours, minutes, seconds)
         }
         return String(format: "%02d:%02d", minutes, seconds)
-    }
-}
-
-private struct NexusConnectedCallActivity: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        if reduceMotion {
-            bars(phase: 1)
-        } else {
-            PhaseAnimator(Array(0..<4)) { phase in
-                bars(phase: phase)
-            } animation: { _ in
-                .easeInOut(duration: 0.34)
-            }
-        }
-    }
-
-    private func bars(phase: Int) -> some View {
-        HStack(alignment: .center, spacing: 2) {
-            ForEach(0..<4, id: \.self) { index in
-                Capsule()
-                    .fill(.white.opacity(0.78))
-                    .frame(width: 2.5, height: 11)
-                    .scaleEffect(
-                        y: NexusCallMotionPolicy.activityBarScale(
-                            index: index,
-                            phase: phase
-                        ),
-                        anchor: .center
-                    )
-            }
-        }
-        .frame(width: 18, height: 14)
-        .accessibilityHidden(true)
     }
 }
 

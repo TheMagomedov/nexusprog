@@ -717,6 +717,14 @@ public struct ProfileDataSnapshot: Equatable, Sendable {
     }
 }
 
+public struct ProfileDataClearResult: Equatable, Sendable {
+    public let clearedCategories: Set<ProfileDataCategory>
+    public let failedCategories: Set<ProfileDataCategory>
+    /// Delta of measured account-owned categories, not a claim about free
+    /// device storage or SQLite's physical file size. Nil means remeasurement failed.
+    public let measuredReduction: Int64?
+}
+
 public enum ProfileLoadPhase: Equatable, Sendable {
     case idle
     case loading

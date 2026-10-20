@@ -2,6 +2,7 @@ import Foundation
 import NexusCore
 import NexusDomain
 import NexusPersistence
+import NexusNetworking
 import Observation
 
 public enum MessagingLoadPhase: Equatable, Sendable {
@@ -72,6 +73,13 @@ public final class MessagingStore {
     public private(set) var hasMore = false
     public private(set) var isRefreshing = false
     public private(set) var isLoadingEarlier = false
+    public private(set) var isLoadingMessageWindow = false
+    public private(set) var loadedMessageWindow: MessagingMessageWindow?
+    public private(set) var loadedComposerMediaDraft: MessagingComposerMediaDraft?
+    public private(set) var isSavingComposerMediaDraft = false
+    public private(set) var isRestoringComposerMediaDraft = false
+    public private(set) var composerMediaDraftError: String?
+    public var supportsComposerMediaDraftPersistence: Bool { repository.supportsComposerMediaDraftPersistence }
     public private(set) var isPreparingSend = false
     public private(set) var isFlushingOutbox = false
     public private(set) var errorMessage: String?
@@ -83,6 +91,7 @@ public final class MessagingStore {
     public private(set) var searchQuery = ""
     public private(set) var pendingActionMessageIDs: Set<MessageID> = []
     public private(set) var forwardingMessage: Message?
+    public private(set) var forwardingMessages: [Message] = []
     public private(set) var forwardTargets: [MessagingForwardTarget] = []
     public private(set) var isLoadingForwardTargets = false
     public private(set) var isForwarding = false
@@ -110,11 +119,13 @@ public final class MessagingStore {
     public let sendPolicy: MessagingSendPolicy
     public let displaysSenderIdentity: Bool
     public let specialMedia: SpecialMediaStore?
+    @ObservationIgnored public var onDraftChanged: (@MainActor (String) -> Void)?
 
     public var draft = "" {
         didSet {
             guard draft != oldValue else { return }
             draftRevision &+= 1
+            if !isRevoked { onDraftChanged?(draft) }
             guard !isRevoked, draftHydrated else { return }
             scheduleDraftSave()
         }
@@ -175,8 +186,15 @@ public final class MessagingStore {
     @ObservationIgnored private var authoritativeRefreshGeneration: UUID?
     @ObservationIgnored private var earlierTask: Task<Void, Never>?
     @ObservationIgnored private var earlierGeneration = UUID()
+    @ObservationIgnored private var messageWindowGeneration = UUID()
+    @ObservationIgnored private var messageWindowTasks: [UUID: Task<Message?, Never>] = [:]
     @ObservationIgnored private var enqueueTask: Task<Void, Never>?
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var composerMediaDraftTail: Task<Void, Never>?
+    @ObservationIgnored private var composerMediaDraftTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var composerMediaDraftGeneration: UInt64 = 0
+    @ObservationIgnored private var composerMediaDraftTailID: UUID?
+    @ObservationIgnored let composerMediaPreviewAccess = ComposerMediaPreviewAccess()
     @ObservationIgnored private var outboxTask: Task<Void, Never>?
     @ObservationIgnored private var outboxRetryTask: Task<Void, Never>?
     @ObservationIgnored private var outboxGeneration = UUID()
@@ -194,8 +212,12 @@ public final class MessagingStore {
     @ObservationIgnored private var forwardTargetsTask: Task<Void, Never>?
     @ObservationIgnored private var forwardTargetsGeneration = UUID()
     @ObservationIgnored private var forwardTask: Task<Void, Never>?
+    @ObservationIgnored private var forwardClientIDs: [ClientMessageID: ClientMessageID] = [:]
+    @ObservationIgnored private var forwardClientTarget: ChatID?
     @ObservationIgnored private var actionTasks:
         [MessageID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var reactionIntents:
+        [MessageID: MessageReactionIntentQueue] = [:]
     @ObservationIgnored private var mediaTasks:
         [AssetID: Task<Void, Never>] = [:]
     @ObservationIgnored private var mediaRequestIDs: [AssetID: UUID] = [:]
@@ -261,8 +283,10 @@ public final class MessagingStore {
         bootstrapTask?.cancel()
         refreshTask?.cancel()
         earlierTask?.cancel()
+        for task in messageWindowTasks.values { task.cancel() }
         enqueueTask?.cancel()
         draftSaveTask?.cancel()
+        for task in composerMediaDraftTasks.values { task.cancel() }
         outboxTask?.cancel()
         outboxRetryTask?.cancel()
         searchTask?.cancel()
@@ -364,6 +388,9 @@ public final class MessagingStore {
         isPresentationActive = false
         refreshGeneration = UUID()
         earlierGeneration = UUID()
+        messageWindowGeneration = UUID()
+        for task in messageWindowTasks.values { task.cancel() }
+        isLoadingMessageWindow = false
         searchGeneration = UUID()
         readGeneration = UUID()
         forwardTargetsGeneration = UUID()
@@ -409,6 +436,8 @@ public final class MessagingStore {
             && bootstrapTask == nil
             && enqueueTask == nil
             && draftSaveTask == nil
+            && composerMediaDraftTasks.isEmpty
+            && messageWindowTasks.isEmpty
             && outboxTask == nil
             && outboxRetryTask == nil
             && !outboxNeedsRecovery
@@ -590,6 +619,66 @@ public final class MessagingStore {
             self.refreshTask = nil
         }
         return requestGeneration
+    }
+
+    /// Installs a bounded neighbourhood without replacing retained pages,
+    /// pending identities or existing pagination cursors. The caller explicitly
+    /// scrolls to the returned client ID; nil never means "jump to bottom".
+    public func loadMessageWindow(messageID: MessageID, before: Int = 40, after: Int = 40) async -> Message? {
+        guard !isRevoked, sendPolicy.hasVerifiedConversationContext,
+              sendPolicy != .secretRequiresE2EE else { return nil }
+        start()
+        let requestID = UUID()
+        messageWindowGeneration = requestID
+        for task in messageWindowTasks.values { task.cancel() }
+        isLoadingMessageWindow = true
+        let repository = repository
+        let bootstrap = bootstrapTask
+        let task = Task { @MainActor [weak self] () -> Message? in
+            defer {
+                if let self {
+                    self.messageWindowTasks.removeValue(forKey: requestID)
+                    if self.messageWindowGeneration == requestID { self.isLoadingMessageWindow = false }
+                }
+            }
+            await bootstrap?.value
+            guard !Task.isCancelled, let self, !self.isRevoked,
+                  self.messageWindowGeneration == requestID else { return nil }
+            if let existing = self.message(serverMessageID: messageID) {
+                return existing.deliveryState == .deleted ? nil : existing
+            }
+            do {
+                guard let window = try await repository.loadMessageWindow(messageID: messageID, before: max(0, min(100, before)), after: max(0, min(100, after))) else {
+                    guard !Task.isCancelled, !self.isRevoked, self.messageWindowGeneration == requestID else { return nil }
+                    self.operationMessage = "Сообщение недоступно или ещё не сохранено на устройстве"
+                    return nil
+                }
+                guard !Task.isCancelled, !self.isRevoked,
+                      self.messageWindowGeneration == requestID,
+                      window.targetMessageID == messageID,
+                      window.messages.count <= 201,
+                      window.messages.contains(where: { $0.messageID == messageID && $0.deliveryState != .deleted }) else { return nil }
+                if let context = repository.messagingContext {
+                    guard window.messages.allSatisfy({ $0.accountID == context.accountID && $0.chatID == context.chatID }) else { return nil }
+                }
+                self.installMessages(self.messages + window.messages + self.transientAttachmentMessages())
+                self.applyRemoteActions(window.actions, replacing: false)
+                self.loadedMessageWindow = window
+                self.updateContentPhase()
+                guard let target = self.message(serverMessageID: messageID), target.deliveryState != .deleted else { return nil }
+                return target
+            } catch {
+                guard !Task.isCancelled, !self.isRevoked, self.messageWindowGeneration == requestID else { return nil }
+                self.errorMessage = Self.copy(for: error)
+                return nil
+            }
+        }
+        messageWindowTasks[requestID] = task
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
     public func loadEarlier() {
@@ -1031,6 +1120,11 @@ public final class MessagingStore {
         return true
     }
 
+    public func canUpdateReaction(to message: Message) -> Bool {
+        guard canReact(to: message), let id = message.messageID else { return false }
+        return !pendingActionMessageIDs.contains(id) || reactionIntents[id] != nil
+    }
+
     public func reactions(for message: Message) -> [MessageReaction] {
         guard let id = message.messageID else { return [] }
         return messageActions[id]?.reactions ?? []
@@ -1110,11 +1204,21 @@ public final class MessagingStore {
     }
 
     public func beginForward(_ message: Message) {
-        guard !isRevoked, canForward(message), !isForwarding else { return }
+        beginForward([message])
+    }
+
+    public func beginForward(_ selection: [Message]) {
+        guard !isRevoked, !selection.isEmpty, selection.count <= 100,
+              selection.allSatisfy({ canForward($0) }), !isForwarding,
+              let message = selection.first else { return }
         forwardTargetsTask?.cancel()
         let requestID = UUID()
         forwardTargetsGeneration = requestID
         forwardingMessage = message
+        var selectedIDs: Set<ClientMessageID> = []
+        forwardingMessages = selection.filter { selectedIDs.insert($0.clientMessageID).inserted }
+        forwardClientIDs = [:]
+        forwardClientTarget = nil
         forwardTargets = []
         forwardSearchQuery = ""
         isLoadingForwardTargets = true
@@ -1147,54 +1251,74 @@ public final class MessagingStore {
     }
 
     public func reloadForwardTargets() {
-        guard !isRevoked, let message = forwardingMessage,
+        guard !isRevoked, !forwardingMessages.isEmpty,
               !isLoadingForwardTargets
         else {
             return
         }
-        beginForward(message)
+        let identifiers = forwardClientIDs
+        let target = forwardClientTarget
+        beginForward(forwardingMessages)
+        forwardClientIDs = identifiers
+        forwardClientTarget = target
     }
 
     public func cancelForward() {
+        guard !isForwarding else { return }
         forwardTargetsGeneration = UUID()
         forwardTargetsTask?.cancel()
         forwardTargetsTask = nil
         if !isForwarding { forwardTask?.cancel() }
         forwardingMessage = nil
+        forwardingMessages = []
+        forwardClientIDs = [:]
+        forwardClientTarget = nil
         forwardTargets = []
         forwardSearchQuery = ""
         isLoadingForwardTargets = false
     }
 
     public func forward(to target: MessagingForwardTarget) {
-        guard !isRevoked,
-              let message = forwardingMessage,
-              !isForwarding,
-              MessageActionPolicy.canForward(
-                  message,
-                  metadata: actionMetadata(for: message),
-                  context: repository.messagingContext,
-                  to: target
-              )
-        else { return }
-        let metadata = actionMetadata(for: message)
-        let clientMessageID = ClientMessageID(UUID().uuidString.lowercased())
+        guard !isRevoked, !forwardingMessages.isEmpty, !isForwarding else { return }
+        for message in forwardingMessages {
+            guard MessageActionPolicy.canForward(
+                message, metadata: actionMetadata(for: message),
+                context: repository.messagingContext, to: target
+            ) else { return }
+        }
+        if forwardClientTarget != target.chatID {
+            forwardClientIDs = [:]
+            forwardClientTarget = target.chatID
+        }
+        var batch: [(Message, MessageActionMetadata, ClientMessageID)] = []
+        for message in forwardingMessages {
+            let clientID = forwardClientIDs[message.clientMessageID]
+                ?? ClientMessageID(UUID().uuidString.lowercased())
+            forwardClientIDs[message.clientMessageID] = clientID
+            batch.append((message, actionMetadata(for: message), clientID))
+        }
         isForwarding = true
         errorMessage = nil
         let repository = repository
         forwardTask = Task { [weak self] in
             do {
-                _ = try await repository.forwardMessage(
-                    message,
-                    metadata: metadata,
-                    to: target,
-                    clientMessageID: clientMessageID
-                )
+                for (message, metadata, clientMessageID) in batch {
+                    try Task.checkCancellation()
+                    _ = try await repository.forwardMessage(message, metadata: metadata,
+                                                            to: target, clientMessageID: clientMessageID)
+                    guard !Task.isCancelled, let self, !self.isRevoked else { return }
+                    self.forwardingMessages.removeAll { $0.clientMessageID == message.clientMessageID }
+                    self.forwardingMessage = self.forwardingMessages.first
+                }
                 guard !Task.isCancelled, let self else { return }
-                self.operationMessage = "Сообщение переслано в «\(target.title)»"
+                self.operationMessage = batch.count == 1
+                    ? "Сообщение переслано в «\(target.title)»"
+                    : "Переслано сообщений: \(batch.count) · \(target.title)"
                 self.forwardingMessage = nil
                 self.forwardTargets = []
                 self.forwardSearchQuery = ""
+                self.forwardClientIDs = [:]
+                self.forwardClientTarget = nil
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 self.errorMessage = Self.copy(for: error)
@@ -1295,39 +1419,47 @@ public final class MessagingStore {
     }
 
     public func toggleReaction(_ emoji: String, on message: Message) {
-        guard !isRevoked, canReact(to: message),
-              let messageID = message.messageID,
-              actionTasks[messageID] == nil
+        guard !isRevoked, canUpdateReaction(to: message),
+              let messageID = message.messageID
         else { return }
         let emoji = emoji.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !emoji.isEmpty else { return }
-        let original = messageActions[messageID] ?? MessageActionMetadata()
-        let remove = original.reactions.contains {
-            $0.emoji == emoji && $0.isMine
-        }
-        var optimistic = original
-        optimistic.reactions = Self.optimisticReactions(
-            original.reactions,
-            emoji: emoji,
-            remove: remove
-        )
-        messageActions[messageID] = optimistic
+        guard !emoji.isEmpty, emoji.utf8.count <= 128 else { return }
+        var queue = reactionIntents[messageID]
+            ?? MessageReactionIntentQueue(confirmed: reactions(for: message))
+        queue.toggle(emoji)
+        reactionIntents[messageID] = queue
+        var metadata = messageActions[messageID] ?? MessageActionMetadata()
+        metadata.reactions = queue.presentation
+        messageActions[messageID] = metadata
+        guard actionTasks[messageID] == nil else { return }
         beginAction(messageID)
         let repository = repository
-        let task = Task { [weak self] in
-            do {
-                try await repository.setReaction(
-                    on: message,
-                    emoji: emoji,
-                    remove: remove
-                )
-            } catch {
-                guard !Task.isCancelled, let self else { return }
-                if self.messageActions[messageID] == optimistic {
-                    self.messageActions[messageID] = original
+        let task: Task<Void, Never> = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, !self.isRevoked,
+                      var current = self.reactionIntents[messageID]
+                else { return }
+                let request = current.next()
+                self.reactionIntents[messageID] = current
+                guard let request else { break }
+                var succeeded = false
+                do {
+                    try await repository.setReaction(on: message, emoji: request.emoji,
+                                                     remove: !request.selected)
+                    succeeded = true
+                } catch {
+                    guard !Task.isCancelled, !self.isRevoked else { return }
+                    self.errorMessage = Self.copy(for: error)
                 }
-                self.errorMessage = Self.copy(for: error)
+                guard !Task.isCancelled, !self.isRevoked,
+                      var latest = self.reactionIntents[messageID] else { return }
+                latest.complete(request, succeeded: succeeded)
+                self.reactionIntents[messageID] = latest
+                var updated = self.messageActions[messageID] ?? MessageActionMetadata()
+                updated.reactions = latest.presentation
+                self.messageActions[messageID] = updated
             }
+            self?.reactionIntents[messageID] = nil
             self?.finishAction(messageID)
         }
         actionTasks[messageID] = task
@@ -1675,6 +1807,54 @@ public final class MessagingStore {
         }
     }
 
+    func resolvePlaylistAudio(_ item: NexusAudioPlaybackItem) async throws -> NexusAudioPlaybackResolution {
+        guard !isRevoked,
+              let source = message(clientMessageID: item.destination.clientMessageID),
+              source.accountID == item.destination.accountID, source.chatID == item.destination.chatID,
+              case let .media(_, attachments) = source.content,
+              let attachment = attachments.first(where: { $0.assetID == item.assetID }),
+              attachment.kind == .voice, !attachment.isProtected, !attachment.isViewOnce,
+              attachment.documentRevision == item.documentRevision else { throw NexusError.forbidden }
+        let resolution = try await repository.resolveOrdinaryMediaResource(
+            attachment, message: source, preferThumbnail: false, forceRefresh: false
+        )
+        try Task.checkCancellation()
+        guard !isRevoked, installPersistedMediaResolution(resolution, sourceMessage: source, assetID: attachment.assetID)
+        else { throw NexusError.cancelled }
+        let expectedAttachment: MediaAttachment
+        if let persisted = resolution.persistedMessage,
+           case let .media(_, updatedAttachments) = persisted.content,
+           let updated = updatedAttachments.first(where: { $0.assetID == attachment.assetID }) {
+            expectedAttachment = updated
+        } else {
+            expectedAttachment = attachment
+        }
+        // Resolution may legitimately refresh a document, but an unrelated
+        // newer revision/permission change must win at either suspension.
+        @MainActor func stillOwnsResource() -> Bool {
+            guard !isRevoked, let current = message(clientMessageID: source.clientMessageID),
+                  current.accountID == source.accountID, current.chatID == source.chatID,
+                  case let .media(_, currentAttachments) = current.content else { return false }
+            return currentAttachments.contains {
+                $0 == expectedAttachment && $0.kind == .voice && !$0.isProtected && !$0.isViewOnce
+            }
+        }
+        guard stillOwnsResource() else { throw NexusError.cancelled }
+        let url = try await NexusPlaybackResourceResolver.shared.playbackURL(for: resolution.url)
+        try Task.checkCancellation()
+        guard stillOwnsResource(), let current = message(clientMessageID: source.clientMessageID)
+        else { throw NexusError.cancelled }
+        let canonical = NexusAudioPlaybackItem(
+            destination: .init(accountID: current.accountID, chatID: current.chatID,
+                               messageID: current.messageID, clientMessageID: current.clientMessageID,
+                               chatTitle: item.destination.chatTitle),
+            assetID: expectedAttachment.assetID, documentRevision: expectedAttachment.documentRevision,
+            title: current.senderDisplayName ?? item.title, isVoice: true,
+            durationSeconds: expectedAttachment.duration.map { Double($0.components.seconds) } ?? item.durationSeconds
+        )
+        return NexusAudioPlaybackResolution(item: canonical, url: url)
+    }
+
     /// AVFoundation/AsyncImage failures get one automatic forced refresh.
     /// Further retries are explicit user actions, preventing retry loops.
     public func mediaPlaybackFailed(_ attachment: MediaAttachment) {
@@ -1919,6 +2099,119 @@ public final class MessagingStore {
         }
     }
 
+    /// Durable composer work outlives presentation; it is joined before account
+    /// purge, and never revives a revoked or replaced selection on completion.
+    public func restoreComposerMediaDraft(
+        completion: (@MainActor (MessagingComposerMediaDraft?) -> Void)? = nil
+    ) {
+        guard !isRevoked, sendPolicy.allowsPlaintext,
+              supportsComposerMediaDraftPersistence else { return }
+        queueComposerMediaDraftOperation(.load, completion: completion)
+    }
+
+    public func persistComposerMediaDraft(
+        _ attachments: [MessagingFileAttachmentDraft], id: UUID,
+        completion: (@MainActor (MessagingComposerMediaDraft?) -> Void)? = nil
+    ) {
+        guard !isRevoked, sendPolicy.allowsPlaintext,
+              supportsComposerMediaDraftPersistence else { return }
+        guard !attachments.isEmpty else {
+            clearComposerMediaDraft(id: id)
+            return
+        }
+        queueComposerMediaDraftOperation(.save(attachments, id), completion: completion)
+    }
+
+    public func clearComposerMediaDraft(
+        id: UUID?, completion: (@MainActor (Bool) -> Void)? = nil
+    ) {
+        guard !isRevoked, supportsComposerMediaDraftPersistence else { return }
+        queueComposerMediaDraftOperation(.clear(id), clearCompletion: completion)
+    }
+
+    /// Send may wait for the latest save without racing a newer queued edit.
+    public func awaitComposerMediaDraftPersistence() async -> Bool {
+        while let tail = composerMediaDraftTail {
+            await tail.value
+            guard !Task.isCancelled, !isRevoked else { return false }
+        }
+        return !isRevoked && composerMediaDraftError == nil
+    }
+
+    private enum ComposerMediaDraftOperation {
+        case load
+        case save([MessagingFileAttachmentDraft], UUID)
+        case clear(UUID?)
+    }
+
+    private func queueComposerMediaDraftOperation(
+        _ operation: ComposerMediaDraftOperation,
+        completion: (@MainActor (MessagingComposerMediaDraft?) -> Void)? = nil,
+        clearCompletion: (@MainActor (Bool) -> Void)? = nil
+    ) {
+        composerMediaDraftGeneration &+= 1
+        let expectedGeneration = composerMediaDraftGeneration
+        let requestID = UUID()
+        let previous = composerMediaDraftTail
+        let repository = repository
+        let lease: AttachmentDraftFileLease?
+        if case let .save(files, _) = operation {
+            // Acquired synchronously before the caller can discard/close UI.
+            lease = AttachmentDraftFileLease(files.map(\.localFileURL))
+        } else { lease = nil }
+        isRestoringComposerMediaDraft = { if case .load = operation { true } else { false } }()
+        isSavingComposerMediaDraft = !isRestoringComposerMediaDraft
+        composerMediaDraftError = nil
+        let task = Task<Void, Never> { @MainActor [weak self, lease] in
+            defer {
+                withExtendedLifetime(lease) {}
+                if let self {
+                    self.composerMediaDraftTasks.removeValue(forKey: requestID)
+                    if self.composerMediaDraftTailID == requestID {
+                        self.composerMediaDraftTailID = nil
+                        self.composerMediaDraftTail = nil
+                        self.isSavingComposerMediaDraft = false
+                        self.isRestoringComposerMediaDraft = false
+                    }
+                }
+            }
+            await previous?.value
+            guard !Task.isCancelled, let self, !self.isRevoked else { return }
+            do {
+                let result: MessagingComposerMediaDraft?
+                switch operation {
+                case .load:
+                    result = try await repository.loadComposerMediaDraft()
+                case let .save(files, id):
+                    result = try await repository.saveComposerMediaDraft(files, id: id)
+                case let .clear(id):
+                    try await repository.clearComposerMediaDraft(id: id)
+                    // A mismatching expected ID intentionally leaves a newer
+                    // selection intact, including after store restoration.
+                    result = try await repository.loadComposerMediaDraft()
+                }
+                guard !Task.isCancelled, !self.isRevoked,
+                      self.composerMediaDraftGeneration == expectedGeneration else { return }
+                self.loadedComposerMediaDraft = result
+                self.composerMediaPreviewAccess.replace(with: result)
+                self.composerMediaDraftError = nil
+                completion?(result)
+                clearCompletion?(true)
+            } catch {
+                guard !Task.isCancelled, !self.isRevoked,
+                      self.composerMediaDraftGeneration == expectedGeneration else { return }
+                let message = Self.copy(for: error)
+                self.composerMediaDraftError = message
+                self.errorMessage = message
+                completion?(nil)
+                clearCompletion?(false)
+            }
+        }
+        composerMediaDraftTasks[requestID] = task
+        composerMediaDraftTailID = requestID
+        composerMediaDraftTail = task
+    }
+
     public func persistDraftNow() {
         guard !isRevoked, draftHydrated else { return }
         draftSaveTask?.cancel()
@@ -1940,6 +2233,7 @@ public final class MessagingStore {
     public func revoke() {
         guard !isRevoked else { return }
         isRevoked = true
+        composerMediaPreviewAccess.revoke()
         isPresentationActive = false
         draftHydrated = false
         cancelAllTasks()
@@ -1956,6 +2250,10 @@ public final class MessagingStore {
             draftSaveTask, outboxTask, outboxRetryTask, searchTask, readTask, readRetryTask,
             forwardTargetsTask, forwardTask, senderDirectoryTask,
         ].compactMap { $0 }
+        tasks.append(contentsOf: messageWindowTasks.values.map { task in
+            Task { _ = await task.value }
+        })
+        tasks.append(contentsOf: composerMediaDraftTasks.values)
         tasks.append(contentsOf: actionTasks.values)
         tasks.append(contentsOf: mediaTasks.values)
         tasks.append(contentsOf: posterTasks.values)
@@ -1972,6 +2270,17 @@ public final class MessagingStore {
     }
 
     public func cancelAllTasks() {
+        messageWindowGeneration = UUID()
+        for task in messageWindowTasks.values { task.cancel() }
+        isLoadingMessageWindow = false
+        loadedMessageWindow = nil
+        composerMediaDraftGeneration &+= 1
+        for task in composerMediaDraftTasks.values { task.cancel() }
+        loadedComposerMediaDraft = nil
+        composerMediaPreviewAccess.clear()
+        isSavingComposerMediaDraft = false
+        isRestoringComposerMediaDraft = false
+        composerMediaDraftError = nil
         outboxGeneration = UUID()
         refreshGeneration = UUID()
         earlierGeneration = UUID()
@@ -2009,6 +2318,7 @@ public final class MessagingStore {
         for task in documentTasks.values { task.cancel() }
         for task in shareTasks.values { task.cancel() }
         actionTasks.removeAll()
+        reactionIntents.removeAll()
         mediaTasks.removeAll()
         posterTasks.removeAll()
         documentTasks.removeAll()
@@ -2042,6 +2352,9 @@ public final class MessagingStore {
         isFlushingOutbox = false
         isSearching = false
         forwardingMessage = nil
+        forwardingMessages = []
+        forwardClientIDs = [:]
+        forwardClientTarget = nil
         forwardTargets = []
         isLoadingForwardTargets = false
         isForwarding = false

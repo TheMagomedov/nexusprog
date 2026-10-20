@@ -582,6 +582,8 @@ public enum MessageDeletionScope: Equatable, Sendable {
 }
 
 public protocol MessagingRemoteAPIProtocol: Sendable {
+    func fetchMessageWindow(context: MessagingContext, messageID: MessageID, before: Int, after: Int) async throws -> MessagingMessageWindow?
+
     func fetchMessages(
         context: MessagingContext,
         before: PageCursor?,
@@ -703,6 +705,8 @@ public protocol MessagingRemoteAPIProtocol: Sendable {
 }
 
 public extension MessagingRemoteAPIProtocol {
+    func fetchMessageWindow(context: MessagingContext, messageID: MessageID, before: Int, after: Int) async throws -> MessagingMessageWindow? { nil }
+
     func fetchTimeline(
         context: MessagingContext,
         before: PageCursor?,
@@ -921,6 +925,13 @@ public enum MessageSubmissionResult: Equatable, Sendable {
 }
 
 public protocol MessagingRepositoryProtocol: Sendable {
+    func loadMessageWindow(messageID: MessageID, before: Int, after: Int) async throws -> MessagingMessageWindow?
+
+    var supportsComposerMediaDraftPersistence: Bool { get }
+    func loadComposerMediaDraft() async throws -> MessagingComposerMediaDraft?
+    func saveComposerMediaDraft(_ attachments: [MessagingFileAttachmentDraft], id: UUID) async throws -> MessagingComposerMediaDraft
+    func clearComposerMediaDraft(id: UUID?) async throws
+
     var messagingContext: MessagingContext? { get }
     func recoverOutbox(dueAt: Date, limit: Int) async throws -> MessagingOutboxRecovery
     func outboxRetryState(for clientMessageID: ClientMessageID) async throws
@@ -1016,6 +1027,15 @@ public protocol MessagingRepositoryProtocol: Sendable {
 }
 
 public extension MessagingRepositoryProtocol {
+    func loadMessageWindow(messageID: MessageID, before: Int, after: Int) async throws -> MessagingMessageWindow? { nil }
+
+    var supportsComposerMediaDraftPersistence: Bool { false }
+    func loadComposerMediaDraft() async throws -> MessagingComposerMediaDraft? { nil }
+    func saveComposerMediaDraft(_ attachments: [MessagingFileAttachmentDraft], id: UUID) async throws -> MessagingComposerMediaDraft {
+        throw NexusError.invariantViolation("Сохранение медиа черновика не настроено")
+    }
+    func clearComposerMediaDraft(id: UUID?) async throws {}
+
     var messagingContext: MessagingContext? { nil }
     func recoverOutbox(dueAt: Date, limit: Int) async throws -> MessagingOutboxRecovery {
         MessagingOutboxRecovery(messages: [])

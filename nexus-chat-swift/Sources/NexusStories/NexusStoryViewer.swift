@@ -1445,7 +1445,7 @@ public struct NexusStoryViewer: View {
             )
             return
         }
-        guard let groupIndex = store.groups.firstIndex(where: {
+        guard let groupIndex = store.visibleGroups.firstIndex(where: {
             $0.id == group.id
         }), groupIndex > 0 else {
             progress = 0
@@ -1453,7 +1453,7 @@ public struct NexusStoryViewer: View {
             haptics.play(.selection)
             return
         }
-        let previousGroup = store.groups[groupIndex - 1]
+        let previousGroup = store.visibleGroups[groupIndex - 1]
         select(
             group: previousGroup,
             index: max(0, previousGroup.stories.count - 1),
@@ -1473,13 +1473,13 @@ public struct NexusStoryViewer: View {
             )
             return
         }
-        guard let groupIndex = store.groups.firstIndex(where: {
+        guard let groupIndex = store.visibleGroups.firstIndex(where: {
             $0.id == group.id
-        }), groupIndex + 1 < store.groups.count else {
+        }), groupIndex + 1 < store.visibleGroups.count else {
             dismiss()
             return
         }
-        let nextGroup = store.groups[groupIndex + 1]
+        let nextGroup = store.visibleGroups[groupIndex + 1]
         select(
             group: nextGroup,
             index: nextGroup.initialViewerIndex,

@@ -17,6 +17,7 @@ public enum NativeAccountPreferencePurger {
         "nexus.app-lock.biometrics.",
         "nexus.chatBackground.selection.v1.",
         "nexus.chatBackground.customRevision.v1.",
+        "nexus.stories.hidden.v1.",
     ]
 
     public static func purgeAccount(

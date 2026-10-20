@@ -238,14 +238,14 @@ struct ComposerAccessoryStateMachineTests {
     func attachmentActionsAreCapabilityBound() {
         #expect(ComposerAttachmentAction.available(
             in: .verifiedFoundation
-        ) == [.gallery, .document, .voice, .videoNote])
+        ) == [.gallery, .camera, .document, .voice, .videoNote])
 
         let restricted = MessagingCapabilityPolicy(
             enabled: [.text, .video, .document]
         )
         #expect(ComposerAttachmentAction.available(
             in: restricted
-        ) == [.gallery, .document])
+        ) == [.gallery, .camera, .document])
         #expect(
             NexusConversationAssets.darkWallpaper
                 == "ChatWallpaperDarkDefault"

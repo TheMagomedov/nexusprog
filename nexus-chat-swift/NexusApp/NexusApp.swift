@@ -615,28 +615,77 @@ private struct BootstrapProgressView: View {
 }
 
 private struct BootstrapFailureView: View {
+    @Environment(\.locale) private var locale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let message: String
     let retry: () -> Void
 
+    private var isRussian: Bool { locale.language.languageCode?.identifier == "ru" }
+    private var localizedMessage: String {
+        guard !isRussian,
+              message == "Не удалось безопасно запустить Nexus. Повторите попытку."
+        else { return message }
+        return "Nexus could not start safely. Please try again."
+    }
+
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            ContentUnavailableView {
-                Label(
-                    "Nexus не запустился",
-                    systemImage: "exclamationmark.shield.fill"
-                )
-            } description: {
-                Text(message)
-            } actions: {
-                Button("Повторить", action: retry)
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier("bootstrap-retry")
+            Group {
+                if reduceTransparency {
+                    Color(uiColor: .systemBackground)
+                } else {
+                    LinearGradient(
+                        colors: colorScheme == .dark
+                            ? [Color(uiColor: .secondarySystemBackground), Color(uiColor: .systemBackground)]
+                            : [Color(red: 0.93, green: 0.96, blue: 1), Color(red: 0.97, green: 0.98, blue: 0.99)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
             }
-            .foregroundStyle(.white)
-            .padding()
+            .ignoresSafeArea()
+
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 20) {
+                        Image(systemName: "exclamationmark.shield")
+                            .font(.system(size: 44, weight: .regular))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 96, height: 96)
+                            .background(Color.primary.opacity(0.05), in: Circle())
+                            .accessibilityHidden(true)
+                        Text(isRussian ? "Не удалось открыть Nexus" : "Nexus could not open")
+                            .font(.title2.bold())
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(localizedMessage)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(action: retry) {
+                            Text(isRussian ? "Повторить" : "Try again")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 54)
+                                .padding(.horizontal, 16)
+                                .background(Color.accentColor, in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 8)
+                        .accessibilityIdentifier("bootstrap-retry")
+                    }
+                    .frame(maxWidth: 410)
+                    .padding(24)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
-        .preferredColorScheme(.dark)
     }
 }
 

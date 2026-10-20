@@ -303,24 +303,24 @@ public struct NexusMessagePalette: Sendable {
 public enum NexusMessageMetrics {
     public static let maximumWidthFraction: CGFloat = 0.82
     public static let maximumBubbleWidth: CGFloat = 320
-    public static let screenEdgeInset: CGFloat = 9
+    public static let screenEdgeInset: CGFloat = 3
     public static let avatarDiameter: CGFloat = 36
     public static let avatarBubbleSpacing: CGFloat = 6
 
     public static let contentHorizontalPadding: CGFloat = 11
-    public static let contentVerticalPadding: CGFloat = 7
+    public static let contentVerticalPadding: CGFloat = 6
     public static let metadataSpacing: CGFloat = 6
 
-    public static let cornerRadius: CGFloat = 18
-    public static let connectedCornerRadius: CGFloat = 5
-    public static let tailWidth: CGFloat = 8
+    public static let cornerRadius: CGFloat = 16
+    public static let connectedCornerRadius: CGFloat = 8
+    public static let tailWidth: CGFloat = 6
     public static let tailHeight: CGFloat = 10
 
-    public static let sameGroupSpacing: CGFloat = 2
-    public static let differentGroupSpacing: CGFloat = 9
+    public static let sameGroupSpacing: CGFloat = 0
+    public static let differentGroupSpacing: CGFloat = 2 + 1 / 3
 
     public static let replyBarWidth: CGFloat = 3
-    public static let replyThumbnailSize: CGFloat = 40
+    public static let replyThumbnailSize: CGFloat = 32
     public static let reactionHeight: CGFloat = 26
     public static let reactionSpacing: CGFloat = 4
     public static let voiceControlSize: CGFloat = 40

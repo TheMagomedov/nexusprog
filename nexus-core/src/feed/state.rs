@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+use crate::limits::MAX_SNAPSHOT_BYTES;
 
 /// A single account/actor view. State becomes visible only after a successful
 /// validated mutation. Persistence adapters must commit a clone with CAS before

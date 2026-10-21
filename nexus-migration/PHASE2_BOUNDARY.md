@@ -1,5 +1,9 @@
 # Phase 2: isolated storage and Feed domain
 
+Historical P2 boundary. The additive [P3 extension](PHASE3_BOUNDARY.md) now permits
+the separate FFI workspace and two exact-hash navigation document updates. The
+original app checkpoint and dependency approval below remain unchanged.
+
 This phase adds an independent Rust implementation. It does not link Rust into the
 shipping Nexus client, replace any current Swift/native storage, or change the app
 or its appearance. The original client retains its existing licenses and notices.

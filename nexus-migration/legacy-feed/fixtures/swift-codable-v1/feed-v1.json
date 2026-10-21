@@ -1,0 +1,214 @@
+{
+  "accountID" : "synthetic-учётная-запись",
+  "commentDrafts" : {
+    "post-1" : {
+      "body" : "Keep unsent",
+      "id" : "5C930C86-80DC-48A9-BD03-4E8B801D4559",
+      "media" : [
+        {
+          "byteCount" : 16,
+          "height" : 2,
+          "id" : "A1D224EE-72EE-4693-B57F-D2BB9ED97696",
+          "kind" : "photo",
+          "relativePath" : "A1D224EE-72EE-4693-B57F-D2BB9ED97696.jpg",
+          "width" : 2
+        }
+      ],
+      "postID" : "post-1",
+      "replyToCommentID" : "comment-1"
+    }
+  },
+  "media" : [
+    {
+      "byteCount" : 16,
+      "height" : 2,
+      "id" : "A1D224EE-72EE-4693-B57F-D2BB9ED97696",
+      "kind" : "photo",
+      "relativePath" : "A1D224EE-72EE-4693-B57F-D2BB9ED97696.jpg",
+      "width" : 2
+    },
+    {
+      "byteCount" : 35,
+      "durationSeconds" : 1.25,
+      "height" : 0,
+      "id" : "A1D224EE-72EE-4693-B57F-D2BB9ED97697",
+      "kind" : "audio",
+      "mimeType" : "audio\/mp4",
+      "relativePath" : "A1D224EE-72EE-4693-B57F-D2BB9ED97697.m4a",
+      "waveform" : [
+        0.1,
+        0.2,
+        0.7
+      ],
+      "width" : 0
+    }
+  ],
+  "ownerID" : "synthetic-owner",
+  "posts" : [
+    {
+      "author" : {
+        "id" : "synthetic-owner",
+        "name" : "Synthetic owner",
+        "subtitle" : "Fixture"
+      },
+      "body" : "Synthetic Swift encoding",
+      "category" : "design",
+      "comments" : [
+        {
+          "author" : {
+            "id" : "synthetic-owner",
+            "name" : "Synthetic owner",
+            "subtitle" : "Fixture"
+          },
+          "body" : "Exact draft 🫶",
+          "createdAt" : 812345678.125,
+          "id" : "comment-1",
+          "media" : [
+
+          ],
+          "postID" : "post-1",
+          "reactions" : [
+
+          ],
+          "sticker" : "nexus-idea-v1",
+          "voice" : {
+            "duration" : 1.25,
+            "media" : {
+              "byteCount" : 35,
+              "durationSeconds" : 1.25,
+              "height" : 0,
+              "id" : "A1D224EE-72EE-4693-B57F-D2BB9ED97697",
+              "kind" : "audio",
+              "mimeType" : "audio\/mp4",
+              "relativePath" : "A1D224EE-72EE-4693-B57F-D2BB9ED97697.m4a",
+              "waveform" : [
+                0.1,
+                0.2,
+                0.7
+              ],
+              "width" : 0
+            },
+            "waveform" : [
+              0.1,
+              0.2,
+              0.7
+            ]
+          }
+        }
+      ],
+      "createdAt" : 812345677.0625,
+      "id" : "post-1",
+      "isCuratorPick" : false,
+      "isFollowingAuthor" : false,
+      "isFollowingCommunity" : false,
+      "isIllustrative" : false,
+      "isLiked" : true,
+      "isRemoved" : false,
+      "isSaved" : true,
+      "kind" : "text",
+      "likeCount" : 4,
+      "media" : [
+        {
+          "byteCount" : 16,
+          "height" : 2,
+          "id" : "A1D224EE-72EE-4693-B57F-D2BB9ED97696",
+          "kind" : "photo",
+          "relativePath" : "A1D224EE-72EE-4693-B57F-D2BB9ED97696.jpg",
+          "width" : 2
+        }
+      ],
+      "reactions" : [
+        {
+          "count" : 4,
+          "isSelected" : true,
+          "kind" : "heart"
+        }
+      ],
+      "tags" : [
+
+      ],
+      "title" : ""
+    }
+  ],
+  "schema" : 1,
+  "snapshot" : {
+    "audit" : [
+
+    ],
+    "collections" : [
+      {
+        "id" : "collection-1",
+        "name" : "Keep",
+        "postIDs" : [
+          "post-1"
+        ]
+      }
+    ],
+    "draft" : {
+      "body" : "",
+      "category" : "technology",
+      "id" : "3C930C86-80DC-48A9-BD03-4E8B801D4559",
+      "kind" : "poll",
+      "media" : [
+
+      ],
+      "poll" : {
+        "id" : "6C930C86-80DC-48A9-BD03-4E8B801D4559",
+        "options" : [
+          {
+            "id" : "1A098EFD-714E-443D-BEEF-E165B0B246EA",
+            "text" : "",
+            "voteCount" : 0
+          }
+        ],
+        "question" : ""
+      },
+      "tags" : [
+
+      ],
+      "title" : "Unfinished poll"
+    },
+    "preferences" : {
+      "blockedAuthorIDs" : [
+
+      ],
+      "commentScrollAnchors" : {
+        "post-1" : "comment-1"
+      },
+      "followedAuthorIDs" : [
+
+      ],
+      "followedCommunityIDs" : [
+
+      ],
+      "hiddenPostIDs" : [
+
+      ],
+      "interests" : [
+        "design"
+      ],
+      "modeScrollAnchors" : {
+        "forYou" : "feed-top",
+        "subscriptions" : "post-1"
+      },
+      "notInterestedPostIDs" : [
+
+      ],
+      "recentSearches" : [
+        "Draft"
+      ]
+    },
+    "reports" : [
+
+    ],
+    "roleGrants" : [
+      {
+        "assignment" : {
+          "role" : "editor"
+        },
+        "id" : "grant-1",
+        "userID" : "synthetic-owner"
+      }
+    ]
+  }
+}

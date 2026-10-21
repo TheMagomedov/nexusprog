@@ -456,6 +456,42 @@ fn snapshots_reject_invalid_keys_versions_and_size_without_overwrite() {
     assert!(store.snapshot(&account("a"), "feed", 1).unwrap().is_none());
 }
 
+#[test]
+fn snapshot_at_shared_limit_survives_reopen_and_oversized_update_keeps_old_value() {
+    let fixture = Fixture::new();
+    // The original storage ceiling was 50 MiB while Feed accepted 64 MiB.
+    // Exercise the exact domain/storage boundary, including the read guard.
+    let payload = vec![0x5a; MAX_SNAPSHOT_BYTES];
+    let mut store = fixture.open();
+    let version = store
+        .compare_and_swap_snapshot(&account("a"), "feed", None, 1, &payload)
+        .unwrap();
+    drop(store);
+    let mut store = fixture.open();
+    let saved = store.snapshot(&account("a"), "feed", 1).unwrap().unwrap();
+    assert_eq!(saved.version, version);
+    assert_eq!(saved.bytes, payload);
+    drop(saved);
+    assert!(matches!(
+        store.compare_and_swap_snapshot(
+            &account("a"),
+            "feed",
+            Some(version),
+            1,
+            &vec![0; MAX_SNAPSHOT_BYTES + 1]
+        ),
+        Err(Error::SnapshotTooLarge)
+    ));
+    drop(store);
+    let saved = fixture
+        .open()
+        .snapshot(&account("a"), "feed", 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.version, version);
+    assert_eq!(saved.bytes, payload);
+}
+
 fn bytes(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap()
 }

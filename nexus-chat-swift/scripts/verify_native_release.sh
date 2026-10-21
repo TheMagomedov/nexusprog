@@ -324,6 +324,11 @@ run_boundary_checks() {
     "nexus-chat-swift/scripts/tests/legacy_retirement_gate_tests.sh"
     "nexus-chat-swift/scripts/tests/rollout_release_gate_tests.sh"
     "nexus-chat-swift/Package.swift"
+    "telegram-integration/scripts/prepare_rust_feed.py"
+    "nexus-core/Cargo.toml"
+    "nexus-core/Cargo.lock"
+    "nexus-core-ffi/Cargo.toml"
+    "nexus-core-ffi/Cargo.lock"
     "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj"
     "nexus-chat-swift/Nexus.xcodeproj/xcshareddata/xcschemes/Nexus.xcscheme"
     "nexus-chat-swift/Nexus.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
@@ -392,7 +397,7 @@ run_boundary_checks() {
     "Legacy-retirement boundary mutation tests failed"
   verify_legacy_retirement_boundary "$repo_root" "$swift_root" || fail \
     "Retained Flutter source escaped its evidence-only boundary"
-  echo "Flutter source remains retained but cannot enter the release graph."
+  echo "Archived client source cannot enter the native release graph."
 
   verify_e2ee_release_gate
   verify_backend_0061_release_gate
@@ -636,6 +641,13 @@ run_swift_checks() {
     plutil -p "$swift_root/NexusApp/GoogleService-Info.plist" |
       sed -nE 's/^  "([^"]+)" =>.*/\1/p'
   )
+
+  log "Build the approved independent Rust Feed for SwiftPM and Apple targets"
+  require_command python3
+  require_command cargo
+  require_command rustup
+  python3 "$repo_root/telegram-integration/scripts/prepare_rust_feed.py" \
+    --platform all --swift-package
 
   local module_cache="${NEXUS_SWIFT_MODULE_CACHE:-$swift_root/.build/ci-module-cache}"
   local scratch_path="${NEXUS_SWIFT_SCRATCH_PATH:-$swift_root/.build/ci-scratch}"

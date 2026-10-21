@@ -1239,7 +1239,7 @@ fn json_error(error: serde_json::Error) -> FeedError {
 
 /// Validation-only pass. Keeping no scalar value avoids precision conversion;
 /// the second serde_json pass retains arbitrary-precision extension numbers.
-struct UniqueJson;
+pub(super) struct UniqueJson;
 impl<'de> Deserialize<'de> for UniqueJson {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct UniqueVisitor;

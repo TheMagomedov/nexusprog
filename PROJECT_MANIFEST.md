@@ -7,26 +7,31 @@ Release boundary: native iOS only
 ## Independent Rust migration — current development track
 
 The interface and behaviour at tag `nexus-pre-rust-20261020` remain the reference.
-The new core is additive and is not yet the storage engine of the active app.
+The production local Feed path now uses the independent Rust document domain
+and SQLite repository through the current Swift UI. The pre-integration checkpoint
+is `nexus-pre-feed-rust-20261021`. Final native/visual qualification is recorded
+separately in the dated P4 verification report, not inferred from host tests.
 
 | Area | Entry point | Current boundary |
 | --- | --- | --- |
 | Feature parity and roadmap | [`nexus-migration/README.md`](nexus-migration/README.md) | Catalogue, visual reference, explicit unfinished work |
-| Rust domain and storage | [`nexus-core/README.md`](nexus-core/README.md) | New SQLite database, Feed and text outbox; no implicit legacy migration |
-| Platform adapter | [`nexus-migration/swift-bridge/README.md`](nexus-migration/swift-bridge/README.md) | Isolated Swift → Rust verification, not shipping-app linkage |
-| Legacy Feed export | [`nexus-migration/legacy-feed/README.md`](nexus-migration/legacy-feed/README.md) | Read-only export and preflight, original data retained |
-| Developer commands | [`nexus-migration/DEVELOPMENT.md`](nexus-migration/DEVELOPMENT.md) | Checks, separate review simulator and repository inventory |
+| Production Feed domain/storage | [`nexus-migration/FEED_PORT_STATUS.md`](nexus-migration/FEED_PORT_STATUS.md) | Full local Feed commands, separate SQLite container, preserved source and recovery export |
+| Platform adapter | [`nexus-migration/swift-bridge/README.md`](nexus-migration/swift-bridge/README.md) | Current Swift UI → isolated C ABI → Rust; OS codecs and locale matching stay platform-owned |
+| Verification | [`nexus-migration/PHASE4_VERIFICATION.md`](nexus-migration/PHASE4_VERIFICATION.md) | Actual commands/results, remaining native/device/server checks |
+| Developer commands | [`nexus-migration/DEVELOPMENT.md`](nexus-migration/DEVELOPMENT.md) | Apple artifacts, canonical native build, checks and separate review simulator |
+| Dart archive | [`nexus-migration/DART_RETIREMENT_2026-10-21.md`](nexus-migration/DART_RETIREMENT_2026-10-21.md) | Authorized retirement scope, exact inventory and recovery tag |
 
-The source guard keeps the original client, native patches, resources, build
-inputs and licenses unchanged. The platform bridge has its own explicit review
-boundary; unsafe C buffer conversion is not allowed in the domain crate.
-Only the two repository navigation documents are reviewed exceptions among
-existing files. Generated caches/builds and private data remain ignored.
+The source guard preserves the original checkpoint and historical P2/P3 records.
+The exact P4 approval covers the production Feed adapter, native build integration
+and separately authorized Dart retirement. It is not a blanket exemption for
+views, unrelated app code, resources or dependencies. Unsafe C buffer conversion
+remains outside the domain crate. Generated caches, Apple archives/XCFrameworks,
+builds and private data remain ignored.
 
-The repository inventory found no proven disposable tracked source/assets to
-remove in this step. Existing historical snapshots are retained for parity and
-rollback evidence. A dry-run size inventory is available with
-`python3 nexus-migration/dev.py audit`; it performs no deletion.
+The old `LocalFeedRepository` is a comparison oracle in synthetic tests, not the
+active application writer. The normalized P2/P3 `FeedState` remains an experimental
+API; current user documents use `feed::document::DocumentState`. Chats, calls,
+settings, server sync and the remaining inherited UI are not claimed migrated.
 
 ## Active native client integration
 
@@ -79,32 +84,35 @@ Every canonical input listed above must be committed before CI/release
 verification; a merely present untracked file is not a reproducible release
 input.
 
-## Frozen and non-release paths
+## Historical and non-release material
 
-These paths are retained only as historical evidence or migration input and are
-not release sources:
+The historical Dart/Flutter paths (`nexus-chat-flutter/`, root `lib/`, `test/`,
+Android/iOS/web/desktop scaffolding and related tooling) are covered by the
+explicit user-authorized [retirement exception](nexus-migration/DART_RETIREMENT_2026-10-21.md).
+The archive tag and content-addressed inventory preserve recovery without keeping
+these sources in the active native build. The dated G7 readiness report remains
+unchanged as historical evidence; it is not rewritten to imply G7 passed.
 
-- `nexus-chat-flutter/`
-- root-level `lib/` and `test/` Dart prototypes
-- root-level legacy architecture notes under `docs/`
-- `backend-contract-20260715/`, except when reproducing a dated release
-
-Do not build, publish, feature-develop, dependency-refresh, or copy secrets into
-these paths. Do not silently delete them. Changes require the exception process
-defined in
-[`nexus-chat-swift/Docs/LEGACY_FREEZE_POLICY.md`](nexus-chat-swift/Docs/LEGACY_FREEZE_POLICY.md).
-The content-addressed, point-in-time retirement decision is recorded in
-[`FLUTTER_RETIREMENT_READINESS_2026-08-10.md`](nexus-chat-swift/Docs/Migration/FLUTTER_RETIREMENT_READINESS_2026-08-10.md).
-It is currently **BLOCKED**: source must remain until migration, rollback,
-retention and post-GA Gate G7 evidence is approved.
+Native compatibility readers for previously deployed data remain protected.
+Historical architecture notes, backend contract snapshots, visual references,
+licenses and required provenance are separate from the Dart deletion scope.
+They are not build or publication targets and are not removed merely for size.
+The older [freeze policy](nexus-chat-swift/Docs/LEGACY_FREEZE_POLICY.md) and
+[dated readiness report](nexus-chat-swift/Docs/Migration/FLUTTER_RETIREMENT_READINESS_2026-08-10.md)
+remain available alongside the newer explicit exception.
 
 ## Verification contract
 
-From the repository root:
+From the repository root, prepare the generated Rust binary dependency first:
 
 ```sh
+python3 telegram-integration/scripts/prepare_rust_feed.py --platform all --swift-package
 nexus-chat-swift/scripts/verify_native_release.sh
 ```
+
+The canonical active native build remains
+`python3 telegram-integration/scripts/nexus_telegram.py build`. The Swift-package
+verifier and active Bazel application build are distinct checks.
 
 Before the first commit that introduces newly created canonical inputs, a local
 developer may run the same checks explicitly with
@@ -164,7 +172,8 @@ no sign-in override and no app extensions. This authorizes an offline TestFlight
 preview, not qualification of a connected production release. The existing
 simulator launcher and ordinary Release entry remain separate.
 
-Repository cleanup removes only the byte-identical July 15 `extracted/` copy
-(the original ZIP and normalized snapshot remain) and machine-local agent
-settings. Historical clients, contract snapshots, design evidence and required
-licenses stay preserved.
+The earlier cleanup removed the byte-identical July 15 `extracted/` copy while
+retaining its original ZIP and normalized snapshot. The separately authorized
+October 21 Dart retirement has its own inventory and recovery tag. Native source,
+contract snapshots, design evidence, compatibility readers and required licenses
+remain outside that deletion scope.

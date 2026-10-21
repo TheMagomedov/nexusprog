@@ -9,6 +9,10 @@ on:
       - "backend-contract-20260718/normalized/**"
       - "backend-contract-20260812/normalized/**"
       - "nexus-chat-swift/**"
+      - "nexus-core/**"
+      - "nexus-core-ffi/**"
+      - "nexus-migration/**"
+      - "telegram-integration/scripts/prepare_rust_feed.py"
   # Required checks must report a terminal status for every PR and merge-queue
   # candidate. A paths filter here can leave a required check pending forever.
   pull_request:
@@ -46,16 +50,28 @@ jobs:
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      RUSTUP_TOOLCHAIN: 1.97.0
     steps:
       - name: Check out repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Record Xcode toolchain
         run: |
           xcodebuild -version
           swift --version
+
+      - name: Install pinned Rust Feed toolchain and Apple targets
+        run: rustup toolchain install 1.97.0 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - name: Approve and fetch the exact Feed dependency graph
+        run: |
+          python3 nexus-migration/check_boundary.py --pre-fetch
+          cargo +1.97.0 fetch --manifest-path nexus-core/Cargo.toml --locked
+          cargo +1.97.0 fetch --manifest-path nexus-core-ffi/Cargo.toml --locked
+          python3 nexus-migration/check_boundary.py
 
       - name: Verify Swift package
         run: bash nexus-chat-swift/scripts/verify_native_release.sh --scope swift

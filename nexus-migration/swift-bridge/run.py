@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run only the standalone Swift/Rust probe on synthetic host data."""
+"""Build and run the production Feed contract and bridge on synthetic host data."""
 import argparse
 import os
 import platform
@@ -14,7 +14,7 @@ ROOT = HERE.parent.parent
 
 def run(args: list[str]) -> None:
     environment = os.environ.copy()
-    environment["MACOSX_DEPLOYMENT_TARGET"] = "13.0"
+    environment["MACOSX_DEPLOYMENT_TARGET"] = "14.0"
     environment["IPHONEOS_DEPLOYMENT_TARGET"] = "17.0"
     subprocess.run(args, cwd=ROOT, check=True, env=environment)
 
@@ -23,7 +23,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apple-targets", action="store_true", help="Also compile device/simulator static libraries; does not launch or change the app")
     options = parser.parse_args()
-    manifest = str(ROOT / "nexus-core-ffi/Cargo.toml")
     target_directory = ROOT / "nexus-core-ffi/target"
     # CARGO_TARGET_DIR is deliberately not inferred: all build output and the
     # exact linked artifact must agree even when invoked from a configured shell.
@@ -35,16 +34,21 @@ def main() -> None:
     if architecture not in ("arm64", "x86_64"):
         raise SystemExit("Unsupported host architecture")
     host_target = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}[architecture]
-    run(["cargo", "+1.97.0", "build", "--manifest-path", manifest, "--locked", "--offline", "--release",
-         "--target", host_target, "--target-dir", str(target_directory)])
-    swift_target = f"{architecture}-apple-macosx13.0"
+    run(["python3", str(ROOT / "telegram-integration/scripts/prepare_rust_feed.py"),
+         "--platform", "all" if options.apple_targets else "host"])
+    isolated_archives = target_directory / "apple-feed"
+    feed_sources = [str(ROOT / "nexus-chat-swift/Sources/NexusFeed" / name) for name in (
+        "FeedCoreModels.swift", "FeedModels.swift", "FeedRepository.swift",
+        "RustFeedTransport.swift", "RustFeedMediaInspection.swift", "RustFeedRepository.swift",
+    )]
+    swift_target = f"{architecture}-apple-macosx14.0"
     with tempfile.TemporaryDirectory(prefix="nexus-swift-rust-") as temporary:
         directory = Path(temporary)
         executable = directory / "bridge-smoke"
         run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
              "-D", "NEXUS_BRIDGE_TESTING", "-parse-as-library", "-I", str(HERE / "include"),
              str(HERE / "NexusRustBridge.swift"), str(HERE / "BridgeSmoke.swift"),
-             str(target_directory / host_target / "release/libnexus_core_ffi.a"), "-o", str(executable)])
+             str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
         run([str(executable), str(directory)])
         # The only fixture writer operates after the adapter has closed its own
         # freshly created synthetic database. No app or user path is accepted.
@@ -58,20 +62,28 @@ def main() -> None:
         # Verify the production adapter separately without test-only scheduling.
         run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
              "-typecheck", "-I", str(HERE / "include"), str(HERE / "NexusRustBridge.swift")])
+    with tempfile.TemporaryDirectory(prefix="nexus-feed-contract-") as temporary:
+        executable = Path(temporary) / "feed-parity"
+        collision = Path(temporary) / "sqlite-collision.o"
+        run(["xcrun", "clang", "-target", swift_target, "-Wall", "-Werror", "-c", str(HERE / "SQLiteCollision.c"), "-o", str(collision)])
+        run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+             "-D", "NEXUS_RUST_FEED", "-parse-as-library", "-I", str(HERE / "include"),
+             *feed_sources, str(ROOT / "nexus-chat-swift/Sources/NexusFeed/LocalFeedRepository.swift"),
+             str(HERE / "FeedParity.swift"), str(isolated_archives / host_target / "libnexus_core_ffi.a"), str(collision),
+             "-o", str(executable)])
+        run([str(executable)])
     if options.apple_targets:
         for target, sdk, swift_target in (
             ("aarch64-apple-ios", "iphoneos", "arm64-apple-ios17.0"),
             ("aarch64-apple-ios-sim", "iphonesimulator", "arm64-apple-ios17.0-simulator"),
         ):
-            run(["cargo", "+1.97.0", "build", "--manifest-path", manifest, "--locked", "--offline", "--release",
-                 "--target", target, "--target-dir", str(target_directory)])
             sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
             with tempfile.TemporaryDirectory(prefix="nexus-apple-bridge-link-") as output:
                 run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
                      "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
                      "-emit-library", "-parse-as-library", "-I", str(HERE / "include"),
-                     str(HERE / "NexusRustBridge.swift"),
-                     str(target_directory / target / "release/libnexus_core_ffi.a"),
+                     str(HERE / "NexusRustBridge.swift"), *feed_sources, "-D", "NEXUS_RUST_FEED",
+                     str(isolated_archives / target / "libnexus_core_ffi.a"),
                      "-o", str(Path(output) / "libNexusBridgeProbe.dylib")])
 
 

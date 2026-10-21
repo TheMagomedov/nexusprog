@@ -215,6 +215,7 @@ def build(args):
             import shlex
             print(shlex.join(command))
             return
+        run([sys.executable, INTEGRATION / "scripts/prepare_rust_feed.py", "--platform", "simulator"], cwd=ROOT)
         print("Building actual Telegram sources with the Nexus bridge (Debug simulator).")
         log_path = LOCAL / "build.log"
         with log_path.open("w") as log:

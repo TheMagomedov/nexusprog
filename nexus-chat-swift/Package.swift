@@ -160,8 +160,10 @@ let package = Package(
         ),
         .target(
             name: "NexusFeed",
-            dependencies: ["NexusDesignSystem"]
+            dependencies: ["NexusDesignSystem", "NexusRustC"],
+            swiftSettings: [.define("NEXUS_RUST_FEED")]
         ),
+        .binaryTarget(name: "NexusRustC", path: "Vendor/NexusRustC.xcframework"),
         .testTarget(name: "NexusFeedTests", dependencies: ["NexusFeed"]),
         .testTarget(name: "NexusCoreTests", dependencies: ["NexusCore"]),
         .testTarget(name: "NexusDomainTests", dependencies: ["NexusDomain"]),

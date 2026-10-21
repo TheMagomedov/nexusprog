@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
-description = "Isolated C boundary for the independent Nexus core; not linked into the app"
+description = "Bounded C ABI for the Nexus local Feed and storage engine"
 
 [dependencies]
 nexus-core = { path = "../nexus-core" }

@@ -23,6 +23,17 @@ use std::time::Duration;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const APPLICATION_ID: i32 = 0x4e585332; // NXS2, not an upstream database.
 pub use crate::limits::MAX_SNAPSHOT_BYTES;
+pub mod document;
+
+fn snapshot_limit(namespace: &str) -> usize {
+    // The document itself remains bounded to 64 MiB. Its versioned envelope
+    // also carries import receipts and per-draft revision metadata.
+    if namespace == "nexus.feed.document" {
+        MAX_SNAPSHOT_BYTES * 2
+    } else {
+        MAX_SNAPSHOT_BYTES
+    }
+}
 
 #[derive(Debug)]
 pub enum Error {
@@ -549,7 +560,7 @@ impl SqliteStore {
         bytes: &[u8],
     ) -> Result<SnapshotVersion> {
         valid_namespace(namespace)?;
-        if bytes.len() > MAX_SNAPSHOT_BYTES {
+        if bytes.len() > snapshot_limit(namespace) {
             return Err(Error::SnapshotTooLarge);
         }
         if schema == 0
@@ -856,7 +867,7 @@ fn read_snapshot(
             |row| row.get(0),
         )
         .optional()?;
-    if size.is_some_and(|size| size < 0 || size > MAX_SNAPSHOT_BYTES as i64) {
+    if size.is_some_and(|size| size < 0 || size > snapshot_limit(namespace) as i64) {
         return Err(Error::SnapshotTooLarge);
     }
     let raw: Option<(i64, i64, Vec<u8>)> = connection.query_row(

@@ -5,6 +5,9 @@ on:
     paths:
       - "nexus-core/**"
       - "nexus-core-ffi/**"
+      - "nexus-chat-swift/Sources/NexusFeed/**"
+      - "nexus-chat-swift/Tests/NexusFeedTests/**"
+      - "nexus-chat-swift/Package.swift"
       - "README.md"
       - "PROJECT_MANIFEST.md"
       - "nexus-migration/**"
@@ -72,9 +75,9 @@ jobs:
         run: python3 -m unittest discover -s nexus-migration/legacy-feed -v
 
   apple-targets:
-    name: iOS core checks and isolated Swift to Rust bridge
+    name: iOS core checks and production Feed adapter parity
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Check out independent source only
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -102,7 +105,7 @@ jobs:
           cargo +1.97.0 check --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --lib --target aarch64-apple-ios
           cargo +1.97.0 check --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --lib --target aarch64-apple-ios-sim
 
-      - name: Exercise Swift C ABI and storage on separate synthetic containers
+      - name: Exercise production Feed adapter, legacy parity and C ABI on synthetic containers
         env:
           RUSTUP_TOOLCHAIN: 1.97.0
         run: python3 nexus-migration/swift-bridge/run.py --apple-targets

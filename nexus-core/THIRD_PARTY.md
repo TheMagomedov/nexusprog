@@ -64,3 +64,28 @@ must obtain and verify the applicable notices before release.
 This is a dependency/provenance record for the experimental core; it does not
 relicense the existing application or certify an eventual distribution. System
 SDK/toolchain terms are separate.
+
+## Phase four additions — 2026-10-21
+
+The prior phase-two graph above remains recorded. The active 56-package graph is pinned in `../nexus-migration/phase4-dependencies.json`. New direct dependencies are unicode-segmentation 1.13.3 for Swift-compatible grapheme limits, unicode-normalization 0.1.26 for canonical comparison keys, and sha2 0.10.9 (default features) for local media integrity and import receipts. No runtime/network service is added.
+
+| Package | Declared licence | Project | Licence files |
+| --- | --- | --- | --- |
+| block-buffer 0.10.4 | MIT OR Apache-2.0 | [source](https://github.com/RustCrypto/utils) | [LICENSE-APACHE](licenses/block-buffer-0.10.4/LICENSE-APACHE), [LICENSE-MIT](licenses/block-buffer-0.10.4/LICENSE-MIT) |
+| cpufeatures 0.2.17 | MIT OR Apache-2.0 | [source](https://github.com/RustCrypto/utils) | [LICENSE-APACHE](licenses/cpufeatures-0.2.17/LICENSE-APACHE), [LICENSE-MIT](licenses/cpufeatures-0.2.17/LICENSE-MIT) |
+| crypto-common 0.1.7 | MIT OR Apache-2.0 | [source](https://github.com/RustCrypto/traits) | [LICENSE-APACHE](licenses/crypto-common-0.1.7/LICENSE-APACHE), [LICENSE-MIT](licenses/crypto-common-0.1.7/LICENSE-MIT) |
+| digest 0.10.7 | MIT OR Apache-2.0 | [source](https://github.com/RustCrypto/traits) | [LICENSE-APACHE](licenses/digest-0.10.7/LICENSE-APACHE), [LICENSE-MIT](licenses/digest-0.10.7/LICENSE-MIT) |
+| generic-array 0.14.7 | MIT | [source](https://github.com/fizyk20/generic-array.git) | [LICENSE](licenses/generic-array-0.14.7/LICENSE) |
+| sha2 0.10.9 | MIT OR Apache-2.0 | [source](https://github.com/RustCrypto/hashes) | [LICENSE-APACHE](licenses/sha2-0.10.9/LICENSE-APACHE), [LICENSE-MIT](licenses/sha2-0.10.9/LICENSE-MIT) |
+| typenum 1.20.1 | MIT OR Apache-2.0 | [source](https://github.com/paholg/typenum) | [LICENSE](licenses/typenum-1.20.1/LICENSE), [LICENSE-APACHE](licenses/typenum-1.20.1/LICENSE-APACHE), [LICENSE-MIT](licenses/typenum-1.20.1/LICENSE-MIT) |
+| unicode-segmentation 1.13.3 | MIT OR Apache-2.0 | [source](https://github.com/unicode-rs/unicode-segmentation) | [COPYRIGHT](licenses/unicode-segmentation-1.13.3/COPYRIGHT), [LICENSE-APACHE](licenses/unicode-segmentation-1.13.3/LICENSE-APACHE), [LICENSE-MIT](licenses/unicode-segmentation-1.13.3/LICENSE-MIT) |
+| version_check 0.9.5 | MIT/Apache-2.0 | [source](https://github.com/SergioBenitez/version_check) | [LICENSE-APACHE](licenses/version_check-0.9.5/LICENSE-APACHE), [LICENSE-MIT](licenses/version_check-0.9.5/LICENSE-MIT) |
+
+The only new build script is generic-array 0.14.7 `build.rs`: it queries the Rust compiler version through version_check and emits the `relaxed_coherence` cfg for Rust >= 1.41. It performs no download or source generation. Its source and normalized package manifests are pinned before compilation. SHA-256 is used for data integrity, not as message encryption.
+
+Canonical comparison keys additionally use unicode-normalization 0.1.26, without rewriting stored spellings. It adds tinyvec 1.13.3; neither package has a build script or procedural macro. Unicode data notices are retained.
+
+| Package | Declared licence | Project | Licence files |
+| --- | --- | --- | --- |
+| tinyvec 1.13.3 | Zlib OR Apache-2.0 OR MIT | [source](https://github.com/Lokathor/tinyvec) | [LICENSE-APACHE.md](licenses/tinyvec-1.13.3/LICENSE-APACHE.md), [LICENSE-MIT.md](licenses/tinyvec-1.13.3/LICENSE-MIT.md), [LICENSE-ZLIB.md](licenses/tinyvec-1.13.3/LICENSE-ZLIB.md) |
+| unicode-normalization 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | [source](https://github.com/unicode-rs/unicode-normalization) | [COPYRIGHT](licenses/unicode-normalization-0.1.26/COPYRIGHT), [LICENSE-APACHE](licenses/unicode-normalization-0.1.26/LICENSE-APACHE), [LICENSE-MIT](licenses/unicode-normalization-0.1.26/LICENSE-MIT), [LICENSE-UNICODE](licenses/unicode-normalization-0.1.26/LICENSE-UNICODE) |

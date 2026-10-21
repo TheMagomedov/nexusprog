@@ -1,0 +1,32 @@
+{
+  "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram",
+  "testName": "testSettingsQRCodeOpensWithNexusMonogram()",
+  "duration": "Ran for 14 секунд",
+  "durationInSeconds": 14.088915944099426,
+  "startTime": 1792559621.937,
+  "testResult": "Passed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": true,
+  "testRuns": [
+    {
+      "nodeIdentifier": "0A26D042-FBBA-4156-8B82-206BF1166351",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "14 с",
+      "durationInSeconds": 14.08899998664856,
+      "result": "Passed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "14 с",
+          "durationInSeconds": 14.08899998664856,
+          "result": "Passed"
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

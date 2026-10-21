@@ -1,0 +1,1214 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-21T04:58:53.178458+00:00",
+  "sourceResultBundle": "SettingsRecovery.xcresult",
+  "sourceInfoPlistSHA256": "54da19fdf39d8bfaf1bc040e05e767be7421d8db072c0a4802bcc1e57bf6a3f5",
+  "xcresulttoolVersion": "xcresulttool version 24757, schema version: 0.1.0 (legacy commands format version: 3.58)",
+  "xcresulttoolSchemaVersion": "0.1.0",
+  "expectedDeviceId": "243290A0-29E9-4952-A54D-7B82782AB0E7",
+  "pixelParityVerified": false,
+  "evidenceScope": "Available XCTest image attachments and reported test outcomes; no visual equivalence comparison was performed.",
+  "dimensionsSource": "PNG IHDR / JPEG frame headers; not a full image decode or rendering check.",
+  "summary": {
+    "title": "Test - NexusTelegramSmokeTests",
+    "startTime": 1792558078.34,
+    "finishTime": 1792558685.656,
+    "totalTestCount": 4,
+    "passedTests": 0,
+    "failedTests": 4,
+    "skippedTests": 0,
+    "expectedFailures": 0,
+    "result": "Failed"
+  },
+  "testStatusCounts": {
+    "Failed": 4
+  },
+  "tests": [
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    }
+  ],
+  "imageCount": 3,
+  "screenshots": [
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "title": "Native tabs use the bundled Russian language_0_2D0B720F-9B7B-42CE-BCB1-527C58C4ABFD.png",
+      "path": "screenshots/0001-Native-tabs-use-the-bundled-Russian-language_0_2D0B720F-9B7B-42CE-BCB1-4ce7227ce595.png",
+      "sha256": "4ce7227ce59517af7437ac7bb818e38036b84821936618b51b54aa558a9dd90a",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 431509,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/c189d615752654b6e662.json",
+      "sourceExportedFileName": "25BF3DA8-5E83-4A81-8BAC-3DA778D7F515.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792558231.407,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Recovery 20261021",
+      "deviceId": "243290A0-29E9-4952-A54D-7B82782AB0E7"
+    },
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "title": "Russian native language selected_0_BF57035A-1205-4B35-9D3F-AAEF507E29BA.png",
+      "path": "screenshots/0002-Russian-native-language-selected_0_BF57035A-1205-4B35-9D3F-AAEF507E29B-f872b26229df.png",
+      "sha256": "f872b26229df3a225893257f169e819701f9c95fb09d9edb74f3c77b988e4de9",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 180836,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/c189d615752654b6e662.json",
+      "sourceExportedFileName": "B5313810-A19F-4DDA-8832-B9E2116AC181.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792558226.519,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Recovery 20261021",
+      "deviceId": "243290A0-29E9-4952-A54D-7B82782AB0E7"
+    },
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "title": "Offline native language catalogue_0_696D6B6E-1A32-4927-8A09-B322AF278BCC.png",
+      "path": "screenshots/0003-Offline-native-language-catalogue_0_696D6B6E-1A32-4927-8A09-B322AF278B-4f0d67cec8f8.png",
+      "sha256": "4f0d67cec8f8c33e9026bb6ca3400314e7f4b36b4b2735b1b6e7a1bf285d00a7",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 183110,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/c189d615752654b6e662.json",
+      "sourceExportedFileName": "70A1A7F0-FA5D-468A-B001-5112FDBE6C4C.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792558217.804,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Recovery 20261021",
+      "deviceId": "243290A0-29E9-4952-A54D-7B82782AB0E7"
+    }
+  ],
+  "excludedAttachments": [
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "94451168-F022-4510-AC69-5F54ADC9E352.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "33BE187E-4312-4533-AFCA-84C1EC334369",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "06111F26-51C7-480C-AD57-160D55245ECB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "1053FC75-03D5-4324-99CF-61FB303476E8.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "4CC583DB-D455-4516-BF80-39E436B79C7F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "A61DC5A7-F81B-4DF3-B75B-D383A6844C9E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D53CD6C4-E938-44B8-AE35-194045FEF266.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "368EAB84-1A00-4952-AE5B-2F8ABB0D6DAA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "0F07D1F7-7119-4C82-9C0E-FBDA034D5426.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C697CFF3-EEE9-4FDC-9525-0BB843678A05.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "78027CF5-EC21-4A7C-9D51-EC3BDE790E71.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C27BC653-FF2C-4223-94F6-54F1D350A576.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "36687ADF-3333-49DC-96AC-DAFFA2E47F61",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D4C73F6B-1AD2-4FC5-AB30-E034C448F020",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D0B43BD3-DDF5-4E3D-8EB7-3FDC1653E53C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "3377E9E5-E4CC-410F-9C1E-CE9D8C00DFBE",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "8DA8AEAF-17F1-4319-BCD6-2885ACE261ED",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "464DCB13-AC31-4E26-A7BE-50E5E9249185",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "3DBC460A-D4AC-472F-90F9-7025ED48FDAA",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C30BCA6D-A2DD-420C-A1A5-DC1ABA758D55",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "EE1E08F4-8453-4964-A5BD-F370825BADAD",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "66F51F09-767A-4C53-B098-E1F780C1DE97",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "43C77CE2-0045-4868-A16F-0E96801A760A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C84B0AC1-7B22-4923-ABAA-2210CEC2A215",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "4A7D547C-8D98-4117-B31B-47BA49DA4960",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E0C6DF99-5AC2-49BB-AAB9-FF2EB3435F45",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E731261F-4567-4E3D-8AAB-94FEF24B1905.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "1289D90E-5607-42C6-BA6F-1C4ECE4D55B3",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "6EE4A56B-A643-4556-B066-35B776298E12.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "ABFB9249-1652-4E3E-858C-3C038D7DE771.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "62816111-31AC-45D9-8864-7A002B09F3EE.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "9C840D10-6F47-4D31-B1B3-5B5E65314BF7.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "AD91930C-50E4-4F0B-BC31-82BF4D413B2A.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "48F0E95F-E5E5-4E41-B312-5896CA66F940.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "32E2FE6E-2D1B-402C-8C61-2970376010CE.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "9FE4E6B2-7BDE-481F-AF22-B351A11BAF9E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E683C4D1-9DA0-41FB-9D52-DDA60F73D69F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E8696E1A-8EBC-4C28-9074-433735DB1A29.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "FC665219-5850-47F7-B075-5AFFD085D517",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "A7362C9E-F684-4A3F-974B-8B21BB991C39",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D41339D4-20E5-4226-98D1-9FF57FD2215F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "371871DA-9959-4F4A-9257-AD89B6CAD6AB",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "DBBE119B-176F-4044-A290-8FE916ED9663",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "6C49CFF5-B1EE-4BE6-8CE3-DE35E93B392F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "FED087CB-AD22-4640-B496-A91F07AB33DB",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "85D129B9-C7C8-4B11-B65B-27E7F8C76853",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "B07F91BC-89FD-4122-944F-2E264FE8551C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "3A78A2C1-AB2B-4DAD-8190-0E9C5C6063E1",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D6088CD9-0B04-4AA9-958C-5120179E3D5F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "CDC351B0-A312-4426-AD87-B57462BCA4DD",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E536B01B-D6C8-4E9D-A03F-09C1CA7408D7",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "67A367E7-689B-4337-9CDC-B219B2B79CF5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D1FF9955-20B3-44E7-8012-FF3115056492.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "86B29665-58BE-452A-B09B-ED339BD56536",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D1C75430-C5B6-465A-834E-E6222A87C787",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "0119B30A-61D0-47F2-9A31-4508D494F7B8.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "085F1F27-C0B2-4323-BEF7-76A1C77BC3F6",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C29FB63E-9748-471F-AE8D-FE5AD7095014",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D2B74217-6557-4086-9D63-3BB0E93141B5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "48AB6EB8-95D0-4D14-B19E-D02463C7DC59",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "7327DF1B-A8EB-45AE-B1A0-E7321C0CF7CB",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "1DFE62B8-A1BF-4C6F-AFA1-10F81A38D36C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E6FD5BA4-160B-4469-8597-9BE233117CF7",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "F870266B-9E62-49AD-9F27-6CDC5F008D58",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "592A2250-C550-4547-A058-801B8BEDD89B.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E19864E5-0C15-45D4-AA90-F3B13476F093",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C21131E2-9FD1-4B20-9D13-BC07219C4FE8",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "962202BC-7F9F-4489-8B2D-9115A3DDCED4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "BAA58B2C-F4E4-40B0-B098-4CA0469636A0",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "4868C685-FC5A-4642-8DD8-6DD93D5D5EBD",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "1E389C56-3303-48E5-B245-F4F82F19ABC4.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D32146B9-9CF3-478D-B8BE-550B3048FFBB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "C37F852D-E7C0-4ADD-A218-60CEACB6D1C3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "C2C32B87-B176-44C8-B386-5A1B1571E7F2",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "817BD6F2-523A-427B-AE37-47ED30ED6034.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "1C28278C-522C-4018-9725-ADF4306857CF.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "5755D278-3645-4AA8-A897-BE3F4A3BAAD7.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "29595FC2-872C-4009-8AFE-8266691C05C0.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "89ABD371-5353-40CD-82CD-C9055C4D8879.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "3D113AF1-7B84-403C-B57F-C28D7B5F3C6F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "7B381FA4-0FC3-4306-BF47-D8AD0B7EB3C8.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "758DBA9F-9EE7-42E3-82A9-14CD7BA1DF3D.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "9C7C76FA-7281-494B-B351-11A19005941C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "D60E15EC-ED38-4545-A245-C683E65C2EB1.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "2263C40A-3ADD-4685-9FFB-619400886DBA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "7ABA2841-BF82-480D-A455-C09B2F603A45.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "45398230-AF45-4A31-826A-40B41C74AF3C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "25F8EB01-C9DE-451A-AB16-1073539AEF34.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "FF31AFEC-C87E-404A-8226-FD9890CFE437.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "E6A4915E-976D-4548-81D9-8D6FBB300B97.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "F37CF72E-7AC3-42D2-B937-BF9CB755A6FC.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "5CF60C34-2FBD-4416-A404-46AFBF349AE5.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "66F89CEA-EFF6-4A53-9FD5-A6236B82A74C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "2D02E224-FB09-4F81-81BD-913E32AB7131.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "1657EA14-8834-40FF-9AAD-8142F0231FBA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "1382074F-5EAB-4016-A53B-2B53C5E71204.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "6E06BC75-C09E-464B-ADB5-635DB748D856.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "AC69ECEF-C444-4F61-AB9B-4C7D1FA9173E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "F968B317-7BF8-486A-AE4E-5472C2741B3C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "17369095-A1DB-4E60-A519-332B2E147310.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "87AB168D-2EF8-468E-9B95-0FE76279B715.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "60E79D88-BEE5-4936-B48C-C9534E13AFE4.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "D24E0899-63AD-416A-B4AD-D125D9B3EE19.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "AE9215E5-8EFC-4C00-8487-29E24D6CC3A6.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "BB7D2258-6412-407C-B52C-470B29510858.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "B306FE4A-6F5F-459B-954B-D8EBC1A541CF.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "9CC897E2-6BD8-4F29-88DA-374528FCB41E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "B08AE81C-8901-4998-ADB4-538245B469E5.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "F18C2505-C630-4F57-B69B-16D36C8077CF.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "DF7CA1CB-9CD3-4E93-9EA6-8A8BF7AF0E32.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "407E9ED3-23E7-44FB-B353-725DE779A738.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "8C026C9F-E024-4CC9-BC56-A8C5DBBC268F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "D2801440-DFFD-4579-8F7D-E81C57A4E4DB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "CB8E9CB0-0641-4A28-8BDC-061437EFE3E3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "A61374BC-1B66-4F88-A7DB-A46C476D6F47.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "4E5910A0-4929-43B8-A2FC-C33BAA2311C2.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "A0968913-6FDC-4EC4-8A44-8966A2D5EFDB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "FF3637AD-F860-4BC1-B166-61F1AEB2E6E6.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "2362277F-C9D5-4B56-ABDC-E1F3A6E6147D.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "789E36EB-2789-4C34-A38B-740CA8DB9EE6.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "0713D2C5-8D9A-4450-85AA-A3B7D398AC89.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "10C63237-2F73-45B0-A89F-4D1584B5A024",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "6B54D60D-E057-45BC-A50C-9F3A32CC499B.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "819C3652-C247-474F-A9F6-7C3032622B4A.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "8719A841-EFCC-40F9-B5B6-A5B9A8D5420E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "4CAD89E6-932E-4D08-B187-25876BEAA60D.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "FC869EBD-8642-4D51-8470-87A968E97814.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "5B4C4604-5A11-4D50-985A-2DC6D56EB0B3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "F7FBB315-A214-4DCB-86DC-58C5EB872641.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "A9F64416-BE93-4C60-812F-70CB902166DA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "4DE15D82-59BA-4CE4-84B6-79CD1CAD2232.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "3F917866-130A-47C1-8B90-95C03C56401B.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "C011D1F7-9E1E-4934-9564-2F35BEFC6834.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "897107CE-BE82-473D-8AF2-FC0925ECC120.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "BA78FE1F-5058-4C4A-B052-C492B2CA2078.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "F8C92118-35FF-490D-8F9B-00982A056EA0.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "89457D71-C299-49EA-8704-00B7B6D0D7E0.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "354C11D6-40DD-4DA5-86B1-B73C6DD9256A.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "9BB523A4-5528-4927-A68B-AFFF13120B55.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "FB119772-39D3-42E8-9ACD-3B9BA851B448.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "09834AAC-265C-448E-BC17-16F2E2E2BF9B.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "B5EF8E77-5D09-4469-B334-8CA16368D9C3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "4563D781-9C7D-43CE-BD50-02CC33CE58A7.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "65705E05-8B24-4B95-8D10-7C70C6B75F73.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "AB78CE8F-17E5-419B-9CB5-60EE2F0E0C21.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "DC70CF6D-D8FF-4790-83E7-45BFC49A9147.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "BD3D5B81-A2AD-4F13-8F83-D9DFB9C79E22.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "E6EA9AD5-6C91-488E-995C-2F5A970D18AE.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "E1C0420F-DC4F-408D-AAF4-9A559942A5A2.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "AB3B17B5-5D6E-4B66-8070-C1EFF65A6EB9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "E5103754-F001-4A9B-993F-2924F3D36044.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "0C5F12C9-9EC8-4E4B-80EA-A4A9D053E8CD.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "E553023A-A137-4CFF-964F-23361F7091EB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "222E34C0-0BB1-4534-91AC-012E351653CE.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "23569EE3-78FB-49AD-BB46-311FF5DF8A04.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "BB832F79-B8E1-4C74-B79F-D4A8850FF5ED.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "D02F3678-2321-42F9-96C6-1A888F729AF7.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "9DFFCB60-3978-4005-BAAE-A94C7E9DA035.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "F9B89DD4-10DB-4183-8100-63708BB4B90C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "FA7ADC6C-2CD8-4A60-8354-C07A38B57C01.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "320FA90F-4004-4AE3-923C-F4312D4570FA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "813B9F2E-45BB-411B-8DAE-48658530481D.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "73B035B5-4687-4E3A-A456-AB5A6656F926.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "3EFDD461-53CC-4FEA-8104-04BC9DCD6FB5.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "C2D980CB-5CBB-43A6-A4D8-102BA0438509.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "FF71CD44-A278-4A7A-8263-AD92DA7A8500.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "22FC4089-7C58-4291-8E4C-BCE18667304F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "3C8E2999-A36F-4F2F-ADB2-92F100482CCF.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "AE80499B-9B0A-4945-BD56-1BFCB42F6A68.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "AD8F8104-DB69-4468-BA27-6C9D463980CC",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "BF7CA7C1-B84A-4261-A6C2-98DA145E33A1.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "BFA605A5-E24C-4C92-8598-CCBA499B3953.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "624438DD-C282-4136-B48F-601DE8EC643C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "4CD449C7-FA51-4F1A-8767-A7B29BBBC418.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "6AF364EF-FF21-43C8-9461-56E4C08C3B87.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "9E7703C8-50C9-42E4-9850-CCBBCEAA2D3F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "77F2F275-C9B6-4F40-83C9-792F99C7AAC7.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "0A1BA39E-578C-4D51-BBA5-D3E8355B8F59.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "9B72E73A-FC1B-4758-9265-7BFD9DC33C7E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "3A8A10DD-EBAF-4148-8171-04EF8C3A6F0F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "59EB281B-FBA6-4418-B6A3-B9BC4DAB3BE8.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "F1098605-B9E5-41E6-8F18-29CD18F2F282.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "BEEE5E89-2338-4339-9318-36AB8A58A8B6.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "DCA2FD28-3491-4A7C-B39B-48146DCE3F25.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "C0E294F2-BBCB-42B3-A370-07828ED62A8B.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "244B3C70-9EF7-4117-BDFA-13B6768491BC.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "492CE4D1-FCE2-40B2-B066-6713605F8353.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "7C671805-CD93-45CB-8FFE-DEB6E2F8F22F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "8C3EC70E-3355-4539-8722-34EBC88C4AC5.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "250E05AE-6C53-462C-A1D8-98A6FA6DEDCE.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "DF796A4E-AC9F-4BAF-B495-F909EAD66D8F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "8601EFAC-BADB-426B-B106-3F5C7DF9066C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "56CA6AE2-7EDC-4A44-84A5-33C749816D69.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "D91A5B35-6BE9-4D93-9C45-F51162420692.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "30E73E50-0D86-42A9-A74A-6FF07FEAF734.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "99F118E1-81F6-4EAC-A343-DFE895521F47.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "0D736B37-DCA9-4B5E-916B-4E42C923E35C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "FA1622F8-F405-40F0-9FF0-CA2A281AFCFC.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "C441DDE0-B85B-44D0-9F05-E6AB7320B120.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "4745A94E-4B4C-4F1E-AD28-138CB21A6FD4.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "DF18BB60-B7C4-41C7-A939-F81FD3D27551.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "B9694584-D4D6-4F2E-8E0E-E83B56C44D93.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "598E7702-A40E-47EB-BEF7-C69B40254165.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "8CA72EC4-FE32-407F-8B98-042861BC4FCB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "38E63957-4BDE-4CBC-812A-2BF643FE6633.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "32E75BE8-C11F-47C2-A29C-0234DB922C05.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "02B42F8F-F2F6-45F7-8915-E61EFC1CADFA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "7F4141F3-2153-4617-9958-F269307B806E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "F1504CE9-7073-45B5-A17E-F5B0611565F3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "FEEFDE51-BAA0-46C5-98CA-E02EA94FD52E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "527C2483-70D2-4D62-BD70-69F2047C183A.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "F5529B77-7A2F-48B6-9AB4-FF72A00635DD.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "77ED6533-09FA-4FB1-BE07-42B67A8FF745.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "539F7C9A-2FDB-4507-9362-4548BE3D373F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "AC6D014D-6A7A-4ED6-A8F1-60276FBAC070.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "4AAFBFC1-8296-4229-9872-EC7D85B91C9A.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    }
+  ],
+  "warnings": []
+}

@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-20T18:40:41.553405+00:00",
+  "sourceResultBundle": "Animation.xcresult",
+  "sourceInfoPlistSHA256": "664c311477dd4f8e852d74183e3e9cabbec53dcdfb45d544ea7ad4b3fa7ac15f",
+  "xcresulttoolVersion": "xcresulttool version 24757, schema version: 0.1.0 (legacy commands format version: 3.58)",
+  "xcresulttoolSchemaVersion": "0.1.0",
+  "expectedDeviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D",
+  "pixelParityVerified": false,
+  "evidenceScope": "Available XCTest image attachments and reported test outcomes; no visual equivalence comparison was performed.",
+  "dimensionsSource": "PNG IHDR / JPEG frame headers; not a full image decode or rendering check.",
+  "summary": {
+    "title": "Test - NexusTelegramSmokeTests",
+    "startTime": 1792521559.843,
+    "finishTime": 1792521614.099,
+    "totalTestCount": 1,
+    "passedTests": 1,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "expectedFailures": 0,
+    "result": "Passed"
+  },
+  "testStatusCounts": {
+    "Passed": 1
+  },
+  "tests": [
+    {
+      "testName": "testFeedReselectionKeepsComposePositionAndReactionState()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    }
+  ],
+  "imageCount": 2,
+  "screenshots": [
+    {
+      "testName": "testFeedReselectionKeepsComposePositionAndReactionState()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState",
+      "title": "Feed content under the soft header and bottom controls_0_17E59544-B66E-4647-9568-411E2F99D214.png",
+      "path": "screenshots/0001-Feed-content-under-the-soft-header-and-bottom-controls_0_17E59544-B66E-0d17770d6d4e.png",
+      "sha256": "0d17770d6d4e865b1353388513af4dd4bd05fa10c4b1b9bfb999c59974062ff2",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 437421,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/95487c102d421f3e453c.json",
+      "sourceExportedFileName": "50CD6216-6801-46A9-B3B4-1AF53EF2D22A.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521609.989,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedReselectionKeepsComposePositionAndReactionState()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState",
+      "title": "Feed native reaction and soft scroll edge_0_4EF344A4-FA69-48E3-85B4-4DE821E48681.png",
+      "path": "screenshots/0002-Feed-native-reaction-and-soft-scroll-edge_0_4EF344A4-FA69-48E3-85B4-4D-613b0a010718.png",
+      "sha256": "613b0a0107187f222b4a0a77e7b159faa2bf2cc641dff7d5da770a4a6cd878f9",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 351405,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/95487c102d421f3e453c.json",
+      "sourceExportedFileName": "BF292FC5-CC9F-4068-A772-D9801A5B23AB.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521600.273,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    }
+  ],
+  "excludedAttachments": [
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState()",
+      "exportedFileName": "9B7BF909-FABC-48FB-B345-D52AC3214702.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState()",
+      "exportedFileName": "85D2C12C-BD51-4AE5-BD01-2A07F9EF05D9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    }
+  ],
+  "warnings": []
+}

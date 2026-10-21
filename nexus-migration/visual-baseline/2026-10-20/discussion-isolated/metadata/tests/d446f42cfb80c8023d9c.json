@@ -1,0 +1,49 @@
+{
+  "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+  "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+  "duration": "Ran for 21 минута",
+  "durationInSeconds": 1313.5733810663223,
+  "startTime": 1792559648.591,
+  "testResult": "Failed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": true,
+  "testRuns": [
+    {
+      "nodeIdentifier": "0A26D042-FBBA-4156-8B82-206BF1166351",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "21 мин",
+      "durationInSeconds": 1313.5733810663223,
+      "result": "Failed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "21 мин",
+          "durationInSeconds": 1313.5733810663223,
+          "result": "Failed",
+          "children": [
+            {
+              "nodeType": "Test Case Run",
+              "name": "XCTAssertTrue failed - A tap near the capsule's lower edge opens the keyboard",
+              "result": "Failed"
+            },
+            {
+              "nodeType": "Test Case Run",
+              "name": "XCTAssertTrue failed - A tap near the capsule's lower edge opens the keyboard",
+              "result": "Failed"
+            },
+            {
+              "nodeType": "Test Case Run",
+              "name": "Failed to get matching snapshots: Timed out while evaluating UI query.",
+              "result": "Failed"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

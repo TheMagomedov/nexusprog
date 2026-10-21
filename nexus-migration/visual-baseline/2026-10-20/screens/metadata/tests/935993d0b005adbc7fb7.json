@@ -1,0 +1,32 @@
+{
+  "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+  "testName": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+  "duration": "Ran for 2 минуты 22 секунды",
+  "durationInSeconds": 142.2767689228058,
+  "startTime": 1792522416.7,
+  "testResult": "Passed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": true,
+  "testRuns": [
+    {
+      "nodeIdentifier": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "2 мин 22 с",
+      "durationInSeconds": 142.2767689228058,
+      "result": "Passed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "2 мин 22 с",
+          "durationInSeconds": 142.2767689228058,
+          "result": "Passed"
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

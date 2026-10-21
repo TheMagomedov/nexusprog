@@ -1,0 +1,30 @@
+{
+  "capsuleMinimumRequired" : 44,
+  "composer" : {
+    "height" : 44,
+    "width" : 386,
+    "x" : 8,
+    "y" : 489
+  },
+  "innerTextField" : {
+    "height" : 22,
+    "width" : 228,
+    "x" : 70.000000000000057,
+    "y" : 498
+  },
+  "inputCapsule" : {
+    "height" : 44,
+    "width" : 286,
+    "x" : 58,
+    "y" : 489
+  },
+  "keyboard" : {
+    "height" : 233,
+    "width" : 402,
+    "x" : 0,
+    "y" : 583
+  },
+  "measurement" : "XCUI accessibility frame in screen points, not inferred from source constraints",
+  "originalTestInnerFieldMinimum" : 36,
+  "originalTestResultUnchanged" : "FAIL"
+}

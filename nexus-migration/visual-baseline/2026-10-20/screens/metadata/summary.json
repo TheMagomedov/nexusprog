@@ -1,0 +1,11 @@
+{
+  "title": "Test - NexusTelegramSmokeTests",
+  "startTime": 1792521614.941,
+  "finishTime": 1792534559.026,
+  "totalTestCount": 15,
+  "passedTests": 10,
+  "failedTests": 5,
+  "skippedTests": 0,
+  "expectedFailures": 0,
+  "result": "Failed"
+}

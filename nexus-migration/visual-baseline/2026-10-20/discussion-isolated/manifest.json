@@ -1,0 +1,1226 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-21T05:41:16.150170+00:00",
+  "sourceResultBundle": "DiscussionGeometry.xcresult",
+  "sourceInfoPlistSHA256": "659c6e51b3ec4d4005c7b05e403f85c4237757e31a46f2bd6c40b8fb2ea72f23",
+  "xcresulttoolVersion": "xcresulttool version 24757, schema version: 0.1.0 (legacy commands format version: 3.58)",
+  "xcresulttoolSchemaVersion": "0.1.0",
+  "expectedDeviceId": "0A26D042-FBBA-4156-8B82-206BF1166351",
+  "pixelParityVerified": false,
+  "evidenceScope": "Available XCTest image attachments and reported test outcomes; no visual equivalence comparison was performed.",
+  "dimensionsSource": "PNG IHDR / JPEG frame headers; not a full image decode or rendering check.",
+  "summary": {
+    "title": "Test - NexusDiscussionGeometryProbe",
+    "startTime": 1792559638.353,
+    "finishTime": 1792560976.675,
+    "totalTestCount": 1,
+    "passedTests": 0,
+    "failedTests": 1,
+    "skippedTests": 0,
+    "expectedFailures": 0,
+    "result": "Failed"
+  },
+  "testStatusCounts": {
+    "Failed": 1
+  },
+  "tests": [
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    }
+  ],
+  "imageCount": 20,
+  "screenshots": [
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — draft restored, no comment sent_0_ADEB1B9D-9A15-495F-9F18-FC2995CF797B.png",
+      "path": "screenshots/0001-light-draft-restored-no-comment-sent_0_ADEB1B9D-9A15-495F-9F18-FC2995C-75900bd49c34.png",
+      "sha256": "75900bd49c34f167a1a7e79efb9579d5425315f547f5d7ce318ba90995addd36",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1100977,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "4ACDC7C1-EF39-49A6-B54D-A7BD1C0ACBC5.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560297.372,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — temporary input before restoration_0_A3F58DC6-57C8-4C73-A6FC-073301E3D854.png",
+      "path": "screenshots/0002-light-temporary-input-before-restoration_0_A3F58DC6-57C8-4C73-A6FC-073-e108df71c9c4.png",
+      "sha256": "e108df71c9c4ea2f3cdd8c537ef16114dd40ed355c7d3aea73a2e5407b056087",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1104310,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "B289CE96-535F-479C-B332-6F2814F46219.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560291.914,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — discussion with keyboard_0_D1D3977B-371F-438F-9B6A-3EC25F149336.png",
+      "path": "screenshots/0003-light-discussion-with-keyboard_0_D1D3977B-371F-438F-9B6A-3EC25F149336--a7d3ecda52e5.png",
+      "sha256": "a7d3ecda52e520a3bea49178eeaf0ec7783478c2fc79b1dcb120f846af250b69",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1100949,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "A6741445-19EC-4DF4-A6AC-2AA576747213.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560286.732,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — lower-edge tap failure_0_B88D31C0-A234-43D6-BA2B-0CC0904C2788.png",
+      "path": "screenshots/0004-light-lower-edge-tap-failure_0_B88D31C0-A234-43D6-BA2B-0CC0904C2788-pn-95af4592ff7a.png",
+      "sha256": "95af4592ff7a5c81c399ea94fdb2e8474ea75da499d71b0f31fc0d43d73ee0dd",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1448061,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "3F238B6B-2D56-4078-958A-EABFAA3F37AC.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560281.999,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — discussion before keyboard_0_E6E4B430-494F-4F88-8679-6E670CB310A8.png",
+      "path": "screenshots/0005-light-discussion-before-keyboard_0_E6E4B430-494F-4F88-8679-6E670CB310A-95af4592ff7a.png",
+      "sha256": "95af4592ff7a5c81c399ea94fdb2e8474ea75da499d71b0f31fc0d43d73ee0dd",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1448061,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "9B13010C-C3A4-4CA6-83CB-E51D9B7C063D.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560268.772,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — native conversation reference_0_88ED1F19-D550-435E-BA7A-47F2BDAB08E2.png",
+      "path": "screenshots/0006-light-native-conversation-reference_0_88ED1F19-D550-435E-BA7A-47F2BDAB-17415989c9aa.png",
+      "sha256": "17415989c9aa742d5a86eb95fe7997248b1e2b39621fbaf09ce05ccd0554096c",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1344403,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "137FBE7A-F74A-4620-8554-EC55DE603869.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560253.943,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — root Settings_0_3F9EE086-869F-47C2-AFD2-6DF683DE8FFF.png",
+      "path": "screenshots/0007-light-root-Settings_0_3F9EE086-869F-47C2-AFD2-6DF683DE8FFF-png-ed679628d1bd.png",
+      "sha256": "ed679628d1bd58cd4f079f14515f87920ab88e114cf4d3119dd817d777f4e5aa",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 439994,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "943C3C8E-A696-468E-B442-C918BC4E032E.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560189.61,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — root Calls_0_6242D81E-4DD5-431E-B2D0-8A0EBEBA0D0E.png",
+      "path": "screenshots/0008-light-root-Calls_0_6242D81E-4DD5-431E-B2D0-8A0EBEBA0D0E-png-bcf5b6bc80c3.png",
+      "sha256": "bcf5b6bc80c37936779972550413d1c8443c51e520d3371e59962e1591188140",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 156690,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "DBEE1E75-08DA-42A5-A180-CB854CF7A8CE.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560127.744,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — root Chats_0_44313F83-637E-49CA-AD03-67AB253CD255.png",
+      "path": "screenshots/0009-light-root-Chats_0_44313F83-637E-49CA-AD03-67AB253CD255-png-5f741dd77470.png",
+      "sha256": "5f741dd77470d5eb8c029fd205ce7ca9992531f879eab7c2bd7fa972d6dcc836",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 390242,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "AF4135BD-D4BF-438B-814F-1673BE8587EE.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560124.969,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "light — root Feed_0_634FA465-4FF6-4363-A39F-889EE4E7E916.png",
+      "path": "screenshots/0010-light-root-Feed_0_634FA465-4FF6-4363-A39F-889EE4E7E916-png-576642be5319.png",
+      "sha256": "576642be53198d4ec7d2844cda2970e10d0e05174b5ca4652746b10ce5a7975f",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 351678,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "8B16DD8F-4087-40CD-AAED-F1E545A764FB.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792560118.445,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — draft restored, no comment sent_0_DC4A9818-D3A5-4C5E-AB1B-6C4B1FB70FA9.png",
+      "path": "screenshots/0011-dark-draft-restored-no-comment-sent_0_DC4A9818-D3A5-4C5E-AB1B-6C4B1FB7-6d581cc3e5c2.png",
+      "sha256": "6d581cc3e5c261dab832e9dada7c71d2a6a27b19c9acd902e5fd6e5a8760b0c2",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1123133,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "44CC6BA6-A85C-4F6B-811E-9090A975114F.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559963.403,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — temporary input before restoration_0_A6D499E1-AB50-4C16-BECE-141CB45AB9CE.png",
+      "path": "screenshots/0012-dark-temporary-input-before-restoration_0_A6D499E1-AB50-4C16-BECE-141C-0f0fe93b2462.png",
+      "sha256": "0f0fe93b2462833dd3d82e0b34161bd39571dbfd740ba3b2af1ebd74e78a3df8",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1127967,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "261E38E3-8F51-45AA-AC0B-9AEB3ED49542.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559957.779,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — discussion with keyboard_0_8845438A-79DE-409B-8B09-1CED33BD5CF5.png",
+      "path": "screenshots/0013-dark-discussion-with-keyboard_0_8845438A-79DE-409B-8B09-1CED33BD5CF5-p-fdd9759fdaa2.png",
+      "sha256": "fdd9759fdaa29ee0e0147e21fa1770babefb7fcf5d2e915df05e12050eb87bb9",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1122161,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "164FA842-1EE9-41A6-ABAC-EC3020C99535.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559952.977,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — lower-edge tap failure_0_19BA9DBC-9A43-4FA5-9C34-3940F3F1E97F.png",
+      "path": "screenshots/0014-dark-lower-edge-tap-failure_0_19BA9DBC-9A43-4FA5-9C34-3940F3F1E97F-png-6f2aae7e37ba.png",
+      "sha256": "6f2aae7e37ba4f9391eae5ac9d1afcbdb4f0efa06d49ad95f6147523502ac24c",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1529339,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "A9B3CB25-37AE-4731-B2A7-B124C3481E34.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559948.46,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — discussion before keyboard_0_2B395CDB-3B77-4350-A094-F9FC4F011E62.png",
+      "path": "screenshots/0015-dark-discussion-before-keyboard_0_2B395CDB-3B77-4350-A094-F9FC4F011E62-6f2aae7e37ba.png",
+      "sha256": "6f2aae7e37ba4f9391eae5ac9d1afcbdb4f0efa06d49ad95f6147523502ac24c",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1529339,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "CC7A0789-D563-4117-8BD0-E3F6D9642EF0.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559934.738,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — native conversation reference_0_76BF4EFF-0592-4F26-84DC-405B56354B71.png",
+      "path": "screenshots/0016-dark-native-conversation-reference_0_76BF4EFF-0592-4F26-84DC-405B56354-008508b1bbcd.png",
+      "sha256": "008508b1bbcd42a74fa6e853e7973505eee19413695e8b8c87f6668c412881f8",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1390182,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "228C4164-08BA-4677-98BB-48C440746F30.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559920.695,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — root Settings_0_D8B658C9-F97A-4AD4-A4DA-8ABBAF936524.png",
+      "path": "screenshots/0017-dark-root-Settings_0_D8B658C9-F97A-4AD4-A4DA-8ABBAF936524-png-e30ff9111b27.png",
+      "sha256": "e30ff9111b2781efdfa181e4faf11fddca95a08fc75e01045184908b43834ade",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 411233,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "F4332B60-ED65-424E-91E1-00A53D7DC17A.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559856.24,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — root Calls_0_277DD7AB-30D6-49AF-915A-C3D09CA797A8.png",
+      "path": "screenshots/0018-dark-root-Calls_0_277DD7AB-30D6-49AF-915A-C3D09CA797A8-png-6431c65931b5.png",
+      "sha256": "6431c65931b577dd673532ee1a8a37976cbe583635b06af6e60b8c72ea499c72",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 122404,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "B7AA6977-37A0-4D75-B0A1-FAAF59B73B6E.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559794.401,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — root Chats_0_CC5E00D5-C840-4B09-98F9-56DAB01C3E89.png",
+      "path": "screenshots/0019-dark-root-Chats_0_CC5E00D5-C840-4B09-98F9-56DAB01C3E89-png-9029c0611cd4.png",
+      "sha256": "9029c0611cd41a72fc20d9b185f34d25330b763731104ecae4df4367d6132493",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 376246,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "584A3E4F-2BE7-4E07-9315-9CB163C1A90A.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559791.634,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+      "title": "dark — root Feed_0_6E8EE498-79D1-422D-B18C-C02D643CB872.png",
+      "path": "screenshots/0020-dark-root-Feed_0_6E8EE498-79D1-422D-B18C-C02D643CB872-png-c8f895c27b0d.png",
+      "sha256": "c8f895c27b0d760de11201821d97c3bf28925f642c27d3ce6ddabbda7f583a90",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 292821,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d446f42cfb80c8023d9c.json",
+      "sourceExportedFileName": "5A0BDC64-F253-4F51-9AB9-3CC0E6EE592B.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559785.376,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    }
+  ],
+  "excludedAttachments": [
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "7FB5F9A4-68CD-42CF-92FC-4423F1266D97",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "225D908B-6380-43E4-8D5B-093CC3420A87",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "D983F8D9-E7CD-43A8-AD0A-58204762353A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "BA92A275-BFBA-41CC-AA2A-7C9434B6BBC7",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "67CCB325-2FDB-40F3-ADB7-5A76CDC88E71",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "2BC1934E-F75F-4CB4-ADC3-08A13DA14916",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "988C3FB1-9FA9-46BC-9880-F2C44A0B7677",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "4C28447C-3A76-404A-A8FC-5DAAE4379E54",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "5A112B1E-E06A-418A-9AD5-4ADA7C3C5789.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "8A63B729-4916-4A8B-86C1-75A0AD0ACFF5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "28E1B4C8-F09B-4E9E-A76E-1DFAA076E65E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "E00A3041-545C-4BD6-A778-7E2C5EFCD62F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "E78B24FA-C59E-43F2-AD9B-89B4426004D4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "812807E7-64A3-4948-BB6B-19CB03036E63",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "48CC14B4-6AA2-4794-B2A1-6A284EE28D53",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "DAC4FFA5-6F9B-49E4-B9EF-6DBFA36CCC69",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "A9A08649-8ABB-4997-832D-5AA2BA4172CE",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "804610D7-DE0C-4C6D-820B-F1208B48A1C9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B6D6CAFF-59AA-48B6-A52C-A981ED5DACFF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "2D598533-61F7-4B09-874F-BAF934871F61",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "8F2F2CC9-1E8D-47AA-B2A0-5CD6A202C844.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "663C7870-8806-4699-9BE5-7CC86BFE0BB9",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "810F8386-1ED2-41CF-B014-73E81A22BE35",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "41E2E6F6-B144-4C8C-949C-83803175ED19.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "81CFDB57-8E6D-4C28-955F-8135D3AEE964.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "48C09A04-3213-4ABD-BFBB-CB48ED2CC922",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "67CAF63E-8317-44CD-9199-E3732325BB3A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "81D963B6-94E3-48A8-AD4B-B4A729D43028.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "338202F0-CCAC-4C1B-AFAF-05DEFDA8DC16.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "78B4EB0F-E09C-4442-82AB-3B601BD97575.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "88E530AE-56CD-4D74-9786-5571F1638C6E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "5EA5DE6F-3054-47EA-9262-1D7ED8442656.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "3054DAE6-233B-41E6-8628-59593883635E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "81DA1A7D-BB85-4AAB-84A2-05C6622ECAA3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "D0B0AC91-8850-446C-915B-94FCD7A1413A.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "63181AB3-1388-4F4C-85D5-D269645D1B49.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B5323E36-354D-4DF7-A57F-7D2D4C628056",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "5D0E41EB-8E38-47EE-A616-A3313DC04F04",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "D6242015-D7FC-4F9C-8026-66B924F0953B.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "4B07FC4F-EC04-4CB4-8324-A144A728F161.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "42B78F1F-E747-433B-AA9D-555DCEA0AE3F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "08E84481-21F5-49D7-9CA3-4D8D035137F5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "D8F61197-05CC-45FC-9930-18EA7D645A05",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "E3D4FB09-DA63-4C77-BF55-34F4322F9AA7",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "600C6E2E-479D-4423-932F-9B362319CA53",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B8DE5FC3-8FF3-4B9A-B9AC-A768D5B37448",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "087F92E4-97D6-4CBD-B5EB-15869271FEEF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B3BC57F3-86BD-4D4B-9034-17672CEED8F2",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "3D4DF43C-F8C8-4041-A5DE-3B4623AF513D.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "9288EE0B-930F-4C24-9800-8F178D19B909",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "2F7F7EF9-125A-425D-AB31-7EBF264A1258",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B5FFC888-C440-421B-8A7F-562B8B5C3430",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "A4444110-7969-4507-AD53-EB03F819C0A4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "CC62628B-BC64-4D44-A5AD-CC502D6753ED.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "62D85D04-61E4-4477-A732-6039BD04305C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "81B0B6CE-1F27-4DE3-994A-739A4CAC775F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "56B95133-D6DD-4323-AF0D-74F2E3AE97FA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "A4569ED7-E16A-4B13-AF9F-CB7896F8EA0D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "640A6680-BBE8-420C-BC32-80C1DA2F712E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "30A1DC0A-686B-4EB6-84D6-853176DFD292.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "66054478-5538-429E-8DCD-8DCADCA292FB",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "9B4E5D45-1253-4305-9149-7126D6A9F3AB",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "CBA24804-CC02-476D-B3F2-3F182EB75BC3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "1F7C4352-CBAB-4658-B5F2-3449A0267D41",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "AF6F9114-DA4E-4851-8915-F5ADE8F8C965",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "272D227D-77EA-425C-808D-CC5DD87C2E3D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "720A4A70-DC6C-4999-99B5-8E5A84994BFD",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "06A03E8D-7698-4081-818D-96457E905A38",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "90B7AB33-F3BE-4623-BFE3-DC0CCCCBDADB",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "23CD9157-BB7F-4308-BB2A-3299B38D8C2E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "100621BA-87E5-40AB-817C-6D4A97C5A52B",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "08462C43-62E8-458C-BD8F-3FD67F6BFAC4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "7D6B03EB-A968-4BFF-A03B-93CBBE59352D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B3045E41-018C-449F-82DB-6B2372A703A5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "68F4E415-27AF-424F-8CCF-610B46DB2A5B",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "497B61AE-B23B-4549-B5F0-A4DAC5A3B988",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "44012CCF-817B-4027-BC1C-77E301CAD805",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "239F22B3-3772-41E9-ADC5-C0F7DA8C5BF0",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "436B4569-59F0-45DC-BC2A-528BEE076916",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "41D43C82-96C0-4686-B535-4E7BDECDA88E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B8415A8A-0EDD-4452-BCA5-2B737122A655",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "22A721A6-72FD-4211-9F46-D58ABD2E91C5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "CA001076-0269-42B5-8F40-D3BA947827FF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "4F1B2F9B-377C-4121-94D9-2CF90BB95425.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "123D4553-37DF-48C8-93A8-949DF162C182",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "D0B7A50A-5F56-4C21-A534-F3A02F9723D5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "E214520A-1CF5-4599-95CE-7558F35559CF.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "9D44D162-D9FF-4ED9-B915-819F38A6F8DE",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "2DBD33C6-C0FF-4903-B115-030CD3F68B1F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "5DDA45D1-FC87-4DB7-A2C9-06A0DCF4FE2C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "3366C793-CD22-4C44-A628-955ED90A58DA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "CABEE061-6F67-4ABB-B3E0-CE1B287894F3",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "D54B1C7B-0F6D-48AB-9F3B-E2331EB864C4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "C374BE1B-9551-4E8B-B680-32A231650943.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "31F81F32-888F-46CD-9392-BB827ABAC44B.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "AA2D9B4E-2C7B-450B-AFF2-C6478A4F0081.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "A90A2D7A-1962-4D9C-902E-0DF4ED4CDF4C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "FF5C8402-EAE8-4443-8056-19D4AE61C93C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "A46284A8-C42D-4E28-98E7-B177F95B65D5.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "E4B802FB-63D5-4CFC-825F-EFFB724CBB1D.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "99275009-E039-4EB3-BD11-37CB7B3738AD.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "318BF64B-7133-4AD6-BB06-76058F818384.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "A2C4B274-A82B-48A2-86C0-2064FEA77881",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "EB3597D8-C6D0-44AE-BB9F-81FAD0F55A12",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "5C77BD9B-F90A-4055-8CEC-3DB858AEA6DA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "8E1B4EE9-8942-4474-9246-BF5CC44858AA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "AD544906-B34E-4D04-A339-E971585FE48A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "7ED72073-C4C9-4BA1-A689-1E9A097189E5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "EF68A395-062F-461D-AA6E-A32A12831B03",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "64CDEC2C-98BD-4475-8CAA-D3B44D7F94F7",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "075B49FA-DF75-4E61-A6C8-55E13CA17B67",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "53C75569-3622-4A25-B403-E8FFDBC82FC0",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "DE31C78B-0FAC-471B-8F42-BEA9E8C98CBA",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "C5FEFCF7-4804-462B-937E-4804B533C7BF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "EE4B30D2-819A-4E0C-B3DD-5648DE1ACFE9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "E5B33895-9E30-46D5-9C61-48598F3C659C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "25762D1F-C9DB-4688-86B3-D4C03FD3F109",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "1976613D-A9E3-4E9B-A3A4-E059FB7A82CF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "0922C411-43D1-477D-9375-82005DCDCB85",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "3F6488C3-9676-458F-83EE-5094E1E13DB9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "DD043CC2-D483-4BEE-85EB-03F0FD9D4F3D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "EAC637D7-56E9-42A0-B300-75EE918A72C7",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "30EB8D62-DC79-487A-AB4C-BFC278D449BB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "544AB035-232F-43DE-A252-489539AB036E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "997143A2-C7BE-4848-8C42-0B57CB1D632B",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "03EE6E90-A287-4401-B4AC-DF899C84860F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "9C7F87F3-75FE-4C16-81F2-D74AB349A3DE",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "AA5EAF44-025F-4606-9ACE-800ACD0C5F02",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "16F1F59B-288E-4782-90DD-E07097602661.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "500FC7EC-DCDF-41F1-A261-A7353B59EEDF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "3408D35B-8339-46D6-8634-C7CE18F734ED",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "B0A8B421-1099-4F15-92C5-3068EAE292F0",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "733CE1E9-2829-43B6-9FCB-6DF2DAC11D9D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "8F53A474-1EF4-469A-A640-72B6E7936B13",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "805D23DA-7ACE-44E3-AEE5-9A1CCC22B118",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "79A6DE2B-1FBD-4C19-ABEC-B97D8525F12B",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "BF084BB5-27FE-4677-A475-6653F55DADDF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "060CA8E8-DF4B-40F5-A8F7-0CC1D99E60BF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "0697422C-E47A-4797-B2B3-CA4D35B83AB9",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "5A38FE1C-6244-424F-878D-0116589C2B05",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "exportedFileName": "D42C836E-B7CD-4BD1-8519-DD9E2FD07EE1.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    }
+  ],
+  "warnings": []
+}

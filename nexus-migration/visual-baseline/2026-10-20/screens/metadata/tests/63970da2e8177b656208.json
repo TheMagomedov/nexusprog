@@ -1,0 +1,32 @@
+{
+  "testIdentifier": "NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication",
+  "testName": "testDefaultLaunchOpensMessengerWithoutAuthentication()",
+  "duration": "Ran for 4,8 seconds",
+  "durationInSeconds": 4.750666975975037,
+  "startTime": 1792521639.886,
+  "testResult": "Passed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": true,
+  "testRuns": [
+    {
+      "nodeIdentifier": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "4 с",
+      "durationInSeconds": 4.750666975975037,
+      "result": "Passed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "4 с",
+          "durationInSeconds": 4.750666975975037,
+          "result": "Passed"
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

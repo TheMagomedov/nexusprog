@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 1,
+  "baselineDate": "2026-10-20",
+  "mapping": "relevance",
+  "completeAcceptance": false,
+  "migrationDone": false,
+  "pixelParityVerified": false,
+  "catalogue": "nexus-migration/catalogue/experience.json",
+  "pathConvention": {
+    "catalogueAndSource": "repository-relative",
+    "manifest": "relative to this mapping file"
+  },
+  "interpretation": [
+    "Связь показывает, какие постоянные IDs релевантны намерению конкретного XCTest-метода и будущему визуальному сравнению.",
+    "Passed означает результат только этого запуска и его конкретных assertions; он не закрывает все критерии связанного ID, не подтверждает pixel parity и не означает завершённый перенос на Rust.",
+    "Failed или ранний навигационный сбой могут означать, что релевантный экран или assertion не были достигнуты. Mapping не повышает такой результат до визуального доказательства.",
+    "Результаты и доступные attachments следует читать в указанном manifest и его metadata. Повторные запуски одного метода не объединяются в общий Passed; settings-recovery/manifest.json хранит отдельные результаты четырёх уже перечисленных методов.",
+    "Это ограниченная связь 17 методов данного baseline с experience.json, а не исчерпывающее покрытие каталога. Отсутствие ID в mapping не означает отсутствия функции."
+  ],
+  "scenarios": [
+    {
+      "method": "testBottomSearchStaysScopedToPreservedFeed",
+      "testIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "NAV-003",
+        "FEED-003"
+      ],
+      "relevance": "Ввод текста в отдельный поиск Feed, закрытие поиска и возврат доступных вкладок."
+    },
+    {
+      "method": "testDefaultLaunchOpensMessengerWithoutAuthentication",
+      "testIdentifier": "NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "NAV-010"
+      ],
+      "relevance": "Обычный запуск preview открывает локальный интерфейс без формы входа; это не проверка всех запретов транспорта или launch arguments."
+    },
+    {
+      "method": "testDiscussionMatchesNativeThemeAndControls",
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "FEED-052",
+        "NAV-006",
+        "NAV-009"
+      ],
+      "relevance": "Сопоставление обсуждения с нативным чатом в двух темах, поле ввода и положение панели относительно клавиатуры; успешное достижение этих шагов определяется результатом конкретного запуска."
+    },
+    {
+      "method": "testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "FEED-032",
+        "FEED-033",
+        "FEED-039",
+        "FEED-040",
+        "FEED-041",
+        "FEED-042"
+      ],
+      "relevance": "Пересылка опубликованного текстового комментария, отмена обзора, сохранение двух черновиков и открытие точного источника после перезапуска. Оригинальные медиа всех типов этим сценарием не проверяются."
+    },
+    {
+      "method": "testFeedComposerSavesDraftAndAddsOnlyALocalPost",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "FEED-015",
+        "FEED-018",
+        "FEED-003"
+      ],
+      "relevance": "Черновик текстовой публикации после закрытия и перезапуска, локальная публикация и поиск её уникального текста; остальные форматы и ошибки записи не считаются покрытыми."
+    },
+    {
+      "method": "testFeedInterestsPersistAndRestoreTheirOriginalSelection",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "FEED-002"
+      ],
+      "relevance": "Изменение интересов, восстановление выбранного состояния после перезапуска и возврат исходного выбора."
+    },
+    {
+      "method": "testFeedShareUsesNativeChatsAndPreservesDraft",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "FEED-039",
+        "FEED-040",
+        "FEED-041",
+        "FEED-042",
+        "NAV-005"
+      ],
+      "relevance": "Выбор локального чата, отмена picker/обзора, текстовая карточка и необязательное сообщение без замены черновика получателя, переход к посту-источнику и перезапуск; форумные темы и все виды вложений не проверяются."
+    },
+    {
+      "method": "testLocalFeedCommentsReplyEditAndDelete",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "FEED-025",
+        "FEED-026",
+        "FEED-027",
+        "FEED-029",
+        "FEED-030",
+        "FEED-034"
+      ],
+      "relevance": "Собственные текстовые комментарии, геометрия короткого пузыря/времени, ответ и переход к источнику, отсутствие баннера для собственного ответа, редактирование и tombstone. Календарные варианты группировки и входящий баннер не считаются проверенными."
+    },
+    {
+      "method": "testLocalFeedPollPreviewPublishesAndPersistsVote",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "FEED-015",
+        "FEED-016",
+        "FEED-023"
+      ],
+      "relevance": "Предпросмотр и публикация опроса с двумя вариантами, один голос, перезапуск и снятие голоса; остальные функции форматирования и все ограничения опроса не проверяются."
+    },
+    {
+      "method": "testNativeConversationAndReturnToTabs",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "NAV-001"
+      ],
+      "relevance": "Открытие fixture-чата и интерактивный возврат к вкладкам. CHAT/COMPOSER-сценарии вне experience.json этим mapping не добавляются."
+    },
+    {
+      "method": "testNativeTabsAndMinimalFeedUseNexusBranding",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "NAV-001",
+        "SETTINGS-001",
+        "SETTINGS-016",
+        "FEED-001"
+      ],
+      "relevance": "Основные вкладки, локальные Settings без Business и видимый переключатель режимов Feed. Отсутствие всех AI/маскотов и поведение обеих выдач не считаются проверенными."
+    },
+    {
+      "method": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "SETTINGS-009"
+      ],
+      "relevance": "Каталог языков, выбор русского, подписи вкладок, перезапуск и возврат английского; все языки, plurals и fallback не проверяются.",
+      "additionalManifests": [
+        "settings-recovery/manifest.json"
+      ]
+    },
+    {
+      "method": "testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase",
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "SETTINGS-015"
+      ],
+      "relevance": "Информационная страница бесплатных функций, отсутствие кнопки Subscribe и возврат; отсутствие StoreKit-вызовов требует отдельного доказательства.",
+      "additionalManifests": [
+        "settings-recovery/manifest.json",
+        "settings-isolated/manifest.json"
+      ]
+    },
+    {
+      "method": "testSettingsAppearanceAndFeedStaySynchronized",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "SETTINGS-003",
+        "NAV-006"
+      ],
+      "relevance": "Смена встроенного ночного режима и вид Feed/поиска, затем возврат светлой темы; акценты, шрифты и Reduce Motion не проверяются.",
+      "additionalManifests": [
+        "settings-recovery/manifest.json",
+        "settings-isolated/manifest.json"
+      ]
+    },
+    {
+      "method": "testSettingsQRCodeOpensWithNexusMonogram",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "screens/manifest.json",
+      "featureIds": [
+        "QR-001",
+        "QR-005"
+      ],
+      "relevance": "Открытие QR из Settings, визуальное содержимое карточки и доступное закрытие; декодирование payload, export и Reduce Motion не проверяются.",
+      "additionalManifests": [
+        "settings-recovery/manifest.json",
+        "settings-isolated/manifest.json"
+      ]
+    },
+    {
+      "method": "testFeedReselectionKeepsComposePositionAndReactionState",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedReselectionKeepsComposePositionAndReactionState()",
+      "source": "telegram-integration/UITests/NexusTelegramSmokeTests.swift",
+      "manifest": "animation/manifest.json",
+      "featureIds": [
+        "NAV-002",
+        "NAV-007",
+        "FEED-010"
+      ],
+      "relevance": "Повторный выбор Feed, положение compose-кнопки, выбор/снятие heart с доступными count/selected и прокрутка. Анимация иконки наблюдается в отдельной записи; Reduce Motion и все реакции не проверяются."
+    },
+    {
+      "method": "testDiscussionCapsuleAndKeyboardInBothThemes",
+      "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "source": "nexus-migration/visual-probe/UITests/NexusDiscussionGeometryProbe.swift",
+      "manifest": "discussion-probe/manifest.json",
+      "featureIds": [
+        "FEED-052",
+        "NAV-009",
+        "FEED-032"
+      ],
+      "relevance": "Намерение отдельного probe: внешняя капсула ввода, нажатие нижнего края, клавиатура в двух темах и восстановление временно изменённого черновика без отправки. Навигационный сбой до обсуждения не является измерением его геометрии.",
+      "additionalManifests": [
+        "discussion-isolated/manifest.json"
+      ]
+    }
+  ]
+}

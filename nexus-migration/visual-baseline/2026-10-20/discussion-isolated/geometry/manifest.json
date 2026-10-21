@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "sourceResultBundle": "DiscussionGeometry.xcresult",
+  "sourceDeviceId": "0A26D042-FBBA-4156-8B82-206BF1166351",
+  "reportedTestResult": "Failed",
+  "pixelParityVerified": false,
+  "measurementScope": "Recorded XCTest accessibility frames only; no pixel equivalence or hit-area success is inferred.",
+  "sourceActivitiesSHA256": "516afa809bdbac41cb4b77740e7e7eb7d1f755ec6c062ad8fb2fbd8abca50064",
+  "sourceAttachmentManifestSHA256": "c076bb09cdf0fbe1f7e58b3cabe71ce227deb41a276eeed426a20dbcb93e331a",
+  "geometryCount": 4,
+  "attachments": [
+    {
+      "title": "dark — geometry before keyboard",
+      "sourceAttachmentName": "dark — geometry before keyboard_0_74A3CFD3-9F77-49DA-A1ED-FD6995C4E17F.txt",
+      "sourceAttachmentUUID": "5C77BD9B-F90A-4055-8CEC-3DB858AEA6DA",
+      "sourcePayloadId": "0~HWexswNExmBJpLvFgyoW0OLKX2G_nDzsBUdKBZh_fvMYpVZupK4D5zQmWdHFPDT_SYQb8SeszdouAB7Zchhxug==",
+      "sourceExportedFileName": "5C77BD9B-F90A-4055-8CEC-3DB858AEA6DA.txt",
+      "sourceTimestamp": 1792559937.19,
+      "sourceTestIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351",
+      "testStatus": "Failed",
+      "path": "dark-before-keyboard.json",
+      "sha256": "66c0c6fd2130cffde70e5a3a68bf2809b13934c43ac1ad61f97de43afa9026ab",
+      "bytesCopiedUnchanged": true
+    },
+    {
+      "title": "dark — geometry with keyboard",
+      "sourceAttachmentName": "dark — geometry with keyboard_0_FF3547F8-2314-413B-920C-06DAEA109B5D.txt",
+      "sourceAttachmentUUID": "5DDA45D1-FC87-4DB7-A2C9-06A0DCF4FE2C",
+      "sourcePayloadId": "0~LlULkNKaxBgBpCTutT_9TDgbsIYflMC_Y1QyntyE2hoxzMjN4C2oaLFb8Ob_vp_HwglW7WQNI584nM76zxjLbA==",
+      "sourceExportedFileName": "5DDA45D1-FC87-4DB7-A2C9-06A0DCF4FE2C.txt",
+      "sourceTimestamp": 1792559955.033,
+      "sourceTestIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351",
+      "testStatus": "Failed",
+      "path": "dark-with-keyboard.json",
+      "sha256": "b37dd21141418d8b6a20182980bbfae8db156dad8217e8a4ee5d0f0f9f48bbd6",
+      "bytesCopiedUnchanged": true
+    },
+    {
+      "title": "light — geometry before keyboard",
+      "sourceAttachmentName": "light — geometry before keyboard_0_7B0DC484-1262-44D0-BD50-BC1BA2DD4A7F.txt",
+      "sourceAttachmentUUID": "D6242015-D7FC-4F9C-8026-66B924F0953B",
+      "sourcePayloadId": "0~HWexswNExmBJpLvFgyoW0OLKX2G_nDzsBUdKBZh_fvMYpVZupK4D5zQmWdHFPDT_SYQb8SeszdouAB7Zchhxug==",
+      "sourceExportedFileName": "D6242015-D7FC-4F9C-8026-66B924F0953B.txt",
+      "sourceTimestamp": 1792560271.248,
+      "sourceTestIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351",
+      "testStatus": "Failed",
+      "path": "light-before-keyboard.json",
+      "sha256": "66c0c6fd2130cffde70e5a3a68bf2809b13934c43ac1ad61f97de43afa9026ab",
+      "bytesCopiedUnchanged": true
+    },
+    {
+      "title": "light — geometry with keyboard",
+      "sourceAttachmentName": "light — geometry with keyboard_0_26E9A123-DEF3-454A-9688-40C3AE1915B2.txt",
+      "sourceAttachmentUUID": "41E2E6F6-B144-4C8C-949C-83803175ED19",
+      "sourcePayloadId": "0~LlULkNKaxBgBpCTutT_9TDgbsIYflMC_Y1QyntyE2hoxzMjN4C2oaLFb8Ob_vp_HwglW7WQNI584nM76zxjLbA==",
+      "sourceExportedFileName": "41E2E6F6-B144-4C8C-949C-83803175ED19.txt",
+      "sourceTimestamp": 1792560289.093,
+      "sourceTestIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351",
+      "testStatus": "Failed",
+      "path": "light-with-keyboard.json",
+      "sha256": "b37dd21141418d8b6a20182980bbfae8db156dad8217e8a4ee5d0f0f9f48bbd6",
+      "bytesCopiedUnchanged": true
+    }
+  ]
+}

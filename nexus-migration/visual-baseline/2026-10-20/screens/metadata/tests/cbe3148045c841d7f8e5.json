@@ -1,0 +1,39 @@
+{
+  "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls",
+  "testName": "testDiscussionMatchesNativeThemeAndControls()",
+  "duration": "Ran for 2 минуты 35 секунд",
+  "durationInSeconds": 155.87459003925323,
+  "startTime": 1792521644.637,
+  "testResult": "Failed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": true,
+  "testRuns": [
+    {
+      "nodeIdentifier": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "2 мин 35 с",
+      "durationInSeconds": 155.87459003925323,
+      "result": "Failed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "2 мин 35 с",
+          "durationInSeconds": 155.87459003925323,
+          "result": "Failed",
+          "children": [
+            {
+              "nodeType": "Test Case Run",
+              "name": "XCTAssertGreaterThanOrEqual failed: (\"22.0\") is less than (\"36.0\")",
+              "result": "Failed"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

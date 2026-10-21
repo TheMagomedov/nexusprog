@@ -6,6 +6,12 @@ rust-version = "1.85"
 publish = false
 description = "Independent Nexus domain engine; not connected to the shipping client"
 
+[dependencies]
+rusqlite = { version = "=0.40.2", features = ["bundled"] }
+fs2 = "=0.4.3"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.150", features = ["arbitrary_precision"] }
+
 [workspace]
 members = ["."]
 resolver = "3"

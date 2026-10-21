@@ -1,0 +1,179 @@
+{
+  "testNodes": [
+    {
+      "nodeType": "Test Plan",
+      "name": "NexusTelegramSmokeTests",
+      "result": "Failed",
+      "children": [
+        {
+          "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests",
+          "nodeType": "UI test bundle",
+          "name": "NexusTelegramSmokeTests",
+          "result": "Failed",
+          "children": [
+            {
+              "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests",
+              "nodeType": "Test Suite",
+              "name": "NexusTelegramSmokeTests",
+              "result": "Failed",
+              "children": [
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed",
+                  "nodeType": "Test Case",
+                  "name": "testBottomSearchStaysScopedToPreservedFeed()",
+                  "duration": "21 с",
+                  "durationInSeconds": 21.837481021881104,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication",
+                  "nodeType": "Test Case",
+                  "name": "testDefaultLaunchOpensMessengerWithoutAuthentication()",
+                  "duration": "4 с",
+                  "durationInSeconds": 4.750666975975037,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls",
+                  "nodeType": "Test Case",
+                  "name": "testDiscussionMatchesNativeThemeAndControls()",
+                  "duration": "2 мин 35 с",
+                  "durationInSeconds": 155.87459003925323,
+                  "result": "Failed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft",
+                  "nodeType": "Test Case",
+                  "name": "testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+                  "duration": "1 мин 18 с",
+                  "durationInSeconds": 78.81460297107697,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost",
+                  "nodeType": "Test Case",
+                  "name": "testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+                  "duration": "1 мин 6 с",
+                  "durationInSeconds": 66.23987698554993,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection",
+                  "nodeType": "Test Case",
+                  "name": "testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+                  "duration": "53 с",
+                  "durationInSeconds": 53.150269985198975,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+                  "nodeType": "Test Case",
+                  "name": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+                  "duration": "1 мин 13 с",
+                  "durationInSeconds": 73.97742199897766,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete",
+                  "nodeType": "Test Case",
+                  "name": "testLocalFeedCommentsReplyEditAndDelete()",
+                  "duration": "2 мин 39 с",
+                  "durationInSeconds": 159.28903603553772,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote",
+                  "nodeType": "Test Case",
+                  "name": "testLocalFeedPollPreviewPublishesAndPersistsVote()",
+                  "duration": "2 мин 55 с",
+                  "durationInSeconds": 175.35373902320862,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs",
+                  "nodeType": "Test Case",
+                  "name": "testNativeConversationAndReturnToTabs()",
+                  "duration": "9 с",
+                  "durationInSeconds": 9.354766011238098,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+                  "nodeType": "Test Case",
+                  "name": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+                  "duration": "2 мин 22 с",
+                  "durationInSeconds": 142.2767689228058,
+                  "result": "Passed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+                  "nodeType": "Test Case",
+                  "name": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+                  "duration": "2 ч 20 мин",
+                  "durationInSeconds": 8443.258867025375,
+                  "result": "Failed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase",
+                  "nodeType": "Test Case",
+                  "name": "testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+                  "duration": "16 мин",
+                  "durationInSeconds": 1006.2344539165497,
+                  "result": "Failed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+                  "nodeType": "Test Case",
+                  "name": "testSettingsAppearanceAndFeedStaySynchronized()",
+                  "duration": "17 мин",
+                  "durationInSeconds": 1034.0226480960846,
+                  "result": "Failed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram",
+                  "nodeType": "Test Case",
+                  "name": "testSettingsQRCodeOpensWithNexusMonogram()",
+                  "duration": "9 мин 48 с",
+                  "durationInSeconds": 588.9194760322571,
+                  "result": "Failed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "devices": [
+    {
+      "architecture": "arm64",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "modelName": "iPhone 17 Pro",
+      "osBuildNumber": "23F77",
+      "osVersion": "26.5",
+      "platform": "iOS Simulator"
+    }
+  ],
+  "testPlanConfigurations": [
+    {
+      "configurationId": "1",
+      "configurationName": "Test Scheme Action"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "sourceCheckpoint": "d99a1e7282567de49d2fc83d2119232684ead876",
+  "coreCommitAtRun": "b467483d7c8cf1f1500457a365c8bf89bfe3fe58",
+  "deviceID": "0A26D042-FBBA-4156-8B82-206BF1166351",
+  "deviceName": "Nexus Rust Baseline Final 20261021",
+  "deviceModel": "iPhone 17 Pro",
+  "runtime": "iOS 26.5",
+  "configuration": "Fresh Bazel DEBUG sim_arm64 build; not a signed TestFlight archive",
+  "xcode": "Xcode 26.5\nBuild version 17F42",
+  "bundle": {
+    "CFBundleIdentifier": "com.nexuscorp.chat.telegram-preview",
+    "CFBundleShortVersionString": "12.9.2",
+    "CFBundleVersion": "10000",
+    "CFBundleExecutable": "Telegram",
+    "MinimumOSVersion": "17.0"
+  },
+  "executableSHA256": "49e05928b60f0b95dfe16178473a0bf0efcc9e8068ffead73e9f851f13c4ebd7",
+  "infoPlistSHA256": "ed713575d014928e06206db8ce24c0057b3d429610b7aa46131095166df54d2e",
+  "uiTestSourceSHA256": "a86dde7a0bd4410b4d0d5822460ad1e13c3696feb63d4231ada4685aeee2ca9b",
+  "data": "New disposable simulator; synthetic preview fixtures only. No user simulator or database used.",
+  "locale": "English / en_US; no language mutation in this run",
+  "statusBar": "9:41, Wi-Fi 3, cellular 4, battery 100; wall clock is not frozen",
+  "pixelParityVerified": false,
+  "sourceReplay": "source-replay.json",
+  "sourceReplaySHA256": "076f96af04c6bd6462323adb04b901e5cb1d7f6eb0ad3774f7485782cb3b9e21",
+  "runDate": "2026-10-21",
+  "probeSourceSHA256": "f1a29d057733df816f9e2779ef529ab2f337323100671ff137abeb812247f683",
+  "results": {
+    "SettingsIsolated": 0,
+    "DiscussionGeometry": 65
+  }
+}

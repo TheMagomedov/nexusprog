@@ -1,0 +1,39 @@
+{
+  "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+  "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+  "duration": "Ran for 48 секунд",
+  "durationInSeconds": 48.481245040893555,
+  "startTime": 1792558577.983,
+  "testResult": "Failed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": false,
+  "testRuns": [
+    {
+      "nodeIdentifier": "243290A0-29E9-4952-A54D-7B82782AB0E7",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "48 с",
+      "durationInSeconds": 48.481245040893555,
+      "result": "Failed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "48 с",
+          "durationInSeconds": 48.481245040893555,
+          "result": "Failed",
+          "children": [
+            {
+              "nodeType": "Test Case Run",
+              "name": "XCTAssertTrue failed",
+              "result": "Failed"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

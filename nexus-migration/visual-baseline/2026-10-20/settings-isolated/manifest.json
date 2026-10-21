@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-21T05:14:38.989860+00:00",
+  "sourceResultBundle": "SettingsIsolated.xcresult",
+  "sourceInfoPlistSHA256": "d87a6e35fa6720f262419d7a90c571baf67978bb879cf076448b4c36ceb79b2f",
+  "xcresulttoolVersion": "xcresulttool version 24757, schema version: 0.1.0 (legacy commands format version: 3.58)",
+  "xcresulttoolSchemaVersion": "0.1.0",
+  "expectedDeviceId": "0A26D042-FBBA-4156-8B82-206BF1166351",
+  "pixelParityVerified": false,
+  "evidenceScope": "Available XCTest image attachments and reported test outcomes; no visual equivalence comparison was performed.",
+  "dimensionsSource": "PNG IHDR / JPEG frame headers; not a full image decode or rendering check.",
+  "summary": {
+    "title": "Test - NexusTelegramSmokeTests",
+    "startTime": 1792559144.696,
+    "finishTime": 1792559636.404,
+    "totalTestCount": 3,
+    "passedTests": 3,
+    "failedTests": 0,
+    "skippedTests": 0,
+    "expectedFailures": 0,
+    "result": "Passed"
+  },
+  "testStatusCounts": {
+    "Passed": 3
+  },
+  "tests": [
+    {
+      "testName": "testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    }
+  ],
+  "imageCount": 6,
+  "screenshots": [
+    {
+      "testName": "testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase",
+      "title": "Nexus Premium explains future extras without selling a subscription_0_A97A674F-B0F1-47A4-B7A8-35421BBFA0BD.png",
+      "path": "screenshots/0001-Nexus-Premium-explains-future-extras-without-selling-a-subscription_0_-394705f42649.png",
+      "sha256": "394705f426494c7000ad75df7d37e899b5081cce21ad4a048bbd8bfa28229494",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 254858,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d3ff82cadc1ed3cd5c0c.json",
+      "sourceExportedFileName": "D37D4999-276E-4C52-8916-C9190D035DE5.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559282.914,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+      "title": "Feed returns to native light theme_0_8476C7E1-B278-4B7E-BC3B-674BF39F82F2.png",
+      "path": "screenshots/0002-Feed-returns-to-native-light-theme_0_8476C7E1-B278-4B7E-BC3B-674BF39F8-25927a285ba9.png",
+      "sha256": "25927a285ba9ab3b6011b4430f28758b910d6b34e60708744bc11f22e2452d63",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 347837,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/62a222cb510789ba52a1.json",
+      "sourceExportedFileName": "E507CB06-DF20-4EFA-9D14-6218CCD46A1E.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559619.24,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+      "title": "Feed search follows native night theme_0_3344DBBA-2E8C-4F80-9823-9D6B45AAF02A.png",
+      "path": "screenshots/0003-Feed-search-follows-native-night-theme_0_3344DBBA-2E8C-4F80-9823-9D6B4-b33f11fbaebe.png",
+      "sha256": "b33f11fbaebe41f4f8f88e0d9a3b1513fa71c4182f406214f21898173ea0c8d7",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 820779,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/62a222cb510789ba52a1.json",
+      "sourceExportedFileName": "6732EC5E-891C-4081-9D3A-0A9CD879513D.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559488.416,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+      "title": "Feed follows native night theme_0_EA5EB587-A299-4316-97D0-AF81AE2CDF82.png",
+      "path": "screenshots/0004-Feed-follows-native-night-theme_0_EA5EB587-A299-4316-97D0-AF81AE2CDF82-9688a71938cb.png",
+      "sha256": "9688a71938cb359f13019125ac48fef404688fb2395f72e6ba93054b0405a8f4",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 292826,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/62a222cb510789ba52a1.json",
+      "sourceExportedFileName": "88E7C2F2-9EFB-4A66-A483-3D044C6F44CA.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559483.435,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+      "title": "Native appearance setting_0_935A5F30-4071-49CA-A893-734546AC634D.png",
+      "path": "screenshots/0005-Native-appearance-setting_0_935A5F30-4071-49CA-A893-734546AC634D-png-f5dc1fe9e862.png",
+      "sha256": "f5dc1fe9e862885f59cfe382d859e82de14fbddaf8c8470759f7aa28a1afb6ab",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 343981,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/62a222cb510789ba52a1.json",
+      "sourceExportedFileName": "D1183170-DAFA-45DE-940F-EBDF39D263DA.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559476.782,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    },
+    {
+      "testName": "testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram",
+      "title": "Native account QR with Nexus monogram_0_39CED3C7-475B-4D93-B5B9-29C2F2BB7293.png",
+      "path": "screenshots/0006-Native-account-QR-with-Nexus-monogram_0_39CED3C7-475B-4D93-B5B9-29C2F2-fd1549a0039a.png",
+      "sha256": "fd1549a0039a5c5140903402eb3e576a5b0e9390dc73187a81f38b2cc6a0c5f8",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 918793,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/bf77c039b8363ac2c40e.json",
+      "sourceExportedFileName": "722AFC6F-65C2-4AD9-8462-4EDDA3D29AA0.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792559632.394,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline Final 20261021",
+      "deviceId": "0A26D042-FBBA-4156-8B82-206BF1166351"
+    }
+  ],
+  "excludedAttachments": [
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "54FF47B8-CD1E-44F3-B63B-354D049AC556.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "82A8EE72-B44A-46D7-86B5-6AB8CDAFC463.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "12041917-1342-4907-8A33-758835148BD2.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "B5937604-0B00-4F33-88E1-89AD029026D5.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "DABD944D-20AA-4A7A-9E73-498FEFDBC68A.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "95E2D11C-36BC-4E17-85C0-3752FD559F0F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    }
+  ],
+  "warnings": []
+}

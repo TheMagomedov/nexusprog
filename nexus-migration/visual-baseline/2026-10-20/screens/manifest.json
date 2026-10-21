@@ -1,0 +1,1624 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-10-21T01:19:13.261805+00:00",
+  "sourceResultBundle": "Visual.xcresult",
+  "sourceInfoPlistSHA256": "7bff79d0a4891dd804bd9a0a7903d5e7338da40d65af3f8ce41e54a1e8748176",
+  "xcresulttoolVersion": "xcresulttool version 24757, schema version: 0.1.0 (legacy commands format version: 3.58)",
+  "xcresulttoolSchemaVersion": "0.1.0",
+  "expectedDeviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D",
+  "pixelParityVerified": false,
+  "evidenceScope": "Available XCTest image attachments and reported test outcomes; no visual equivalence comparison was performed.",
+  "dimensionsSource": "PNG IHDR / JPEG frame headers; not a full image decode or rendering check.",
+  "summary": {
+    "title": "Test - NexusTelegramSmokeTests",
+    "startTime": 1792521614.941,
+    "finishTime": 1792534559.026,
+    "totalTestCount": 15,
+    "passedTests": 10,
+    "failedTests": 5,
+    "skippedTests": 0,
+    "expectedFailures": 0,
+    "result": "Failed"
+  },
+  "testStatusCounts": {
+    "Passed": 10,
+    "Failed": 5
+  },
+  "tests": [
+    {
+      "testName": "testBottomSearchStaysScopedToPreservedFeed()",
+      "testIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testDefaultLaunchOpensMessengerWithoutAuthentication()",
+      "testIdentifier": "NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testDiscussionMatchesNativeThemeAndControls()",
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testNativeConversationAndReturnToTabs()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+      "status": "Passed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    },
+    {
+      "testName": "testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram",
+      "status": "Failed",
+      "statusScope": "aggregate_test_case"
+    }
+  ],
+  "imageCount": 36,
+  "screenshots": [
+    {
+      "testName": "testBottomSearchStaysScopedToPreservedFeed()",
+      "testIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed",
+      "title": "Closing Feed search restores native tabs_0_188AAB24-BFBF-4F66-8EB8-879ED55D5269.png",
+      "path": "screenshots/0001-Closing-Feed-search-restores-native-tabs_0_188AAB24-BFBF-4F66-8EB8-879-ad506827b35c.png",
+      "sha256": "ad506827b35ca686d9e2c9169cbe22a86543debbad4fd187aa4df17b3a77028a",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 374754,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/47fc5e38c77f10aa340b.json",
+      "sourceExportedFileName": "69E63C62-C637-42F3-AA16-CA5BE34FE128.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521636.596,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testBottomSearchStaysScopedToPreservedFeed()",
+      "testIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed",
+      "title": "Bottom search opens Nexus Feed search_0_3AA2A5D1-78F7-48EC-9388-4C7053DEC3B3.png",
+      "path": "screenshots/0002-Bottom-search-opens-Nexus-Feed-search_0_3AA2A5D1-78F7-48EC-9388-4C7053-04390245ed7d.png",
+      "sha256": "04390245ed7d4e6159881f5757c9370c8fec5f1010ba5d4f18e830ff50450c11",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 884458,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/47fc5e38c77f10aa340b.json",
+      "sourceExportedFileName": "2A59BB1D-F22A-4B09-8EED-DA4DA5ACAB2B.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521630.625,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testDefaultLaunchOpensMessengerWithoutAuthentication()",
+      "testIdentifier": "NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication",
+      "title": "Nexus opens directly without sign-in_0_CE3A0A15-E90A-4F2C-AD49-B20F4A45EA6C.png",
+      "path": "screenshots/0003-Nexus-opens-directly-without-sign-in_0_CE3A0A15-E90A-4F2C-AD49-B20F4A4-6b64abd498d4.png",
+      "sha256": "6b64abd498d4fef0bff4f1b131bd36eace84d02c1e3b9901f3660028804775f2",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 404948,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/63970da2e8177b656208.json",
+      "sourceExportedFileName": "D2732592-1A43-4585-84DB-8D3AA82C4472.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521643.36,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testDiscussionMatchesNativeThemeAndControls()",
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls",
+      "title": "Native chat dark reference_0_AFBD7010-40DE-48EC-A5A0-0CF9EA7E5155.png",
+      "path": "screenshots/0004-Native-chat-dark-reference_0_AFBD7010-40DE-48EC-A5A0-0CF9EA7E5155-png-bd4dfb2dde90.png",
+      "sha256": "bd4dfb2dde90984b9b5c8c077b3319088ec0ac9f34928059a8f927431f978e25",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1390338,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/cbe3148045c841d7f8e5.json",
+      "sourceExportedFileName": "81671EA7-7265-4E92-82CF-2DFCD563890C.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521781.199,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft",
+      "title": "Native forward, source link and both drafts survive relaunch_0_C4B79C93-CB1E-4F14-928E-E1CFA7B22C45.png",
+      "path": "screenshots/0005-Native-forward-source-link-and-both-drafts-survive-relaunch_0_C4B79C93-cf7c166fb314.png",
+      "sha256": "cf7c166fb3142a07ea5c20fb884b5a5172e51d0b769ee72963772950853c4f6a",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1533888,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d1eb7ee3812e5ac900c7.json",
+      "sourceExportedFileName": "BC9D221C-493A-4413-B062-F2B4C11E8DAE.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521877.919,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft",
+      "title": "Source link restores the exact comment and pending draft_0_5BF5E3AE-AD6C-4BDB-B679-DCC22E00E8C7.png",
+      "path": "screenshots/0006-Source-link-restores-the-exact-comment-and-pending-draft_0_5BF5E3AE-AD-209755081bcf.png",
+      "sha256": "209755081bcffcbe7d6a2de90c3b295520311660a8350ac76a0bbb98eeecf9ba",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1567939,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d1eb7ee3812e5ac900c7.json",
+      "sourceExportedFileName": "FF4083EA-16B4-4B58-A532-189C3C7EF091.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521864.137,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft",
+      "title": "Rich comment review with author and parent post context_0_E9FA932E-1ABF-4076-ABB3-97479CF9DA42.png",
+      "path": "screenshots/0007-Rich-comment-review-with-author-and-parent-post-context_0_E9FA932E-1AB-ac622200f5cc.png",
+      "sha256": "ac622200f5ccece10ae06dde8e2191e3d960a0cd943bc79f1cbb5eae36606824",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 163814,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/d1eb7ee3812e5ac900c7.json",
+      "sourceExportedFileName": "00E9CC67-DDA7-437B-B3FC-6835EA343217.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521849.304,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost",
+      "title": "Added Feed publication is searchable locally_0_5659F201-1BF5-4EF8-9661-5A12E3D0F1B4.png",
+      "path": "screenshots/0008-Added-Feed-publication-is-searchable-locally_0_5659F201-1BF5-4EF8-9661-962293e1ff31.png",
+      "sha256": "962293e1ff31cc5c2c658343fcebba4593f8736066eb73d79adfb4f9f009c1b1",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 364597,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/f44565c91e690dbf0a87.json",
+      "sourceExportedFileName": "CB742F15-76FB-4490-804D-10FA52E4DABB.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521932.669,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost",
+      "title": "Feed draft survives relaunch_0_F7FB87AC-C29E-4ED1-954F-F18FB72172F6.png",
+      "path": "screenshots/0009-Feed-draft-survives-relaunch_0_F7FB87AC-C29E-4ED1-954F-F18FB72172F6-pn-7ed9e1f37058.png",
+      "sha256": "7ed9e1f37058b45e7ce8647c910727fc5545150302fc7e083b4ddfcab7070c2c",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 191553,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/f44565c91e690dbf0a87.json",
+      "sourceExportedFileName": "9912CC66-0F62-473A-80CE-102F01AB6A33.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521918.798,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost",
+      "title": "Native Feed composer with a local draft_0_BEEEEEFB-BB6D-450B-B1EF-01BE36B51B15.png",
+      "path": "screenshots/0010-Native-Feed-composer-with-a-local-draft_0_BEEEEEFB-BB6D-450B-B1EF-01BE-c05a2402273f.png",
+      "sha256": "c05a2402273f06c43b4d382afb32cef307e7201faf9ffd4a8b6c0086283858dc",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 278389,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/f44565c91e690dbf0a87.json",
+      "sourceExportedFileName": "AE715AF9-88F9-4C70-A509-C84850B62711.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521901.074,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection",
+      "title": "Feed interest selection survives relaunch_0_EE2A265C-DBCB-44A6-BE3E-A52AC024776A.png",
+      "path": "screenshots/0011-Feed-interest-selection-survives-relaunch_0_EE2A265C-DBCB-44A6-BE3E-A5-701ff716a34b.png",
+      "sha256": "701ff716a34b865bc8e2d926419793ef5457add673ead97ac3228d3580b79e34",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 146893,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/1b5c81c88c8eb706da25.json",
+      "sourceExportedFileName": "1FDAEC5E-4073-43B3-958E-4D3452B98F1D.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521988.672,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection",
+      "title": "Native Feed interests update locally_0_EC73D48A-2989-481D-8619-DADF8BA819F1.png",
+      "path": "screenshots/0012-Native-Feed-interests-update-locally_0_EC73D48A-2989-481D-8619-DADF8BA-701ff716a34b.png",
+      "sha256": "701ff716a34b865bc8e2d926419793ef5457add673ead97ac3228d3580b79e34",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 146893,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/1b5c81c88c8eb706da25.json",
+      "sourceExportedFileName": "8741609C-5663-43AA-BDF4-18312915C5F8.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792521966.856,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "title": "Forwarded card and untouched draft survive relaunch_0_51430C17-FDFB-44E4-B6CA-D45F75FDBF40.png",
+      "path": "screenshots/0013-Forwarded-card-and-untouched-draft-survive-relaunch_0_51430C17-FDFB-44-bd230983cc85.png",
+      "sha256": "bd230983cc85be936ff1e112ad42f45e81b87305545156564a8662c856dec424",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1138311,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/20f520c2e8a5c9beaa44.json",
+      "sourceExportedFileName": "EA967087-82B0-4E2B-BFD1-A8E0745ADD03.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522071.047,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "title": "Forwarded post opens its actual Feed source_0_5249C8B1-CC35-41E2-BBA7-D025B40AE04D.png",
+      "path": "screenshots/0014-Forwarded-post-opens-its-actual-Feed-source_0_5249C8B1-CC35-41E2-BBA7--209755081bcf.png",
+      "sha256": "209755081bcffcbe7d6a2de90c3b295520311660a8350ac76a0bbb98eeecf9ba",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1567939,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/20f520c2e8a5c9beaa44.json",
+      "sourceExportedFileName": "7C8D7122-9ED4-43FD-A0C5-141820B68DFC.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522060.041,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "title": "Local native card and message with the original draft preserved_0_818DE3F5-3334-4A3A-86B7-DCFC4FB0C6B5.png",
+      "path": "screenshots/0015-Local-native-card-and-message-with-the-original-draft-preserved_0_818D-38c1c22f87ce.png",
+      "sha256": "38c1c22f87ce2074cdb4f86e942e988532022916f1ad3af807d9cd3ef32a56a4",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1141898,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/20f520c2e8a5c9beaa44.json",
+      "sourceExportedFileName": "25AD9438-8564-4FF1-9A61-6AA16AF461A7.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522056.81,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "title": "Rich Feed forward review with an optional message_0_A3456D86-4503-4584-859B-250C7522F19F.png",
+      "path": "screenshots/0016-Rich-Feed-forward-review-with-an-optional-message_0_A3456D86-4503-4584-4b1a848c6200.png",
+      "sha256": "4b1a848c620053891d39efd6f5203cfd71559b620ba2dee34e4463de9b008558",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 277366,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/20f520c2e8a5c9beaa44.json",
+      "sourceExportedFileName": "E260D680-0438-4065-BA88-70C9743AC17E.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522051.754,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "title": "Feed reselect reaches the beginning before forwarding_0_0F2A21B6-9B45-4A21-B3AB-662E8D628BAB.png",
+      "path": "screenshots/0017-Feed-reselect-reaches-the-beginning-before-forwarding_0_0F2A21B6-9B45--7d922923a20f.png",
+      "sha256": "7d922923a20f516ad26b5769ac1e71aa9c9955ddd196f2709924516648ffbd9e",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 294763,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/20f520c2e8a5c9beaa44.json",
+      "sourceExportedFileName": "C4242298-7D3F-4C33-9836-20CD7B568206.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522031.743,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "title": "Native Feed chat picker_0_50C61B0B-168F-45C4-BD31-48347039F71C.png",
+      "path": "screenshots/0018-Native-Feed-chat-picker_0_50C61B0B-168F-45C4-BD31-48347039F71C-png-1190840a3869.png",
+      "sha256": "1190840a38692baf6565771f2278749fb14a7d5990a37140bcb71a0b15b09c4d",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 136851,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/20f520c2e8a5c9beaa44.json",
+      "sourceExportedFileName": "1AE12EB9-AD30-42BE-BE2F-4F49BD2B89CE.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522024.92,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft",
+      "title": "Feed reselect reaches the beginning before forwarding_0_61086AE9-886D-48C9-918E-4579D6E6423D.png",
+      "path": "screenshots/0019-Feed-reselect-reaches-the-beginning-before-forwarding_0_61086AE9-886D--9da5ec41ac48.png",
+      "sha256": "9da5ec41ac481b2c2644eb3775efcb0f1f2670ff9eadd51fb9f319dd92704fe7",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 294759,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/20f520c2e8a5c9beaa44.json",
+      "sourceExportedFileName": "0D4E5415-EBD8-45CE-801C-42D86CAED3F1.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522015.263,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete",
+      "title": "Only the two QA comments have been deleted_0_CAA73034-B0BF-4FA0-8449-444C4333FD91.png",
+      "path": "screenshots/0020-Only-the-two-QA-comments-have-been-deleted_0_CAA73034-B0BF-4FA0-8449-4-0541e9e2fd08.png",
+      "sha256": "0541e9e2fd0875927543a8e4c1c101b0ad02be10b247a73281dd676dc2988f40",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1234848,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/eb276cfbc9b9fcb34518.json",
+      "sourceExportedFileName": "1139FB0C-92FB-4532-945C-ACD61FCF9ABF.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522197.197,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete",
+      "title": "Edited comment retains its reply and edited indicator_0_D030C2BA-3F8A-4BD6-87FC-349D2D6B9A2A.png",
+      "path": "screenshots/0021-Edited-comment-retains-its-reply-and-edited-indicator_0_D030C2BA-3F8A--2eb0d4cc82e1.png",
+      "sha256": "2eb0d4cc82e133a0bfb51433c641687ae296736a480aa296df4c3a18cac29726",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1701529,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/eb276cfbc9b9fcb34518.json",
+      "sourceExportedFileName": "F44B95F6-598E-4CA3-B987-09E24ECC4E59.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522166.792,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete",
+      "title": "Comment reply quotes and links to its source_0_88B9F63B-DB02-4220-9B24-C61DC2C8B42C.png",
+      "path": "screenshots/0022-Comment-reply-quotes-and-links-to-its-source_0_88B9F63B-DB02-4220-9B24-0126151da7d7.png",
+      "sha256": "0126151da7d73660fa17bf3192b7063528de43fb128fedb57505ace30e937c00",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1684342,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/eb276cfbc9b9fcb34518.json",
+      "sourceExportedFileName": "005763DC-2822-4EB4-ABA6-D978E7FB50DB.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522149.609,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete",
+      "title": "Compact own comment and native style input_0_12329594-2A7B-424D-AE31-08BF2B960C9C.png",
+      "path": "screenshots/0023-Compact-own-comment-and-native-style-input_0_12329594-2A7B-424D-AE31-0-47c7464124f6.png",
+      "sha256": "47c7464124f61cd0cf6baaf1c1017cbe5eac5a5684987b1568325acab3496293",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1198102,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/eb276cfbc9b9fcb34518.json",
+      "sourceExportedFileName": "A75D7D2A-3277-4562-9492-BB85F13E44E4.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522126.552,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote",
+      "title": "Local poll vote survives restart and can be retracted_0_AECDC0CE-6213-4CDE-AD74-2DC86F7494EF.png",
+      "path": "screenshots/0024-Local-poll-vote-survives-restart-and-can-be-retracted_0_AECDC0CE-6213--5c222e9107ca.png",
+      "sha256": "5c222e9107ca14391b179ae8c4e4a692391ecb48be57c299e1105d6f56abd6a8",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 410255,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/36c6b1844b2f81fdaf4a.json",
+      "sourceExportedFileName": "E12A0BD4-7AF9-438B-8D1B-D4E40256ACD8.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522373.266,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote",
+      "title": "Local poll records one vote_0_5EE8388E-F1E7-4979-B405-3B7EB44477E1.png",
+      "path": "screenshots/0025-Local-poll-records-one-vote_0_5EE8388E-F1E7-4979-B405-3B7EB44477E1-png-c98e0ef2f158.png",
+      "sha256": "c98e0ef2f1586f821c562f08f30df281face78ddf2ad67d3569aa191631b3de3",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 417867,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/36c6b1844b2f81fdaf4a.json",
+      "sourceExportedFileName": "DB1C34D0-46D0-40DE-BD83-F2852167A22B.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522345.784,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote",
+      "title": "Local poll preview contains the entered question and options_0_9880613F-01DF-4472-AC4D-62C4EB93C1E4.png",
+      "path": "screenshots/0026-Local-poll-preview-contains-the-entered-question-and-options_0_9880613-22f8054e8c46.png",
+      "sha256": "22f8054e8c468958f8a16405f9a5c6de5d6da982129f622039b777ee0fe52f8a",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 168643,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/36c6b1844b2f81fdaf4a.json",
+      "sourceExportedFileName": "C9A99EE9-6F2B-4BBE-B58B-20D4FAA44B14.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522320.115,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testNativeConversationAndReturnToTabs()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs",
+      "title": "Native back transition restores all tabs_0_78C74AA6-ECF8-41B0-9962-8974B675F104.png",
+      "path": "screenshots/0027-Native-back-transition-restores-all-tabs_0_78C74AA6-ECF8-41B0-9962-897-cb6b12bfc2fb.png",
+      "sha256": "cb6b12bfc2fba9eb5d9c7e571b9a7ce15c159e938e0594bcdab72a710a55d32b",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 356836,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/944682824e1cd9b34219.json",
+      "sourceExportedFileName": "31C9F367-ECFF-49A0-8CDB-59BBCC96DF72.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522415.286,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testNativeConversationAndReturnToTabs()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs",
+      "title": "Native conversation and composer_0_69F08A11-E691-4B1F-A87D-7E1A354271A2.png",
+      "path": "screenshots/0028-Native-conversation-and-composer_0_69F08A11-E691-4B1F-A87D-7E1A354271A-89169cd1c51c.png",
+      "sha256": "89169cd1c51cbcb3c93c14a9b0b43b8125bcea40a8508d697ada89a41b0c9200",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 1201699,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/944682824e1cd9b34219.json",
+      "sourceExportedFileName": "0F149AA2-BC8D-4086-B67E-25EE099EBB59.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522412.357,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+      "title": "Minimal Nexus Feed_0_AA8387F6-00DD-456F-92AA-6D8D22C7692A.png",
+      "path": "screenshots/0029-Minimal-Nexus-Feed_0_AA8387F6-00DD-456F-92AA-6D8D22C7692A-png-9da5ec41ac48.png",
+      "sha256": "9da5ec41ac481b2c2644eb3775efcb0f1f2670ff9eadd51fb9f319dd92704fe7",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 294759,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/935993d0b005adbc7fb7.json",
+      "sourceExportedFileName": "4DA96F41-D9E7-490E-905C-693173F02E6A.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522556.375,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+      "title": "Nexus calls_0_9E97D2EF-9BC6-4176-BC13-F53379D417B5.png",
+      "path": "screenshots/0030-Nexus-calls_0_9E97D2EF-9BC6-4176-BC13-F53379D417B5-png-6431c65931b5.png",
+      "sha256": "6431c65931b577dd673532ee1a8a37976cbe583635b06af6e60b8c72ea499c72",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 122404,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/935993d0b005adbc7fb7.json",
+      "sourceExportedFileName": "D3ABAD27-44A4-436F-9142-3CA185D64E8B.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522550.133,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+      "title": "Nexus settings without Business_0_29DA7FEC-8053-4862-8DA5-45C061F510B5.png",
+      "path": "screenshots/0031-Nexus-settings-without-Business_0_29DA7FEC-8053-4862-8DA5-45C061F510B5-e664de4c303c.png",
+      "sha256": "e664de4c303cdc02c80a01343db24e3b9901952950f8746e45bc756e3d4291a7",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 410687,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/935993d0b005adbc7fb7.json",
+      "sourceExportedFileName": "D8115983-EC72-4BAB-9B15-D02E4C7D5FE2.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522486.208,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+      "title": "Nexus settings without sign-in_0_F1FA8C43-107F-419D-B95E-ACEA9889C5BC.png",
+      "path": "screenshots/0032-Nexus-settings-without-sign-in_0_F1FA8C43-107F-419D-B95E-ACEA9889C5BC--26de714bd28a.png",
+      "sha256": "26de714bd28a7c5af1f583c897f24529298fb5448de8c9d8a6cdb961497de33f",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 340210,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/935993d0b005adbc7fb7.json",
+      "sourceExportedFileName": "89D0BAC6-61BA-4D69-89B3-BB02FA77F163.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522423.027,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding",
+      "title": "Nexus chat list_0_D9A44E02-86A9-4662-9755-613005CB60E9.png",
+      "path": "screenshots/0033-Nexus-chat-list_0_D9A44E02-86A9-4662-9755-613005CB60E9-png-c083f9de0484.png",
+      "sha256": "c083f9de04844b8b4d91f7473c41ca0f4261403458a73e9b2c6e60d5a8fa6151",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 369616,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Passed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/935993d0b005adbc7fb7.json",
+      "sourceExportedFileName": "B302A597-810B-429F-A7DE-09AE27A4E780.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522420.068,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "title": "Native tabs use the bundled Russian language_0_5230E2F7-1AF4-46F5-98BA-ABFE9E9D614D.png",
+      "path": "screenshots/0034-Native-tabs-use-the-bundled-Russian-language_0_5230E2F7-1AF4-46F5-98BA-c5abcafe8efe.png",
+      "sha256": "c5abcafe8efea05a8ad909d84cd4ef9a01c4580a2b4bc49f196ffde1d8c5f964",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 381763,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/c189d615752654b6e662.json",
+      "sourceExportedFileName": "168C0C6A-90F7-442D-A16D-F9F819811283.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522702.949,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "title": "Russian native language selected_0_BAE11E76-9947-4191-87E9-E0ED1F2A304D.png",
+      "path": "screenshots/0035-Russian-native-language-selected_0_BAE11E76-9947-4191-87E9-E0ED1F2A304-745411f57b5c.png",
+      "sha256": "745411f57b5ce34cfdd7c1fa45959dfe70b2199260b1136d8753d33677903054",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 167432,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/c189d615752654b6e662.json",
+      "sourceExportedFileName": "17DD897B-B154-4F32-94C1-A8FBE963878F.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522697.997,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    },
+    {
+      "testName": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+      "title": "Offline native language catalogue_0_09542032-8263-4D62-8674-CCF21180354B.png",
+      "path": "screenshots/0036-Offline-native-language-catalogue_0_09542032-8263-4D62-8674-CCF2118035-b668963dc108.png",
+      "sha256": "b668963dc108786c297e4ee8ae6d47f90aca37380cb90e728717ffc1674bd604",
+      "dimensions": {
+        "width": 1206,
+        "height": 2622
+      },
+      "byteCount": 168989,
+      "format": "png",
+      "artifactKind": "xctest_image_attachment",
+      "testStatus": "Failed",
+      "statusScope": "aggregate_test_case",
+      "testMetadataPath": "metadata/tests/c189d615752654b6e662.json",
+      "sourceExportedFileName": "D3C5D8B0-F32D-4829-BF0E-6C146C7E63ED.png",
+      "isAssociatedWithFailure": false,
+      "timestamp": 1792522688.465,
+      "configurationName": "Test Scheme Action",
+      "deviceName": "Nexus Rust Baseline 20261020",
+      "deviceId": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D"
+    }
+  ],
+  "excludedAttachments": [
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+      "exportedFileName": "3DBE0FB2-6899-458F-8FD9-7AB44E945FB9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+      "exportedFileName": "0D8ACC18-8443-4522-BA4F-DC6DE19E33D8.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDefaultLaunchOpensMessengerWithoutAuthentication()",
+      "exportedFileName": "3B92CD1C-1E2A-4A31-A308-8CE87DA32298.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "15587789-E1F0-445A-A4CD-AC07A7675632",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "6701E7F9-3C49-437B-B2B3-D395550ED2C4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "3DF64E1E-C6E1-4DCF-8EAF-22E0383CC147",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "A7667B0D-9F33-44F0-98AE-916F7C000A3A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "C2E2E6D9-8DE2-4A23-A11A-773E4D1D7AC0",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "536180FF-EEFA-4BBC-BCD3-022F06885F2A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "BE0C98C5-1D77-4DD6-96F7-DAFB99FD34AE",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "CD30A36A-013D-44AC-9A4E-53C16D245911",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "29DF7432-21FA-4089-BF10-CCCB33189F25.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "613B122E-F32E-4304-A132-F074B6745D06",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "B59B1B9B-E0EF-4BBC-8C0E-1A4133DD95D8",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "0143341B-619C-434F-A5FA-B96B9763BC2D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "D8118BF4-10B7-4B4F-A5ED-D99AA36CE038",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "A0E580B5-0824-469D-86B4-96A34ABC0742",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "9C5414D6-99FC-4A84-9D89-E788F1B260D3",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "403CDC1B-8CCD-4E41-B3F5-794AF1DA5100",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "16A8E009-23F4-4F4C-80E4-A5266E21EEF0",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "C8B11B8C-5ECA-476E-86BB-9733CC5E4160",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "9E459D4C-4AFE-4576-92D0-793B0BFD02A1",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "6F197329-F229-4E2F-8EBC-3FBF65AFE807",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "1BFBDD04-A572-4DC5-91D6-757294A38BAF",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "9023809C-4382-4247-835D-DBF01C28DC53",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "10AC05D5-24B8-467E-981B-76C517F60A8A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testDiscussionMatchesNativeThemeAndControls()",
+      "exportedFileName": "B9495619-50FD-4685-A4BD-EBFE2379920C.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "exportedFileName": "C9E0C096-335A-4C8F-B4BB-BC03CA5079BB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "exportedFileName": "DF527CE1-3B94-4A8E-B4EB-4AEB597CDF5C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedCommentForwardsThroughNativePickerAndPreservesCommentDraft()",
+      "exportedFileName": "82707293-8E19-4D20-8E7D-0679FC8C8E70.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "exportedFileName": "F31027B6-B7D9-42C3-82DA-41AD9F1F7C26.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "exportedFileName": "E6612E02-6B53-481A-8B4C-0F2A6219482A.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedComposerSavesDraftAndAddsOnlyALocalPost()",
+      "exportedFileName": "E50249EE-24F6-4D31-A498-0ECD3C6682BB.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "exportedFileName": "481FE860-528A-4306-A98A-7114C8DB89A9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedInterestsPersistAndRestoreTheirOriginalSelection()",
+      "exportedFileName": "5AFDFFA2-E91B-4D13-ADC4-8A83D3797B19.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "exportedFileName": "D35FAE97-306B-4E32-B756-8A74FAEF16E9.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "exportedFileName": "8FAF0135-4BD0-4EF2-BA77-25A092A3135E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "exportedFileName": "431331C8-0CCB-454A-B606-2AA974DBE4DC.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "exportedFileName": "67B9488E-3AEA-4FD3-87EA-EBC74099B179.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "exportedFileName": "7CFCC627-2307-4E86-AC1E-BDB5344A4A73.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "exportedFileName": "1C375EE8-1EF7-494F-ABA4-2C99302D48E5.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testFeedShareUsesNativeChatsAndPreservesDraft()",
+      "exportedFileName": "E49BE150-555A-4338-936B-06D604604392.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "exportedFileName": "C845FEC8-D005-4CAD-9972-167C3D333842.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "exportedFileName": "880E22BF-D26F-4244-A833-99DBD02E2CF6.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "exportedFileName": "D67F8B3F-DEFD-42E8-8DF3-11672F05DD37.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedCommentsReplyEditAndDelete()",
+      "exportedFileName": "C9AA959D-8D1B-4D82-99AA-F8730D6BC77F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "exportedFileName": "D0A71732-9FF7-4A27-A17F-2BC453FCA6F6.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "exportedFileName": "AAAA6127-B8FA-4D9C-AB4F-A4D3BC973E4E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testLocalFeedPollPreviewPublishesAndPersistsVote()",
+      "exportedFileName": "735288AF-E81A-4744-8A11-C65F5A4FF924.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs()",
+      "exportedFileName": "0F6485B4-1E3B-463D-B13F-5838E75BCAE0.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeConversationAndReturnToTabs()",
+      "exportedFileName": "F5608668-DE8D-40E5-8FF1-2580F517BDA3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "exportedFileName": "32162716-9AF6-49E0-B263-019301E76B84.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "exportedFileName": "1375CEC1-8DF4-4602-9F2C-993971447032.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "exportedFileName": "FB092EFE-C959-4E3A-A619-0B5EC365FF8C.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "exportedFileName": "C2CBEDD8-E02E-437F-8311-C4A7CE9DCE00.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testNativeTabsAndMinimalFeedUseNexusBranding()",
+      "exportedFileName": "D735BC0F-BCC7-4B10-B845-0ABE6A8C6723.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "98E99541-B96A-406C-9A04-B77C852CA556.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "31DA8DA2-96AC-460C-8D6F-FAB12E563CE7",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "3FE63BCA-6756-485B-A999-3CFE8969F7B4.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "A7AFD1F0-8628-4821-BE74-B4793A6E9018.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "2B9B564B-2674-4B89-A6AD-59E8C73C56B3.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C4254557-5001-4FE7-B95F-30836BA25BDA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "0197B219-6522-457F-A2F2-72D4D2FA2BF6",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "AC779C53-A61F-4FD7-881F-5E6A999689DD",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "7D0C69D0-17B1-4693-A5E5-629D3C6C86E4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "9B491BD0-7D34-4DE9-A07F-2500EA5A0FA6",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "480A55E6-E62C-4F61-9273-DCDF2F024D1D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "B07C2305-D2C9-4E10-8001-679F90545669",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "96F36970-B36F-47FB-90F2-90BB1590816A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "CE8F90B2-66CE-4FF3-9939-BCF9BF747252",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "788B5525-7181-4D4C-B30F-52BD00343C21",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "0B8362C1-17AE-45E6-8922-CA51FA41B58F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C38C2B0D-9863-4C9D-8AF8-FCBD9C20AF94",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "770A6A6C-05A3-452E-86FD-A16CA1626E79",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E1D96F6D-64C5-447C-8F51-3BEA9225C1C2",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "B5C3AAC6-3DB4-48F2-8442-348F3434EBC3",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "1B3FCC40-74CD-4BA4-B864-D51A10F0A9E2.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "FD9D2CB5-5935-4CAE-8299-A307B0166D8C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "9B8914FC-BD12-4131-81EE-E5C83A086F97",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "1101640C-3DC0-4FB1-BB82-8B1FA456481C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D4FEA5F9-98FB-4E4D-9DB3-CBBB0F14041C",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "291B21AC-93F1-4B39-83FE-BC655DCE804A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "99F5508A-765A-4862-B179-2314122CDAC4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "6C50D707-21AD-42A1-A09A-12DEC95136C5",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "9C90CB3E-3A38-4A80-808C-BA64FDE46EDA",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "DA17CE06-D924-471B-9CB7-39ADA8BA3B9D",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E315FB50-5703-4447-B1EC-368B639FE183",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "4C043870-A6AE-41C1-B2E9-94B556BFE9E2",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "0E08F78F-AFA8-4F4B-AF25-EAD3AECEE4BC",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "7812B41C-E658-439A-A4C1-26F5FDC430EA",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "69B0FD1D-24FE-49FF-A137-2D18683EE1BE",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "ACA0717A-53A9-4E11-BB73-FF30F1060D7F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "F859A742-974C-4B34-83A1-52ED6DE9CD66",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "272B0D8E-3DEF-415F-9B87-0489B286FECE",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "05007C27-90FA-4C1C-B8F8-6330E3167BC7.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "08C0DBA7-AB18-44FE-B894-DB4E232228A9",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "52810A92-0667-4125-8899-BCEAF018E25A",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "C4D77B7F-666C-406D-B73F-A3E47760BC26",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E8ABE3B0-5EEA-415F-B3C1-62FD90601C2E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "B68868DB-1A42-4CB6-845F-54A2FE4631A2",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "63A4631C-89A3-48A8-BE02-2ED5B5C180C4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "98EBA528-17B5-43A3-8099-60847E9F0B39",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "0E6505A8-3B4F-4258-AC5B-8313C21EF661",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "3475CF85-C660-4540-8D20-D63150337A05.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "D292897E-E254-43E7-9742-7509C4CA9374",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "E679832F-E50E-4A18-86B9-D898B44C7050",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "2E60A27D-C93D-4AC4-BB3E-10D1A331C089",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "5917E542-8250-45C2-924B-952E1662C89E",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "CB323F97-B40C-461D-979F-80E204DD3A0F",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+      "exportedFileName": "459C9C3A-4448-4CBC-BDFD-E12FBBE8EC72.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "13B09FF1-7D3B-4B7D-8C2F-AD8315FADF7F.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "FA1B6FFC-2AE8-4758-A866-919058CB89E1",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "5861DE6F-DA63-41ED-9EBA-C17125778EAF.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+      "exportedFileName": "C00AF583-D2F1-412B-AE74-197F71ED70E1.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "9397B86C-CAD8-4380-9D2D-35A9D923FF3E.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "6EB957E6-AFFF-4FD4-BE78-FAB8C7BF9D02",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "E20827C3-D0FF-479D-8A58-A09B7C1B56E7.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "FF1949B0-3D63-4910-A203-57238A34F5BA.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+      "exportedFileName": "9F11F0D3-5FF1-4129-94FA-5A340A5EAFBB.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "40EC896F-C019-4B83-A3BF-F905539326CE.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "139852ED-98AD-4B7B-BFD4-14DA80C6D12B",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "5C599A64-FE25-4217-8A09-D0A9C7E12C8D.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "FC737335-B8CC-47E9-9FF9-7E20D564BC34.txt",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    },
+    {
+      "testIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+      "exportedFileName": "EA33C9A8-517D-4779-8195-6EB9C2B93906.mp4",
+      "reason": "not_a_supported_png_or_jpeg_image"
+    }
+  ],
+  "warnings": []
+}

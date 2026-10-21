@@ -1,0 +1,2 @@
+# Preserve the upstream notice bytes, including original CRLF and blank lines.
+* -whitespace

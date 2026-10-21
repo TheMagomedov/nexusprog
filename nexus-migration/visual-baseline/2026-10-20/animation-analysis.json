@@ -1,0 +1,138 @@
+{
+  "displayHeight": 2622,
+  "displayWidth": 1206,
+  "durationSeconds": 45.141666666666666,
+  "encodedHeight": 2622,
+  "encodedWidth": 1206,
+  "frames": [
+    {
+      "actualSeconds": 14.788333333333334,
+      "height": 2622,
+      "path": "animation-keyframes/frame-014.800.png",
+      "requestedSeconds": 14.8,
+      "width": 1206,
+      "sha256": "442ce3c428222aa8ee395c0f91012a758bb43936f6bd8ff44d498d10b6df26ce"
+    },
+    {
+      "actualSeconds": 14.995,
+      "height": 2622,
+      "path": "animation-keyframes/frame-015.000.png",
+      "requestedSeconds": 15,
+      "width": 1206,
+      "sha256": "b5e7b6a3e2712ee5f64f3a521a1de4bbda04b72d4f1f21651cfe6191ce3a4466"
+    },
+    {
+      "actualSeconds": 15.588333333333333,
+      "height": 2622,
+      "path": "animation-keyframes/frame-015.600.png",
+      "requestedSeconds": 15.6,
+      "width": 1206,
+      "sha256": "3b5fe6c6fdea4c472896bc7b236b04260414e68bf7a10292d9b140661028d3b4"
+    },
+    {
+      "actualSeconds": 38.596666666666664,
+      "height": 2622,
+      "path": "animation-keyframes/frame-038.600.png",
+      "requestedSeconds": 38.6,
+      "width": 1206,
+      "sha256": "3207b5a19d8b0ec207759624118d789f8c387ff172623ba2e3cd583699ee9b79"
+    },
+    {
+      "actualSeconds": 38.85333333333333,
+      "height": 2622,
+      "path": "animation-keyframes/frame-038.900.png",
+      "requestedSeconds": 38.9,
+      "width": 1206,
+      "sha256": "499a4fdf94c912367a9b84d6ecc74af4b9ec2812d2d25c0506210d9bc66d0739"
+    },
+    {
+      "actualSeconds": 40.49166666666667,
+      "height": 2622,
+      "path": "animation-keyframes/frame-040.500.png",
+      "requestedSeconds": 40.5,
+      "width": 1206,
+      "sha256": "a4acd39532e890e93afe5cf8a6e93eed8502f3bf0ba7a7a9c4c198a26a518e3d"
+    }
+  ],
+  "metadata": [],
+  "minimumFrameDuration": 0.0016666666666666668,
+  "nominalFrameRate": 16.671035766601562,
+  "source": "feed-animation-scroll.mp4",
+  "sourceSha256": "34167a91476b6ec3f8b845c7e4ea4b1da86704babce1859848f4413a8c7ab0ea",
+  "method": "AVFoundation AVAssetImageGenerator with preferred transform and zero time tolerances; native-resolution NSBitmapImageRep PNG export without resize or visual modification.",
+  "testLog": "Timing observations transcribed from local Animation.log; original log remains in ignored QA artifacts.",
+  "testResult": "Passed, 1 test, 0 failures, 45.383 seconds (reported by XCTest).",
+  "timingNote": "XCTest relative seconds and video presentation timestamps are separate clocks. The visual tap intervals below are approximate; the video has no creation-time metadata. Actual decoded presentation timestamps are preserved per frame.",
+  "events": [
+    {
+      "event": "Open Feed",
+      "testTapBeginSeconds": 4.69,
+      "testSynthesizeSeconds": 4.74,
+      "approxVideoWindowSeconds": [
+        4.7,
+        5.8
+      ]
+    },
+    {
+      "event": "Reselect Feed 1",
+      "testTapBeginSeconds": 9.7,
+      "testSynthesizeSeconds": 10.58,
+      "approxVideoWindowSeconds": [
+        10.3,
+        11.3
+      ]
+    },
+    {
+      "event": "Reselect Feed 2",
+      "testTapBeginSeconds": 14.11,
+      "testSynthesizeSeconds": 14.99,
+      "approxVideoWindowSeconds": [
+        14.8,
+        15.6
+      ]
+    },
+    {
+      "event": "Reselect Feed 3",
+      "testTapBeginSeconds": 18.38,
+      "testSynthesizeSeconds": 19.32,
+      "approxVideoWindowSeconds": [
+        19.2,
+        20.2
+      ]
+    },
+    {
+      "event": "Select heart reaction",
+      "testTapBeginSeconds": 27.46,
+      "testSynthesizeSeconds": 28.34
+    },
+    {
+      "event": "Clear heart reaction",
+      "testTapBeginSeconds": 33.63,
+      "testSynthesizeSeconds": 34.55
+    },
+    {
+      "event": "Swipe up Feed",
+      "testSwipeBeginSeconds": 37.77,
+      "testSynthesizeSeconds": 38.64,
+      "testIdleWaitSeconds": 39.1,
+      "approxVideoWindowSeconds": [
+        38.6,
+        40.5
+      ]
+    }
+  ],
+  "visualObservations": [
+    "Selected Feed icon is a blue filled rounded front card with two short blue stacked-card edges above it.",
+    "At video frame actual 14.7883s icon is upright, at 14.9950s front card is tilted with layered glass selection expansion, and by 15.5883s it is upright again.",
+    "During this reselect sample the first post and compose control retain their visible position.",
+    "At 38.5967s, 38.8533s and 40.4917s successive positions show content moving up under the stationary header, mode control and bottom tabs; upper content is blurred/faded and lower content fades beneath controls.",
+    "The 29.0833s exploratory frame shows selected filled heart with count 1; prior frame shows outlined heart with count 0."
+  ],
+  "limits": [
+    "Current shipping-preview visual evidence only; no comparison with a new Rust UI or parity claim.",
+    "The MP4 is compressed; PNG extraction adds no further lossy encoding but does not recreate pristine source screenshots.",
+    "Variable frame timing and held frames make nominal frame rate unsuitable for application performance claims.",
+    "No simulator, app UI or source code was modified during this analysis."
+  ],
+  "sourceBytes": 15996480
+}

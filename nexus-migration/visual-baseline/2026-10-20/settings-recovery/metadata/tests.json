@@ -1,0 +1,80 @@
+{
+  "testNodes": [
+    {
+      "nodeType": "Test Plan",
+      "name": "NexusTelegramSmokeTests",
+      "result": "Failed",
+      "children": [
+        {
+          "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests",
+          "nodeType": "UI test bundle",
+          "name": "NexusTelegramSmokeTests",
+          "result": "Failed",
+          "children": [
+            {
+              "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests",
+              "nodeType": "Test Suite",
+              "name": "NexusTelegramSmokeTests",
+              "result": "Failed",
+              "children": [
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testOfflineLanguageListSwitchesNativeInterfaceAndPersists",
+                  "nodeType": "Test Case",
+                  "name": "testOfflineLanguageListSwitchesNativeInterfaceAndPersists()",
+                  "duration": "7 мин 23 с",
+                  "durationInSeconds": 443.1273329257965,
+                  "result": "Failed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase",
+                  "nodeType": "Test Case",
+                  "name": "testPremiumExplainsFreeFeaturesWithoutASubscriptionPurchase()",
+                  "duration": "48 с",
+                  "durationInSeconds": 48.52333998680115,
+                  "result": "Failed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsAppearanceAndFeedStaySynchronized",
+                  "nodeType": "Test Case",
+                  "name": "testSettingsAppearanceAndFeedStaySynchronized()",
+                  "duration": "48 с",
+                  "durationInSeconds": 48.481245040893555,
+                  "result": "Failed"
+                },
+                {
+                  "nodeIdentifier": "NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram()",
+                  "nodeIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testSettingsQRCodeOpensWithNexusMonogram",
+                  "nodeType": "Test Case",
+                  "name": "testSettingsQRCodeOpensWithNexusMonogram()",
+                  "duration": "48 с",
+                  "durationInSeconds": 48.550182938575745,
+                  "result": "Failed"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "devices": [
+    {
+      "architecture": "arm64",
+      "deviceId": "243290A0-29E9-4952-A54D-7B82782AB0E7",
+      "deviceName": "Nexus Rust Baseline Recovery 20261021",
+      "modelName": "iPhone 17 Pro",
+      "osBuildNumber": "23F77",
+      "osVersion": "26.5",
+      "platform": "iOS Simulator"
+    }
+  ],
+  "testPlanConfigurations": [
+    {
+      "configurationId": "1",
+      "configurationName": "Test Scheme Action"
+    }
+  ]
+}

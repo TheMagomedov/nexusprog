@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "source": "Read-only pmset -g log; selected sleep/wake events only. Full host log is not published.",
+  "timezone": "Europe/Moscow (+03:00)",
+  "discussionProbeStartLocal": "2026-10-21T08:14:08.590+03:00",
+  "events": [
+    {
+      "at": "2026-10-21T08:24:52+03:00",
+      "event": "Entering DarkWake",
+      "reason": "Software Sleep"
+    },
+    {
+      "at": "2026-10-21T08:24:58+03:00",
+      "event": "Entering Sleep",
+      "reason": "Software Sleep"
+    },
+    {
+      "at": "2026-10-21T08:32:54+03:00",
+      "event": "Wake from Deep Idle"
+    }
+  ],
+  "scope": "The late light close/reopen overlaps host sleep. Its query timeout is not proof of an app defect. Both lower-edge assertions and both keyboard geometry attachments were recorded before this sleep. This does not turn any failed test into Passed.",
+  "powerSettingsChanged": false,
+  "temporaryInhibition": "caffeinate -i scoped to the QA parent process; terminated at completion. It does not prevent explicit software/lid sleep."
+}

@@ -1,0 +1,31 @@
+{
+  "sourceCheckpoint": "d99a1e7282567de49d2fc83d2119232684ead876",
+  "coreCommitAtRun": "b467483d7c8cf1f1500457a365c8bf89bfe3fe58",
+  "deviceID": "243290A0-29E9-4952-A54D-7B82782AB0E7",
+  "deviceName": "Nexus Rust Baseline Recovery 20261021",
+  "deviceModel": "iPhone 17 Pro",
+  "runtime": "iOS 26.5",
+  "configuration": "Fresh Bazel DEBUG sim_arm64 build; not a signed TestFlight archive",
+  "xcode": "Xcode 26.5\nBuild version 17F42",
+  "bundle": {
+    "CFBundleIdentifier": "com.nexuscorp.chat.telegram-preview",
+    "CFBundleShortVersionString": "12.9.2",
+    "CFBundleVersion": "10000",
+    "CFBundleExecutable": "Telegram",
+    "MinimumOSVersion": "17.0"
+  },
+  "executableSHA256": "49e05928b60f0b95dfe16178473a0bf0efcc9e8068ffead73e9f851f13c4ebd7",
+  "infoPlistSHA256": "ed713575d014928e06206db8ce24c0057b3d429610b7aa46131095166df54d2e",
+  "uiTestSourceSHA256": "a86dde7a0bd4410b4d0d5822460ad1e13c3696feb63d4231ada4685aeee2ca9b",
+  "data": "New disposable simulator, synthetic preview fixtures only; original QA data retained.",
+  "locale": "English launch locale en_US; language test persisted Russian and did not restore English. Later English-label tests did not reach their target screens.",
+  "statusBar": "9:41, Wi-Fi 3, cellular 4, battery 100; wall clock is not frozen",
+  "pixelParityVerified": false,
+  "date": "2026-10-21",
+  "purpose": "Selective retry after host sleep / AX timeout; prior run retained. Then separate geometry probe.",
+  "runDate": "2026-10-21",
+  "results": {
+    "SettingsRecovery": 65,
+    "DiscussionGeometry": 65
+  }
+}

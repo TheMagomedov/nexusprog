@@ -1,0 +1,54 @@
+{
+  "testIdentifier": "NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/NexusDiscussionGeometryProbe/testDiscussionCapsuleAndKeyboardInBothThemes",
+  "testName": "testDiscussionCapsuleAndKeyboardInBothThemes()",
+  "duration": "Ran for 1 минута 36 секунд",
+  "durationInSeconds": 96.92900204658508,
+  "startTime": 1792558692.383,
+  "testResult": "Failed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": true,
+  "testRuns": [
+    {
+      "nodeIdentifier": "243290A0-29E9-4952-A54D-7B82782AB0E7",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "1 мин 36 с",
+      "durationInSeconds": 96.92900204658508,
+      "result": "Failed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "1 мин 36 с",
+          "durationInSeconds": 96.92900204658508,
+          "result": "Failed",
+          "children": [
+            {
+              "nodeType": "Test Case Run",
+              "name": "failed - Settings root is available",
+              "result": "Failed"
+            },
+            {
+              "nodeType": "Test Case Run",
+              "name": "failed: caught error: \"missingNavigation(\"Settings root is available\")\"",
+              "result": "Failed"
+            },
+            {
+              "nodeType": "Test Case Run",
+              "name": "failed - Settings root is available",
+              "result": "Failed"
+            },
+            {
+              "nodeType": "Test Case Run",
+              "name": "failed: caught error: \"missingNavigation(\"Settings root is available\")\"",
+              "result": "Failed"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

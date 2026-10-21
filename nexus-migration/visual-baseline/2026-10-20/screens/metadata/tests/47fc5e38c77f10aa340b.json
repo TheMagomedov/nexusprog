@@ -1,0 +1,32 @@
+{
+  "testIdentifier": "NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed()",
+  "testIdentifierURL": "test://com.apple.xcode/NexusTelegramTests/NexusTelegramSmokeTests/NexusTelegramSmokeTests/testBottomSearchStaysScopedToPreservedFeed",
+  "testName": "testBottomSearchStaysScopedToPreservedFeed()",
+  "duration": "Ran for 21 секунда",
+  "durationInSeconds": 21.837481021881104,
+  "startTime": 1792521618.047,
+  "testResult": "Passed",
+  "hasPerformanceMetrics": false,
+  "hasMediaAttachments": true,
+  "testRuns": [
+    {
+      "nodeIdentifier": "9DE10D6F-AD57-4BCF-9807-849F2D634D8D",
+      "nodeType": "Device",
+      "name": "iPhone 17 Pro",
+      "duration": "21 с",
+      "durationInSeconds": 21.837481021881104,
+      "result": "Passed",
+      "children": [
+        {
+          "nodeIdentifier": "1",
+          "nodeType": "Test Plan Configuration",
+          "name": "Test Scheme Action",
+          "duration": "21 с",
+          "durationInSeconds": 21.837481021881104,
+          "result": "Passed"
+        }
+      ]
+    }
+  ],
+  "statusScope": "aggregate_test_case"
+}

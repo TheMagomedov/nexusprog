@@ -17,12 +17,12 @@ use std::time::Duration;
 pub const APPLICATION_ID: i32 = 0x4e584431; // NXD1; never a legacy/Feed database.
 pub const SCHEMA_VERSION: u32 = 1;
 const MAX_SLOT_BYTES: usize = crate::limits::MAX_SNAPSHOT_BYTES;
-const OWNER_DDL: &str = "CREATE TABLE owner (
+pub(super) const OWNER_DDL: &str = "CREATE TABLE owner (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     account TEXT NOT NULL,
     actor TEXT NOT NULL
 ) STRICT";
-const SLOTS_DDL: &str = "CREATE TABLE draft_slots (
+pub(super) const SLOTS_DDL: &str = "CREATE TABLE draft_slots (
     scope_key TEXT PRIMARY KEY NOT NULL,
     scope BLOB NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0),
@@ -258,7 +258,10 @@ impl DraftRepository {
     }
 }
 
-fn scope_identity(context: &DraftContext, scope: &DraftScope) -> Result<(String, Vec<u8>)> {
+pub(super) fn scope_identity(
+    context: &DraftContext,
+    scope: &DraftScope,
+) -> Result<(String, Vec<u8>)> {
     // Use the same domain guard for reads as mutations. A mismatched caller
     // must not probe the existence of another account or actor's draft.
     DraftState::new(context.clone())?.execute(scope, serde_json::json!({"op":"read"}))?;
@@ -268,7 +271,7 @@ fn scope_identity(context: &DraftContext, scope: &DraftScope) -> Result<(String,
     Ok((key, bytes))
 }
 
-fn read_state(
+pub(super) fn read_state(
     connection: &Connection,
     context: &DraftContext,
     scope: &DraftScope,
@@ -361,7 +364,7 @@ fn validate(connection: &Connection, context: &DraftContext) -> Result<()> {
     Ok(())
 }
 
-fn private_file(path: &Path) -> std::io::Result<File> {
+pub(super) fn private_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]

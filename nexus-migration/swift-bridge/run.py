@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify production Feed and isolated rich draft contracts on synthetic data."""
+"""Verify Feed and isolated messaging contracts; optionally qualify a native export."""
 import argparse
 import os
 import platform
@@ -22,6 +22,8 @@ def run(args: list[str]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apple-targets", action="store_true", help="Also compile device/simulator static libraries; does not launch or change the app")
+    parser.add_argument("--import-native", nargs=3, metavar=("EXPORT", "DATABASE", "REPORT"),
+                        help="Import a read-only native export into an explicitly chosen isolated Rust database and verify all JSON fields")
     options = parser.parse_args()
     target_directory = ROOT / "nexus-core-ffi/target"
     # CARGO_TARGET_DIR is deliberately not inferred: all build output and the
@@ -42,6 +44,9 @@ def main() -> None:
         "RustFeedTransport.swift", "RustFeedMediaInspection.swift", "RustFeedRepository.swift",
     )]
     swift_target = f"{architecture}-apple-macosx14.0"
+    if options.import_native:
+        messaging_store_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target, options.import_native)
+        return
     with tempfile.TemporaryDirectory(prefix="nexus-swift-rust-") as temporary:
         directory = Path(temporary)
         executable = directory / "bridge-smoke"
@@ -79,6 +84,7 @@ def main() -> None:
              str(HERE / "MessagingDraftBridge.swift"), str(HERE / "MessagingDraftParity.swift"),
              str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
         run([str(executable)])
+    messaging_store_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target)
     if options.apple_targets:
         for target, sdk, swift_target in (
             ("aarch64-apple-ios", "iphoneos", "arm64-apple-ios17.0"),
@@ -89,9 +95,19 @@ def main() -> None:
                 run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
                      "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
                      "-emit-library", "-parse-as-library", "-I", str(HERE / "include"),
-                     str(HERE / "NexusRustBridge.swift"), str(HERE / "MessagingDraftBridge.swift"), *feed_sources, "-D", "NEXUS_RUST_FEED",
+                     str(HERE / "NexusRustBridge.swift"), str(HERE / "MessagingDraftBridge.swift"), str(HERE / "MessagingStoreBridge.swift"), *feed_sources, "-D", "NEXUS_RUST_FEED",
                      str(isolated_archives / target / "libnexus_core_ffi.a"),
                      "-o", str(Path(output) / "libNexusBridgeProbe.dylib")])
+
+
+def messaging_store_probe(archive: Path, swift_target: str, native: list[str] | None = None) -> None:
+    with tempfile.TemporaryDirectory(prefix="nexus-messaging-store-contract-") as temporary:
+        executable = Path(temporary) / "messaging-store-parity"
+        run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+             "-parse-as-library", "-I", str(HERE / "include"),
+             str(HERE / "MessagingStoreBridge.swift"), str(HERE / "MessagingStoreParity.swift"),
+             str(archive), "-o", str(executable)])
+        run([str(executable), *(["--import-native", *native] if native else [])])
 
 
 if __name__ == "__main__":

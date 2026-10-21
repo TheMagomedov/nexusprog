@@ -28,6 +28,7 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
+    Messaging(crate::messaging::Command),
     MessagingDraft(crate::messaging_draft::Command),
     Document(crate::document::Command),
     Probe(Command),
@@ -89,13 +90,17 @@ struct Registry {
     sessions: BTreeMap<u64, FeedRepository>,
     documents: BTreeMap<u64, nexus_core::storage::document::DocumentRepository>,
     messaging_drafts: BTreeMap<u64, nexus_core::storage::messaging_drafts::DraftRepository>,
+    messaging: BTreeMap<u64, nexus_core::storage::messaging::MessagingRepository>,
     responses: BTreeMap<u64, Vec<u8>>,
     response_bytes: usize,
 }
 
 impl Registry {
     fn session_count(&self) -> usize {
-        self.sessions.len() + self.documents.len() + self.messaging_drafts.len()
+        self.sessions.len()
+            + self.documents.len()
+            + self.messaging_drafts.len()
+            + self.messaging.len()
     }
 
     fn id(&mut self) -> Option<u64> {
@@ -108,6 +113,15 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::Messaging(command) => {
+                if command.is_open() && self.session_count() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::messaging::execute(command, &mut self.messaging, id)
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
             RequestCommand::MessagingDraft(command) => {
                 if command.is_open() && self.session_count() >= MAX_SESSIONS {
                     Err(ApiError::new("session_limit"))

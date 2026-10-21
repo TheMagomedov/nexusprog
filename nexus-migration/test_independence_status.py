@@ -40,7 +40,7 @@ class IndependenceLedgerTests(unittest.TestCase):
         self.assertIn("239", status.render(actual))
 
     def test_missing_duplicate_invented_or_relabelled_capability_rejects(self):
-        for change in ("missing", "duplicate", "invented", "baseline", "complete", "retire", "area", "foreign-feed", "foreign-draft", "evidence", "disabled", "historical", "catalogue"):
+        for change in ("missing", "duplicate", "invented", "baseline", "complete", "retire", "area", "foreign-feed", "foreign-draft", "foreign-messaging", "messaging-evidence", "evidence", "disabled", "historical", "catalogue"):
             ledger = copy.deepcopy(self.original)
             first = ledger["features"][0]
             if change == "missing": ledger["features"].pop()
@@ -52,6 +52,9 @@ class IndependenceLedgerTests(unittest.TestCase):
             elif change == "area": ledger["areaDependencies"]["NAV"].pop("native")
             elif change == "foreign-feed": first["migrationStatus"] = "feed_core_integrated"
             elif change == "foreign-draft": first["migrationStatus"] = "draft_slice_in_progress"
+            elif change == "foreign-messaging": first["migrationStatus"] = "messaging_store_isolated_partial"
+            elif change == "messaging-evidence":
+                next(row for row in ledger["features"] if row["id"] == "CHAT-002")["evidence"] = ["nexus-migration/INDEPENDENCE.md"]
             elif change == "evidence": first["evidence"] = ["../outside"]
             elif change == "disabled":
                 next(row for row in ledger["features"] if row["baselineStatus"] == "disabled_by_design")["migrationStatus"] = "not_yet_independent"

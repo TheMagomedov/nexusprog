@@ -24,6 +24,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const APPLICATION_ID: i32 = 0x4e585332; // NXS2, not an upstream database.
 pub use crate::limits::MAX_SNAPSHOT_BYTES;
 pub mod document;
+pub mod messaging;
 pub mod messaging_drafts;
 
 fn snapshot_limit(namespace: &str) -> usize {

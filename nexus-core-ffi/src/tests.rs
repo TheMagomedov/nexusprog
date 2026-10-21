@@ -32,6 +32,11 @@ fn invoke_draft(session: u64, scope: Value, command: Value) -> Value {
         json!({"op":"messaging_draft_execute","session":session,"scope":scope,"command_json":command.to_string()}),
     )
 }
+fn store_result(command: Value) -> Value {
+    let response = invoke(command);
+    assert_eq!(response["ok"], true, "{response}");
+    serde_json::from_str(response["result"]["result_json"].as_str().unwrap()).unwrap()
+}
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -54,6 +59,77 @@ impl Fixture {
         assert_eq!(result["ok"], true, "{result}");
         result["result"]["session"].as_u64().unwrap()
     }
+}
+
+#[test]
+fn messaging_store_bridge_atomically_enqueues_and_replays_without_network_authority() {
+    let fixture = Fixture::new();
+    let context = json!({"accountID":"store-qualified","actorID":"self"});
+    let scope =
+        json!({"accountID":"store-qualified","actorID":"self","chatID":"chat","lane":"regular"});
+    let draft_scope = json!({"accountID":"store-qualified","actorID":"self","chatID":"chat"});
+    let open = json!({"op":"messaging_open","path":fixture.database(),"context":context});
+    let opened = invoke(open.clone());
+    assert_eq!(opened["ok"], true, "{opened}");
+    assert_eq!(opened["result"]["qualification_only"], true);
+    assert_eq!(opened["result"]["network_authorized"], false);
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let id = "71000000-0000-4000-8000-000000000001";
+    let doc = format!(
+        r#"{{"id":"{id}","text":"A😀B","unknown":{},"content":{{"blocks":[{{"kind":"table","rows":[]}}]}}}}"#,
+        "9".repeat(400)
+    );
+    let save = format!(
+        r#"{{"op":"save","operationID":"save/1","expectedRevision":0,"atMilliseconds":1,"document":{doc}}}"#
+    );
+    let saved = store_result(
+        json!({"op":"messaging_draft_call","session":session,"scope":draft_scope,"command_json":save}),
+    );
+    assert!(saved.to_string().contains(&"9".repeat(400)));
+    let duplicate = invoke(
+        json!({"op":"messaging_draft_call","session":session,"scope":draft_scope,"command_json":"{\"op\":\"read\",\"op\":\"consume\"}"}),
+    );
+    assert_eq!(duplicate["error"]["code"], "invalid_document");
+    let message = json!({"accountID":"store-qualified","actorID":"self","chatID":"chat","lane":"regular", "messageKey":"message/1","clientID":"client/1","order":{"timestamp":2,"namespace":-1,"id":1},"source":{"draft":serde_json::from_str::<Value>(&doc).unwrap()}});
+    let enqueue = json!({"op":"messaging_enqueue_from_draft","session":session,"scope":scope,"operation_id":"enqueue/1","expected_draft_revision":1,"draft_id":id,"at_milliseconds":2,"documents_json":json!([message]).to_string()});
+    let first = store_result(enqueue.clone());
+    assert_eq!(first, store_result(enqueue));
+    let empty = store_result(
+        json!({"op":"messaging_draft_call","session":session,"scope":draft_scope,"command_json":"{\"op\":\"read\"}"}),
+    );
+    assert!(empty["draft"].is_null());
+    let history =
+        store_result(json!({"op":"messaging_history","session":session,"scope":scope,"limit":1}));
+    assert_eq!(history["messages"], json!([message]));
+    assert_eq!(
+        invoke(json!({"op":"messaging_draft_snapshot","session":session,"scope":draft_scope}))["error"]
+            ["code"],
+        "session_closed"
+    );
+    let start =
+        json!({"op":"begin_attempt","expectedRevision":0,"atMilliseconds":3,"token":"attempt/1"});
+    let start_command = json!({"op":"messaging_outbox_execute","session":session,"scope":scope,"message_key":"message/1","operation_id":"start/1","command_json":start.to_string()});
+    let first_claim = store_result(start_command.clone());
+    assert_eq!(first_claim["networkAuthorized"], false);
+    assert_eq!(
+        invoke(json!({"op":"messaging_close","session":session}))["ok"],
+        true
+    );
+    let reopened = invoke(open);
+    assert_eq!(reopened["ok"], true, "{reopened}");
+    let next = reopened["result"]["session"].as_u64().unwrap();
+    let mut repeated = start_command;
+    repeated["session"] = json!(next);
+    let replay = store_result(repeated);
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["networkAuthorized"], false);
+    assert_eq!(replay["currentOutbox"]["state"], "awaiting_reconciliation");
+    let page = store_result(json!({"op":"messaging_outbox_page","session":next,"limit":1}));
+    assert_eq!(page["records"][0]["state"], "awaiting_reconciliation");
+    assert_eq!(
+        invoke(json!({"op":"messaging_close","session":next}))["ok"],
+        true
+    );
 }
 impl Drop for Fixture {
     fn drop(&mut self) {

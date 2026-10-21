@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkpoint": "c6b247733b1810635bb1e800b8b0eae71b50bdbd",
+  "checkpoint": "29e7d76e574dbffcdb1a3551d4aeee527cd1610b",
   "featureCount": 239,
   "independentApplicationComplete": false,
   "nativeSourceRetirementAllowed": false,
@@ -24,13 +24,13 @@
     },
     "CHAT": {
       "native": "ChatListUI, TelegramUI/Engine, Postbox, MediaBox",
-      "own": "P5: Rust-хранилище rich draft для CHAT-018; подключение к приложению, история/outbox впереди",
+      "own": "P6: независимые rich history, saved drafts и outbox в изолированной NXM1 SQLite; исходная QA-копия прошла import/reopen/all-fields/raw-byte проверки, текущий native writer и renderer сохранены",
       "platform": "Text input, layout, pasteboard, notifications",
       "backend": "Доставка/ack/read/права только от Nexus backend"
     },
     "COMPOSER": {
       "native": "ChatInterfaceState, rich input/editor, native composer",
-      "own": "P5: rich draft и хранение на Rust; подключение к текущему composer и собственный editor/UI впереди",
+      "own": "P5/P6: rich draft и атомарная draft→history/outbox операция; отдельный native QA Unicode/newline draft прошёл save/restart/import/reopen без Send. Live editor, rich media и собственный editor/UI впереди",
       "platform": "IME, UTF-16, keyboard, capture, clipboard",
       "backend": "Send permissions и подтверждения не симулировать"
     },
@@ -84,7 +84,7 @@
     },
     "PLATFORM": {
       "native": "Postbox/MediaBox, account host, legacy adapters",
-      "own": "Собственные schema/sync/lifecycle; Feed уже Rust, messaging ещё нет",
+      "own": "Feed уже использует Rust; P6 NXM1 хранит draft/history/outbox атомарно и сохраняет raw origin; native Postbox/MediaBox остаются владельцами действующих чатов",
       "platform": "SQLite, Security, OS background/permissions/accessibility",
       "backend": "Push/sync/E2EE/account deletion gates сохраняются"
     }
@@ -466,12 +466,18 @@
       "id": "CHAT-002",
       "name": "История сообщений, группировка пузырей и переход к сообщению",
       "baselineStatus": "source_present_unverified",
-      "migrationStatus": "not_yet_independent",
-      "ownCodeState": "replacement_not_proven",
+      "migrationStatus": "messaging_store_isolated_partial",
+      "ownCodeState": "rich_messaging_isolated",
       "backendState": "separate_qualification",
       "evidence": [
         "nexus-migration/INDEPENDENCE.md",
-        "nexus-migration/PHASE5_BOUNDARY.md"
+        "nexus-migration/PHASE5_BOUNDARY.md",
+        "nexus-migration/PHASE6_BOUNDARY.md",
+        "nexus-migration/PHASE6_VERIFICATION.md",
+        "nexus-migration/NATIVE_MESSAGING_EXPORT.md",
+        "nexus-core/tests/storage_messaging.rs",
+        "nexus-core/tests/messaging_history.rs",
+        "nexus-migration/swift-bridge/MessagingStoreParity.swift"
       ]
     },
     {
@@ -658,12 +664,20 @@
       "id": "CHAT-018",
       "name": "Сохранение черновика, языка ввода и позиции истории",
       "baselineStatus": "local_implemented",
-      "migrationStatus": "draft_slice_in_progress",
-      "ownCodeState": "rich_draft_additive",
+      "migrationStatus": "messaging_store_isolated_partial",
+      "ownCodeState": "rich_messaging_isolated",
       "backendState": "local_acceptance",
       "evidence": [
         "nexus-migration/MESSAGING_DRAFT_CONTRACT.md",
-        "nexus-migration/PHASE5_BOUNDARY.md"
+        "nexus-migration/PHASE5_BOUNDARY.md",
+        "nexus-migration/PHASE6_BOUNDARY.md",
+        "nexus-migration/PHASE6_VERIFICATION.md",
+        "nexus-migration/NATIVE_MESSAGING_EXPORT.md",
+        "nexus-core/tests/storage_messaging.rs",
+        "nexus-core/tests/messaging_history.rs",
+        "nexus-migration/swift-bridge/MessagingStoreParity.swift",
+        "nexus-migration/native-messaging-ui/README.md",
+        "nexus-migration/native-messaging-ui/NexusNativeDraftTests.swift"
       ]
     },
     {
@@ -934,12 +948,20 @@
       "id": "COMPOSER-012",
       "name": "Независимые черновики по беседе и теме",
       "baselineStatus": "local_implemented",
-      "migrationStatus": "draft_slice_in_progress",
-      "ownCodeState": "rich_draft_additive",
+      "migrationStatus": "messaging_store_isolated_partial",
+      "ownCodeState": "rich_messaging_isolated",
       "backendState": "local_acceptance",
       "evidence": [
         "nexus-migration/MESSAGING_DRAFT_CONTRACT.md",
-        "nexus-migration/PHASE5_BOUNDARY.md"
+        "nexus-migration/PHASE5_BOUNDARY.md",
+        "nexus-migration/PHASE6_BOUNDARY.md",
+        "nexus-migration/PHASE6_VERIFICATION.md",
+        "nexus-migration/NATIVE_MESSAGING_EXPORT.md",
+        "nexus-core/tests/storage_messaging.rs",
+        "nexus-core/tests/messaging_history.rs",
+        "nexus-migration/swift-bridge/MessagingStoreParity.swift",
+        "nexus-migration/native-messaging-ui/README.md",
+        "nexus-migration/native-messaging-ui/NexusNativeDraftTests.swift"
       ]
     },
     {
@@ -2686,24 +2708,36 @@
       "id": "PLATFORM-001",
       "name": "Транзакционная локальная база нативной оболочки: Postbox",
       "baselineStatus": "local_implemented",
-      "migrationStatus": "not_yet_independent",
-      "ownCodeState": "replacement_not_proven",
+      "migrationStatus": "messaging_store_isolated_partial",
+      "ownCodeState": "rich_messaging_isolated",
       "backendState": "local_acceptance",
       "evidence": [
         "nexus-migration/INDEPENDENCE.md",
-        "nexus-migration/PHASE5_BOUNDARY.md"
+        "nexus-migration/PHASE5_BOUNDARY.md",
+        "nexus-migration/PHASE6_BOUNDARY.md",
+        "nexus-migration/PHASE6_VERIFICATION.md",
+        "nexus-migration/NATIVE_MESSAGING_EXPORT.md",
+        "nexus-core/tests/storage_messaging.rs",
+        "nexus-core/tests/messaging_history.rs",
+        "nexus-migration/swift-bridge/MessagingStoreParity.swift"
       ]
     },
     {
       "id": "PLATFORM-002",
       "name": "Сохранённое состояние чата и темы форума независимо от содержимого истории",
       "baselineStatus": "local_implemented",
-      "migrationStatus": "not_yet_independent",
-      "ownCodeState": "replacement_not_proven",
+      "migrationStatus": "messaging_store_isolated_partial",
+      "ownCodeState": "rich_messaging_isolated",
       "backendState": "local_acceptance",
       "evidence": [
         "nexus-migration/INDEPENDENCE.md",
-        "nexus-migration/PHASE5_BOUNDARY.md"
+        "nexus-migration/PHASE5_BOUNDARY.md",
+        "nexus-migration/PHASE6_BOUNDARY.md",
+        "nexus-migration/PHASE6_VERIFICATION.md",
+        "nexus-migration/NATIVE_MESSAGING_EXPORT.md",
+        "nexus-core/tests/storage_messaging.rs",
+        "nexus-core/tests/messaging_history.rs",
+        "nexus-migration/swift-bridge/MessagingStoreParity.swift"
       ]
     },
     {
@@ -2842,12 +2876,18 @@
       "id": "PLATFORM-014",
       "name": "Синхронизация, outbox и подтверждения доставки Nexus",
       "baselineStatus": "backend_pending",
-      "migrationStatus": "not_yet_independent",
-      "ownCodeState": "replacement_not_proven",
+      "migrationStatus": "messaging_store_isolated_partial",
+      "ownCodeState": "rich_messaging_isolated",
       "backendState": "required_unconnected",
       "evidence": [
         "nexus-migration/INDEPENDENCE.md",
-        "nexus-migration/PHASE5_BOUNDARY.md"
+        "nexus-migration/PHASE5_BOUNDARY.md",
+        "nexus-migration/PHASE6_BOUNDARY.md",
+        "nexus-migration/PHASE6_VERIFICATION.md",
+        "nexus-migration/NATIVE_MESSAGING_EXPORT.md",
+        "nexus-core/tests/storage_messaging.rs",
+        "nexus-core/tests/messaging_history.rs",
+        "nexus-migration/swift-bridge/MessagingStoreParity.swift"
       ]
     },
     {
@@ -2966,17 +3006,17 @@
     "Нужно составить per-file реестр ресурсов: обои, иконки, emoji/stickers, анимации, шрифты, звуки и переводы. Сейчас native-переводы имеют provenance для 49 импортированных языковых пакетов (ещё 21 источник недоступен), но это не подтверждает возможность считать все тексты собственными. Для авторских Nexus N/нейтральных иконок есть отдельные исходники; остальное проверяется отдельно.",
     "Провенанс старого vendored WebRTC не содержит подтверждённых upstream revision, build recipe, SBOM или signature; checksum сам это не заменяет. Rust E2EE v2 — отдельная ранее gated реализация; новый messaging domain не получает право автоматически её активировать.",
     "Новый core имеет 56 явно учтённых внешних Cargo-пакетов и системные зависимости. Они остаются сторонними компонентами. Авторство нового domain, платформенных adapters, схем, bindings и UI нужно фиксировать по каждому модулю; смена языка или имени не служит доказательством происхождения.",
-    "Нужен консистентный экспорт Postbox/MediaBox и живого composer state: native namespace/peer/message/thread IDs, неизвестные поля, медиа, transient recording/selection fields. Старый строковый draft и generic outbox не покрывают полную богатую модель. Историю сообщений следует хранить с индексами и ограниченными окнами; один JSON snapshot ленты не является готовой масштабируемой message database."
+    "P6 добавляет read-only экспорт сохранённых Postbox drafts/history/pending и доступных primary MediaBox bytes, неизвестные raw-поля и независимое индексированное NXM1-хранилище. Это изолированная квалификация, не active-writer handoff. Остаются live composer/IME/recording state, полная resource-reference coverage, собственное декодирование/rendering raw-полей и атомарное переключение с rollback. Pending import не разрешает повторную отправку; транспорт/ack/read требуют отдельного серверного контракта."
   ],
   "completionCriteria": [
     "Каждый ID каталога и найденные дополнительные ветви имеют исходный сценарий, критерии поведения, новую реализацию, ошибки/отмену/перезапуск и проверяемые результаты. Нельзя считать 239 крупных пунктов полным покрытием всех скрытых меню.",
     "Business state, storage, sync и permission transitions реализованы самостоятельно; текущие callbacks/platform bindings имеют единственного владельца. Нет production-ссылок на исходный native engine, Postbox, MediaBox, API/transport или его wrappers. Отдельно подтверждено происхождение сохранённого Nexus Swift-кода.",
     "Собственные Swift/UIKit/SwiftUI экраны воспроизводят выбранный дизайн. Пройдены old/new screenshot/video/gesture/reading-anchor сравнения, темы, RU/EN и поддержанные языки/RTL, Dynamic Type, VoiceOver, Reduce Motion/Transparency, iPhone/iPad и клавиатура/IME. Rust storage под прежними экранами не закрывает эту часть.",
-    "Экспорт/импорт сохраняет все аккаунты, IDs, namespace/thread связи, сообщения, drafts, roles, settings, unknown fields и media bytes; проверены количества, хеши, reopen, crash/low storage/failed import, exclusive ownership и reverse export после новых записей. Старые данные не удаляются как побочный эффект запуска.",
+    "Экспорт/импорт сохраняет все аккаунты, IDs, namespace/thread связи, сообщения, drafts, roles, settings, unknown fields и media bytes; проверены количества, хеши, reopen, crash/low storage/failed import, exclusive ownership и reverse export после новых записей. Старые данные не удаляются как побочный эффект запуска. После P6 отдельно доказать захват live editor, независимое декодирование/rendering сохранённых raw-полей и управляемый single-writer read/write handoff с rollback; изолированный импорт сам этих условий не выполняет.",
     "Для каждого server-dependent сценария явно указан независимый контракт и факт подключения/проверки. До готовности backend сохраняется offline/disabled политика; локальный успех не объявляется реальной доставкой/звонком. E2EE, push, background, device permissions и RTC проходят отдельные контрактные и signed-device проверки.",
     "Для каждого shipped resource и third-party component установлены источник, авторство/разрешение, версия/лицензия и reproducible build/asset hash. Нужные notices сохраняются. Технический guard не является юридическим заключением или сертифицированным clean-room процессом.",
     "Независимый артефакт собирается в чистом checkout без исходного native fork и применения его патча, с pinned dependencies. Проверены dependency graph, link map/object origins, bundled assets/fonts/localizations, SBOM/notices, отсутствие скрытых ссылок на старую реализацию и работа без legacy caches.",
     "Лишь после parity, сохранности и независимой сборки принимается точный список старых production-исходников/ресурсов для архивирования. Перед удалением создаётся проверенный remote checkpoint; guard разрешает конкретные path/mode/hash удаления, а не ослабляет защиту целого каталога."
   ],
-  "retirementRule": "P5 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников."
+  "retirementRule": "P6 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников."
 }

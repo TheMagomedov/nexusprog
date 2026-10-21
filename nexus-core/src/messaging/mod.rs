@@ -1,5 +1,7 @@
-//! Independent messaging foundations. These modules are not a native-chat
-//! replacement or a migration of existing conversations. Platform presentation,
-//! rich structural editing and transport remain outside this boundary.
+//! Independent messaging contracts used by isolated storage qualification.
+//! Native-source import preserves records without replacing the active chat
+//! writer. Presentation, rich structural editing and transport remain outside
+//! this boundary.
 
 pub mod draft;
+pub mod history;

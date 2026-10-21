@@ -113,3 +113,22 @@ The existing `NexusRustBridge.swift` / `BridgeSmoke.swift` P3 probe remains a
 regression suite for buffer ownership, stale handles, draft CAS, deterministic
 queued cancellation, close reconciliation and large-number preservation. Its
 text-only commands are not used by the production Feed UI.
+
+## Isolated rich composer foundation (P5)
+
+`MessagingDraftBridge.swift` and `MessagingDraftParity.swift` exercise the new
+draft-only API on synthetic files. They are **not imported by the application**:
+the native composer and its original storage remain authoritative. The exact
+field inventory and ABI are in [MESSAGING_DRAFT_CONTRACT.md](../MESSAGING_DRAFT_CONTRACT.md).
+
+The runner also compiles this adapter with strict Swift 6 concurrency, executes
+its host checks, and cross-links it for Apple targets. Cases cover all native
+composer field families, structural media/table/quote blocks, UTF-16 selection,
+400-digit unknown metadata, account/chat/thread isolation, restart, duplicate
+keys, idempotency conflicts, delayed asynchronous autosave after consume,
+clear/consume receipts and cancellation before commit. Snapshot and result JSON
+remain strings at the Swift envelope boundary to prevent numeric narrowing.
+
+This check does not export the native database, import actual media, restore a
+visible composer or submit messages. Consuming a draft only returns its payload;
+atomic integration with a future independent outbox is a separate stage.

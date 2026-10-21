@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Validate the complete migration ledger and render its truthful status map."""
+from __future__ import annotations
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+STATUSES = {
+    'feed_core_integrated': 'Частично: Rust-ядро ленты подключено',
+    'draft_slice_in_progress': 'Rust-хранилище черновиков; подключение к приложению впереди',
+    'not_yet_independent': 'Независимая замена ещё не подтверждена',
+    'preserve_disabled': 'Сохранить намеренное отключение',
+    'historical_only': 'Исторический модуль, не активировать автоматически',
+}
+BACKENDS = {
+    'required_unconnected': 'Нужен сервер; не подключён',
+    'preserve_disabled': 'Ограничение сохраняется',
+    'separate_qualification': 'Отдельная проверка контракта/устройства',
+    'local_acceptance': 'Текущий локальный сценарий',
+}
+OWN = {
+    'rust_feed_partial': 'Rust Feed + прежняя платформа',
+    'rich_draft_additive': 'Rich draft и хранение на Rust; приложение не переключено',
+    'retained_swift_unqualified': 'Swift-код есть; provenance/parity не закрыты',
+    'replacement_not_proven': 'Собственная замена не доказана',
+}
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+def load():
+    ledger = json.loads((HERE / 'independence-status.json').read_text())
+    require(ledger['schemaVersion'] == 1 and ledger['featureCount'] == 239, 'Unexpected ledger version/count')
+    require(ledger['checkpoint'] == 'c6b247733b1810635bb1e800b8b0eae71b50bdbd', 'Unexpected integration checkpoint')
+    require(ledger['independentApplicationComplete'] is False and ledger['nativeSourceRetirementAllowed'] is False,
+            'P5 cannot claim full independence or authorize native source removal')
+    catalogue = {}
+    for name, digest in ledger['catalogueSHA256'].items():
+        path = HERE / 'catalogue' / name
+        require(path.name == name and name in {'experience.json', 'messaging.json', 'platform.json'}, 'Invalid catalogue path')
+        require(hashlib.sha256(path.read_bytes()).hexdigest() == digest, 'Catalogue changed; reconcile every affected ID explicitly')
+        for feature in json.loads(path.read_text())['features']:
+            require(feature['id'] not in catalogue, 'Duplicate catalogue ID')
+            catalogue[feature['id']] = feature
+    require(set(ledger['catalogueSHA256']) == {'experience.json', 'messaging.json', 'platform.json'}, 'Incomplete catalogue coverage')
+    rows = ledger['features']
+    ids = [row['id'] for row in rows]
+    require(len(ids) == len(set(ids)) == ledger['featureCount'] and set(ids) == set(catalogue), 'Missing, duplicate or invented feature ID')
+    for row in rows:
+        feature = catalogue[row['id']]
+        require(set(row) == {'id', 'name', 'baselineStatus', 'migrationStatus', 'ownCodeState', 'backendState', 'evidence'}, 'Unexpected feature fields')
+        require(row['name'] == feature['name'] and row['baselineStatus'] == feature['status'], 'Baseline capability was rewritten as migration progress')
+        require(row['migrationStatus'] in STATUSES and row['ownCodeState'] in OWN and row['backendState'] in BACKENDS, 'Unknown migration state')
+        if row['baselineStatus'] == 'disabled_by_design':
+            require(row['migrationStatus'] == 'preserve_disabled' and row['backendState'] == 'preserve_disabled', 'Disabled baseline capability cannot be activated by the ledger')
+        if row['baselineStatus'] == 'historical_only':
+            require(row['migrationStatus'] == 'historical_only', 'Historical source is not active migration evidence')
+        prefix = row['id'].split('-')[0]
+        require(prefix in ledger['areaDependencies'], 'Missing area dependencies')
+        if row['migrationStatus'] == 'feed_core_integrated':
+            require(prefix == 'FEED' and row['ownCodeState'] == 'rust_feed_partial', 'Feed result cannot qualify another subsystem')
+        if row['migrationStatus'] == 'draft_slice_in_progress':
+            require(row['id'] in {'CHAT-018', 'COMPOSER-012'} and row['ownCodeState'] == 'rich_draft_additive', 'P5 draft scope expanded')
+        require(row['evidence'] and all(isinstance(p, str) for p in row['evidence']), 'Missing status evidence')
+        for name in row['evidence']:
+            path = Path(name)
+            require(not path.is_absolute() and '..' not in path.parts and (HERE.parent / path).is_file(), 'Unsafe/missing status evidence')
+    require(set(ledger['areaDependencies']) == {row['id'].split('-')[0] for row in rows}, 'Missing or extra migration area')
+    for area in ledger['areaDependencies'].values():
+        require(set(area) == {'native', 'own', 'platform', 'backend'} and
+                all(isinstance(value, str) and value.strip() for value in area.values()), 'Incomplete area dependencies')
+    return ledger
+
+def cell(value):
+    return value.replace('|', '\\|').replace('\n', ' ')
+
+def render(ledger):
+    counts = Counter(row['migrationStatus'] for row in ledger['features'])
+    lines = [
+        '# Полная карта независимого переноса Nexus', '',
+        'Срез P5, 21 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
+        '**Полный мессенджер ещё не независим; удаление действующего native-исходника не разрешено этим срезом.**', '',
+        'Все 239 ID исходного каталога сохранены. Это 239 крупных сценариев, а не доказательство отсутствия',
+        'других действий: вложенные меню, ошибки и обнаруженные ветви нужно дописывать в приёмку.',
+        'Исходный статус функции отделён от готовности её независимой реализации. Серверные сценарии',
+        'остаются отдельной работой; локальная запись не означает доставку, прочтение или работающий звонок.', '',
+        '[Контракт P5](PHASE5_BOUNDARY.md) · [Rich draft](MESSAGING_DRAFT_CONTRACT.md) · '
+        '[Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)', '',
+        '| Текущий статус переноса | ID |', '| --- | ---: |',
+    ]
+    lines += [f'| {title} | {counts[status]} |' for status, title in STATUSES.items()]
+    lines += ['', '54 пункта ленты обозначают частичный перенос подсистемы: Rust управляет её',
+              'локальными данными, но платформа, активный host, пересылка в чаты и происхождение ресурсов',
+              'остаются отдельными зависимостями. P5 rich draft пока не заменяет текущий composer.', '',
+              '## Зависимости по областям', '',
+              'Для каждой строки ниже также действует общий native-host: текущий runtime использует',
+              'унаследованный UI и инфраструктуру. Собственная Swift-реализация экранов должна повторить',
+              'одобренную геометрию и поведение, затем пройти визуальную проверку. Подключить новый Rust',
+              'к прежним экранам недостаточно для завершения независимого клиента.', '',
+              '| Область | Native-зависимость | Собственная реализация/следующий шаг | Платформа | Серверная граница |',
+              '| --- | --- | --- | --- | --- |']
+    for prefix, dep in ledger['areaDependencies'].items():
+        lines.append('| ' + ' | '.join(cell(x) for x in [prefix, dep['native'], dep['own'], dep['platform'], dep['backend']]) + ' |')
+    lines += ['', '## Все сценарии', '',
+              'Для каждого ID native- и платформенные зависимости указаны в таблице его области выше.',
+              '«Swift-код есть» означает наличие сохранённой реализации, а не доказанное авторство,',
+              'подключение к текущему native-приложению или полноту поведения. Доказательства конкретной',
+              'строки перечислены в машинном [реестре](independence-status.json).', '',
+              '| ID | Сценарий | Перенос | Собственный код | Backend/проверка |', '| --- | --- | --- | --- | --- |']
+    for row in ledger['features']:
+        lines.append('| ' + ' | '.join(cell(x) for x in [row['id'], row['name'], STATUSES[row['migrationStatus']], OWN[row['ownCodeState']], BACKENDS[row['backendState']]]) + ' |')
+    lines += ['', '## Незакрытые исходники, ресурсы и зависимости', '']
+    lines += ['- ' + item for item in ledger['remainingInventory']]
+    lines += ['', '## Когда можно считать перенос полным', '']
+    lines += [str(i + 1) + '. ' + item for i, item in enumerate(ledger['completionCriteria'])]
+    lines += ['', '## Условие удаления старой реализации', '',
+              ledger['retirementRule'], '',
+              'Dart-архивирование P4 уже выполнено отдельно: 979 файлов, из них 769 Dart. Оно не разрешает',
+              'удаление действующих native-модулей, compatibility readers, лицензий или пользовательских данных.', '',
+              'Проверка: `python3 nexus-migration/render_independence_status.py --check`.',
+              'Файл генерируется из `independence-status.json`; новые результаты должны ссылаться на',
+              'проверяемые тесты/артефакты и не переписывать исторические статусы исходного каталога.', '']
+    return '\n'.join(lines)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    ledger = load()
+    output = render(ledger)
+    target = HERE / 'FULL_MIGRATION_STATUS.md'
+    if args.check:
+        require(target.read_text() == output, 'Full migration status is stale; regenerate it')
+    else:
+        target.write_text(output)
+    print(json.dumps({'result': 'PASS', 'features': len(ledger['features']),
+                      'independentApplicationComplete': False, 'nativeSourceRetirementAllowed': False}))
+
+if __name__ == '__main__':
+    main()

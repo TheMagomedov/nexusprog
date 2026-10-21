@@ -1,0 +1,2982 @@
+{
+  "schemaVersion": 1,
+  "checkpoint": "c6b247733b1810635bb1e800b8b0eae71b50bdbd",
+  "featureCount": 239,
+  "independentApplicationComplete": false,
+  "nativeSourceRetirementAllowed": false,
+  "catalogueSHA256": {
+    "experience.json": "0bc426fdbb90e4f60ff258443e556ecdfa31bc3cfd29a5821e967152cf76dbd5",
+    "messaging.json": "a30156331e20343a463d5c46799c2b99997ce91071d3968daa69cd5df65970ca",
+    "platform.json": "4d3fd4730d58e13ea0bc6fc8a1c8f165c19e2f0b72e2b0529db9cb19414d1950"
+  },
+  "areaDependencies": {
+    "NAV": {
+      "native": "Display/navigation и текущая оболочка",
+      "own": "Собственная оболочка и routing с той же геометрией",
+      "platform": "UIKit/SwiftUI, safe areas, keyboard, accessibility",
+      "backend": "Сессия и разрешённые маршруты; offline-policy сохраняется"
+    },
+    "AUTH": {
+      "native": "Native host; сохранённые Nexus Auth/credentials adapters",
+      "own": "Проверка происхождения Auth + независимая сессия",
+      "platform": "Keychain, URLSession, lifecycle",
+      "backend": "Актуальный Nexus auth-контракт и device migration"
+    },
+    "CHAT": {
+      "native": "ChatListUI, TelegramUI/Engine, Postbox, MediaBox",
+      "own": "P5: Rust-хранилище rich draft для CHAT-018; подключение к приложению, история/outbox впереди",
+      "platform": "Text input, layout, pasteboard, notifications",
+      "backend": "Доставка/ack/read/права только от Nexus backend"
+    },
+    "COMPOSER": {
+      "native": "ChatInterfaceState, rich input/editor, native composer",
+      "own": "P5: rich draft и хранение на Rust; подключение к текущему composer и собственный editor/UI впереди",
+      "platform": "IME, UTF-16, keyboard, capture, clipboard",
+      "backend": "Send permissions и подтверждения не симулировать"
+    },
+    "GROUP": {
+      "native": "Native group UI, peer/role state, Postbox",
+      "own": "Собственные группы, membership и permissions",
+      "platform": "Navigation, contacts permission, photo picker",
+      "backend": "Authoritative роли, приглашения и модерация"
+    },
+    "CHANNEL": {
+      "native": "Native channel/discussion UI и engine",
+      "own": "Собственные каналы/обсуждения и публикации",
+      "platform": "Navigation, notifications, editor",
+      "backend": "Публикации, просмотры, права, обсуждения"
+    },
+    "MEDIA": {
+      "native": "MediaBox, media UI/редакторы, codec/transfer stack",
+      "own": "Собственные descriptors, ownership, durable transfer/cache",
+      "platform": "AVFoundation, Photos, camera/mic, AVAudioSession",
+      "backend": "Upload/resume/checksum и серверные media-контракты"
+    },
+    "CALL": {
+      "native": "Native call UI/engine и RTC stack",
+      "own": "Собственный call state/signalling; WebRTC provenance не закрыт",
+      "platform": "CallKit, PushKit, mic/camera, audio routes, ReplayKit",
+      "backend": "Signalling/TURN/interop/device evidence"
+    },
+    "STORY": {
+      "native": "Native story renderer/editor/engine",
+      "own": "Собственный lifecycle/state/UI историй",
+      "platform": "Camera, codecs, player, lifecycle",
+      "backend": "Аудитория, публикация, viewers, реакции"
+    },
+    "FEED": {
+      "native": "Native host и чатовая пересылка остаются",
+      "own": "Rust DocumentState/DocumentRepository интегрированы; Swift UI/provenance отдельно",
+      "platform": "SwiftUI, codecs, Foundation locale, keyboard/playback",
+      "backend": "Локальный Feed работает; sync/delivery не включены"
+    },
+    "SETTINGS": {
+      "native": "Native settings UI, profile/preferences/engine",
+      "own": "Собственные настройки с текущими иконками и поведением",
+      "platform": "Keychain, notifications, biometrics, storage, theme",
+      "backend": "Профиль/сессии/правила приватности требуют сервера"
+    },
+    "QR": {
+      "native": "Native QR sheet/rendering и текущий routing",
+      "own": "N-monogram authored; own QR card/routing/export ещё квалифицировать",
+      "platform": "CoreImage, camera, share sheet",
+      "backend": "Реальные account/invite links требуют серверного контракта"
+    },
+    "PLATFORM": {
+      "native": "Postbox/MediaBox, account host, legacy adapters",
+      "own": "Собственные schema/sync/lifecycle; Feed уже Rust, messaging ещё нет",
+      "platform": "SQLite, Security, OS background/permissions/accessibility",
+      "backend": "Push/sync/E2EE/account deletion gates сохраняются"
+    }
+  },
+  "features": [
+    {
+      "id": "NAV-001",
+      "name": "Четыре вкладки и сохранение текущего визуального языка",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-002",
+      "name": "Повторный выбор Feed и стабильная геометрия",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-003",
+      "name": "Поиск, ограниченный текущей вкладкой Feed",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-004",
+      "name": "Нативные sheets и pushed-экраны SwiftUI",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-005",
+      "name": "Возврат, отмена и безопасный жизненный цикл пересылки",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-006",
+      "name": "Глобальное оформление и передача темы в собственные модули",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-007",
+      "name": "Анимация оригинального значка Feed",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-008",
+      "name": "Доступные подтверждения и основные действия",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-009",
+      "name": "Клавиатура, safe area и крупный текст",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-010",
+      "name": "Изолированный offline bootstrap и постоянные demo-данные",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-011",
+      "name": "Demo-истории и локальная персонализация без подмены аккаунта",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-012",
+      "name": "Отключённые сетевые и фоновые службы offline beta",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-013",
+      "name": "Системные разрешения по действию пользователя",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-014",
+      "name": "Внутренние ссылки и границы внешних переходов",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "NAV-015",
+      "name": "Платформенный релиз: app-only beta и сохранение sandbox",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-001",
+      "name": "Приветствие, вход и регистрация по email",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-002",
+      "name": "Нормализация email и код подтверждения",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-003",
+      "name": "Запрос OTP и повторная отправка",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-004",
+      "name": "Подтверждение кода и состояния ошибок",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-005",
+      "name": "Смена email и перезапуск регистрации",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-006",
+      "name": "Имя пользователя и отображаемое имя",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-007",
+      "name": "Восстановление профиля после принятого OTP",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-008",
+      "name": "Восстановление сохранённой сессии и offline-профиля",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-009",
+      "name": "Безопасное хранение credentials и идентичности устройства",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-010",
+      "name": "Выход с барьером сохранения и ошибкой удаления",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-011",
+      "name": "Отмена конкурентных операций авторизации",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-012",
+      "name": "Доступность и локализация авторизации",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-013",
+      "name": "Запрет реального входа в offline TestFlight",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-014",
+      "name": "Шлюз после входа до подключения транспорта",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "AUTH-015",
+      "name": "Обязательное обновление и отзыв серверной сессии",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-001",
+      "name": "Список локальных демонстрационных чатов и открытие беседы",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-002",
+      "name": "История сообщений, группировка пузырей и переход к сообщению",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-003",
+      "name": "Закрепление, архив, прочитано/непрочитано и массовый выбор в списке",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-004",
+      "name": "Папки и фильтры списка чатов",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-005",
+      "name": "Совместное использование папки по приглашению",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-006",
+      "name": "Поиск по доступным чатам и сообщениям",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-007",
+      "name": "Глобальный поиск пользователей, публичных групп и каналов",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-008",
+      "name": "Отправка и получение обычных сообщений, доставка и прочтение",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-009",
+      "name": "Ответ, цитирование фрагмента и переход к исходному сообщению",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-010",
+      "name": "Пересылка обычных сообщений и выбор адресата",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-011",
+      "name": "Локальная пересылка публикации/комментария Feed в нативный чат",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-012",
+      "name": "Возврат из карточки к публикации или точному комментарию Feed",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-013",
+      "name": "Контекстное меню: выбор, копирование, системная отправка и ссылки",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-014",
+      "name": "Редактирование и удаление сообщений",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-015",
+      "name": "Закреплённые сообщения и навигация по ним",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-016",
+      "name": "Реакции на сообщения и список отреагировавших",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-017",
+      "name": "Избранное / сообщения самому себе",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-018",
+      "name": "Сохранение черновика, языка ввода и позиции истории",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "draft_slice_in_progress",
+      "ownCodeState": "rich_draft_additive",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/MESSAGING_DRAFT_CONTRACT.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-019",
+      "name": "Пустая беседа с квадратной карточкой Nexus",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-020",
+      "name": "Фон, возврат в приложение и память длинной истории",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-021",
+      "name": "Настройки уведомлений, звука и mute отдельной беседы",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-022",
+      "name": "Блокировка, жалоба, удаление и очистка беседы",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-023",
+      "name": "Секретная беседа, ключи и эфемерная история",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-024",
+      "name": "Боты, inline-результаты, mini apps и быстрые ответы",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-025",
+      "name": "Перевод текста и расшифровка речи",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-026",
+      "name": "Изоляция offline preview от реального транспорта",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-027",
+      "name": "Новая личная беседа и выбор контакта",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-028",
+      "name": "Профиль собеседника и действия с контактом",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHAT-029",
+      "name": "Индивидуальная тема и обои беседы",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-001",
+      "name": "Компактный многострочный ввод и клавиатура",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-002",
+      "name": "Форматирование и бесплатные локальные возможности",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-003",
+      "name": "Emoji, стикеры, GIF и пользовательские emoji",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-004",
+      "name": "Подсказки упоминаний, hashtags и команд",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-005",
+      "name": "Панели reply, forward, edit и предпросмотр ссылки",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-006",
+      "name": "Долгое нажатие Send, визуальные эффекты и rich preview",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-007",
+      "name": "Тихая и отложенная отправка",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-008",
+      "name": "Права отправки, slow mode, блокировки и реальные платежи",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-009",
+      "name": "Rich text: статьи, формулы и расширенный редактор",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-010",
+      "name": "Вставка фото, GIF, видео и sticker data из буфера",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-011",
+      "name": "Отсутствие AI-кнопок и зарезервированного места",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "COMPOSER-012",
+      "name": "Независимые черновики по беседе и теме",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "draft_slice_in_progress",
+      "ownCodeState": "rich_draft_additive",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/MESSAGING_DRAFT_CONTRACT.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-001",
+      "name": "Открытие группового чата и отображение участников",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-002",
+      "name": "Создание группы и выбор участников",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-003",
+      "name": "Профиль группы: имя, описание и изображение",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-004",
+      "name": "Участники, администраторы, приглашение и исключение",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-005",
+      "name": "Разрешения группы, slow mode и видимость истории",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-006",
+      "name": "Пригласительные ссылки и запросы на вступление",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-007",
+      "name": "Темы форума и навигация по веткам",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-008",
+      "name": "Автоудаление и очистка истории группы",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-009",
+      "name": "Выход, удаление группы и общая модерация",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "GROUP-010",
+      "name": "Статистика, boosts и дополнительные серверные настройки",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-001",
+      "name": "Официальный локальный демонстрационный канал Nexus",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-002",
+      "name": "Создание публичного/частного канала",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-003",
+      "name": "Публикации, редактирование и запланированные посты",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-004",
+      "name": "Подписка, отписка и уведомления канала",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-005",
+      "name": "Профиль, публичная ссылка, администраторы и права",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-006",
+      "name": "Связанная группа обсуждений и комментарии к посту",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-007",
+      "name": "Просмотры, статистика и разрешённые реакции",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-008",
+      "name": "Доходы, Stars, предложения публикаций и коммерческие настройки",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CHANNEL-009",
+      "name": "Истории от имени канала и права публикации",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-001",
+      "name": "Выбор фото и видео из системной медиатеки",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-002",
+      "name": "Камера: фото и видео",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-003",
+      "name": "Редактирование медиа: crop, поворот, подпись, рисунок и стикеры",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-004",
+      "name": "Файлы, системный document picker и сканирование в PDF",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-005",
+      "name": "Музыка и аудиофайлы как вложения",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-006",
+      "name": "Запись голосового сообщения с preview, паузой и обрезкой",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-007",
+      "name": "Круглые видеосообщения",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-008",
+      "name": "Фотогалерея: открытие, zoom, перелистывание и закрытие",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-009",
+      "name": "Видео: playback, seek, скорость, качество и picture-in-picture",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-010",
+      "name": "Голосовые/музыка: playlist и управление с системного плеера",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-011",
+      "name": "Сохранение и системный share медиа",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-012",
+      "name": "Медиакэш, загрузка, отмена и очистка",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-013",
+      "name": "Общие фото, видео, файлы, музыка и ссылки в профиле беседы",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-014",
+      "name": "Отправка контакта и геопозиции, live location",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-015",
+      "name": "Нативные опросы и викторины в сообщениях",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-016",
+      "name": "Нативные списки задач в сообщениях",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-017",
+      "name": "Просмотр один раз, таймер медиа и защита от копирования",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "MEDIA-018",
+      "name": "Платные медиа, подарки и коммерческие вложения",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-001",
+      "name": "Вкладка звонков, история и фильтр пропущенных",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-002",
+      "name": "Исходящий личный аудио- и видеозвонок",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-003",
+      "name": "Входящий звонок, ответ, отклонение и системный экран",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-004",
+      "name": "Управление активным звонком: mute, маршрут, камера",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-005",
+      "name": "Групповые аудио- и видеозвонки",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-006",
+      "name": "Групповые права: поднятая рука, mute участников и запись",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-007",
+      "name": "Запланированные звонки и приглашение по ссылке",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-008",
+      "name": "Демонстрация экрана",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "CALL-009",
+      "name": "Редактирование/очистка истории и повторный набор",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-001",
+      "name": "Две собственные локальные демонстрационные истории",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-002",
+      "name": "Просмотр, перелистывание, пауза и закрытие",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-003",
+      "name": "Создание и редактирование фото- или видеоистории",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-004",
+      "name": "Аудитория, срок действия и privacy истории",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-005",
+      "name": "Ответ на историю текстом, стикером, медиа или голосом",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-006",
+      "name": "Реакции, лайк и взаимодействия с областями истории",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-007",
+      "name": "Просмотры и список зрителей",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-008",
+      "name": "Архив, сохранение в профиль и удаление",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-009",
+      "name": "Пересылка, repost, ссылка и сохранение истории",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-010",
+      "name": "Меню автора/чужой истории, жалоба и скрытие",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-011",
+      "name": "Stealth, повышенное качество и платные story-действия",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "STORY-012",
+      "name": "Фокус, фон и освобождение ресурсов просмотра",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "FEED-001",
+      "name": "Режимы «Для вас» и «Подписки»",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-002",
+      "name": "Категории и интересы",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-003",
+      "name": "Текстовый поиск публикаций",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-004",
+      "name": "Поиск по теме и автору; начальные подсказки",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-005",
+      "name": "Недавние поисковые запросы",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-006",
+      "name": "Постраничная загрузка и устойчивые идентификаторы",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-007",
+      "name": "Позиция чтения отдельно для каждого режима",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-008",
+      "name": "Баннер новых публикаций и обновление",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-009",
+      "name": "Компактная карточка и раскрытие публикации",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-010",
+      "name": "Реакции на публикацию",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-011",
+      "name": "Закладки публикаций",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-012",
+      "name": "Коллекции сохранённых публикаций",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-013",
+      "name": "Автор и сообщество; подписки",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-014",
+      "name": "Скрытие, «Неинтересно» и блокировка автора",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-015",
+      "name": "Создание заметки, медиа, вопроса и опроса",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-016",
+      "name": "Редактор текста, форматирование и предпросмотр",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-017",
+      "name": "Темы и параметры публикации",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-018",
+      "name": "Постоянный черновик публикации",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-019",
+      "name": "Редактирование и удаление собственного поста",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-020",
+      "name": "Импорт фото и порядок вложений",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-021",
+      "name": "Полноэкранные фотографии",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-022",
+      "name": "Локальные видео и аудиовложения публикации",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-023",
+      "name": "Опросы и смена голоса",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-024",
+      "name": "Обсуждение со свёрнутым исходным постом",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-025",
+      "name": "Группировка комментариев, даты и время",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-026",
+      "name": "Текстовый комментарий и атомарная отправка",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-027",
+      "name": "Ответ с цитатой и переход к источнику",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-028",
+      "name": "Реакции на комментарии",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-029",
+      "name": "Редактирование собственного комментария",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-030",
+      "name": "Удаление комментария с устойчивой заглушкой",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-031",
+      "name": "Принятие ответа на вопрос",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-032",
+      "name": "Черновик комментария отдельно для каждого поста",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-033",
+      "name": "Безопасное закрытие и пересылка при незавершённом комментарии",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-034",
+      "name": "Позиция чтения и баннер новых комментариев",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-035",
+      "name": "Фото в комментариях",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-036",
+      "name": "Локальные стикеры и emoji-панель комментария",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-037",
+      "name": "Запись, отмена и воспроизведение голосового комментария",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-038",
+      "name": "Контекстные действия и доступный эквивалент жестов",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-039",
+      "name": "Структурированный снимок для пересылки",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-040",
+      "name": "Нативный выбор получателя и просмотр перед пересылкой",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-041",
+      "name": "Локальная пересылка с оригинальными вложениями",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-042",
+      "name": "Открытие пересланного поста или точного комментария",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-043",
+      "name": "Совместимый текстовый маршрут пересылки",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-044",
+      "name": "Жалоба и локальный журнал",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-045",
+      "name": "Модерация, решение и обжалование",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-046",
+      "name": "Кураторские подборки",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-047",
+      "name": "Роли и область полномочий",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-048",
+      "name": "Изоляция аккаунтов, миграция данных и атомарная запись",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-049",
+      "name": "Принадлежность медиа, квоты и очистка сирот",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-050",
+      "name": "Отзыв сессии, очереди мутаций и запоздалые результаты",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-051",
+      "name": "Ошибки, пустые состояния и повтор",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-052",
+      "name": "Обсуждение следует реальному оформлению чатов",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-053",
+      "name": "Доступность, крупный шрифт и Reduce Motion",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "FEED-054",
+      "name": "Серверная лента и публичные ссылки",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "feed_core_integrated",
+      "ownCodeState": "rust_feed_partial",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/FEED_PORT_STATUS.md",
+        "nexus-migration/PHASE4_VERIFICATION.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-001",
+      "name": "Основная страница настроек и локальная идентичность",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-002",
+      "name": "Редактирование профиля: границы локального и сетевого",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-003",
+      "name": "Светлая/тёмная тема и акцент",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-004",
+      "name": "Автоматическая ночная тема",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-005",
+      "name": "Размер текста и геометрия пузырьков",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-006",
+      "name": "Обои и предпросмотр оформления",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-007",
+      "name": "Альтернативные значки приложения",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-008",
+      "name": "Энергосбережение и снижение движения",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-009",
+      "name": "Язык нативного интерфейса без сети",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-010",
+      "name": "Язык Feed/Auth и предпочтения аккаунта",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-011",
+      "name": "Поиск по настройкам",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-012",
+      "name": "Бесплатный локальный emoji-статус",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-013",
+      "name": "Бесплатные локальные цвета профиля и имени",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-014",
+      "name": "Бесплатное форматирование, emoji и эффекты в fixture",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-015",
+      "name": "Информационный Nexus Premium без покупки",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-016",
+      "name": "Отсутствие Business, AI и системных маскотов",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-017",
+      "name": "Справка, FAQ и советы: честная заглушка",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-018",
+      "name": "Устройства и управление сессиями",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-019",
+      "name": "Уведомления и звуки",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-020",
+      "name": "Приватность: видимость, блокировки и разрешения получателей",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-021",
+      "name": "Код-пароль и биометрическая блокировка",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-022",
+      "name": "Двухэтапная проверка, passkeys, email и удаление аккаунта",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-023",
+      "name": "Автоудаление сообщений и неактивного аккаунта",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-024",
+      "name": "Данные и хранилище: объём, очистка, автозагрузка",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-025",
+      "name": "Воспроизведение, запись и параметры клавиатуры",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-026",
+      "name": "Прокси и сетевые настройки",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-027",
+      "name": "Быстрые переходы: избранное, звонки и папки",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "SETTINGS-028",
+      "name": "Облачные темы, перевод/транскрипция, покупки и дополнительные сервисы",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "QR-001",
+      "name": "Профильная QR-карточка с оригинальным N",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "QR-002",
+      "name": "Оформление QR и экспорт изображения",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "QR-003",
+      "name": "Явный локальный payload QR",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "QR-004",
+      "name": "Сканирование и серверные профильные/входные QR",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "QR-005",
+      "name": "Доступность и статический режим QR",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-001",
+      "name": "Транзакционная локальная база нативной оболочки: Postbox",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-002",
+      "name": "Сохранённое состояние чата и темы форума независимо от содержимого истории",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-003",
+      "name": "Версии БД, upgrade и обработка невозможного открытия",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-004",
+      "name": "MediaBox: устойчивые локальные ресурсы и производные представления",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-005",
+      "name": "Кэш: учёт объёма, удержание используемых ресурсов и очистка",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-006",
+      "name": "Единый изолированный namespace preview и исключение из backup",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-007",
+      "name": "Идемпотентный seed и сохранение пользовательских изменений fixture",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-008",
+      "name": "Раздельное владение Nexus-сессией и аккаунтом нативной оболочки",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-009",
+      "name": "Завершение сессии как барьер активных задач и I/O",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-010",
+      "name": "Keychain для credentials: ошибки не равны отсутствию данных",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-011",
+      "name": "Миграция прежних credentials без потери исходных записей",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-012",
+      "name": "Шифрование локальных данных и сквозное шифрование — разные границы",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-013",
+      "name": "Существующий Rust E2EE v2: отдельная неподключённая реализация",
+      "baselineStatus": "historical_only",
+      "migrationStatus": "historical_only",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-014",
+      "name": "Синхронизация, outbox и подтверждения доставки Nexus",
+      "baselineStatus": "backend_pending",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "required_unconnected",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-015",
+      "name": "Отсечение старого сетевого транспорта в preview",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-016",
+      "name": "APNs/PushKit и фоновая доставка в build 259 отключены",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-017",
+      "name": "Фоновые задачи, истечение системного времени и локальная запись",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-018",
+      "name": "Матрица системных разрешений и восстановление после Settings",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-019",
+      "name": "Изоляция адресной книги в локальном fixture",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-020",
+      "name": "App-only preview: extensions, совместные контейнеры и Watch не обещаны",
+      "baselineStatus": "disabled_by_design",
+      "migrationStatus": "preserve_disabled",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "preserve_disabled",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-021",
+      "name": "iPad: поддерживаемое семейство, адаптивный стек и ориентации",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-022",
+      "name": "Privacy manifest и состав встроенных SDK",
+      "baselineStatus": "local_implemented",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "replacement_not_proven",
+      "backendState": "local_acceptance",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    },
+    {
+      "id": "PLATFORM-023",
+      "name": "Удаление аккаунта и очистка legacy-данных требуют подтверждённой серверной границы",
+      "baselineStatus": "source_present_unverified",
+      "migrationStatus": "not_yet_independent",
+      "ownCodeState": "retained_swift_unqualified",
+      "backendState": "separate_qualification",
+      "evidence": [
+        "nexus-migration/INDEPENDENCE.md",
+        "nexus-migration/PHASE5_BOUNDARY.md"
+      ]
+    }
+  ],
+  "remainingInventory": [
+    "Активный native checkout в срезе содержит 30 137 tracked paths, 265 каталогов под submodules и 13 вложенных Git-зависимостей. Это инвентаризация исходников, не заявление, что каждый файл линкуется. Фактический app BUILD всё ещё зависит от native UI, Postbox, API/core/transport и ресурсов.",
+    "Native bridge зеркалит только 8 Nexus-модулей/96 файлов: Core, Domain, Security, Networking, DesignSystem, Localization, Auth, Feed. Отдельные NexusMessaging (74 Swift-файла, 54 тестовых файла), NexusPersistence (5/9) и NexusChatList (12/10) есть в прежнем Swift package, но не подключены вместо текущих native чатов. Числа файлов не равны покрытию функций.",
+    "Старый самостоятельный Swift-клиент даёт полезные контракты и тесты, однако его экраны не являются доказанным визуальным эквивалентом принятого native-клиента. Нельзя незаметно заменить целый target и объявить дизайн сохранённым.",
+    "Нужно составить per-file реестр ресурсов: обои, иконки, emoji/stickers, анимации, шрифты, звуки и переводы. Сейчас native-переводы имеют provenance для 49 импортированных языковых пакетов (ещё 21 источник недоступен), но это не подтверждает возможность считать все тексты собственными. Для авторских Nexus N/нейтральных иконок есть отдельные исходники; остальное проверяется отдельно.",
+    "Провенанс старого vendored WebRTC не содержит подтверждённых upstream revision, build recipe, SBOM или signature; checksum сам это не заменяет. Rust E2EE v2 — отдельная ранее gated реализация; новый messaging domain не получает право автоматически её активировать.",
+    "Новый core имеет 56 явно учтённых внешних Cargo-пакетов и системные зависимости. Они остаются сторонними компонентами. Авторство нового domain, платформенных adapters, схем, bindings и UI нужно фиксировать по каждому модулю; смена языка или имени не служит доказательством происхождения.",
+    "Нужен консистентный экспорт Postbox/MediaBox и живого composer state: native namespace/peer/message/thread IDs, неизвестные поля, медиа, transient recording/selection fields. Старый строковый draft и generic outbox не покрывают полную богатую модель. Историю сообщений следует хранить с индексами и ограниченными окнами; один JSON snapshot ленты не является готовой масштабируемой message database."
+  ],
+  "completionCriteria": [
+    "Каждый ID каталога и найденные дополнительные ветви имеют исходный сценарий, критерии поведения, новую реализацию, ошибки/отмену/перезапуск и проверяемые результаты. Нельзя считать 239 крупных пунктов полным покрытием всех скрытых меню.",
+    "Business state, storage, sync и permission transitions реализованы самостоятельно; текущие callbacks/platform bindings имеют единственного владельца. Нет production-ссылок на исходный native engine, Postbox, MediaBox, API/transport или его wrappers. Отдельно подтверждено происхождение сохранённого Nexus Swift-кода.",
+    "Собственные Swift/UIKit/SwiftUI экраны воспроизводят выбранный дизайн. Пройдены old/new screenshot/video/gesture/reading-anchor сравнения, темы, RU/EN и поддержанные языки/RTL, Dynamic Type, VoiceOver, Reduce Motion/Transparency, iPhone/iPad и клавиатура/IME. Rust storage под прежними экранами не закрывает эту часть.",
+    "Экспорт/импорт сохраняет все аккаунты, IDs, namespace/thread связи, сообщения, drafts, roles, settings, unknown fields и media bytes; проверены количества, хеши, reopen, crash/low storage/failed import, exclusive ownership и reverse export после новых записей. Старые данные не удаляются как побочный эффект запуска.",
+    "Для каждого server-dependent сценария явно указан независимый контракт и факт подключения/проверки. До готовности backend сохраняется offline/disabled политика; локальный успех не объявляется реальной доставкой/звонком. E2EE, push, background, device permissions и RTC проходят отдельные контрактные и signed-device проверки.",
+    "Для каждого shipped resource и third-party component установлены источник, авторство/разрешение, версия/лицензия и reproducible build/asset hash. Нужные notices сохраняются. Технический guard не является юридическим заключением или сертифицированным clean-room процессом.",
+    "Независимый артефакт собирается в чистом checkout без исходного native fork и применения его патча, с pinned dependencies. Проверены dependency graph, link map/object origins, bundled assets/fonts/localizations, SBOM/notices, отсутствие скрытых ссылок на старую реализацию и работа без legacy caches.",
+    "Лишь после parity, сохранности и независимой сборки принимается точный список старых production-исходников/ресурсов для архивирования. Перед удалением создаётся проверенный remote checkpoint; guard разрешает конкретные path/mode/hash удаления, а не ослабляет защиту целого каталога."
+  ],
+  "retirementRule": "P5 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников."
+}

@@ -17,6 +17,13 @@ not the active application's Feed adapter. Full protocol, cancellation, import
 and parity checks are described in the [bridge guide](../nexus-migration/swift-bridge/README.md).
 Dependency licenses remain in `../nexus-core/THIRD_PARTY.md`.
 
+P5 adds `messaging_draft_open/execute/snapshot/reload/close` for an isolated
+rich-composer foundation. It uses a separate owned SQLite schema, scope
+revisions and durable idempotency receipts; command and result JSON cross as
+strings to preserve unknown numeric metadata. No production chat screen calls
+this API yet. The current native composer/data remain unchanged. See the
+[rich draft contract](../nexus-migration/MESSAGING_DRAFT_CONTRACT.md).
+
 ```sh
 cargo +1.97.0 test --manifest-path nexus-core-ffi/Cargo.toml --locked --offline
 cargo +1.97.0 clippy --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --all-targets -- -D warnings

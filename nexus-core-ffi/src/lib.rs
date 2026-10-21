@@ -8,6 +8,7 @@
 
 mod document;
 mod engine;
+mod messaging_draft;
 #[cfg(test)]
 mod tests;
 

@@ -30,6 +30,11 @@ class BoundaryTests(unittest.TestCase):
         mock = patch.object(boundary, "phase4_approval", return_value=self.phase4)
         mock.start()
         self.addCleanup(mock.stop)
+        self.phase5 = {"parentCommit": None, "ffiSourceModules": []}
+        self.real_phase5_approval = boundary.phase5_approval
+        mock = patch.object(boundary, "phase5_approval", return_value=self.phase5)
+        mock.start()
+        self.addCleanup(mock.stop)
 
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
@@ -327,6 +332,7 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         self.assertEqual(boundary.sha256(root / "nexus-core/Cargo.lock"), approval["lockSHA256"])
         self.assertTrue(all(p["source"] == boundary.REGISTRY for p in approval["packages"]))
         self.assertEqual(self.real_phase4_approval()["schemaVersion"], 1)
+        self.assertEqual(self.real_phase5_approval()["previousApprovalSHA256"], boundary.PHASE4_SHA256)
         self.assertEqual(boundary.sha256(root / "nexus-migration/approved-dependencies.json"), boundary.DEPENDENCIES_SHA256)
         self.assertEqual(boundary.sha256(root / "nexus-migration/phase3-approval.json"), boundary.PHASE3_SHA256)
 
@@ -434,6 +440,73 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
             path.write_text(source)
             with self.subTest(source=source), self.assertRaises(ValueError):
                 boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase5_approval_cannot_expand_ui_dependencies_or_runtime_authority(self):
+        approved = self.real_phase5_approval()
+        for key, value in (("reviewedFiles", {"app/source.swift": {}}),
+                           ("ffiSourceModules", ["src/messaging.rs"]),
+                           ("dependencyApprovalSHA256", "0" * 64),
+                           ("previousApprovalSHA256", "0" * 64),
+                           ("parentCommit", None), ("parentTree", "0" * 40),
+                           ("runtimeAuthority", "new messaging"), ("serverActivation", True),
+                           ("scope", ""), ("extraEscape", True)):
+            altered = {**approved, key: value}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                boundary.validate_phase5_approval(altered)
+
+    def test_phase5_pins_current_ui_even_when_an_old_phase4_state_was_reviewed(self):
+        name = "app/source.swift"
+        path = self.root / name
+        original = path.read_bytes()
+        after = b"let reviewed = true\n"
+        self.review(name, after)
+        path.write_bytes(after)
+        self.git("add", name)
+        self.git("commit", "-qm", "P4 integrated UI fixture")
+        parent = self.git("rev-parse", "HEAD").strip()
+        self.phase5.update(parentCommit=parent, parentTree=self.git("rev-parse", parent + "^{tree}").strip())
+        self.check()
+        path.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "P5 protected working-tree"):
+            self.check()
+        self.git("add", name)
+        path.write_bytes(after)
+        with self.assertRaisesRegex(ValueError, "P5 protected staged"):
+            self.check()
+        self.git("commit", "-qm", "unexpected reversion of P4 UI")
+        self.git("add", name)
+        with self.assertRaisesRegex(ValueError, "P5 protected committed"):
+            self.check()
+
+    def test_phase5_safe_draft_module_does_not_allow_neighbours_or_effects(self):
+        ffi, approval = self.ffi_fixture()
+        path = ffi / "src/messaging_draft.rs"
+        path.write_text("pub fn draft() {}")
+        with self.assertRaisesRegex(ValueError, "Unreviewed FFI source module"):
+            boundary.check_ffi_sources(ffi, approval)
+        self.phase5["ffiSourceModules"] = ["src/messaging_draft.rs"]
+        boundary.check_ffi_sources(ffi, approval)
+        for source in ("unsafe fn draft() {}", "use std::fs;", "use std::net;",
+                       "use std::thread;", "use std::process;", "use rusqlite::Connection;",
+                       'include!("../../legacy.rs");'):
+            path.write_text(source)
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                boundary.check_ffi_sources(ffi, approval)
+        path.write_text("pub fn draft() {}")
+        (ffi / "src/messaging.rs").write_text("pub fn other() {}")
+        with self.assertRaisesRegex(ValueError, "Unreviewed FFI source module"):
+            boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase5_draft_storage_keeps_filesystem_out_of_domain(self):
+        core = self.core_fixture()
+        storage = core / "src/storage/messaging_drafts.rs"
+        storage.parent.mkdir()
+        storage.write_text("use std::{fs::File, path::Path}; use rusqlite::Connection;")
+        boundary.check_core_sources(core)
+        domain = core / "src/messaging_draft.rs"
+        domain.write_text(storage.read_text())
+        with self.assertRaisesRegex(ValueError, "effect|inside storage"):
+            boundary.check_core_sources(core)
 
     def test_phase4_retirement_requires_complete_pinned_archive_and_absence(self):
         import json

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "c6b247733b1810635bb1e800b8b0eae71b50bdbd",
+  "parentTree": "78b01e7aa54f4fbae81ea2be71e44221ce078b2a",
+  "previousApprovalSHA256": "bf891a6d805f2454c30c6ad05a2fbfbc61232571d72800234852cf92aa59a1de",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {},
+  "ffiSourceModules": [
+    "src/messaging_draft.rs"
+  ],
+  "runtimeAuthority": "unchanged",
+  "serverActivation": false,
+  "scope": "Additive independently authored rich composer draft domain, durable repository, bounded FFI and isolated Swift contract harness. No active application UI or message-data authority switch."
+}

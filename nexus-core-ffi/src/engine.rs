@@ -28,6 +28,7 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
+    MessagingDraft(crate::messaging_draft::Command),
     Document(crate::document::Command),
     Probe(Command),
 }
@@ -87,11 +88,16 @@ struct Registry {
     next_id: u64,
     sessions: BTreeMap<u64, FeedRepository>,
     documents: BTreeMap<u64, nexus_core::storage::document::DocumentRepository>,
+    messaging_drafts: BTreeMap<u64, nexus_core::storage::messaging_drafts::DraftRepository>,
     responses: BTreeMap<u64, Vec<u8>>,
     response_bytes: usize,
 }
 
 impl Registry {
+    fn session_count(&self) -> usize {
+        self.sessions.len() + self.documents.len() + self.messaging_drafts.len()
+    }
+
     fn id(&mut self) -> Option<u64> {
         self.next_id = self.next_id.checked_add(1)?;
         Some(self.next_id)
@@ -102,9 +108,18 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::MessagingDraft(command) => {
+                if command.is_open() && self.session_count() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::messaging_draft::execute(command, &mut self.messaging_drafts, id)
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
             RequestCommand::Probe(command) => self.execute(command),
             RequestCommand::Document(command) => {
-                if command.is_open() && self.sessions.len() + self.documents.len() >= MAX_SESSIONS {
+                if command.is_open() && self.session_count() >= MAX_SESSIONS {
                     Err(ApiError::new("session_limit"))
                 } else if let Some(id) = self.id() {
                     crate::document::execute(command, &mut self.documents, id)
@@ -132,7 +147,7 @@ impl Registry {
                 account,
                 actor,
             } => {
-                if self.sessions.len() + self.documents.len() >= MAX_SESSIONS {
+                if self.session_count() >= MAX_SESSIONS {
                     return Err(ApiError::new("session_limit"));
                 }
                 if !Path::new(&path).is_absolute() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run the production Feed contract and bridge on synthetic host data."""
+"""Verify production Feed and isolated rich draft contracts on synthetic data."""
 import argparse
 import os
 import platform
@@ -72,6 +72,13 @@ def main() -> None:
              str(HERE / "FeedParity.swift"), str(isolated_archives / host_target / "libnexus_core_ffi.a"), str(collision),
              "-o", str(executable)])
         run([str(executable)])
+    with tempfile.TemporaryDirectory(prefix="nexus-draft-contract-") as temporary:
+        executable = Path(temporary) / "messaging-draft-parity"
+        run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+             "-parse-as-library", "-I", str(HERE / "include"),
+             str(HERE / "MessagingDraftBridge.swift"), str(HERE / "MessagingDraftParity.swift"),
+             str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
+        run([str(executable)])
     if options.apple_targets:
         for target, sdk, swift_target in (
             ("aarch64-apple-ios", "iphoneos", "arm64-apple-ios17.0"),
@@ -82,7 +89,7 @@ def main() -> None:
                 run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
                      "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
                      "-emit-library", "-parse-as-library", "-I", str(HERE / "include"),
-                     str(HERE / "NexusRustBridge.swift"), *feed_sources, "-D", "NEXUS_RUST_FEED",
+                     str(HERE / "NexusRustBridge.swift"), str(HERE / "MessagingDraftBridge.swift"), *feed_sources, "-D", "NEXUS_RUST_FEED",
                      str(isolated_archives / target / "libnexus_core_ffi.a"),
                      "-o", str(Path(output) / "libNexusBridgeProbe.dylib")])
 

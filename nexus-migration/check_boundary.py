@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce the additive, isolated Rust migration and reviewed P4 Feed adapter boundary (Python 3.11+).
+"""Enforce the independent Rust boundary and additive P5 draft scope (Python 3.11+).
 
 This does not qualify app behaviour, licensing, cryptography or a release.
 The native source-replay workflow separately checks the canonical Telegram
@@ -31,6 +31,9 @@ ALLOWED_FILES = BASELINE_ALLOWED_FILES
 REVIEWED_DOCUMENTS = ("README.md", "PROJECT_MANIFEST.md")
 PHASE3_SHA256 = "df9a9262e4529e933b3b21c7681ad325443f987796de843f06301c00b4ecbbf9"
 PHASE4_SHA256 = "bf891a6d805f2454c30c6ad05a2fbfbc61232571d72800234852cf92aa59a1de"
+PHASE5_PARENT = "c6b247733b1810635bb1e800b8b0eae71b50bdbd"
+PHASE5_PARENT_TREE = "78b01e7aa54f4fbae81ea2be71e44221ce078b2a"
+PHASE5_SHA256 = "4d0455a23d7f741f61d6e44b18011d8489a0904a852d15d7b19d9d5676c788f6"
 
 
 def require(condition: bool, message: str) -> None:
@@ -103,6 +106,49 @@ def phase4_approval() -> dict:
     require(set(approval.get("ffiSourceModules", [])) <= {"src/document.rs"},
             "Unreviewed extra FFI modules")
     return approval
+
+
+def validate_phase5_approval(approval: dict) -> None:
+    require(set(approval) == {"schemaVersion", "parentCommit", "parentTree", "previousApprovalSHA256",
+                             "dependencyApprovalSHA256", "reviewedFiles", "ffiSourceModules",
+                             "runtimeAuthority", "serverActivation", "scope"}, "Unexpected P5 approval fields")
+    require(approval["schemaVersion"] == 1 and approval["parentCommit"] == PHASE5_PARENT and
+            approval["parentTree"] == PHASE5_PARENT_TREE, "Unexpected P5 checkpoint")
+    require(approval["previousApprovalSHA256"] == PHASE4_SHA256 and
+            approval["dependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256,
+            "P5 must preserve the P4 approval and dependency graph")
+    require(approval["reviewedFiles"] == {}, "P5 does not authorize app/UI file exceptions")
+    require(approval["ffiSourceModules"] == ["src/messaging_draft.rs"], "Unreviewed P5 FFI source module")
+    require(approval["runtimeAuthority"] == "unchanged" and approval["serverActivation"] is False,
+            "P5 cannot switch active runtime authority or activate server functions")
+    require(isinstance(approval["scope"], str) and bool(approval["scope"].strip()), "Missing P5 scope")
+
+
+def phase5_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase5-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE5_SHA256,
+            "P5 approval changed; review and explicitly repin the additive draft scope")
+    approval = json.loads(path.read_text())
+    validate_phase5_approval(approval)
+    return approval
+
+
+def check_phase5_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+    approval = phase5_approval()
+    # Synthetic guard tests substitute their own checkpoint or no P5 checkpoint.
+    # The real, digest-pinned approval validator never accepts an absent parent.
+    parent = approval.get("parentCommit")
+    if parent is None:
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            "P5 checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and expected.get(name) != actual.get(name)]
+        require(not changed, f"P5 protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name)]
+    require(not changed, "P5 protected working-tree paths changed: " + ", ".join(changed[:30]))
 
 
 def blob_state(root: Path, item: tuple[str, str] | None) -> dict | None:
@@ -229,6 +275,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     new = nul_paths(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
     require(not any(not allowed(path) and path not in reviewed for path in new),
             "New paths outside migration boundary: " + ", ".join(path for path in new if not allowed(path) and path not in reviewed))
+    check_phase5_protection(root, committed, index, dirty, new)
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
     for path, (mode, object_id) in expected.items():
@@ -488,7 +535,8 @@ def check_ffi_sources(ffi: Path, approval: dict | None = None) -> None:
         phase4 = phase4_approval()
         for key in ("ffiManifestSHA256", "ffiLockSHA256"):
             approval[key] = phase4[key]
-    extra_modules = {Path(p) for p in phase4_approval().get("ffiSourceModules", [])}
+    extra_modules = {Path(p) for p in phase4_approval().get("ffiSourceModules", []) +
+                     phase5_approval().get("ffiSourceModules", [])}
     require(ffi.is_dir() and not ffi.is_symlink(), "Missing independent FFI workspace")
     require(sha256(ffi / "Cargo.toml") == approval["ffiManifestSHA256"],
             "FFI manifest differs from the reviewed boundary")
@@ -599,6 +647,8 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
+                      "activePhase": "P5 additive rich draft domain; active app authority unchanged",
+                      "protectedIntegrationCheckpoint": phase5_approval()["parentCommit"],
                       "preservedSharedFiles": len(baseline["native"]["sourceManifest"]["files"]),
                       "scope": "source boundary and reviewed local Feed integration; release qualification remains separate"}, indent=2))
 

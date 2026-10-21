@@ -24,6 +24,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const APPLICATION_ID: i32 = 0x4e585332; // NXS2, not an upstream database.
 pub use crate::limits::MAX_SNAPSHOT_BYTES;
 pub mod document;
+pub mod messaging_drafts;
 
 fn snapshot_limit(namespace: &str) -> usize {
     // The document itself remains bounded to 64 MiB. Its versioned envelope
@@ -803,6 +804,15 @@ fn sidecar_present(path: &Path) -> Result<bool> {
 }
 
 fn preflight_sidecars(path: &Path, file: &File) -> Result<()> {
+    preflight_sidecars_for(path, file, APPLICATION_ID, SCHEMA_VERSION)
+}
+
+fn preflight_sidecars_for(
+    path: &Path,
+    file: &File,
+    application_id: i32,
+    schema_version: u32,
+) -> Result<()> {
     // This schema never uses WAL. Do not let SQLite attach/checkpoint an
     // unexpected WAL before we have established database identity.
     if sidecar_present(&sibling(path, "-wal"))? || sidecar_present(&sibling(path, "-shm"))? {
@@ -840,16 +850,16 @@ fn preflight_sidecars(path: &Path, file: &File) -> Result<()> {
     if identity == 0 {
         return Err(Error::UnverifiedJournalIdentity);
     }
-    if identity != APPLICATION_ID as u32 {
+    if identity != application_id as u32 {
         return Err(Error::ForeignDatabase);
     }
-    if version > SCHEMA_VERSION {
+    if version > schema_version {
         return Err(Error::NewerSchema {
             found: version,
-            supported: SCHEMA_VERSION,
+            supported: schema_version,
         });
     }
-    if version != SCHEMA_VERSION {
+    if version != schema_version {
         return Err(Error::UnverifiedJournalIdentity);
     }
     Ok(())

@@ -27,6 +27,11 @@ fn invoke_bytes(request: &[u8]) -> Value {
 fn invoke(command: Value) -> Value {
     invoke_bytes(&serde_json::to_vec(&json!({"version": 1, "command": command})).unwrap())
 }
+fn invoke_draft(session: u64, scope: Value, command: Value) -> Value {
+    invoke(
+        json!({"op":"messaging_draft_execute","session":session,"scope":scope,"command_json":command.to_string()}),
+    )
+}
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -72,6 +77,69 @@ fn rejects_unknown_duplicate_and_future_commands() {
     assert_eq!(
         invoke_bytes(br#"{"version":2,"command":{"op":"read","session":1}}"#)["error"]["code"],
         "unsupported_version"
+    );
+}
+
+#[test]
+fn rich_messaging_draft_bridge_roundtrips_and_fences_consumed_slots() {
+    let fixture = Fixture::new();
+    let context = json!({"accountID":"synthetic-rich", "actorID":"self"});
+    let scope = json!({"accountID":"synthetic-rich", "actorID":"self", "chatID":"chat", "threadID":"topic"});
+    let opened =
+        invoke(json!({"op":"messaging_draft_open", "path":fixture.database(), "context":context}));
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let id = "51000000-0000-4000-8000-000000000001";
+    let document: Value = serde_json::from_str(&format!(r#"{{"id":"{id}","text":"A😀B","selection":{{"offset":1,"length":2}},"future":{},"composeInputState":{{"content":{{"blocks":[{{"kind":"table","rows":[]}}]}}}}}}"#, "9".repeat(400))).unwrap();
+    let command = json!({"op":"save","operationID":"61000000-0000-4000-8000-000000000001","expectedRevision":0,"atMilliseconds":1,"document":document});
+    let saved = invoke_draft(session, scope.clone(), command);
+    assert_eq!(saved["ok"], true, "{saved}");
+    let saved_json = saved["result"]["result_json"].as_str().unwrap();
+    assert!(saved_json.contains(&"9".repeat(400)));
+    assert!(saved_json.contains("composeInputState"));
+    let consumed = invoke_draft(
+        session,
+        scope.clone(),
+        json!({
+            "op":"consume","operationID":"61000000-0000-4000-8000-000000000002","expectedRevision":1,"atMilliseconds":2,"draftID":id
+        }),
+    );
+    assert_eq!(consumed["ok"], true, "{consumed}");
+    let late = invoke_draft(
+        session,
+        scope.clone(),
+        json!({
+            "op":"save","operationID":"61000000-0000-4000-8000-000000000003","expectedRevision":1,"atMilliseconds":3,"document":document
+        }),
+    );
+    assert!(
+        matches!(
+            late["error"]["code"].as_str(),
+            Some("conflict" | "stale_draft")
+        ),
+        "{late}"
+    );
+    assert_eq!(
+        invoke(json!({"op":"messaging_draft_close","session":session}))["ok"],
+        true
+    );
+    let reopened =
+        invoke(json!({"op":"messaging_draft_open","path":fixture.database(),"context":context}));
+    let second = reopened["result"]["session"].as_u64().unwrap();
+    let read = invoke_draft(second, scope, json!({"op":"read"}));
+    let result: Value =
+        serde_json::from_str(read["result"]["result_json"].as_str().unwrap()).unwrap();
+    assert_eq!(result["revision"], 2);
+    assert!(result["draft"].is_null());
+    let denied = invoke_draft(
+        second,
+        json!({"accountID":"other","actorID":"self","chatID":"chat"}),
+        json!({"op":"read"}),
+    );
+    assert_eq!(denied["error"]["code"], "permission_denied");
+    assert_eq!(
+        invoke(json!({"op":"messaging_draft_close","session":second}))["ok"],
+        true
     );
 }
 

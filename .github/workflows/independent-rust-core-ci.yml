@@ -45,8 +45,10 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.97.0
         run: |
           python3 -m unittest discover -s nexus-migration -p test_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_independence_status.py
           python3 nexus-migration/check_boundary.py --pre-fetch
           python3 nexus-migration/render_catalogue.py --check
+          python3 nexus-migration/render_independence_status.py --check
 
       - name: Fetch only the approved locked dependency graph
         run: |

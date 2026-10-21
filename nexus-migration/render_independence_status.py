@@ -10,6 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STATUSES = {
     'feed_core_integrated': 'Частично: Rust-ядро ленты подключено',
+    'draft_journal_live_partial': 'Частично: журнал черновиков проверен в local preview; writer остаётся native',
     'messaging_store_isolated_partial': 'Частично: изолированное Rust-хранилище; приложение не переключено',
     'draft_slice_in_progress': 'Rust-хранилище черновиков; подключение к приложению впереди',
     'not_yet_independent': 'Независимая замена ещё не подтверждена',
@@ -24,6 +25,7 @@ BACKENDS = {
 }
 OWN = {
     'rust_feed_partial': 'Rust Feed + прежняя платформа',
+    'native_draft_journal_partial': 'Native-журнал → Rust; текущий writer сохранён',
     'rich_messaging_isolated': 'Rich draft/history/outbox; изолированная квалификация',
     'rich_draft_additive': 'Rich draft и хранение на Rust; приложение не переключено',
     'retained_swift_unqualified': 'Swift-код есть; provenance/parity не закрыты',
@@ -37,9 +39,9 @@ def require(ok, message):
 def load():
     ledger = json.loads((HERE / 'independence-status.json').read_text())
     require(ledger['schemaVersion'] == 1 and ledger['featureCount'] == 239, 'Unexpected ledger version/count')
-    require(ledger['checkpoint'] == '29e7d76e574dbffcdb1a3551d4aeee527cd1610b', 'Unexpected integration checkpoint')
+    require(ledger['checkpoint'] == '2346bf1164fe62cfbe930d8074df3330e6c87578', 'Unexpected integration checkpoint')
     require(ledger['independentApplicationComplete'] is False and ledger['nativeSourceRetirementAllowed'] is False,
-            'P6 cannot claim full independence or authorize native source removal')
+            'P7 cannot claim full independence or authorize native source removal')
     catalogue = {}
     for name, digest in ledger['catalogueSHA256'].items():
         path = HERE / 'catalogue' / name
@@ -73,6 +75,12 @@ def load():
             require({'nexus-migration/PHASE6_VERIFICATION.md', 'nexus-core/tests/storage_messaging.rs',
                      'nexus-migration/swift-bridge/MessagingStoreParity.swift'} <= set(row['evidence']),
                     'P6 isolated status requires explicit qualification evidence')
+        if row['migrationStatus'] == 'draft_journal_live_partial':
+            require(row['id'] in {'CHAT-018', 'COMPOSER-012'} and
+                    row['ownCodeState'] == 'native_draft_journal_partial', 'P7 draft journal cannot qualify other features')
+            require({'nexus-migration/PHASE7_VERIFICATION.md', 'nexus-core/tests/storage_native_journal.rs',
+                     'nexus-migration/swift-bridge/NativeJournalParity.swift'} <= set(row['evidence']),
+                    'P7 journal status requires explicit qualification evidence')
         require(row['evidence'] and all(isinstance(p, str) for p in row['evidence']), 'Missing status evidence')
         for name in row['evidence']:
             path = Path(name)
@@ -90,13 +98,13 @@ def render(ledger):
     counts = Counter(row['migrationStatus'] for row in ledger['features'])
     lines = [
         '# Полная карта независимого переноса Nexus', '',
-        'Срез P6, 21 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
+        'Срез P7, 21 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
         '**Полный мессенджер ещё не независим; удаление действующего native-исходника не разрешено этим срезом.**', '',
         'Все 239 ID исходного каталога сохранены. Это 239 крупных сценариев, а не доказательство отсутствия',
         'других действий: вложенные меню, ошибки и обнаруженные ветви нужно дописывать в приёмку.',
         'Исходный статус функции отделён от готовности её независимой реализации. Серверные сценарии',
         'остаются отдельной работой; локальная запись не означает доставку, прочтение или работающий звонок.', '',
-        '[Граница P6](PHASE6_BOUNDARY.md) · [Проверки P6](PHASE6_VERIFICATION.md) · '
+        '[Граница P7](PHASE7_BOUNDARY.md) · [Проверки P7](PHASE7_VERIFICATION.md) · [Проверки P6](PHASE6_VERIFICATION.md) · '
         '[Native export](NATIVE_MESSAGING_EXPORT.md) · [Rich draft P5](MESSAGING_DRAFT_CONTRACT.md) · '
         '[Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)', '',
         '| Текущий статус переноса | ID |', '| --- | ---: |',
@@ -104,10 +112,13 @@ def render(ledger):
     lines += [f'| {title} | {counts[status]} |' for status, title in STATUSES.items() if counts[status]]
     lines += ['', '54 пункта ленты обозначают частичный перенос подсистемы: Rust управляет её',
               'локальными данными, но платформа, активный host, пересылка в чаты и происхождение ресурсов',
-              'остаются отдельными зависимостями. Шесть пунктов draft/history/outbox получили только',
-              'частичную квалификацию изолированного NXM1-хранилища: текущие native composer,',
+              'остаются отдельными зависимостями. Четыре пункта history/outbox/storage имеют только',
+              'изолированную квалификацию NXM1. Два пункта черновиков дополнены P7: сохранённые',
+              'native-изменения local preview передаются в Rust через транзакционный журнал.',
+              'Сохранение, replay, очистка, восстановление и отказ зеркала проверены в отдельном QA.',
+              'Текущие native composer,',
               'renderer и writer не переключены. Это не шесть полностью перенесённых функций.', '',
-              'Следующие обязательные шаги: захват live editor; собственное декодирование/rendering',
+              'Следующие обязательные шаги: захват несохранённого live editor; собственное декодирование/rendering',
               'сохранённых raw-полей; управляемое переключение native read/write с crash-safe rollback.',
               'Messaging transport, подтверждения и синхронизация требуют отдельного сервера.', '',
               '## Зависимости по областям', '',

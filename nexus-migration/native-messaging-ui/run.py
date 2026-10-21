@@ -43,7 +43,8 @@ def validate_device(receipt: dict) -> tuple[str, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--receipt", required=True, type=Path)
-    parser.add_argument("--mode", required=True, choices=("seed", "verify"))
+    parser.add_argument("--mode", required=True, choices=("seed", "verify", "replace", "clear", "restore"))
+    parser.add_argument("--pause-journal", action="store_true", help="DEBUG QA only: retain native capture but pause Rust drain to exercise restart replay")
     args = parser.parse_args()
     identifier, name = validate_device(json.loads(args.receipt.read_text()))
     work = ROOT / "nexus-migration/.local/native-draft-ui" / str(uuid.uuid4())
@@ -68,10 +69,13 @@ def main() -> int:
     action.set("shouldUseLaunchSchemeArgsEnv", "NO")
     variables = ET.SubElement(action, "EnvironmentVariables")
     for key, value in {"NEXUS_QA_DEVICE_ID": identifier, "NEXUS_QA_DEVICE_NAME": name,
-                       "NEXUS_QA_ALLOW_SEED": "1" if args.mode == "seed" else "0"}.items():
+                       "NEXUS_QA_ALLOW_SEED": "0" if args.mode == "verify" else "1",
+                       "NEXUS_QA_PAUSE_JOURNAL": "1" if args.pause_journal else "0"}.items():
         ET.SubElement(variables, "EnvironmentVariable", key=key, value=value, isEnabled="YES")
     document.write(scheme, encoding="utf-8", xml_declaration=True)
-    method = "testSeedNativeUnsentDraft" if args.mode == "seed" else "testVerifySeededNativeDraftAfterExport"
+    method = {"seed": "testSeedNativeUnsentDraft", "verify": "testVerifySeededNativeDraftAfterExport",
+              "replace": "testReplaceSyntheticDraftAndRestart", "clear": "testClearSyntheticDraftAndRestart",
+              "restore": "testRestoreSyntheticDraftAndRestart"}[args.mode]
     result = work / "Result.xcresult"
     command = ["xcodebuild", "test", "-project", str(project), "-scheme", "NexusTelegramSmokeTests",
                "-destination", "id=" + identifier, "-derivedDataPath", str(work / "DerivedData"),

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkpoint": "29e7d76e574dbffcdb1a3551d4aeee527cd1610b",
+  "checkpoint": "2346bf1164fe62cfbe930d8074df3330e6c87578",
   "featureCount": 239,
   "independentApplicationComplete": false,
   "nativeSourceRetirementAllowed": false,
@@ -24,13 +24,13 @@
     },
     "CHAT": {
       "native": "ChatListUI, TelegramUI/Engine, Postbox, MediaBox",
-      "own": "P6: независимые rich history, saved drafts и outbox в изолированной NXM1 SQLite; исходная QA-копия прошла import/reopen/all-fields/raw-byte проверки, текущий native writer и renderer сохранены",
+      "own": "P6: независимые rich history и outbox в изолированной NXM1 SQLite; P7: сохранённые черновики local preview передаются в Rust через транзакционный native-журнал, проверены restart/replay и отказ зеркала. Текущие native writer, renderer и отправка сохранены",
       "platform": "Text input, layout, pasteboard, notifications",
       "backend": "Доставка/ack/read/права только от Nexus backend"
     },
     "COMPOSER": {
       "native": "ChatInterfaceState, rich input/editor, native composer",
-      "own": "P5/P6: rich draft и атомарная draft→history/outbox операция; отдельный native QA Unicode/newline draft прошёл save/restart/import/reopen без Send. Live editor, rich media и собственный editor/UI впереди",
+      "own": "P7: журнал сохранённых черновиков local preview передаёт точные значения в отдельный Rust NXJ1; UI/restart, raw parity, очистка/восстановление и отказ зеркала проверены. Редактор, предпросмотр и отправка остаются native. Переключение владельца и захват несохранённого editor/IME/media state впереди",
       "platform": "IME, UTF-16, keyboard, capture, clipboard",
       "backend": "Send permissions и подтверждения не симулировать"
     },
@@ -84,7 +84,7 @@
     },
     "PLATFORM": {
       "native": "Postbox/MediaBox, account host, legacy adapters",
-      "own": "Feed уже использует Rust; P6 NXM1 хранит draft/history/outbox атомарно и сохраняет raw origin; native Postbox/MediaBox остаются владельцами действующих чатов",
+      "own": "Feed уже использует Rust; P6 NXM1 сохраняет draft/history/outbox атомарно и raw origin; P7 NXJ1 принимает упорядоченный журнал сохранённых черновиков. Native Postbox/MediaBox остаются владельцами действующих чатов",
       "platform": "SQLite, Security, OS background/permissions/accessibility",
       "backend": "Push/sync/E2EE/account deletion gates сохраняются"
     }
@@ -664,8 +664,8 @@
       "id": "CHAT-018",
       "name": "Сохранение черновика, языка ввода и позиции истории",
       "baselineStatus": "local_implemented",
-      "migrationStatus": "messaging_store_isolated_partial",
-      "ownCodeState": "rich_messaging_isolated",
+      "migrationStatus": "draft_journal_live_partial",
+      "ownCodeState": "native_draft_journal_partial",
       "backendState": "local_acceptance",
       "evidence": [
         "nexus-migration/MESSAGING_DRAFT_CONTRACT.md",
@@ -677,7 +677,11 @@
         "nexus-core/tests/messaging_history.rs",
         "nexus-migration/swift-bridge/MessagingStoreParity.swift",
         "nexus-migration/native-messaging-ui/README.md",
-        "nexus-migration/native-messaging-ui/NexusNativeDraftTests.swift"
+        "nexus-migration/native-messaging-ui/NexusNativeDraftTests.swift",
+        "nexus-migration/PHASE7_BOUNDARY.md",
+        "nexus-migration/PHASE7_VERIFICATION.md",
+        "nexus-core/tests/storage_native_journal.rs",
+        "nexus-migration/swift-bridge/NativeJournalParity.swift"
       ]
     },
     {
@@ -948,8 +952,8 @@
       "id": "COMPOSER-012",
       "name": "Независимые черновики по беседе и теме",
       "baselineStatus": "local_implemented",
-      "migrationStatus": "messaging_store_isolated_partial",
-      "ownCodeState": "rich_messaging_isolated",
+      "migrationStatus": "draft_journal_live_partial",
+      "ownCodeState": "native_draft_journal_partial",
       "backendState": "local_acceptance",
       "evidence": [
         "nexus-migration/MESSAGING_DRAFT_CONTRACT.md",
@@ -961,7 +965,11 @@
         "nexus-core/tests/messaging_history.rs",
         "nexus-migration/swift-bridge/MessagingStoreParity.swift",
         "nexus-migration/native-messaging-ui/README.md",
-        "nexus-migration/native-messaging-ui/NexusNativeDraftTests.swift"
+        "nexus-migration/native-messaging-ui/NexusNativeDraftTests.swift",
+        "nexus-migration/PHASE7_BOUNDARY.md",
+        "nexus-migration/PHASE7_VERIFICATION.md",
+        "nexus-core/tests/storage_native_journal.rs",
+        "nexus-migration/swift-bridge/NativeJournalParity.swift"
       ]
     },
     {
@@ -3006,7 +3014,8 @@
     "Нужно составить per-file реестр ресурсов: обои, иконки, emoji/stickers, анимации, шрифты, звуки и переводы. Сейчас native-переводы имеют provenance для 49 импортированных языковых пакетов (ещё 21 источник недоступен), но это не подтверждает возможность считать все тексты собственными. Для авторских Nexus N/нейтральных иконок есть отдельные исходники; остальное проверяется отдельно.",
     "Провенанс старого vendored WebRTC не содержит подтверждённых upstream revision, build recipe, SBOM или signature; checksum сам это не заменяет. Rust E2EE v2 — отдельная ранее gated реализация; новый messaging domain не получает право автоматически её активировать.",
     "Новый core имеет 56 явно учтённых внешних Cargo-пакетов и системные зависимости. Они остаются сторонними компонентами. Авторство нового domain, платформенных adapters, схем, bindings и UI нужно фиксировать по каждому модулю; смена языка или имени не служит доказательством происхождения.",
-    "P6 добавляет read-only экспорт сохранённых Postbox drafts/history/pending и доступных primary MediaBox bytes, неизвестные raw-поля и независимое индексированное NXM1-хранилище. Это изолированная квалификация, не active-writer handoff. Остаются live composer/IME/recording state, полная resource-reference coverage, собственное декодирование/rendering raw-полей и атомарное переключение с rollback. Pending import не разрешает повторную отправку; транспорт/ack/read требуют отдельного серверного контракта."
+    "P6 добавляет read-only экспорт сохранённых Postbox drafts/history/pending и доступных primary MediaBox bytes, неизвестные raw-поля и независимое индексированное NXM1-хранилище. Это изолированная квалификация, не active-writer handoff. Остаются live composer/IME/recording state, полная resource-reference coverage, собственное декодирование/rendering raw-полей и атомарное переключение с rollback. Pending import не разрешает повторную отправку; транспорт/ack/read требуют отдельного серверного контракта.",
+    "P7 подключает журнал сохранённых peer/thread/persistent-composer изменений только для существующего локального preview-аккаунта. Rust NXJ1 хранит точные значения, tombstones, исходное состояние и cursor/receipts, но не является владельцем composer или sender. Пропуски/конфликты/утрата базы после acknowledgement блокируют mirror; автоматическая замена исходных native-данных запрещена. Несохранённое editor/IME state, собственные codecs/media ownership, live history/outbox cutover и управляемый rollback остаются впереди."
   ],
   "completionCriteria": [
     "Каждый ID каталога и найденные дополнительные ветви имеют исходный сценарий, критерии поведения, новую реализацию, ошибки/отмену/перезапуск и проверяемые результаты. Нельзя считать 239 крупных пунктов полным покрытием всех скрытых меню.",
@@ -3018,5 +3027,5 @@
     "Независимый артефакт собирается в чистом checkout без исходного native fork и применения его патча, с pinned dependencies. Проверены dependency graph, link map/object origins, bundled assets/fonts/localizations, SBOM/notices, отсутствие скрытых ссылок на старую реализацию и работа без legacy caches.",
     "Лишь после parity, сохранности и независимой сборки принимается точный список старых production-исходников/ресурсов для архивирования. Перед удалением создаётся проверенный remote checkpoint; guard разрешает конкретные path/mode/hash удаления, а не ослабляет защиту целого каталога."
   ],
-  "retirementRule": "P6 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников."
+  "retirementRule": "P7 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников."
 }

@@ -62,6 +62,63 @@ impl Fixture {
 }
 
 #[test]
+fn native_journal_abi_retains_nulls_exact_ids_and_acknowledges_only_committed_batches() {
+    let fixture = Fixture::new();
+    let source = "C2CBBF23-CB51-4FCA-9D2B-57DE8BFBF21E";
+    let open = json!({"op":"messaging_native_journal_open","path":fixture.database(),"context":{"accountID":"local-journal","actorID":"self"},"source_id":source});
+    let response = invoke(open.clone());
+    assert_eq!(response["ok"], true, "{response}");
+    let session = response["result"]["session"].as_u64().unwrap();
+    let first = json!({"sequence":1,"eventID":format!("{source}:1"),"kind":"thread","chatID":"9223372036854775807","threadID":"9007199254740993","beforeBase64":null,"afterBase64":"AAECA/8="});
+    let batch = |events: Vec<Value>| json!({"sourceID":source,"events":events}).to_string();
+    let apply = |session, raw: String| json!({"op":"messaging_native_journal_apply","session":session,"batch_json":raw});
+    let result = store_result(apply(session, batch(vec![first.clone()])));
+    assert_eq!(result["lastSequence"], 1);
+    assert_eq!(result["ackSequence"], 1);
+    assert_eq!(result["networkAuthorized"], false);
+    assert_eq!(result["authority"], "native");
+    let mut second = first.clone();
+    second["sequence"] = json!(2);
+    second["eventID"] = json!(format!("{source}:2"));
+    second["beforeBase64"] = json!("AAECA/8=");
+    second["afterBase64"] = Value::Null;
+    let mut malformed = second.clone();
+    malformed.as_object_mut().unwrap().remove("afterBase64");
+    let rejected = invoke(apply(session, batch(vec![malformed])));
+    assert_eq!(rejected["error"]["code"], "invalid_input");
+    assert_eq!(rejected["error"]["reload_required"], false);
+    let cleared = store_result(apply(session, batch(vec![second])));
+    assert_eq!(cleared["lastSequence"], 2);
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_journal_close","session":session}))["result"]["closed"],
+        true
+    );
+    let reopened = invoke(open);
+    assert_eq!(reopened["ok"], true, "{reopened}");
+    let session = reopened["result"]["session"].as_u64().unwrap();
+    let replay = store_result(apply(session, batch(vec![first])));
+    assert_eq!(replay["ackSequence"], 1);
+    assert_eq!(replay["lastSequence"], 2);
+    assert_eq!(replay["replayed"], 1);
+    let read = store_result(
+        json!({"op":"messaging_native_journal_read","session":session,"kind":"thread","chat_id":"9223372036854775807","thread_id":"9007199254740993"}),
+    );
+    assert_eq!(read["observed"], true);
+    assert_eq!(read["initialBase64"], "AAECA/8=");
+    assert!(read["afterBase64"].is_null());
+    let reloaded = store_result(json!({"op":"messaging_native_journal_reload","session":session}));
+    assert_eq!(reloaded["lastSequence"], 2);
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_journal_close","session":session}))["result"]["closed"],
+        true
+    );
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_journal_status","session":session}))["error"]["code"],
+        "session_closed"
+    );
+}
+
+#[test]
 fn messaging_store_bridge_atomically_enqueues_and_replays_without_network_authority() {
     let fixture = Fixture::new();
     let context = json!({"accountID":"store-qualified","actorID":"self"});

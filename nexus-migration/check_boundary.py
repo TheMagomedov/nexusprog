@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce the additive, isolated Rust migration and reviewed P3 adapter boundary (Python 3.11+).
+"""Enforce the additive, isolated Rust migration and reviewed P4 Feed adapter boundary (Python 3.11+).
 
 This does not qualify app behaviour, licensing, cryptography or a release.
 The native source-replay workflow separately checks the canonical Telegram
@@ -22,6 +22,7 @@ CHECKPOINT_TREE = "4005d895aeb4db0249ab670fd6d229ee7112b7a8"
 NATIVE_PIN = "6ad963e5b62d354da79040f388ae2b9132fb17b8"
 BASELINE_SHA256 = "e065c94533764b13a0890fdef989b59d400bc65f3806d8a44e8e71be6ff215ac"
 DEPENDENCIES_SHA256 = "75bebbdea07676da79c9c012504b4780c30236ebb3a307fdcec1de5fab0622fa"
+PHASE4_DEPENDENCIES_SHA256 = "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 BASELINE_ALLOWED_PREFIXES = ("nexus-core/", "nexus-migration/")
 BASELINE_ALLOWED_FILES = (".github/workflows/independent-rust-core-ci.yml",)
@@ -29,6 +30,7 @@ ALLOWED_PREFIXES = BASELINE_ALLOWED_PREFIXES + ("nexus-core-ffi/",)
 ALLOWED_FILES = BASELINE_ALLOWED_FILES
 REVIEWED_DOCUMENTS = ("README.md", "PROJECT_MANIFEST.md")
 PHASE3_SHA256 = "df9a9262e4529e933b3b21c7681ad325443f987796de843f06301c00b4ecbbf9"
+PHASE4_SHA256 = "bf891a6d805f2454c30c6ad05a2fbfbc61232571d72800234852cf92aa59a1de"
 
 
 def require(condition: bool, message: str) -> None:
@@ -74,6 +76,102 @@ def phase3_approval() -> dict:
     return approval
 
 
+def phase4_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase4-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE4_SHA256,
+            "P4 approval changed; review and explicitly repin Feed integration")
+    approval = json.loads(path.read_text())
+    require(approval.get("schemaVersion") == 1 and
+            approval.get("parentCommit") == "c6572f1e7c7c1b9d0b851f6a6236dfac2a83ce76",
+            "Unexpected P4 parent or schema")
+    require(isinstance(approval.get("reviewedFiles"), dict), "Missing reviewed P4 files")
+    for name, record in approval["reviewedFiles"].items():
+        require(not Path(name).is_absolute() and ".." not in Path(name).parts and
+                not allowed(name), f"Invalid reviewed P4 path: {name}")
+        require("origin" in record, f"Missing P4 origin: {name}")
+        require(isinstance(record.get("reason"), str) and record["reason"].strip(),
+                f"Missing P4 review reason: {name}")
+        require(isinstance(record.get("approved"), list) and record["approved"],
+                f"No approved P4 states: {name}")
+        require(record.get("origin") in record["approved"], f"P4 must retain original state: {name}")
+        for state in [record.get("origin"), *record["approved"]]:
+            require(state is None or isinstance(state, dict) and
+                    set(state) == {"mode", "sha256"} and state["mode"] in ("100644", "100755", "120000") and
+                    re.fullmatch(r"[a-f0-9]{64}", state["sha256"]), f"Invalid P4 file state: {name}")
+            require(state is None or state["mode"] != "120000" or state == record["origin"],
+                    f"New/changed symlink not approved: {name}")
+    require(set(approval.get("ffiSourceModules", [])) <= {"src/document.rs"},
+            "Unreviewed extra FFI modules")
+    return approval
+
+
+def blob_state(root: Path, item: tuple[str, str] | None) -> dict | None:
+    if item is None:
+        return None
+    mode, object_id = item
+    return {"mode": mode, "sha256": hashlib.sha256(git(root, "cat-file", "blob", object_id)).hexdigest()}
+
+
+def working_state(path: Path) -> dict | None:
+    if path.is_symlink():
+        return {"mode": "120000", "sha256": hashlib.sha256(str(path.readlink()).encode()).hexdigest()}
+    if not path.exists():
+        return None
+    require(path.is_file(), f"Reviewed path is not a file: {path}")
+    return {"mode": "100755" if path.stat().st_mode & 0o111 else "100644", "sha256": sha256(path)}
+
+
+def check_reviewed_files(root: Path, expected: dict, committed: dict, index: dict, records: dict) -> None:
+    # The archive contains hundreds of identical HEAD/index/checkpoint blobs.
+    # Hash each immutable object once without weakening any state comparison.
+    states: dict[tuple[str, str], dict] = {}
+    def state(item: tuple[str, str] | None) -> dict | None:
+        if item is None:
+            return None
+        if item not in states:
+            states[item] = blob_state(root, item)
+        return states[item]
+    for path, record in records.items():
+        require(state(expected.get(path)) == record["origin"],
+                f"Reviewed P4 origin differs from immutable checkpoint: {path}")
+        for label, value in (("committed", state(committed.get(path))),
+                             ("staged", state(index.get(path))),
+                             ("working-tree", working_state(root / path))):
+            require(value in record["approved"], f"Unreviewed P4 {label} state: {path}")
+
+
+def check_retirement(root: Path, approval: dict) -> int:
+    retirement = approval.get("legacyRetirement")
+    if retirement is None:
+        return 0
+    path = retirement["inventory"]
+    require(path == "nexus-migration/dart-retirement-inventory.json", "Unexpected retirement inventory path")
+    inventory_path = root / path
+    require(not inventory_path.is_symlink() and sha256(inventory_path) == retirement["inventorySHA256"],
+            "Retirement inventory differs from reviewed archive")
+    inventory = json.loads(inventory_path.read_text())
+    require(inventory["schemaVersion"] == 1 and inventory["state"] == "retired from active source; retained in archive tag",
+            "Retirement inventory is not finalized")
+    require(inventory["archiveTag"] == "nexus-pre-feed-rust-20261021" and
+            inventory["archiveCommit"] == approval["parentCommit"] and
+            git(root, "rev-parse", inventory["archiveTag"]).decode().strip() == approval["parentCommit"],
+            "Retirement archive tag does not preserve the reviewed source")
+    archived = {p: state for p, state in tree(root, inventory["archiveTag"]).items()
+                if p.startswith(("nexus-chat-flutter/", "lib/", "test/"))}
+    entries = inventory["paths"]
+    require(len(entries) == inventory["trackedFileCount"] == len(archived) and
+            {entry["path"] for entry in entries} == set(archived), "Retirement path inventory is incomplete")
+    for entry in entries:
+        name = entry["path"]
+        require(archived[name] == (entry["mode"], entry["gitBlob"]), f"Archived Git object differs: {name}")
+        record = approval["reviewedFiles"].get(name)
+        require(record is not None and record["origin"] == {"mode": entry["mode"], "sha256": entry["sha256"]} and
+                record["approved"] == [record["origin"], None], f"Retirement is not an exact deletion: {name}")
+        require(working_state(root / name) is None, f"Retired source reappeared in the active checkout: {name}")
+    require(inventory["dartFileCount"] == sum(p.endswith(".dart") for p in archived), "Retired Dart count differs")
+    return len(entries)
+
+
 def reviewed_document(path: str, expected: dict) -> bool:
     return path in REVIEWED_DOCUMENTS and path in expected
 
@@ -83,25 +181,31 @@ def validate_document_bytes(path: str, data: bytes, approval: dict) -> None:
             f"Unreviewed repository documentation content: {path}")
 
 
-def compare_snapshot(expected: dict, actual: dict, label: str) -> None:
+def compare_snapshot(expected: dict, actual: dict, label: str, reviewed: set[str] | None = None) -> None:
+    reviewed = reviewed or set()
     changed = [path for path in sorted(expected.keys() | actual.keys())
-               if not allowed(path) and not reviewed_document(path, expected) and expected.get(path) != actual.get(path)]
+               if not allowed(path) and path not in reviewed and not reviewed_document(path, expected) and expected.get(path) != actual.get(path)]
     require(not changed, f"Protected {label} paths changed: " + ", ".join(changed[:30]))
 
 
 def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     expected = tree(root, checkpoint)
     require(not any(allowed(path) for path in expected), "Migration paths already exist at checkpoint; baseline must precede this phase.")
+    approval4 = phase4_approval()
+    records = approval4["reviewedFiles"]
+    retired_count = check_retirement(root, approval4)
+    reviewed = set(records)
     committed = tree(root, "HEAD")
-    compare_snapshot(expected, committed, "committed")
+    compare_snapshot(expected, committed, "committed", reviewed)
     index = {}
     for entry in nul_paths(git(root, "ls-files", "--stage", "-z")):
         header, path = entry.split("\t", 1)
         mode, object_id, stage = header.split()
         require(stage == "0", f"Unmerged index entry: {path}")
         index[path] = (mode, object_id)
-    compare_snapshot(expected, index, "staged")
-    documents = [path for path in REVIEWED_DOCUMENTS if path in expected]
+    compare_snapshot(expected, index, "staged", reviewed)
+    check_reviewed_files(root, expected, committed, index, records)
+    documents = [path for path in REVIEWED_DOCUMENTS if path in expected and path not in reviewed]
     if documents:
         approval = phase3_approval()
         for path in documents:
@@ -120,11 +224,11 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
                 f"Protected path is hidden by assume-unchanged/skip-worktree: {path}")
     dirty = nul_paths(git(root, "-c", "core.filemode=true", "diff-files", "--name-only", "-z",
                           "--no-ext-diff", "--ignore-submodules=dirty", "--"))
-    require(not any(not allowed(path) and not reviewed_document(path, expected) for path in dirty),
-            "Protected working-tree paths changed: " + ", ".join(path for path in dirty if not allowed(path) and not reviewed_document(path, expected)))
+    require(not any(not allowed(path) and path not in reviewed and not reviewed_document(path, expected) for path in dirty),
+            "Protected working-tree paths changed: " + ", ".join(path for path in dirty if not allowed(path) and path not in reviewed and not reviewed_document(path, expected)))
     new = nul_paths(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
-    require(not any(not allowed(path) for path in new),
-            "New paths outside migration boundary: " + ", ".join(path for path in new if not allowed(path)))
+    require(not any(not allowed(path) and path not in reviewed for path in new),
+            "New paths outside migration boundary: " + ", ".join(path for path in new if not allowed(path) and path not in reviewed))
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
     for path, (mode, object_id) in expected.items():
@@ -135,7 +239,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         if (native / ".git").exists():
             require(git(native, "rev-parse", "HEAD").decode().strip() == object_id,
                     f"Initialized submodule moved from checkpoint: {path}")
-    return {"baselineTrackedPaths": len(expected), "protectedTrackedPaths": len(expected) - len(documents), "nativePatchedWorktree": "allowed; canonical patch replay is a separate check"}
+    return {"baselineTrackedPaths": len(expected), "protectedTrackedPaths": len(expected) - len(documents) - len(set(expected).intersection(reviewed)), "reviewedIntegrationPaths": len(reviewed), "archivedRetiredPaths": retired_count, "nativePatchedWorktree": "allowed; canonical patch replay is a separate check"}
 
 
 def sha256(path: Path) -> str:
@@ -155,6 +259,7 @@ def check_baseline(root: Path) -> dict:
     require(baseline["allowedNewPrefixes"] == list(BASELINE_ALLOWED_PREFIXES) and baseline["allowedNewFiles"] == list(BASELINE_ALLOWED_FILES),
             "Allowed migration paths changed")
     approval = phase3_approval()
+    phase4 = phase4_approval()
     for path in REVIEWED_DOCUMENTS:
         original_hash = hashlib.sha256(git(root, "show", CHECKPOINT + ":" + path)).hexdigest()
         require(approval["reviewedDocuments"][path][0] == original_hash,
@@ -165,8 +270,12 @@ def check_baseline(root: Path) -> dict:
     for path, expected_hash in (native["patches"] | native["sourceManifest"]["files"]).items():
         require(not Path(path).is_absolute() and ".." not in Path(path).parts, "Unsafe baseline path")
         checkpoint_hash = hashlib.sha256(git(root, "show", CHECKPOINT + ":" + path)).hexdigest()
-        require(checkpoint_hash == expected_hash and sha256(root / path) == expected_hash,
-                f"Protected source/patch SHA256 differs: {path}")
+        require(checkpoint_hash == expected_hash, f"Immutable source/patch checkpoint differs: {path}")
+        if path in phase4["reviewedFiles"]:
+            require(working_state(root / path) in phase4["reviewedFiles"][path]["approved"],
+                    f"Unreviewed current source/patch SHA256: {path}")
+        else:
+            require(sha256(root / path) == expected_hash, f"Protected source/patch SHA256 differs: {path}")
     # Receipts are private ignored historical evidence; require only safe paths
     # and digests here. CI must not fetch or print their signing/account metadata.
     receipts = baseline["historicalBuildEvidence"]["receiptSHA256"]
@@ -213,14 +322,23 @@ def approved_dependencies() -> dict:
     path = Path(__file__).resolve().with_name("approved-dependencies.json")
     require(not path.is_symlink() and sha256(path) == DEPENDENCIES_SHA256,
             "Dependency approval record changed; review and explicitly repin the graph")
+    previous = json.loads(path.read_text())
+    require(previous["schemaVersion"] == 1, "Unsupported dependency approval schema")
+    path = path.with_name("phase4-dependencies.json")
+    require(not path.is_symlink() and sha256(path) == PHASE4_DEPENDENCIES_SHA256,
+            "P4 dependency approval changed; review and explicitly repin the graph")
     approval = json.loads(path.read_text())
-    require(approval["schemaVersion"] == 1, "Unsupported dependency approval schema")
+    require(approval["schemaVersion"] == 1 and approval["previousApprovalSHA256"] == DEPENDENCIES_SHA256,
+            "P4 graph does not retain the immutable P2 approval")
+    current = {(p["name"], p["version"]): p for p in approval["packages"]}
+    require(all(current.get((p["name"], p["version"])) == p for p in previous["packages"]),
+            "P4 changed an existing approved registry package")
     return approval
 
 
 def check_lock(core: Path, approval: dict) -> None:
     path = core / "Cargo.lock"
-    require(sha256(path) == approval["lockSHA256"], "Lockfile differs from the approved P2 graph")
+    require(sha256(path) == approval["lockSHA256"], "Lockfile differs from the approved P4 graph")
     packages = tomllib.loads(path.read_text())["package"]
     external = [p for p in packages if p.get("source") is not None]
     expected = [{key: p[key] for key in ("name", "version", "source", "checksum")} for p in approval["packages"]]
@@ -365,12 +483,17 @@ def check_cargo_graph(core: Path) -> None:
 
 
 def check_ffi_sources(ffi: Path, approval: dict | None = None) -> None:
-    approval = phase3_approval() if approval is None else approval
+    if approval is None:
+        approval = dict(phase3_approval())
+        phase4 = phase4_approval()
+        for key in ("ffiManifestSHA256", "ffiLockSHA256"):
+            approval[key] = phase4[key]
+    extra_modules = {Path(p) for p in phase4_approval().get("ffiSourceModules", [])}
     require(ffi.is_dir() and not ffi.is_symlink(), "Missing independent FFI workspace")
     require(sha256(ffi / "Cargo.toml") == approval["ffiManifestSHA256"],
-            "FFI manifest differs from the reviewed P3 boundary")
+            "FFI manifest differs from the reviewed boundary")
     require(sha256(ffi / "Cargo.lock") == approval["ffiLockSHA256"],
-            "FFI lockfile differs from the reviewed P3 graph")
+            "FFI lockfile differs from the reviewed graph")
     manifest = tomllib.loads((ffi / "Cargo.toml").read_text())
     expected_dependencies = {
         "nexus-core": {"path": "../nexus-core"},
@@ -398,7 +521,7 @@ def check_ffi_sources(ffi: Path, approval: dict | None = None) -> None:
         if path.suffix != ".rs":
             continue
         source = strip_rust_comments_and_strings(path.read_text())
-        require(relative in (Path("src/lib.rs"), Path("src/engine.rs"), Path("src/tests.rs")) or
+        require(relative in (Path("src/lib.rs"), Path("src/engine.rs"), Path("src/tests.rs")) or relative in extra_modules or
                 (len(relative.parts) == 2 and relative.parts[0] == "tests"),
                 f"Unreviewed FFI source module: {relative}")
         forbidden = r"#\s*\[[^]]*\b(?:export_name|link|path)\s*(?:=|\()|\binclude(?:_str|_bytes)?\s*!"
@@ -477,7 +600,7 @@ def main() -> None:
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
                       "preservedSharedFiles": len(baseline["native"]["sourceManifest"]["files"]),
-                      "scope": "source and isolated bridge boundary; no shipping UI integration or release qualification"}, indent=2))
+                      "scope": "source boundary and reviewed local Feed integration; release qualification remains separate"}, indent=2))
 
 
 if __name__ == "__main__":

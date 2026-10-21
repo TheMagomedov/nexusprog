@@ -481,6 +481,7 @@ def main():
             raise ValueError("Another TestFlight helper is active.") from error
         require(not locations["archive"].exists(), "This version/build already has an archive; choose a new build or review it explicitly.")
         if args.command == "build":
+            run([sys.executable, INTEGRATION / "scripts/prepare_rust_feed.py", "--platform", "device"], cwd=ROOT)
             write_configuration(args, resolved, locations)
             atomic_write(locations["work"] / "build-command.json", json.dumps(command, indent=2) + "\n", private=True)
             log_path = locations["work"] / "build.log"

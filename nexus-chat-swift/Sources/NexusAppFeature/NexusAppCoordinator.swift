@@ -2187,7 +2187,7 @@ public final class NexusAppCoordinator {
                 displayName: profile.displayName,
                 roles: [.init(role: .administrator)]
             )
-            repository = LocalFeedRepository(
+            repository = RustFeedRepository(
                 context: context,
                 directoryURL: root.appendingPathComponent("feed", isDirectory: true),
                 seedPosts: FeedFixtures.posts()

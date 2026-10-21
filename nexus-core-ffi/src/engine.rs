@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-// This probe exposes text operations, not arbitrary media/snapshot import. The
-// limit is an API bound, not a reduction of the current application's limits.
-pub(super) const MAX_REQUEST_BYTES: usize = 1024 * 1024;
-const MAX_RESPONSE_BYTES: usize = 72 * 1024 * 1024;
-const MAX_RETAINED_BYTES: usize = 144 * 1024 * 1024;
+// Full document import is bounded independently from the 64 MiB product manifest.
+// Media bytes cross via owned staging files, never base64 JSON payloads.
+pub(super) const MAX_REQUEST_BYTES: usize = 128 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_RETAINED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_RESPONSES: usize = 16;
 const MAX_SESSIONS: usize = 8;
 
@@ -22,7 +22,14 @@ const MAX_SESSIONS: usize = 8;
 #[serde(deny_unknown_fields)]
 struct Request {
     version: u32,
-    command: Command,
+    command: RequestCommand,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RequestCommand {
+    Document(crate::document::Command),
+    Probe(Command),
 }
 
 #[derive(Deserialize)]
@@ -79,6 +86,7 @@ enum Command {
 struct Registry {
     next_id: u64,
     sessions: BTreeMap<u64, FeedRepository>,
+    documents: BTreeMap<u64, nexus_core::storage::document::DocumentRepository>,
     responses: BTreeMap<u64, Vec<u8>>,
     response_bytes: usize,
 }
@@ -93,10 +101,27 @@ impl Registry {
         if request.version != 1 {
             return failure("unsupported_version", false);
         }
-        let result = self.execute(request.command);
+        let result = match request.command {
+            RequestCommand::Probe(command) => self.execute(command),
+            RequestCommand::Document(command) => {
+                if command.is_open() && self.sessions.len() + self.documents.len() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::document::execute(command, &mut self.documents, id)
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
+        };
         match result {
             Ok(value) => json!({"version": 1, "ok": true, "result": value}),
-            Err(error) => failure(error.code, error.reload_required),
+            Err(error) => {
+                let mut value = failure(error.code, error.reload_required);
+                if let Some(message) = error.message {
+                    value["error"]["message"] = json!(message);
+                }
+                value
+            }
         }
     }
 
@@ -107,7 +132,7 @@ impl Registry {
                 account,
                 actor,
             } => {
-                if self.sessions.len() >= MAX_SESSIONS {
+                if self.sessions.len() + self.documents.len() >= MAX_SESSIONS {
                     return Err(ApiError::new("session_limit"));
                 }
                 if !Path::new(&path).is_absolute() {
@@ -147,6 +172,7 @@ impl Registry {
             return Err(ApiError {
                 code: "reload_required",
                 reload_required: true,
+                message: None,
             });
         }
         let mutation = match command {
@@ -251,19 +277,21 @@ fn revision(repository: &FeedRepository, expected: u64) -> Result<(), ApiError> 
     Ok(())
 }
 
-struct ApiError {
-    code: &'static str,
-    reload_required: bool,
+pub(super) struct ApiError {
+    pub(super) code: &'static str,
+    pub(super) reload_required: bool,
+    pub(super) message: Option<&'static str>,
 }
 impl ApiError {
-    fn new(code: &'static str) -> Self {
+    pub(super) fn new(code: &'static str) -> Self {
         Self {
             code,
             reload_required: false,
+            message: None,
         }
     }
 }
-fn storage_error(error: storage::Error) -> ApiError {
+pub(super) fn storage_error(error: storage::Error) -> ApiError {
     let code = match error {
         storage::Error::Busy => "storage_busy",
         storage::Error::InvalidPath => "invalid_path",
@@ -283,6 +311,7 @@ fn repository_error(error: feed_repository::Error) -> ApiError {
         feed_repository::Error::ReloadRequired => ApiError {
             code: "reload_required",
             reload_required: true,
+            message: None,
         },
         feed_repository::Error::Domain(error) => ApiError::new(match error {
             FeedError::Conflict => "conflict",

@@ -211,3 +211,71 @@ fn single_owner_and_write_failure_fence_api_state() {
     );
     assert_eq!(invoke(json!({"op":"close", "session":session}))["ok"], true);
 }
+
+#[test]
+fn full_document_api_preserves_identity_and_rejects_cross_protocol_handles() {
+    use nexus_core::feed::document::{Context, DocumentState};
+    let fixture = Fixture::new();
+    let context = Context {
+        account_id: "аккаунт / café".into(),
+        user_id: "owner".into(),
+        display_name: "Я".into(),
+        roles: vec![],
+    };
+    let seed = DocumentState::empty(
+        context.clone(),
+        "7C8BCA93-B726-40B0-89BA-977545A14ADB",
+        vec![],
+    )
+    .unwrap()
+    .legacy_json()
+    .unwrap();
+    let open = json!({"op":"document_open","path":fixture.database(),"context":context,"seed":String::from_utf8(seed).unwrap()});
+    let opened = invoke(open.clone());
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(
+        invoke(json!({"op":"read","session":session}))["error"]["code"],
+        "session_closed"
+    );
+    let snapshot =
+        invoke(json!({"op":"document_call","session":session,"command":{"op":"snapshot"}}));
+    assert_eq!(
+        snapshot["result"]["value"]["draft"]["id"],
+        "7C8BCA93-B726-40B0-89BA-977545A14ADB"
+    );
+    let remembered = invoke(
+        json!({"op":"document_call","session":session,"command":{"op":"perform","action":{"kind":"remember_search","text":"Rust"}}}),
+    );
+    assert_eq!(remembered["ok"], true, "{remembered}");
+    assert_eq!(
+        remembered["result"]["value"]["preferences"]["recentSearches"],
+        json!(["Rust"])
+    );
+    let rejected = invoke(
+        json!({"op":"document_call","session":session,"command":{"op":"perform","action":{"kind":"grant_role","userID":"other","role":"administrator"},"ids":{"id":"6EC41ECD-3E66-4A80-A131-F31E08532F9C","auditID":"7A1B9989-9EFD-4A2A-8121-94BD49EF8A61"},"now":1}}),
+    );
+    assert_eq!(rejected["error"]["code"], "permission_denied");
+    assert_eq!(
+        invoke(json!({"op":"document_close","session":session}))["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(json!({"op":"document_call","session":session,"command":{"op":"snapshot"}}))["error"]
+            ["code"],
+        "session_closed"
+    );
+    let reopened = invoke(open);
+    assert_eq!(reopened["ok"], true, "{reopened}");
+    let session = reopened["result"]["session"].as_u64().unwrap();
+    let restored =
+        invoke(json!({"op":"document_call","session":session,"command":{"op":"snapshot"}}));
+    assert_eq!(
+        restored["result"]["value"]["preferences"]["recentSearches"],
+        json!(["Rust"])
+    );
+    assert_eq!(
+        invoke(json!({"op":"document_close","session":session}))["ok"],
+        true
+    );
+}

@@ -1,11 +1,12 @@
 //! Small caller-buffer C boundary. All objects remain owned by Rust and are
-//! addressed by monotonic integer handles. The existing app is not linked here.
+//! addressed by monotonic integer handles. UI consumers use the document API.
 //!
 //! Invalid non-null C pointers cannot be validated by Rust. The documented
 //! readable/writable extent and non-aliasing rules are caller obligations.
 //! Panics never unwind across C; a poisoned registry fails closed. Allocation
 //! failure and process termination cannot be recovered by catch_unwind.
 
+mod document;
 mod engine;
 #[cfg(test)]
 mod tests;

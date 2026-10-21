@@ -1215,7 +1215,12 @@ struct OrdinaryMediaStoreCancellationTests {
                     == .ready(winningPosterURL)
         })
 
-        try? await Task.sleep(for: .milliseconds(130))
+        // The losing request still has to finish its durable CAS and return to
+        // MainActor after the fake transport delay. Wait for that observable
+        // completion instead of assuming a fixed scheduler/SQLite latency.
+        #expect(await eventually {
+            store.mediaResourcePhase(for: attachment) == .idle
+        })
         #expect(
             store.messages.first?.singleAttachment?.document
                 == winningDocument

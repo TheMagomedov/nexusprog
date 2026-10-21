@@ -1,130 +1,115 @@
-# Swift → C → Rust: isolated storage probe
+# Swift → C → Rust Feed adapter
 
-The adapter now makes real calls from Swift into Rust and SQLite using synthetic
-data. It does not link or switch the existing app, change its design, import old
-Feed files or send anything to a server.
+The production `RustFeedRepository` conforms to the unchanged Swift Feed protocol.
+Posts, comments, reactions, polls, collections, subscriptions, preferences, drafts,
+moderation, roles, pagination and media ownership are implemented by the independent
+Rust domain and storage. Swift remains responsible for presentation, Foundation
+locale comparison, ImageIO and AVFoundation codecs. The old `LocalFeedRepository`
+is used by the parity executable as an independent contract oracle.
 
 ## Run
 
-From the repository root, on macOS with Xcode and pinned Rust 1.97.0:
+On macOS with Xcode and Rust 1.97.0:
 
 ```sh
 python3 nexus-migration/swift-bridge/run.py
-# Also compile and link Swift + C + Rust for iOS device and simulator:
 rustup target add --toolchain 1.97.0 aarch64-apple-ios aarch64-apple-ios-sim
 python3 nexus-migration/swift-bridge/run.py --apple-targets
 ```
 
-The runner verifies both migration boundaries before Cargo runs, uses the exact
-offline lock graph and explicit target/output paths, compiles Swift 6 with strict
-concurrency and warnings as errors, and creates a new temporary private fixture
-directory. It requires `CARGO_TARGET_DIR` to be unset and overrides build target
-and target directory explicitly, so global Cargo configuration cannot make it
-link a stale archive from a different directory. The deployment targets used by
-this probe are macOS 13 and iOS 17. Temporary data and the executable are removed
-after completion. No existing app database path is accepted by this runner.
+The runner verifies the migration boundary, uses locked offline dependencies,
+prepares symbol-isolated Apple archives, and compiles Swift 6 with strict
+concurrency and warnings as errors. Host runtime tests use new synthetic temporary
+containers only. macOS 14 and iOS 17 are the minimum deployment targets. No app
+or simulator data path is accepted by the parity executable.
 
-Apple checks compile both Rust static libraries and link the production Swift
-adapter with each archive into temporary unsigned device/simulator libraries.
-Cross-linking is not an iOS runtime or shipping app integration test. The runtime
-test executes the real Swift/C/Rust/SQLite stack on macOS.
+The Apple option compiles and links the actual production Swift adapter with the
+C/Rust archive for device and simulator. Cross-linking is distinct from running
+the full application on iOS; that check is performed by the native integration
+workflow. No server connection is introduced here.
 
-## Versioned API and ownership
+## Protocol and ownership
 
-The C header is [include/nexus_core_bridge.h](include/nexus_core_bridge.h).
-A caller submits one UTF-8 JSON request, receives an integer response handle,
-queries its size, copies into its own buffer, then releases the response.
-Copying or retrying with a larger output buffer never repeats the operation.
-No Rust object pointer or allocation crosses the C boundary. Request pointers
-are borrowed only for the synchronous call; valid pointer extents and absence
-of concurrent modification remain C caller obligations.
+[The C header](include/nexus_core_bridge.h) exports call, size, copy and release.
+A caller submits one UTF-8 request, obtains an integer response handle, copies the
+result into caller-owned memory and releases the response. Copying a response
+never repeats its operation. No Rust object pointer or allocation crosses C.
 
-Example request:
+Requests have `{version:1, command:{op,...}}`. Responses have `version`, `ok` and
+`result`, or `error:{code,reload_required,message?}`. Typed envelope fields reject
+duplicates, unknown fields and unsupported versions. Document commands use the
+independent domain's versioned DTO validation and preserve unknown document fields.
 
-```json
-{"version":1,"command":{"op":"open","path":"/private/fixture/feed.sqlite","account":"qa","actor":"self"}}
-```
-
-Every response has `version: 1`, `ok`, and either `result` or
-`error: {code, reload_required}`. Session handles are monotonic process-local
-integers and cannot be used after close or process restart. Paths/accounts are
-not included in error diagnostics. Unknown fields/commands, duplicate typed
-fields and unsupported protocol versions are rejected.
-
-| Command | Purpose |
+| Operation | Result / purpose |
 | --- | --- |
-| `open`, `close` | Explicit separate database/account/actor; release storage ownership |
-| `read`, `reload`, `checkpoint` | Read snapshot, explicitly recover fenced state, persist initial empty state |
-| `publish_text` | Create a text post at an expected Feed revision |
-| `save_text_draft`, `publish_draft` | Durable text draft with both Feed and draft revisions |
-| `set_reaction` | Select/clear a typed post reaction at an expected Feed revision |
+| `document_open` | `session`, `revision`; explicit `path`, `legacy_directory`, `context`, optional JSON-string `seed` |
+| `document_call` | `{revision,value}`; executes domain `snapshot`, `page`, `search_candidates`, `post`, `perform`, draft and publish operations |
+| `document_import_media` | `{revision,value: FeedMedia}`; verified private staging `source` and metadata `media` |
+| `document_media_path` | `{revision,value:{path}}`; validates descriptor ownership and file integrity |
+| `document_discard_media` | Removes only unreferenced owned media after durable commit |
+| `document_reload` | Reconciles durable state and clears a write fence on success |
+| `document_export` | Writes a separate complete recovery package to a new directory |
+| `document_close` | Releases the session and database owner lock |
 
-All mutations with content require the current Feed revision; stale autosaves
-also require the current draft revision. They execute through
-`FeedRepository::transaction`. A failed durable write never publishes its
-candidate and fences subsequent reads/writes until explicit successful reload.
-The text-only editor refuses an existing draft containing media/poll/title/tags
-or other unsupported content. It changes text while retaining opaque metadata.
+`perform` carries the full `FeedAction` mapping. Dates are finite Swift reference
+seconds, without epoch conversion. UUIDs are supplied explicitly. Returned DTOs
+are decoded for display; the durable document never makes a roundtrip through
+Swift Codable or Foundation JSONSerialization. This preserves opaque fields and
+arbitrary-precision numbers that Foundation cannot materialize.
 
-The request bound is 1 MiB for this limited text probe. Responses support a
-64 MiB core snapshot plus envelope (72 MiB bound); there are at most 8 sessions
-and 16 retained responses, with a 144 MiB response pool. Capacity is reserved
-before command execution. These are probe/API bounds, not replacement product
-limits. Whole-snapshot import, media, comments, polling and remaining Feed APIs
-must receive their own complete bindings before any UI migration.
+Requests and responses are bounded at 128 MiB; product manifests remain bounded
+at 64 MiB. At most eight sessions and sixteen retained responses are allowed,
+with a 256 MiB response pool. Response capacity is checked before mutation.
+Media bytes pass through private staging files rather than base64 JSON.
 
-All calls are serialized by Rust's registry lock, and a database's owner lock
-prevents a second repository from writing the same store. This favors a simple
-auditable prototype; multi-account throughput and large-snapshot peak memory
-have not been qualified for a live iOS application.
+## Persistence and concurrency
 
-## Swift concurrency and cancellation
+Each account has a separate Rust database directory beside its former account
+directory. UTF-8 identity bytes use reversible hex encoding; long valid identities
+are split into two path components. Rust records import evidence and hashes,
+preserves the original manifest/media, and checks ownership before accessing
+files. Existing data takes precedence over first-install fixtures. Unknown,
+corrupt, changed or unsupported input fails closed instead of being replaced.
 
-`NexusRustBridge` is MainActor-isolated. It sends immutable command data to a
-dedicated serial worker, which alone owns the Rust session handle and executes
-blocking storage calls. Successful data and errors return to MainActor.
-The response adapter decodes only a minimal routing envelope with `JSONDecoder`
-and returns original bytes. It does not run `JSONSerialization` over an entire
-snapshot: doing so would reject valid arbitrary-precision extension numbers.
+The Swift actor submits immutable bytes to a dedicated serial worker. This worker
+alone owns the native handle, and blocking storage stays off the UI thread.
+Foundation search/tag/history matching and the resulting Rust query execute in
+the same queued work item, with a checked document revision. OS-localized matching
+cannot race another queued mutation.
 
-- Cancellation accepted before worker execution prevents the operation.
-- Cancellation after synchronous execution begins does not roll back a commit;
-  the result is returned, so callers can reconcile the actual outcome.
-- `close()` immediately advances the session generation. Queued old operations
-  are rejected; results/errors from an operation already running cannot update a
-  newly selected account's UI. An in-flight old-account write may still commit.
-- A transport failure is `transportOutcomeUnknown`, not a guaranteed rollback.
-  Read/reload before retrying a mutation. A retried close accepts `session_closed`
-  as confirmation that a previous uncertain close already completed.
-- Call `close()` explicitly. Dropping an adapter also schedules handle cleanup,
-  but deterministic lifecycle transitions must await close.
+Cancellation observed before execution prevents the operation. Once synchronous
+execution starts, cancellation does not pretend a durable write rolled back.
+Close revokes queued work and rejects late results. Uncertain outcomes fence
+further operations. An ordinary snapshot refresh reconciles durable state when
+fenced; the failed mutation itself is never retried automatically. Explicit close
+is available for deterministic lifecycle transitions; deinit also releases a
+remaining handle.
 
-The process-wide C registry fails closed if poisoned by a panic. The application
-must restart/reconcile; catch-unwind is not a promise to recover from memory
-exhaustion, fatal signals or invalid C pointers.
+New unreferenced media is reclaimed only after commit. Original import evidence
+is retained for recovery. A separate recovery export includes current writes and
+media without replacing the original account directory.
 
-## Checks
+## Executable checks
 
-The Rust tests cover malformed/duplicate/unknown input, stale integer handles,
-single database owner, failed write fencing/recovery, draft CAS, late autosave
-after publication and exact preservation of opaque numeric metadata.
+`FeedParity.swift` exercises real Swift → C → Rust → SQLite calls and compares
+unchanged Swift DTOs and query behavior with an independent legacy fixture:
 
-The Swift executable exercises the actual exported C ABI:
+- Unicode and maximum-length account identity, import and byte-exact media;
+- localized search/tags, visibility, saved/collection filters and keyset paging;
+- reactions, independent subscriptions, interests, history and reading anchors;
+- comments, replies, edits, reactions, accepted answers, tombstones and drafts;
+- polls, replacement/retraction of votes and idempotent publication;
+- real AAC voice/audio codec inspection, waveforms and stickers;
+- permissions, reports, appeals, moderation and scoped role grants;
+- cancellation before commit, concurrent operations and CAS recovery on refresh;
+- restart, account isolation, recovery export and 400-digit opaque fields.
 
-1. Publish, react, save/publish draft, reject stale revisions, close and reopen.
-2. Cancel before execution; no record or database is created.
-3. Force a database identity/write failure, verify fencing and unchanged state.
-4. Change accounts and verify independent state and preserved original content.
-5. Invalidate queued old-session work using deterministic test-only scheduling.
-6. Reconcile a completed close whose first response was discarded.
-7. Copy a response twice, reject undersized/null buffers and double release.
-8. Read, mutate and reopen a snapshot with an opaque 400-digit integer unchanged.
+`SQLiteCollision.c` deliberately defines incompatible global SQLite entry points.
+The full parity executable links these alongside the isolated Rust archive; the
+core must still use its own SQLite. This guards the native app's mixed database
+linkage.
 
-The only direct fixture edit inserts that large number after the adapter closes
-its own temporary database. It never edits app state. Production Swift is
-separately typechecked without the test-only queue constructor.
-
-Still required before current app integration: full typed Feed command coverage,
-read-only legacy import with verified media mapping, real iOS Swift runtime
-tests, lifecycle/background/low-storage tests, retention/encryption policy,
-memory/latency measurement, and comparison against the saved UI baseline.
+The existing `NexusRustBridge.swift` / `BridgeSmoke.swift` P3 probe remains a
+regression suite for buffer ownership, stale handles, draft CAS, deterministic
+queued cancellation, close reconciliation and large-number preservation. Its
+text-only commands are not used by the production Feed UI.

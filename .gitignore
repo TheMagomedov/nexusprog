@@ -46,3 +46,6 @@
 **/Secrets.xcconfig
 **/key.properties
 **/local.properties
+
+# Reproducible independent Feed Apple binaries (prepare_rust_feed.py)
+/nexus-chat-swift/Vendor/NexusRustC.xcframework/

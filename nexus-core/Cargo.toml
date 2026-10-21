@@ -4,13 +4,16 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
-description = "Independent Nexus domain engine; not connected to the shipping client"
+description = "Nexus local Feed domain and durable storage engine"
 
 [dependencies]
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
 fs2 = "=0.4.3"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.150", features = ["arbitrary_precision"] }
+unicode-segmentation = "=1.13.3"
+unicode-normalization = "=0.1.26"
+sha2 = "=0.10.9"
 
 [workspace]
 members = ["."]

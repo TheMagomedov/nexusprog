@@ -34,3 +34,14 @@ Future changes must record the source of algorithms, dependencies, bindings,
 schemas and assets. A rewrite in a different language is not by itself evidence
 of independent authorship. Reference implementations belong outside production
 dependencies. Behavioural parity tests must use synthetic, non-personal data.
+
+## Phase four dependency record — 2026-10-21
+
+The current graph extends the retained phase-two approval with Unicode grapheme
+segmentation, canonical comparison normalization and SHA-256 media/import integrity. Exact versions, registry archive
+checksums, manifest hashes and build targets are recorded separately in
+`../nexus-migration/phase4-dependencies.json`; the previous approval is immutable.
+The eleven added packages are third-party implementations with notices recorded in
+`THIRD_PARTY.md`. Their inclusion does not make third-party code Nexus-authored.
+The only new build script is the pinned compiler-version cfg probe in
+generic-array 0.14.7. No messaging-client package is added.

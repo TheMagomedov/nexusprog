@@ -24,6 +24,12 @@ class BoundaryTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "checkpoint fixture")
         self.checkpoint = self.git("rev-parse", "HEAD").strip()
+        # Synthetic repositories have their own checkpoint and exact exceptions.
+        self.phase4 = {"reviewedFiles": {}, "ffiSourceModules": []}
+        self.real_phase4_approval = boundary.phase4_approval
+        mock = patch.object(boundary, "phase4_approval", return_value=self.phase4)
+        mock.start()
+        self.addCleanup(mock.stop)
 
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
@@ -45,6 +51,9 @@ rusqlite = { version = "=0.40.2", features = ["bundled"] }
 fs2 = "=0.4.3"
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.150", features = ["arbitrary_precision"] }
+unicode-segmentation = "=1.13.3"
+unicode-normalization = "=0.1.26"
+sha2 = "=0.10.9"
 [lib]
 crate-type = ["rlib", "staticlib"]
 ''')
@@ -204,7 +213,8 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         manifest = core / "Cargo.toml"
         original = manifest.read_text()
         for old, new in (('"=0.40.2"', '"0.40"'), ('["bundled"]', '["bundled", "load_extension"]'),
-                         ('["derive"]', '[]'), ('"=0.4.3"', '{ version = "=0.4.3", optional = true }')):
+                         ('["derive"]', '[]'), ('"=0.4.3"', '{ version = "=0.4.3", optional = true }'),
+                         ('"=1.13.3"', '"1"'), ('"=0.10.9"', '{ version = "=0.10.9", features = ["asm"] }')):
             manifest.write_text(original.replace(old, new))
             with self.subTest(new=new), self.assertRaisesRegex(ValueError, "dependencies"):
                 boundary.check_core_sources(core)
@@ -311,12 +321,157 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
 
     def test_approval_record_and_immutable_baseline_digests_match(self):
         approval = boundary.approved_dependencies()
-        self.assertEqual(len(approval["packages"]), 45)
+        self.assertEqual(len(approval["packages"]), 56)
         root = Path(__file__).resolve().parents[1]
         self.assertEqual(boundary.sha256(root / "nexus-migration/baseline.json"), boundary.BASELINE_SHA256)
         self.assertEqual(boundary.sha256(root / "nexus-core/Cargo.lock"), approval["lockSHA256"])
         self.assertTrue(all(p["source"] == boundary.REGISTRY for p in approval["packages"]))
+        self.assertEqual(self.real_phase4_approval()["schemaVersion"], 1)
+        self.assertEqual(boundary.sha256(root / "nexus-migration/approved-dependencies.json"), boundary.DEPENDENCIES_SHA256)
+        self.assertEqual(boundary.sha256(root / "nexus-migration/phase3-approval.json"), boundary.PHASE3_SHA256)
 
+
+    def review(self, name, after, *, deletion=False):
+        original = boundary.working_state(self.root / name)
+        states = [original]
+        if after is not None:
+            states.append({"mode": "100644", "sha256": hashlib.sha256(after).hexdigest()})
+        if deletion:
+            states.append(None)
+        self.phase4["reviewedFiles"][name] = {
+            "origin": original, "approved": states, "reason": "Synthetic explicitly reviewed change"
+        }
+
+    def test_phase4_exact_edit_accepts_all_git_states(self):
+        name = "app/source.swift"
+        after = b"let reviewed = true\n"
+        self.review(name, after)
+        self.check()
+        (self.root / name).write_bytes(after)
+        self.check()
+        self.git("add", name)
+        self.check()
+        self.git("commit", "-qm", "reviewed adapter fixture")
+        self.check()
+
+    def test_phase4_exact_addition_does_not_open_prefix(self):
+        name = "app/adapter.swift"
+        after = b"let adapter = true\n"
+        self.review(name, after)
+        (self.root / name).write_bytes(after)
+        self.check()
+        self.git("add", name)
+        self.git("commit", "-qm", "reviewed new adapter fixture")
+        self.check()
+        (self.root / "app/adapter2.swift").write_bytes(after)
+        with self.assertRaisesRegex(ValueError, "outside migration"):
+            self.check()
+
+    def test_phase4_deletion_requires_exact_existing_path_and_origin(self):
+        name = "app/source.swift"
+        self.review(name, None)
+        (self.root / name).unlink()
+        with self.assertRaisesRegex(ValueError, "working-tree"):
+            self.check()
+        self.phase4["reviewedFiles"][name]["approved"].append(None)
+        self.check()
+        self.git("add", name)
+        self.check()
+        self.git("commit", "-qm", "reviewed legacy retirement fixture")
+        self.check()
+        (self.root / "LICENSE").unlink()
+        with self.assertRaisesRegex(ValueError, "working-tree"):
+            self.check()
+
+    def test_phase4_unreviewed_staged_or_committed_bytes_cannot_be_hidden(self):
+        name = "app/source.swift"
+        after = b"let reviewed = true\n"
+        self.review(name, after)
+        path = self.root / name
+        path.write_bytes(b"let surprise = true\n")
+        self.git("add", name)
+        path.write_bytes(after)
+        with self.assertRaisesRegex(ValueError, "staged"):
+            self.check()
+        self.git("commit", "-qm", "unapproved fixture")
+        self.git("add", name)
+        with self.assertRaisesRegex(ValueError, "committed"):
+            self.check()
+
+    def test_phase4_mode_symlink_and_hidden_index_bits_stay_protected(self):
+        name = "app/source.swift"
+        self.review(name, b"let reviewed = true\n")
+        path = self.root / name
+        path.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "working-tree"):
+            self.check()
+        path.chmod(0o644)
+        self.git("update-index", "--assume-unchanged", name)
+        with self.assertRaisesRegex(ValueError, "hidden"):
+            self.check()
+        self.git("update-index", "--no-assume-unchanged", name)
+        path.unlink()
+        path.symlink_to("../LICENSE")
+        with self.assertRaisesRegex(ValueError, "working-tree"):
+            self.check()
+
+    def test_phase4_origin_cannot_be_rebased_to_changed_app(self):
+        name = "app/source.swift"
+        (self.root / name).write_bytes(b"let unreviewed = true\n")
+        self.review(name, None)
+        with self.assertRaisesRegex(ValueError, "immutable checkpoint"):
+            self.check()
+
+    def test_phase4_extra_ffi_module_remains_safe_and_effect_free(self):
+        ffi, approval = self.ffi_fixture()
+        path = ffi / "src/document.rs"
+        path.write_text("pub fn project() {}")
+        with self.assertRaisesRegex(ValueError, "Unreviewed FFI source module"):
+            boundary.check_ffi_sources(ffi, approval)
+        self.phase4["ffiSourceModules"] = ["src/document.rs"]
+        boundary.check_ffi_sources(ffi, approval)
+        for source in ("unsafe fn project() {}", "use std::fs;", "use std::net;", "use rusqlite::Connection;"):
+            path.write_text(source)
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase4_retirement_requires_complete_pinned_archive_and_absence(self):
+        import json
+        name = "lib/retired.dart"
+        path = self.root / name
+        path.parent.mkdir()
+        path.write_bytes(b"void main() {}\n")
+        self.git("add", name)
+        self.git("commit", "-qm", "legacy archive fixture")
+        self.checkpoint = self.git("rev-parse", "HEAD").strip()
+        tag = "nexus-pre-feed-rust-20261021"
+        self.git("tag", tag)
+        self.review(name, None, deletion=True)
+        self.phase4["parentCommit"] = self.checkpoint
+        state = self.phase4["reviewedFiles"][name]["origin"]
+        inventory = {"schemaVersion": 1, "state": "retired from active source; retained in archive tag",
+                     "archiveTag": tag, "archiveCommit": self.checkpoint,
+                     "trackedFileCount": 1, "dartFileCount": 1,
+                     "paths": [{"path": name, **state, "gitBlob": self.git("rev-parse", f"{tag}:{name}").strip()}]}
+        inventory_path = self.root / "nexus-migration/dart-retirement-inventory.json"
+        inventory_path.parent.mkdir()
+        inventory_path.write_text(json.dumps(inventory))
+        self.phase4["legacyRetirement"] = {"inventory": str(inventory_path.relative_to(self.root)),
+                                           "inventorySHA256": boundary.sha256(inventory_path)}
+        with self.assertRaisesRegex(ValueError, "reappeared"):
+            self.check()
+        path.unlink()
+        self.check()
+        self.git("tag", "-f", tag, self.checkpoint + "^")
+        with self.assertRaisesRegex(ValueError, "archive tag"):
+            self.check()
+        self.git("tag", "-f", tag, self.checkpoint)
+        inventory_path.write_text(json.dumps({**inventory, "paths": []}))
+        with self.assertRaisesRegex(ValueError, "inventory differs"):
+            self.check()
+        self.phase4["legacyRetirement"]["inventorySHA256"] = boundary.sha256(inventory_path)
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.check()
 
     def ffi_fixture(self):
         core = self.core_fixture()
@@ -327,7 +482,10 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
             (ffi / name).write_bytes((real / name).read_bytes())
         (ffi / "src/lib.rs").write_text('mod engine; pub unsafe extern "C" fn call() {}')
         (ffi / "src/engine.rs").write_text('use std::{path::Path, sync::Mutex};')
-        return ffi, boundary.phase3_approval()
+        approval = dict(boundary.phase3_approval())
+        approval["ffiManifestSHA256"] = boundary.sha256(ffi / "Cargo.toml")
+        approval["ffiLockSHA256"] = boundary.sha256(ffi / "Cargo.lock")
+        return ffi, approval
 
     def test_phase3_document_exact_hashes_accept_all_git_states(self):
         path = self.root / "README.md"

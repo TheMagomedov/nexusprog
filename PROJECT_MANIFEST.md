@@ -1,20 +1,45 @@
 # Nexus client repository manifest
 
 Status: active  
-Effective date: 2026-10-04
+Effective date: 2026-10-21
 Release boundary: native iOS only
+
+## Independent Rust migration — current development track
+
+The interface and behaviour at tag `nexus-pre-rust-20261020` remain the reference.
+The new core is additive and is not yet the storage engine of the active app.
+
+| Area | Entry point | Current boundary |
+| --- | --- | --- |
+| Feature parity and roadmap | [`nexus-migration/README.md`](nexus-migration/README.md) | Catalogue, visual reference, explicit unfinished work |
+| Rust domain and storage | [`nexus-core/README.md`](nexus-core/README.md) | New SQLite database, Feed and text outbox; no implicit legacy migration |
+| Platform adapter | [`nexus-migration/swift-bridge/README.md`](nexus-migration/swift-bridge/README.md) | Isolated Swift → Rust verification, not shipping-app linkage |
+| Legacy Feed export | [`nexus-migration/legacy-feed/README.md`](nexus-migration/legacy-feed/README.md) | Read-only export and preflight, original data retained |
+| Developer commands | [`nexus-migration/DEVELOPMENT.md`](nexus-migration/DEVELOPMENT.md) | Checks, separate review simulator and repository inventory |
+
+The source guard keeps the original client, native patches, resources, build
+inputs and licenses unchanged. The platform bridge has its own explicit review
+boundary; unsafe C buffer conversion is not allowed in the domain crate.
+Only the two repository navigation documents are reviewed exceptions among
+existing files. Generated caches/builds and private data remain ignored.
+
+The repository inventory found no proven disposable tracked source/assets to
+remove in this step. Existing historical snapshots are retained for parity and
+rollback evidence. A dry-run size inventory is available with
+`python3 nexus-migration/dev.py audit`; it performs no deletion.
 
 ## Active native client integration
 
 The active UI implementation is now the pinned `telegram-ios` source fork,
 bootstrapped by `telegram-integration/scripts/nexus_telegram.py`. The user-directed
 migration replaces the previous chats, calls and settings with native
-native implementations. Only Nexus email Auth, Feed, their dependencies and
+implementations. Only Nexus email Auth, Feed, their dependencies and
 branding are bridged from `nexus-chat-swift`. The old chat/call/settings modules
 are not dependencies of this new application target. Debug simulator launches now
 open the local messenger directly; authentication source is preserved behind the
-internal `--nexus-auth` development argument. Device and release builds retain the
-authentication boundary.
+internal `--nexus-auth` development argument. Ordinary Release builds retain the
+authentication boundary. The explicitly separate `NEXUS_LOCAL_PREVIEW` offline
+TestFlight flavour is described below; it does not connect to messaging services.
 
 This path is authorized for local development, compilation and isolated simulator
 testing. Its reproducible inputs are the official upstream gitlink, all pinned

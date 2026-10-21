@@ -1,0 +1,4 @@
+module NexusRustC {
+    header "nexus_core_bridge.h"
+    export *
+}

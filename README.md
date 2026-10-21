@@ -1,27 +1,57 @@
-# Nexus
+# Nexus Chat
 
-The active Nexus iOS client lives in [`telegram-ios`](telegram-ios), with native
-chats, calls, media tools and settings alongside Nexus email authentication
-and Feed. Source provenance and third-party licenses are recorded separately.
+Nexus — мессенджер с чатами, звонками, лентой и настройками. Текущий интерфейс
+сохранён как эталон; собственное ядро на Rust развивается отдельно, с проверками
+сохранности данных. Подключение к серверу — отдельный этап.
 
-Start with [`telegram-integration/README.md`](telegram-integration/README.md) for
-the reproducible bootstrap, simulator build and launch commands.
+## С чего начать
 
-Debug simulator builds open the local messenger directly, without sign-in or a
-server connection. Email sign-in and registration remain in the source and are
-available through the internal `--nexus-auth` launch argument. Ordinary Release
-builds cannot create local fixture sessions. The explicit `NEXUS_LOCAL_PREVIEW`
-TestFlight flavour opens an isolated offline fixture on physical devices, ignores
-authentication launch overrides, and does not connect to messaging services. See
-[`telegram-integration/TESTFLIGHT.md`](telegram-integration/TESTFLIGHT.md). Connecting the native
-messaging engine and its Postbox storage to Nexus messaging, calls and account
-services is still required; this source migration is not a production release.
+| Задача | Куда перейти |
+| --- | --- |
+| Посмотреть приложение в Simulator | [Запуск и сборка](telegram-integration/README.md) |
+| Продолжить перенос на Rust | [План и состояние миграции](nexus-migration/README.md) |
+| Найти функцию и критерии её сохранения | [Карта функций](nexus-migration/FEATURE_MAP.md) |
+| Сверить текущий дизайн | [Экраны, анимация и результаты проверок](nexus-migration/visual-baseline/2026-10-20/README.md) |
+| Проверить ядро и локальную разработку | [Команды разработчика](nexus-migration/DEVELOPMENT.md) |
+| Разобраться в структуре репозитория | [Манифест проекта](PROJECT_MANIFEST.md) |
 
-`nexus-chat-swift` remains the source for the preserved Auth/Feed modules and the
-previous client. Its chat, call and settings implementations are not linked into
-the new native shell. No existing account database is migrated or erased
-by the preview launcher.
+Из корня репозитория:
 
-See [`PROJECT_MANIFEST.md`](PROJECT_MANIFEST.md) for the separate development and
-release boundaries and [`telegram-integration/PROVENANCE.md`](telegram-integration/PROVENANCE.md)
-for source revisions and licenses.
+```sh
+python3 nexus-migration/dev.py status
+python3 nexus-migration/dev.py check
+python3 nexus-migration/dev.py simulator
+```
+
+`simulator` открывает отдельное устройство Nexus Rust Review и уже собранное
+локальное приложение. Если сборки нет, команда укажет, как её получить. Данные
+существующих устройств не очищаются. Проверка Swift → Rust запускается отдельно:
+
+```sh
+python3 nexus-migration/dev.py bridge
+```
+
+## Что сейчас работает отдельно
+
+- **Текущее приложение** — закреплённый native-клиент в `telegram-ios/`,
+  воспроизводимый патч и сборка в `telegram-integration/`. Он сохраняет текущие
+  экраны, поведение и локальные данные.
+- **Новое ядро** — `nexus-core/`: домен ленты, очередь сообщений и SQLite.
+  `nexus-core-ffi/` и Swift-адаптер проверяют вызовы ядра на отдельных тестовых
+  базах. Они пока не заменяют хранилище работающего приложения.
+- **Перенос данных** — `nexus-migration/`: карта соответствия, эталоны,
+  проверки границ и экспорт старой ленты без изменения оригиналов.
+- **Сохранённые модули** — `nexus-chat-swift/`: исходники Auth/Feed,
+  предыдущий клиент и проверки. Исторические клиенты и контракты сохранены
+  как материал для проверки полноты переноса.
+
+DEBUG-симулятор открывает локальный мессенджер без входа. Отдельная
+[TestFlight-сборка для локального просмотра](telegram-integration/TESTFLIGHT.md)
+использует изолированные демонстрационные данные. Это не подтверждение работы
+серверных сообщений, звонков или синхронизации. Обычная Release-сборка сохраняет
+границу авторизации.
+
+Резервная точка приложения: **`nexus-pre-rust-20261020`**. Лицензии и происхождение
+исходников сохранены в [native provenance](telegram-integration/PROVENANCE.md)
+и [Rust provenance](nexus-core/PROVENANCE.md). Переход ещё не завершён; новый язык
+сам по себе не делает существующий клиент полностью независимым.

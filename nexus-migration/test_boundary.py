@@ -4,6 +4,8 @@ import copy
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+import hashlib
 
 import check_boundary as boundary
 
@@ -314,6 +316,153 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         self.assertEqual(boundary.sha256(root / "nexus-migration/baseline.json"), boundary.BASELINE_SHA256)
         self.assertEqual(boundary.sha256(root / "nexus-core/Cargo.lock"), approval["lockSHA256"])
         self.assertTrue(all(p["source"] == boundary.REGISTRY for p in approval["packages"]))
+
+
+    def ffi_fixture(self):
+        core = self.core_fixture()
+        ffi = self.root / "nexus-core-ffi"
+        (ffi / "src").mkdir(parents=True)
+        real = Path(__file__).resolve().parents[1] / "nexus-core-ffi"
+        for name in ("Cargo.toml", "Cargo.lock"):
+            (ffi / name).write_bytes((real / name).read_bytes())
+        (ffi / "src/lib.rs").write_text('mod engine; pub unsafe extern "C" fn call() {}')
+        (ffi / "src/engine.rs").write_text('use std::{path::Path, sync::Mutex};')
+        return ffi, boundary.phase3_approval()
+
+    def test_phase3_document_exact_hashes_accept_all_git_states(self):
+        path = self.root / "README.md"
+        before, after = b"Original navigation\n", b"Reviewed navigation\n"
+        path.write_bytes(before)
+        self.git("add", "README.md")
+        self.git("commit", "-qm", "original navigation")
+        self.checkpoint = self.git("rev-parse", "HEAD").strip()
+        approval = {"reviewedDocuments": {"README.md": [hashlib.sha256(x).hexdigest() for x in (before, after)]}}
+        with patch.object(boundary, "phase3_approval", return_value=approval):
+            self.check()
+            path.write_bytes(after)
+            self.check()
+            self.git("add", "README.md")
+            self.check()
+            self.git("commit", "-qm", "reviewed navigation")
+            self.check()
+            path.write_bytes(b"Unreviewed navigation")
+            with self.assertRaisesRegex(ValueError, "Unreviewed"):
+                self.check()
+            self.git("add", "README.md")
+            path.write_bytes(after)
+            with self.assertRaisesRegex(ValueError, "Unreviewed"):
+                self.check()
+
+    def test_phase3_document_deletion_and_symlink_are_rejected(self):
+        path = self.root / "README.md"
+        path.write_bytes(b"Reviewed")
+        self.git("add", "README.md")
+        self.git("commit", "-qm", "original navigation")
+        self.checkpoint = self.git("rev-parse", "HEAD").strip()
+        approval = {"reviewedDocuments": {"README.md": [hashlib.sha256(b"Reviewed").hexdigest()]}}
+        with patch.object(boundary, "phase3_approval", return_value=approval):
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "missing"):
+                self.check()
+            other = self.root / "app/content"
+            other.write_bytes(b"Reviewed")
+            path.symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                self.check()
+
+    def test_phase3_new_ffi_prefix_is_additive_and_core_stays_safe(self):
+        ffi, approval = self.ffi_fixture()
+        self.check()
+        boundary.check_ffi_sources(ffi, approval)
+        (self.root / "nexus-core/src/lib.rs").write_text('#![forbid(unsafe_code)]\nunsafe fn call() {}')
+        with self.assertRaisesRegex(ValueError, "forbidden unsafe"):
+            boundary.check_core_sources(self.root / "nexus-core")
+
+    def test_phase3_ffi_manifest_lock_and_local_dependencies_are_exact(self):
+        ffi, approval = self.ffi_fixture()
+        for name in ("Cargo.toml", "Cargo.lock"):
+            path = ffi / name
+            original = path.read_bytes()
+            path.write_bytes(original + b"\n# changed\n")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "differs"):
+                boundary.check_ffi_sources(ffi, approval)
+            path.write_bytes(original)
+        path = ffi / "Cargo.toml"
+        path.write_text(path.read_text().replace('../nexus-core', '../old-core'))
+        approval = copy.deepcopy(approval)
+        approval["ffiManifestSHA256"] = boundary.sha256(path)
+        with self.assertRaisesRegex(ValueError, "depend only"):
+            boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase3_unsafe_is_confined_and_network_effects_are_rejected(self):
+        ffi, approval = self.ffi_fixture()
+        engine = ffi / "src/engine.rs"
+        for source in ('unsafe fn call() {}', 'extern "C" {}', 'use std::fs;', 'use std::net::TcpStream;',
+                       'use std::{collections::BTreeMap, process::Command};', 'use rusqlite::Connection;',
+                       'include!("../../old/source.rs");', '#[path = "../../old.rs"] mod old;'):
+            engine.write_text(source)
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                boundary.check_ffi_sources(ffi, approval)
+        engine.write_text('use std::path::Path;')
+        tests = ffi / "tests"
+        tests.mkdir()
+        path = tests / "contract.rs"
+        path.write_text('use std::{fs, env, process::Command, thread};')
+        boundary.check_ffi_sources(ffi, approval)
+        path.write_text('use std::net::TcpStream;')
+        with self.assertRaisesRegex(ValueError, "effect"):
+            boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase3_build_scripts_symlinks_and_unknown_modules_reject(self):
+        ffi, approval = self.ffi_fixture()
+        for name in ('build.rs', 'src/extra.rs'):
+            path = ffi / name
+            path.write_text('fn main() {}')
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                boundary.check_ffi_sources(ffi, approval)
+            path.unlink()
+        path = ffi / 'src/link.rs'
+        path.symlink_to(self.root / 'app/source.swift')
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase3_source_tests_require_cfg_test_gate(self):
+        ffi, approval = self.ffi_fixture()
+        (ffi / 'src/tests.rs').write_text('use std::{fs, env, thread};')
+        library = ffi / 'src/lib.rs'
+        for declaration in ('', 'mod tests;', '#[cfg(debug_assertions)] mod tests;'):
+            library.write_text('mod engine;\n' + declaration)
+            with self.subTest(declaration=declaration), self.assertRaisesRegex(ValueError, 'cfg'):
+                boundary.check_ffi_sources(ffi, approval)
+        library.write_text('mod engine;\n#[cfg(test)] mod tests;')
+        boundary.check_ffi_sources(ffi, approval)
+        (ffi / 'src/tests.rs').write_text('unsafe fn fixture() {}')
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase3_metadata_accepts_only_two_owned_packages(self):
+        core, metadata, approval, build = self.metadata_fixture()
+        ffi = self.root / "nexus-core-ffi"
+        ffi.mkdir()
+        package = {"id": "nexus-core-ffi@0.1.0", "name": "nexus-core-ffi", "version": "0.1.0", "source": None,
+                   "manifest_path": str(ffi / "Cargo.toml"),
+                   "targets": [{"kind": ["rlib", "staticlib"], "src_path": str(ffi / "src/lib.rs")}]}
+        metadata["workspace_root"] = str(ffi)
+        metadata["workspace_members"] = [package["id"]]
+        metadata["packages"].append(package)
+        boundary.validate_ffi_metadata(ffi, metadata, approval)
+        for kind in ('extra', 'legacy', 'target', 'workspace'):
+            altered = copy.deepcopy(metadata)
+            if kind == 'extra':
+                altered['packages'].append(copy.deepcopy(package))
+            elif kind == 'legacy':
+                altered['packages'][0]['manifest_path'] = str(self.root / 'old-core/Cargo.toml')
+            elif kind == 'target':
+                altered['packages'][-1]['targets'].append({'kind': ['custom-build'], 'src_path': str(ffi / 'build.rs')})
+            else:
+                altered['workspace_members'].append(metadata['packages'][0]['id'])
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                boundary.validate_ffi_metadata(ffi, altered, approval)
 
 
 if __name__ == "__main__":

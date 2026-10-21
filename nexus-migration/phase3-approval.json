@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "addedPrefixes": [
+    "nexus-core-ffi/"
+  ],
+  "reviewedDocuments": {
+    "README.md": [
+      "0372b2270a51b7dcb0a091e59e43cf80438a3c5edd1df0628a3db333f2adc7e6",
+      "95414d42d7f2976e2d41c6a1968a0b3636a824c06033875d32bd8efa4161eb0b"
+    ],
+    "PROJECT_MANIFEST.md": [
+      "3ba7aa90674ab13f6a0b1a952b2293e339ae6926ff0ed8ea2814768ddcbdfc59",
+      "a28b40fbeff40aff9921001f713cbd702a9a9b21d4f7c37ea732abc89b23ea3f"
+    ]
+  },
+  "ffiManifestSHA256": "470fc7ca8a8be80afeaae6541b7b950f957343b2073ef2a2a8e819eb6f89adab",
+  "ffiLockSHA256": "b13fdad4018f4d6c2a4148db1c486ed0ebcbf446578ecc2d5ff64ed96408255d"
+}

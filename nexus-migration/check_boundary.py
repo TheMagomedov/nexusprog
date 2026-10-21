@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce the additive, isolated P2 Rust migration boundary (Python 3.11+).
+"""Enforce the additive, isolated Rust migration and reviewed P3 adapter boundary (Python 3.11+).
 
 This does not qualify app behaviour, licensing, cryptography or a release.
 The native source-replay workflow separately checks the canonical Telegram
@@ -23,8 +23,12 @@ NATIVE_PIN = "6ad963e5b62d354da79040f388ae2b9132fb17b8"
 BASELINE_SHA256 = "e065c94533764b13a0890fdef989b59d400bc65f3806d8a44e8e71be6ff215ac"
 DEPENDENCIES_SHA256 = "75bebbdea07676da79c9c012504b4780c30236ebb3a307fdcec1de5fab0622fa"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
-ALLOWED_PREFIXES = ("nexus-core/", "nexus-migration/")
-ALLOWED_FILES = (".github/workflows/independent-rust-core-ci.yml",)
+BASELINE_ALLOWED_PREFIXES = ("nexus-core/", "nexus-migration/")
+BASELINE_ALLOWED_FILES = (".github/workflows/independent-rust-core-ci.yml",)
+ALLOWED_PREFIXES = BASELINE_ALLOWED_PREFIXES + ("nexus-core-ffi/",)
+ALLOWED_FILES = BASELINE_ALLOWED_FILES
+REVIEWED_DOCUMENTS = ("README.md", "PROJECT_MANIFEST.md")
+PHASE3_SHA256 = "df9a9262e4529e933b3b21c7681ad325443f987796de843f06301c00b4ecbbf9"
 
 
 def require(condition: bool, message: str) -> None:
@@ -59,16 +63,37 @@ def tree(root: Path, revision: str) -> dict[str, tuple[str, str]]:
     return result
 
 
+def phase3_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase3-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE3_SHA256,
+            "P3 approval changed; review and explicitly repin the adapter boundary")
+    approval = json.loads(path.read_text())
+    require(approval["schemaVersion"] == 1 and approval["addedPrefixes"] == ["nexus-core-ffi/"] and
+            tuple(approval["reviewedDocuments"]) == REVIEWED_DOCUMENTS,
+            "Unapproved P3 path exception")
+    return approval
+
+
+def reviewed_document(path: str, expected: dict) -> bool:
+    return path in REVIEWED_DOCUMENTS and path in expected
+
+
+def validate_document_bytes(path: str, data: bytes, approval: dict) -> None:
+    require(hashlib.sha256(data).hexdigest() in approval["reviewedDocuments"][path],
+            f"Unreviewed repository documentation content: {path}")
+
+
 def compare_snapshot(expected: dict, actual: dict, label: str) -> None:
     changed = [path for path in sorted(expected.keys() | actual.keys())
-               if not allowed(path) and expected.get(path) != actual.get(path)]
+               if not allowed(path) and not reviewed_document(path, expected) and expected.get(path) != actual.get(path)]
     require(not changed, f"Protected {label} paths changed: " + ", ".join(changed[:30]))
 
 
 def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     expected = tree(root, checkpoint)
     require(not any(allowed(path) for path in expected), "Migration paths already exist at checkpoint; baseline must precede this phase.")
-    compare_snapshot(expected, tree(root, "HEAD"), "committed")
+    committed = tree(root, "HEAD")
+    compare_snapshot(expected, committed, "committed")
     index = {}
     for entry in nul_paths(git(root, "ls-files", "--stage", "-z")):
         header, path = entry.split("\t", 1)
@@ -76,14 +101,27 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         require(stage == "0", f"Unmerged index entry: {path}")
         index[path] = (mode, object_id)
     compare_snapshot(expected, index, "staged")
+    documents = [path for path in REVIEWED_DOCUMENTS if path in expected]
+    if documents:
+        approval = phase3_approval()
+        for path in documents:
+            require(expected[path][0] == "100644", f"Unexpected baseline document mode: {path}")
+            for label, snapshot in (("committed", committed), ("staged", index)):
+                require(path in snapshot and snapshot[path][0] == "100644",
+                        f"Reviewed document deleted or mode changed in {label}: {path}")
+                validate_document_bytes(path, git(root, "cat-file", "blob", snapshot[path][1]), approval)
+            document = root / path
+            require(document.is_file() and not document.is_symlink() and document.stat().st_mode & 0o111 == 0,
+                    f"Reviewed document missing, symlink or executable: {path}")
+            validate_document_bytes(path, document.read_bytes(), approval)
     for entry in nul_paths(git(root, "ls-files", "-v", "-z")):
         flag, path = entry[0], entry[2:]
         require(allowed(path) or (not flag.islower() and flag != "S"),
                 f"Protected path is hidden by assume-unchanged/skip-worktree: {path}")
     dirty = nul_paths(git(root, "-c", "core.filemode=true", "diff-files", "--name-only", "-z",
                           "--no-ext-diff", "--ignore-submodules=dirty", "--"))
-    require(not any(not allowed(path) for path in dirty),
-            "Protected working-tree paths changed: " + ", ".join(path for path in dirty if not allowed(path)))
+    require(not any(not allowed(path) and not reviewed_document(path, expected) for path in dirty),
+            "Protected working-tree paths changed: " + ", ".join(path for path in dirty if not allowed(path) and not reviewed_document(path, expected)))
     new = nul_paths(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
     require(not any(not allowed(path) for path in new),
             "New paths outside migration boundary: " + ", ".join(path for path in new if not allowed(path)))
@@ -97,7 +135,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         if (native / ".git").exists():
             require(git(native, "rev-parse", "HEAD").decode().strip() == object_id,
                     f"Initialized submodule moved from checkpoint: {path}")
-    return {"protectedTrackedPaths": len(expected), "nativePatchedWorktree": "allowed; canonical patch replay is a separate check"}
+    return {"baselineTrackedPaths": len(expected), "protectedTrackedPaths": len(expected) - len(documents), "nativePatchedWorktree": "allowed; canonical patch replay is a separate check"}
 
 
 def sha256(path: Path) -> str:
@@ -114,8 +152,13 @@ def check_baseline(root: Path) -> dict:
             "Checkpoint pin changed")
     require(git(root, "rev-parse", CHECKPOINT + "^{tree}").decode().strip() == CHECKPOINT_TREE,
             "Checkpoint history missing or tree differs; use checkout fetch-depth: 0")
-    require(baseline["allowedNewPrefixes"] == list(ALLOWED_PREFIXES) and baseline["allowedNewFiles"] == list(ALLOWED_FILES),
+    require(baseline["allowedNewPrefixes"] == list(BASELINE_ALLOWED_PREFIXES) and baseline["allowedNewFiles"] == list(BASELINE_ALLOWED_FILES),
             "Allowed migration paths changed")
+    approval = phase3_approval()
+    for path in REVIEWED_DOCUMENTS:
+        original_hash = hashlib.sha256(git(root, "show", CHECKPOINT + ":" + path)).hexdigest()
+        require(approval["reviewedDocuments"][path][0] == original_hash,
+                f"Reviewed documentation original differs from checkpoint: {path}")
     native = baseline["native"]
     require(native["gitlinkPath"] == "telegram-ios" and native["upstreamCommit"] == NATIVE_PIN, "Native pin changed")
     require(tree(root, CHECKPOINT)["telegram-ios"] == ("160000", NATIVE_PIN), "Checkpoint native gitlink differs")
@@ -290,6 +333,10 @@ def validate_cargo_metadata(core: Path, metadata: dict, approval: dict) -> None:
                  Path(target["src_path"]).resolve().is_relative_to(core / "src")) or
                 (target["kind"] == ["test"] and Path(target["src_path"]).resolve().is_relative_to(core / "tests")),
                 "Core target source/build script escaped the permitted library/tests")
+    validate_registry_metadata(core, packages, approval)
+
+
+def validate_registry_metadata(core: Path, packages: list[dict], approval: dict) -> None:
     expected = {(p["name"], p["version"]): p for p in approval["packages"]}
     external = [p for p in packages if p["source"] is not None]
     require(len(external) == len(expected) and {(p["name"], p["version"]) for p in external} == set(expected),
@@ -317,6 +364,99 @@ def check_cargo_graph(core: Path) -> None:
     validate_cargo_metadata(core, metadata, approved_dependencies())
 
 
+def check_ffi_sources(ffi: Path, approval: dict | None = None) -> None:
+    approval = phase3_approval() if approval is None else approval
+    require(ffi.is_dir() and not ffi.is_symlink(), "Missing independent FFI workspace")
+    require(sha256(ffi / "Cargo.toml") == approval["ffiManifestSHA256"],
+            "FFI manifest differs from the reviewed P3 boundary")
+    require(sha256(ffi / "Cargo.lock") == approval["ffiLockSHA256"],
+            "FFI lockfile differs from the reviewed P3 graph")
+    manifest = tomllib.loads((ffi / "Cargo.toml").read_text())
+    expected_dependencies = {
+        "nexus-core": {"path": "../nexus-core"},
+        "serde": {"version": "=1.0.228", "features": ["derive"]},
+        "serde_json": {"version": "=1.0.150", "features": ["arbitrary_precision"]},
+    }
+    require(manifest.get("dependencies") == expected_dependencies,
+            "FFI may depend only on the new core and its approved JSON dependencies")
+    require(manifest.get("profile", {}).get("release", {}).get("panic") == "unwind",
+            "FFI panic containment requires unwind in its standalone release profile")
+    packages = tomllib.loads((ffi / "Cargo.lock").read_text())["package"]
+    core_lock = tomllib.loads((ffi.parent / "nexus-core/Cargo.lock").read_text())["package"]
+    external = lambda values: sorted((p for p in values if p.get("source")), key=lambda p: (p["name"], p["version"]))
+    require(external(packages) == external(core_lock), "FFI registry graph differs from the approved core graph")
+    local = sorted((p["name"], p["version"]) for p in packages if not p.get("source"))
+    require(local == [("nexus-core", "0.1.0"), ("nexus-core-ffi", "0.1.0")],
+            "FFI lock includes an unapproved local package")
+    for path in sorted(ffi.rglob("*")):
+        relative = path.relative_to(ffi)
+        if relative.parts[0] == "target":
+            continue
+        require(not path.is_symlink(), f"FFI symlink is not permitted: {relative}")
+        require(path.name != "build.rs" and ".cargo" not in relative.parts,
+                f"FFI build script/configuration override is not permitted: {relative}")
+        if path.suffix != ".rs":
+            continue
+        source = strip_rust_comments_and_strings(path.read_text())
+        require(relative in (Path("src/lib.rs"), Path("src/engine.rs"), Path("src/tests.rs")) or
+                (len(relative.parts) == 2 and relative.parts[0] == "tests"),
+                f"Unreviewed FFI source module: {relative}")
+        forbidden = r"#\s*\[[^]]*\b(?:export_name|link|path)\s*(?:=|\()|\binclude(?:_str|_bytes)?\s*!"
+        require(not re.search(forbidden, source), f"FFI external-source/link escape: {relative}")
+        if relative != Path("src/lib.rs"):
+            require(not re.search(r"\b(?:unsafe|extern|no_mangle)\b", source),
+                    f"Unsafe C ABI operations must remain in src/lib.rs: {relative}")
+        require(not re.search(r"\b(?:env|option_env|concat_idents)\s*!", source),
+                f"FFI compiler environment expansion is forbidden: {relative}")
+        require(not re.search(r"\buse\s+(?:::)?std\s*(?:as\b|;|::\s*\*)", source),
+                f"FFI root std alias/glob is forbidden: {relative}")
+        references = re.findall(r"\bstd\s*::\s*((?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_]\w*)", source)
+        references += re.findall(r"\buse\s+(?:::)?std\s*::\s*\{([^;]*)\}\s*;", source)
+        denied = {"net", "os"}
+        if relative.parts[0] != "tests" and relative != Path("src/tests.rs"):
+            denied |= {"fs", "io", "env", "process", "thread"}
+        for reference in references:
+            require(not set(re.findall(r"[A-Za-z_]\w*", reference)).intersection(denied),
+                    f"Unapproved FFI network/ambient effect: {relative}")
+            require(not re.search(r"(?:^|[,{}])\s*(?:self\b|\*)", reference),
+                    f"FFI grouped std root alias/glob is forbidden: {relative}")
+        require(not re.search(r"\b(?:rusqlite|fs2)\b", source),
+                f"FFI must access persistence through the core API: {relative}")
+    if (ffi / "src/tests.rs").exists():
+        library = strip_rust_comments_and_strings((ffi / "src/lib.rs").read_text())
+        require(len(re.findall(r"\bmod\s+tests\s*;", library)) == 1 and
+                re.search(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*mod\s+tests\s*;", library),
+                "FFI src/tests.rs must be compiled only by #[cfg(test)] mod tests")
+        engine = strip_rust_comments_and_strings((ffi / "src/engine.rs").read_text())
+        require(not re.search(r"\bmod\s+tests\s*;", engine), "FFI test module must be owned by the cfg(test) library gate")
+
+
+def validate_ffi_metadata(ffi: Path, metadata: dict, approval: dict) -> None:
+    ffi = ffi.resolve()
+    require(Path(metadata["workspace_root"]).resolve() == ffi, "FFI escaped its standalone workspace")
+    local = [p for p in metadata["packages"] if p["source"] is None]
+    expected = {"nexus-core": ffi.parent / "nexus-core", "nexus-core-ffi": ffi}
+    require(len(local) == 2 and {p["name"] for p in local} == set(expected),
+            "FFI metadata contains an unapproved local/legacy package")
+    for package in local:
+        base = expected[package["name"]]
+        require(package["version"] == "0.1.0" and Path(package["manifest_path"]).resolve() == base / "Cargo.toml",
+                "FFI local dependency identity/path changed")
+        for target in package["targets"]:
+            require((set(target["kind"]) == {"rlib", "staticlib"} and
+                     Path(target["src_path"]).resolve().is_relative_to(base / "src")) or
+                    (target["kind"] == ["test"] and Path(target["src_path"]).resolve().is_relative_to(base / "tests")),
+                    "FFI build target escaped the approved library/tests")
+    ffi_package = next(p for p in local if p["name"] == "nexus-core-ffi")
+    require(metadata["workspace_members"] == [ffi_package["id"]], "FFI workspace has additional members")
+    validate_registry_metadata(ffi, metadata["packages"], approval)
+
+
+def check_ffi_graph(ffi: Path) -> None:
+    metadata = json.loads(command(["cargo", "metadata", "--manifest-path", "Cargo.toml", "--locked", "--offline", "--format-version", "1"], ffi))
+    validate_ffi_metadata(ffi, metadata, approved_dependencies())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
@@ -327,14 +467,17 @@ def main() -> None:
     baseline = check_baseline(root)
     result = check_tree_boundary(root, CHECKPOINT)
     check_core_sources(root / "nexus-core")
+    check_ffi_sources(root / "nexus-core-ffi")
     if not args.pre_fetch:
         check_cargo_graph(root / "nexus-core")
+        check_ffi_graph(root / "nexus-core-ffi")
     print(json.dumps({"result": "PREFETCH_VALIDATED" if args.pre_fetch else "PASS", "checkpoint": CHECKPOINT, **result,
-                      "independentWorkspacePackages": 1,
+                      "independentWorkspacePackages": 2,
+                      "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
                       "preservedSharedFiles": len(baseline["native"]["sourceManifest"]["files"]),
-                      "scope": "source boundary only; no UI integration or release qualification"}, indent=2))
+                      "scope": "source and isolated bridge boundary; no shipping UI integration or release qualification"}, indent=2))
 
 
 if __name__ == "__main__":

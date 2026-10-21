@@ -1,0 +1,28 @@
+[package]
+name = "nexus-core-ffi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Isolated C boundary for the independent Nexus core; not linked into the app"
+
+[dependencies]
+nexus-core = { path = "../nexus-core" }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.150", features = ["arbitrary_precision"] }
+
+[workspace]
+members = ["."]
+resolver = "3"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "unwind"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

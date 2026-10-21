@@ -4,6 +4,9 @@ on:
   push:
     paths:
       - "nexus-core/**"
+      - "nexus-core-ffi/**"
+      - "README.md"
+      - "PROJECT_MANIFEST.md"
       - "nexus-migration/**"
       - ".github/workflows/independent-rust-core-ci.yml"
   pull_request:
@@ -20,7 +23,7 @@ concurrency:
 
 jobs:
   boundary-and-core:
-    name: Unchanged app boundary and independent Rust tests
+    name: Preserved app, independent Rust and legacy export checks
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -43,7 +46,9 @@ jobs:
           python3 nexus-migration/render_catalogue.py --check
 
       - name: Fetch only the approved locked dependency graph
-        run: cargo +1.97.0 fetch --manifest-path nexus-core/Cargo.toml --locked
+        run: |
+          cargo +1.97.0 fetch --manifest-path nexus-core/Cargo.toml --locked
+          cargo +1.97.0 fetch --manifest-path nexus-core-ffi/Cargo.toml --locked
 
       - name: Verify downloaded registry manifests and approved build targets offline
         env:
@@ -58,9 +63,16 @@ jobs:
           cargo +1.97.0 clippy --manifest-path nexus-core/Cargo.toml --locked --offline --all-targets -- -D warnings
           cargo +1.97.0 test --manifest-path nexus-core/Cargo.toml --locked --offline --all-targets
           cargo +1.97.0 test --manifest-path nexus-core/Cargo.toml --locked --offline --doc
+          cargo +1.97.0 fmt --manifest-path nexus-core-ffi/Cargo.toml --all -- --check
+          cargo +1.97.0 clippy --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --all-targets -- -D warnings
+          cargo +1.97.0 test --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --all-targets
+          cargo +1.97.0 test --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --doc
+
+      - name: Validate side-effect-free legacy export on synthetic data
+        run: python3 -m unittest discover -s nexus-migration/legacy-feed -v
 
   apple-targets:
-    name: Independent iOS core compile checks (no app integration)
+    name: iOS core checks and isolated Swift to Rust bridge
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -80,9 +92,17 @@ jobs:
         run: |
           python3 nexus-migration/check_boundary.py --pre-fetch
           cargo +1.97.0 fetch --manifest-path nexus-core/Cargo.toml --locked
+          cargo +1.97.0 fetch --manifest-path nexus-core-ffi/Cargo.toml --locked
           python3 nexus-migration/check_boundary.py
 
       - name: Check iOS device and simulator targets without linking an app
         run: |
           cargo +1.97.0 check --manifest-path nexus-core/Cargo.toml --locked --offline --lib --target aarch64-apple-ios
           cargo +1.97.0 check --manifest-path nexus-core/Cargo.toml --locked --offline --lib --target aarch64-apple-ios-sim
+          cargo +1.97.0 check --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --lib --target aarch64-apple-ios
+          cargo +1.97.0 check --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --lib --target aarch64-apple-ios-sim
+
+      - name: Exercise Swift C ABI and storage on separate synthetic containers
+        env:
+          RUSTUP_TOOLCHAIN: 1.97.0
+        run: python3 nexus-migration/swift-bridge/run.py --apple-targets

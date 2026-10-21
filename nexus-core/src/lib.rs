@@ -8,5 +8,6 @@
 
 pub mod feed;
 pub mod feed_repository;
+pub mod limits;
 pub mod outbox;
 pub mod storage;

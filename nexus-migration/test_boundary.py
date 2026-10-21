@@ -36,6 +36,12 @@ class BoundaryTests(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+        self.phase6 = {"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []}
+        self.real_phase6_approval = boundary.phase6_approval
+        mock = patch.object(boundary, "phase6_approval", return_value=self.phase6)
+        mock.start()
+        self.addCleanup(mock.stop)
+
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
 
@@ -507,6 +513,123 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         domain.write_text(storage.read_text())
         with self.assertRaisesRegex(ValueError, "effect|inside storage"):
             boundary.check_core_sources(core)
+
+    def test_phase6_approval_cannot_expand_ui_writers_dependencies_or_remove_source(self):
+        approved = self.real_phase6_approval()
+        changes = [("previousApprovalSHA256", "0" * 64), ("dependencyApprovalSHA256", "0" * 64),
+                   ("parentCommit", None), ("parentTree", "0" * 40),
+                   ("runtimeAuthority", "rust-authoritative"), ("serverActivation", True),
+                   ("ffiSourceModules", ["src/everything.rs"]), ("nativeReviewedFiles", {}),
+                   ("reviewedFiles", {}), ("scope", ""), ("extra", True)]
+        for key, value in changes:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                boundary.validate_phase6_approval({**approved, key: value})
+        for change in ("neighbour", "delete", "wildcard"):
+            altered = copy.deepcopy(approved)
+            if change == "neighbour":
+                altered["nativeReviewedFiles"]["submodules/TelegramUI/Sources/ChatController.swift"] = {"origin": None, "approved": [None]}
+            elif change == "delete":
+                altered["nativeReviewedFiles"]["submodules/Postbox/Sources/Postbox.swift"]["approved"].append(None)
+            else:
+                altered["reviewedFiles"]["telegram-integration/**"] = {"origin": None, "approved": [None]}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                boundary.validate_phase6_approval(altered)
+
+    def test_phase6_exact_overlay_does_not_allow_neighbours_wrong_bytes_or_origin(self):
+        name = "app/source.swift"
+        path = self.root / name
+        before = boundary.working_state(path)
+        after_bytes = b"let readOnlyExport = true\n"
+        after = {"mode": "100644", "sha256": hashlib.sha256(after_bytes).hexdigest()}
+        self.phase5.update(parentCommit=self.checkpoint, parentTree=self.git("rev-parse", "HEAD^{tree}").strip())
+        self.phase6.update(parentCommit=self.checkpoint, parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": before, "approved": [before, after]}})
+        self.check()
+        path.write_bytes(after_bytes)
+        self.check()
+        self.git("add", name)
+        self.check()
+        self.git("commit", "-qm", "exact reviewed export hook fixture")
+        self.check()
+        path.write_text("let unexpected = true\n")
+        with self.assertRaisesRegex(ValueError, "Unreviewed P6 path state"):
+            self.check()
+        path.write_bytes(after_bytes)
+        self.phase6["reviewedFiles"][name]["origin"] = after
+        with self.assertRaisesRegex(ValueError, "P6 origin differs"):
+            self.check()
+        self.phase6["reviewedFiles"][name]["origin"] = before
+        (self.root / "LICENSE").write_text("unexpected attribution removal")
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_phase6_safe_messaging_module_retains_effect_barrier(self):
+        ffi, approval = self.ffi_fixture()
+        path = ffi / "src/messaging.rs"
+        path.write_text("pub fn messaging() {}")
+        with self.assertRaisesRegex(ValueError, "Unreviewed FFI source module"):
+            boundary.check_ffi_sources(ffi, approval)
+        self.phase6["ffiSourceModules"] = ["src/messaging.rs"]
+        boundary.check_ffi_sources(ffi, approval)
+        for source in ("use std::fs;", "use std::net;", "use rusqlite::Connection;",
+                       'include!("../../native.rs");', "unsafe fn messaging() {}"):
+            path.write_text(source)
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase6_native_tree_delta_rejects_ui_neighbours_and_unreviewed_content(self):
+        import check_native_phase6 as native
+        before = boundary.tree(self.root, "HEAD")
+        path = self.root / "app/source.swift"
+        origin = boundary.working_state(path)
+        path.write_text("let readOnlyExport = true\n")
+        approved = boundary.working_state(path)
+        self.git("add", "app/source.swift")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        records = {"app/source.swift": {"origin": origin, "approved": [origin, approved]}}
+        self.assertEqual(native.compare(before, after, records, self.root, self.root), ["app/source.swift"])
+        records["app/source.swift"]["approved"] = [origin]
+        with self.assertRaisesRegex(ValueError, "Unreviewed native P6 content"):
+            native.compare(before, after, records, self.root, self.root)
+        records["app/source.swift"]["approved"] = [origin, approved]
+        (self.root / "LICENSE").write_text("unexpected UI neighbour fixture\n")
+        self.git("add", "LICENSE")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        with self.assertRaisesRegex(ValueError, "Unreviewed native changes"):
+            native.compare(before, after, records, self.root, self.root)
+
+    def test_phase6_native_source_whitespace_checked_even_when_exact_bytes_reviewed(self):
+        import check_native_phase6 as native
+        path = self.root / "app/source.swift"
+        path.write_text("let original = true\n    \nlet end = true\n")
+        self.git("add", "app/source.swift")
+        self.git("commit", "-qm", "upstream whitespace fixture")
+        before = boundary.tree(self.root, "HEAD")
+        origin = boundary.working_state(path)
+        for trailing in (False, True):
+            path.write_text("let original = true\n    \nlet end = true\nlet added = true" +
+                            (" \n" if trailing else "\n"))
+            approved = boundary.working_state(path)
+            self.git("add", "app/source.swift")
+            after = boundary.tree(self.root, self.git("write-tree").strip())
+            records = {"app/source.swift": {"origin": origin, "approved": [origin, approved]}}
+            if trailing:
+                with self.assertRaisesRegex(ValueError, "Native source whitespace check failed"):
+                    native.compare(before, after, records, self.root, self.root)
+            else:
+                self.assertEqual(native.compare(before, after, records, self.root, self.root), ["app/source.swift"])
+
+    def test_phase6_native_working_tree_cannot_hide_source_or_mode_changes(self):
+        import check_native_phase6 as native
+        name = "app/source.swift"
+        for flag in ("assume-unchanged", "skip-worktree"):
+            self.git("update-index", "--" + flag, name)
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "Native path hidden"):
+                native.unmasked_working_paths(self.root, self.checkpoint)
+            self.git("update-index", "--no-" + flag, name)
+        self.git("config", "core.filemode", "false")
+        (self.root / name).chmod(0o755)
+        self.assertIn(name, native.unmasked_working_paths(self.root, self.checkpoint))
 
     def test_phase4_retirement_requires_complete_pinned_archive_and_absence(self):
         import json

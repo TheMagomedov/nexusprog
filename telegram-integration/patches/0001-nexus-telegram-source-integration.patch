@@ -1,5 +1,5 @@
 diff --git a/.bazelrc b/.bazelrc
-index 5b12464e..cdbef244 100644
+index 5b12464e709ab01aaa822e2a48feb661145cef3c..cdbef244bffbc72e8552c4869d852cf6d5cf94d3 100644
 --- a/.bazelrc
 +++ b/.bazelrc
 @@ -39,3 +39,6 @@ common:index_build --noannounce_rc
@@ -10,7 +10,7 @@ index 5b12464e..cdbef244 100644
 +# Local simulator build settings; kept separate from upstream configuration.
 +try-import %workspace%/.bazelrc.local
 diff --git a/.gitignore b/.gitignore
-index f9520d32..2e4afbcf 100644
+index f9520d3243f51a6eb9c5db475fe4df94806ab77b..2e4afbcf4640eb6a2829b82bb21111f5e26ee60c 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -84,3 +84,12 @@ xcode-files
@@ -28,7 +28,7 @@ index f9520d32..2e4afbcf 100644
 +/NexusBridge/Modules/
 diff --git a/NexusBridge/BUILD b/NexusBridge/BUILD
 new file mode 100644
-index 00000000..e82766e1
+index 0000000000000000000000000000000000000000..e82766e1dfe3d9d23674d1893808a80b5bb5ecee
 --- /dev/null
 +++ b/NexusBridge/BUILD
 @@ -0,0 +1,114 @@
@@ -148,7 +148,7 @@ index 00000000..e82766e1
 +)
 diff --git a/NexusBridge/README.md b/NexusBridge/README.md
 new file mode 100644
-index 00000000..d219d9f2
+index 0000000000000000000000000000000000000000..d219d9f26cd67e80023636efd9017c864595e1f2
 --- /dev/null
 +++ b/NexusBridge/README.md
 @@ -0,0 +1,108 @@
@@ -262,7 +262,7 @@ index 00000000..d219d9f2
 +application. This package alone does not establish device or server acceptance.
 diff --git a/NexusBridge/Resources/NexusLocalizationInfo.plist b/NexusBridge/Resources/NexusLocalizationInfo.plist
 new file mode 100644
-index 00000000..56fba19c
+index 0000000000000000000000000000000000000000..56fba19cc4b19ec9c4830b476ca8014e6509449b
 --- /dev/null
 +++ b/NexusBridge/Resources/NexusLocalizationInfo.plist
 @@ -0,0 +1,10 @@
@@ -278,14 +278,14 @@ index 00000000..56fba19c
 +</plist>
 diff --git a/NexusBridge/Rust/.gitignore b/NexusBridge/Rust/.gitignore
 new file mode 100644
-index 00000000..9e0adcc1
+index 0000000000000000000000000000000000000000..9e0adcc107c697a23bb04d98c015bc82025fc040
 --- /dev/null
 +++ b/NexusBridge/Rust/.gitignore
 @@ -0,0 +1 @@
 +/generated/
 diff --git a/NexusBridge/Rust/nexus_core_bridge.h b/NexusBridge/Rust/nexus_core_bridge.h
 new file mode 100644
-index 00000000..0bca2649
+index 0000000000000000000000000000000000000000..0bca2649ef6cb74c4653105114dbe1f7f5263f07
 --- /dev/null
 +++ b/NexusBridge/Rust/nexus_core_bridge.h
 @@ -0,0 +1,28 @@
@@ -319,7 +319,7 @@ index 00000000..0bca2649
 +#endif
 diff --git a/NexusBridge/Sources/NexusBridgeRuntime.swift b/NexusBridge/Sources/NexusBridgeRuntime.swift
 new file mode 100644
-index 00000000..7ce41238
+index 0000000000000000000000000000000000000000..7ce41238ac7b586ef9ddafa1a3bb2af56e64e2f4
 --- /dev/null
 +++ b/NexusBridge/Sources/NexusBridgeRuntime.swift
 @@ -0,0 +1,402 @@
@@ -727,7 +727,7 @@ index 00000000..7ce41238
 +}
 diff --git a/NexusBridge/Sources/NexusBridgeViews.swift b/NexusBridge/Sources/NexusBridgeViews.swift
 new file mode 100644
-index 00000000..d11dec5f
+index 0000000000000000000000000000000000000000..d11dec5f7a5145f250a3f057114fe1863dd5f996
 --- /dev/null
 +++ b/NexusBridge/Sources/NexusBridgeViews.swift
 @@ -0,0 +1,242 @@
@@ -975,7 +975,7 @@ index 00000000..d11dec5f
 +}
 diff --git a/NexusBridge/Sources/NexusFeedForwarding.swift b/NexusBridge/Sources/NexusFeedForwarding.swift
 new file mode 100644
-index 00000000..04913b31
+index 0000000000000000000000000000000000000000..04913b312fbb683dc739f7daa874588127c9a58a
 --- /dev/null
 +++ b/NexusBridge/Sources/NexusFeedForwarding.swift
 @@ -0,0 +1,274 @@
@@ -1255,7 +1255,7 @@ index 00000000..04913b31
 +}
 diff --git a/NexusBridge/Support/NexusLocalizationBundle.swift b/NexusBridge/Support/NexusLocalizationBundle.swift
 new file mode 100644
-index 00000000..064f3afc
+index 0000000000000000000000000000000000000000..064f3afc0af3fe63882304b85f3074d15a879d4a
 --- /dev/null
 +++ b/NexusBridge/Support/NexusLocalizationBundle.swift
 @@ -0,0 +1,18 @@
@@ -1279,7 +1279,7 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..84587d0b
+index 0000000000000000000000000000000000000000..84587d0b74db855be39c429b3a3b32b515f22dd5
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
 @@ -0,0 +1,112 @@
@@ -1397,7 +1397,7 @@ index 00000000..84587d0b
 +}
 diff --git a/NexusBridge/sync_modules.py b/NexusBridge/sync_modules.py
 new file mode 100644
-index 00000000..90d97d2f
+index 0000000000000000000000000000000000000000..90d97d2ff3486619bf1df93b68c588853b9a5895
 --- /dev/null
 +++ b/NexusBridge/sync_modules.py
 @@ -0,0 +1,97 @@
@@ -1499,7 +1499,7 @@ index 00000000..90d97d2f
 +if __name__ == "__main__":
 +    main()
 diff --git a/Telegram/BUILD b/Telegram/BUILD
-index 9ad13cf3..25db1f08 100644
+index 9ad13cf33fddb7f7273adeedf440f82f43db8be1..25db1f087eded0ac075ce31fc25c2dd89a7e7247 100644
 --- a/Telegram/BUILD
 +++ b/Telegram/BUILD
 @@ -18,6 +18,7 @@ load(
@@ -1821,7 +1821,7 @@ index 9ad13cf3..25db1f08 100644
          "Debug": {
 diff --git a/Telegram/NexusPreviewPrivacy/MtProtoKitFramework/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/MtProtoKitFramework/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..25ebf100
+index 0000000000000000000000000000000000000000..25ebf100c8daa05911ba706eca331953b3749d34
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/MtProtoKitFramework/PrivacyInfo.xcprivacy
 @@ -0,0 +1,24 @@
@@ -1851,7 +1851,7 @@ index 00000000..25ebf100
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/PostboxFramework/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/PostboxFramework/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..257b8fc3
+index 0000000000000000000000000000000000000000..257b8fc311589388b5516b407404fb3a1e2166f8
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/PostboxFramework/PrivacyInfo.xcprivacy
 @@ -0,0 +1,24 @@
@@ -1881,7 +1881,7 @@ index 00000000..257b8fc3
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..c5c77cc9
+index 0000000000000000000000000000000000000000..c5c77cc963d6440b12628b81bec44b2293e03d28
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/PrivacyInfo.xcprivacy
 @@ -0,0 +1,57 @@
@@ -1944,7 +1944,7 @@ index 00000000..c5c77cc9
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/SDKs/Abseil/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/SDKs/Abseil/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..3ff4a9d9
+index 0000000000000000000000000000000000000000..3ff4a9d98b13eafdc813fb5394796afd6cb8486b
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/SDKs/Abseil/PrivacyInfo.xcprivacy
 @@ -0,0 +1,14 @@
@@ -1964,7 +1964,7 @@ index 00000000..3ff4a9d9
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/SDKs/BoringSSL/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/SDKs/BoringSSL/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..dfbf9dc2
+index 0000000000000000000000000000000000000000..dfbf9dc23732547b995009b77271a049b7726329
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/SDKs/BoringSSL/PrivacyInfo.xcprivacy
 @@ -0,0 +1,15 @@
@@ -1985,7 +1985,7 @@ index 00000000..dfbf9dc2
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/SDKs/Lottie/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/SDKs/Lottie/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..f73393ba
+index 0000000000000000000000000000000000000000..f73393ba36b4d2fb23b078e043a3310217073619
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/SDKs/Lottie/PrivacyInfo.xcprivacy
 @@ -0,0 +1,15 @@
@@ -2006,7 +2006,7 @@ index 00000000..f73393ba
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/SDKs/ResourceBundleInfo.plist b/Telegram/NexusPreviewPrivacy/SDKs/ResourceBundleInfo.plist
 new file mode 100644
-index 00000000..fb31be86
+index 0000000000000000000000000000000000000000..fb31be866e8490741d6b80267324371e1756027c
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/SDKs/ResourceBundleInfo.plist
 @@ -0,0 +1,18 @@
@@ -2030,7 +2030,7 @@ index 00000000..fb31be86
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/SDKs/provenance.json b/Telegram/NexusPreviewPrivacy/SDKs/provenance.json
 new file mode 100644
-index 00000000..85a9aa7f
+index 0000000000000000000000000000000000000000..85a9aa7fb37db9a4ae0e9be1dc16f3965b156a20
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/SDKs/provenance.json
 @@ -0,0 +1,30 @@
@@ -2066,7 +2066,7 @@ index 00000000..85a9aa7f
 +}
 diff --git a/Telegram/NexusPreviewPrivacy/SwiftSignalKitFramework/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/SwiftSignalKitFramework/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..88947bdb
+index 0000000000000000000000000000000000000000..88947bdb9d8cde1b014b33c9a4daaf13d2051161
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/SwiftSignalKitFramework/PrivacyInfo.xcprivacy
 @@ -0,0 +1,15 @@
@@ -2087,7 +2087,7 @@ index 00000000..88947bdb
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/TelegramCoreFramework/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/TelegramCoreFramework/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..bb651865
+index 0000000000000000000000000000000000000000..bb65186597f996a0adde2de486dc4bf17b31ffbd
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/TelegramCoreFramework/PrivacyInfo.xcprivacy
 @@ -0,0 +1,33 @@
@@ -2126,7 +2126,7 @@ index 00000000..bb651865
 +</plist>
 diff --git a/Telegram/NexusPreviewPrivacy/TelegramUIFramework/PrivacyInfo.xcprivacy b/Telegram/NexusPreviewPrivacy/TelegramUIFramework/PrivacyInfo.xcprivacy
 new file mode 100644
-index 00000000..afea1e98
+index 0000000000000000000000000000000000000000..afea1e98008a9bf4fe9cd279545c20f177e472a7
 --- /dev/null
 +++ b/Telegram/NexusPreviewPrivacy/TelegramUIFramework/PrivacyInfo.xcprivacy
 @@ -0,0 +1,58 @@
@@ -2189,7 +2189,7 @@ index 00000000..afea1e98
 +</dict>
 +</plist>
 diff --git a/Telegram/Telegram-iOS/AppIcons.xcassets/BlackFilledIcon.appiconset/Contents.json b/Telegram/Telegram-iOS/AppIcons.xcassets/BlackFilledIcon.appiconset/Contents.json
-index 3364b2ef..6991937d 100644
+index 3364b2ef961bb53bd04e67ec72899714ad65540d..6991937d9dcc47b37bc555f77052f2bad6beb9d8 100644
 --- a/Telegram/Telegram-iOS/AppIcons.xcassets/BlackFilledIcon.appiconset/Contents.json
 +++ b/Telegram/Telegram-iOS/AppIcons.xcassets/BlackFilledIcon.appiconset/Contents.json
 @@ -1,115 +1,116 @@
@@ -9287,7 +9287,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/Telegram/Telegram-iOS/AppIcons.xcassets/BlackIcon.appiconset/Contents.json b/Telegram/Telegram-iOS/AppIcons.xcassets/BlackIcon.appiconset/Contents.json
-index 8497b5a0..2c0d0eb9 100644
+index 8497b5a0d591ef56fde1ae19abafe59b7c8d776d..2c0d0eb98021eb64d60ef056a460fbf03a95e934 100644
 --- a/Telegram/Telegram-iOS/AppIcons.xcassets/BlackIcon.appiconset/Contents.json
 +++ b/Telegram/Telegram-iOS/AppIcons.xcassets/BlackIcon.appiconset/Contents.json
 @@ -1,115 +1,116 @@
@@ -16483,7 +16483,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/Telegram/Telegram-iOS/AppIcons.xcassets/BlueFilledIcon.appiconset/Contents.json b/Telegram/Telegram-iOS/AppIcons.xcassets/BlueFilledIcon.appiconset/Contents.json
-index 021eed91..850890a6 100644
+index 021eed91bff57503b28c96185518503b5d8facc1..850890a66e39795c0dd22c369b33ce55855ff391 100644
 --- a/Telegram/Telegram-iOS/AppIcons.xcassets/BlueFilledIcon.appiconset/Contents.json
 +++ b/Telegram/Telegram-iOS/AppIcons.xcassets/BlueFilledIcon.appiconset/Contents.json
 @@ -1,115 +1,116 @@
@@ -24570,7 +24570,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/Telegram/Telegram-iOS/AppIcons.xcassets/BlueIcon.appiconset/Contents.json b/Telegram/Telegram-iOS/AppIcons.xcassets/BlueIcon.appiconset/Contents.json
-index 5315597f..d6d1c7f4 100644
+index 5315597fb056cce4cb5f35201153336dcfb6464a..d6d1c7f4eb4d831340459c9dd1fa6cfdf59225bd 100644
 --- a/Telegram/Telegram-iOS/AppIcons.xcassets/BlueIcon.appiconset/Contents.json
 +++ b/Telegram/Telegram-iOS/AppIcons.xcassets/BlueIcon.appiconset/Contents.json
 @@ -1,115 +1,116 @@
@@ -50704,7 +50704,7 @@ zxUGOjJkJtVo(`d)I=*~WUp*n>{UBuFpc?P}u!m%3;{O3K>(?Qph4-2O0000<MNUMn
 GLSTZC<+FbP
 
 diff --git a/Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/Contents.json b/Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/Contents.json
-index 4d654570..47da61e0 100644
+index 4d65457087b69a4339b464767e514d0b58f3bc45..47da61e01ffa47e4fe5c69e6f86a4dd0914ee761 100644
 --- a/Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/Contents.json
 +++ b/Telegram/Telegram-iOS/DefaultAppIcon.xcassets/AppIconLLC.appiconset/Contents.json
 @@ -1,115 +1,116 @@
@@ -79617,7 +79617,7 @@ zIs9K9yv=h^|8^vvk>Opo8T#*Gy7ic8-f{UnU8g$zj0g8r1Jca)8oz;VrZxZ1be#pa
 lg&lep+_T`e5P=q|{y(2aCC4S*sR#f7002ovPDHLkV1lGhHTD1i
 
 diff --git a/Telegram/Telegram-iOS/Icons.xcassets/Shortcuts/AppIcon.imageset/Contents.json b/Telegram/Telegram-iOS/Icons.xcassets/Shortcuts/AppIcon.imageset/Contents.json
-index f090bedc..cd5519c5 100644
+index f090bedc357ef507bc53154c40f405d6d6563085..cd5519c57ca36018e4a29d7f5262fba4d3994f7e 100644
 --- a/Telegram/Telegram-iOS/Icons.xcassets/Shortcuts/AppIcon.imageset/Contents.json
 +++ b/Telegram/Telegram-iOS/Icons.xcassets/Shortcuts/AppIcon.imageset/Contents.json
 @@ -1,15 +1,12 @@
@@ -80131,7 +80131,7 @@ z2qgcRe!GQ2Zs*tfJ3<-%bfi)6#83hSDtJ9d8~!-7spK$%4xmj8)cHOXeH@ug0|X6!
 f8?e4R@hE{`{kP={PoaHl2W5anLp3#R-R%Ag>MkVm
 
 diff --git a/Telegram/Telegram-iOS/Info.plist b/Telegram/Telegram-iOS/Info.plist
-index a34aee90..28c1ddea 100644
+index a34aee90c5693ab2c295c7a209b77a16798773e0..28c1ddea5ea4f3a90bc10e0dcbd641b2add2fe2e 100644
 --- a/Telegram/Telegram-iOS/Info.plist
 +++ b/Telegram/Telegram-iOS/Info.plist
 @@ -185,7 +185,7 @@
@@ -80175,7 +80175,7 @@ index a34aee90..28c1ddea 100644
  			<array>
  				<string>BlueIcon@3x.png</string>
 diff --git a/Telegram/Telegram-iOS/InfoBazel.plist b/Telegram/Telegram-iOS/InfoBazel.plist
-index ae1b92de..2bdea48a 100644
+index ae1b92de4586bb982c07afa7260c557293936552..2bdea48ad027dd38d2e8acba1c346fae456ca8c2 100644
 --- a/Telegram/Telegram-iOS/InfoBazel.plist
 +++ b/Telegram/Telegram-iOS/InfoBazel.plist
 @@ -110,17 +110,17 @@
@@ -97831,7 +97831,7 @@ LenmKE;6MHsji@}p
 
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ar.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ar.strings
 new file mode 100644
-index 00000000..a2302eaf
+index 0000000000000000000000000000000000000000..a2302eafb3081124675aa61da6b6d553a8e34c06
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ar.strings
 @@ -0,0 +1,12242 @@
@@ -110079,7 +110079,7 @@ index 00000000..a2302eaf
 +"Your_cards_security_code_is_invalid" = "لقد قمت بإدخال رمز أمان غير صحيح.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-be.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-be.strings
 new file mode 100644
-index 00000000..bf17cb18
+index 0000000000000000000000000000000000000000..bf17cb18267cb8f0fa14c0bf8f22bdcc9f85f11e
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-be.strings
 @@ -0,0 +1,12243 @@
@@ -122328,7 +122328,7 @@ index 00000000..bf17cb18
 +"Your_cards_security_code_is_invalid" = "Вы ўвялі памылковы код бяспекі.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-bn.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-bn.strings
 new file mode 100644
-index 00000000..339dd35b
+index 0000000000000000000000000000000000000000..339dd35bcaa6c467a4516644e03b27cbc7114bb8
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-bn.strings
 @@ -0,0 +1,369 @@
@@ -122703,7 +122703,7 @@ index 00000000..339dd35b
 +"Weekday.Wednesday" = "বুধবার";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ca.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ca.strings
 new file mode 100644
-index 00000000..31be45a7
+index 0000000000000000000000000000000000000000..31be45a72171e90ad5f93cfe637fa9e85f0f9c67
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ca.strings
 @@ -0,0 +1,12078 @@
@@ -134787,7 +134787,7 @@ index 00000000..31be45a7
 +"Your_cards_security_code_is_invalid" = "Heu introduït un codi de seguretat no vàlid.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-cs.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-cs.strings
 new file mode 100644
-index 00000000..b6f1df44
+index 0000000000000000000000000000000000000000..b6f1df44b25e1818cf869fbed20708c74ea08198
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-cs.strings
 @@ -0,0 +1,12381 @@
@@ -147174,7 +147174,7 @@ index 00000000..b6f1df44
 +"Your_cards_security_code_is_invalid" = "Byl zadán neplatný kód.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-da.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-da.strings
 new file mode 100644
-index 00000000..03c749ed
+index 0000000000000000000000000000000000000000..03c749eda24e2066987815c7cf23abe1a95975d9
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-da.strings
 @@ -0,0 +1,479 @@
@@ -147659,7 +147659,7 @@ index 00000000..03c749ed
 +"Weekday.Yesterday" = "I går";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-de.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-de.strings
 new file mode 100644
-index 00000000..61927bca
+index 0000000000000000000000000000000000000000..61927bca916cd3d4aac4731e88e354b74475ca47
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-de.strings
 @@ -0,0 +1,12088 @@
@@ -159753,7 +159753,7 @@ index 00000000..61927bca
 +"Your_cards_security_code_is_invalid" = "Du hast einen ungültigen Sicherheitscode eingegeben.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-eo.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-eo.strings
 new file mode 100644
-index 00000000..9093fcb0
+index 0000000000000000000000000000000000000000..9093fcb0746210a443d752ecbf7e8006be4c5b2f
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-eo.strings
 @@ -0,0 +1,6083 @@
@@ -165842,7 +165842,7 @@ index 00000000..9093fcb0
 +"Your_cards_security_code_is_invalid" = "Vi entajpis nevalidan sekurigan kodon.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-es.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-es.strings
 new file mode 100644
-index 00000000..7402f9cf
+index 0000000000000000000000000000000000000000..7402f9cfd8ab6baecb4863f2c6166f3edb25eda2
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-es.strings
 @@ -0,0 +1,12075 @@
@@ -177923,7 +177923,7 @@ index 00000000..7402f9cf
 +"Your_cards_security_code_is_invalid" = "Pusiste un código de seguridad inválido.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-eu.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-eu.strings
 new file mode 100644
-index 00000000..5e668a6f
+index 0000000000000000000000000000000000000000..5e668a6f5645b31615bbf73e7f888a7b9885a915
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-eu.strings
 @@ -0,0 +1,6938 @@
@@ -184867,7 +184867,7 @@ index 00000000..5e668a6f
 +"Your_cards_security_code_is_invalid" = "Segurtasun kode baliogabea sartu duzu.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fa.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fa.strings
 new file mode 100644
-index 00000000..6eaa19dd
+index 0000000000000000000000000000000000000000..6eaa19dd202d3d98cdc5f7fb1a8bc13db4ae975f
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fa.strings
 @@ -0,0 +1,12096 @@
@@ -196969,7 +196969,7 @@ index 00000000..6eaa19dd
 +"Your_cards_security_code_is_invalid" = "شما کد امنیتی نامعتبری را وارد کرده‌اید.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fi.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fi.strings
 new file mode 100644
-index 00000000..03547fce
+index 0000000000000000000000000000000000000000..03547fce9f2c2be611a730caedadd9b04f88091a
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fi.strings
 @@ -0,0 +1,12082 @@
@@ -209057,7 +209057,7 @@ index 00000000..03547fce
 +"Your_cards_security_code_is_invalid" = "Olet syöttänyt virheellisen turvaluvun.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fil.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fil.strings
 new file mode 100644
-index 00000000..49902fae
+index 0000000000000000000000000000000000000000..49902fae1f624c91ff98c1f271cc7f1b9604b142
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fil.strings
 @@ -0,0 +1,11391 @@
@@ -220454,7 +220454,7 @@ index 00000000..49902fae
 +"Your_cards_security_code_is_invalid" = "Naglagay ka ng hindi wastong security code.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fr.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fr.strings
 new file mode 100644
-index 00000000..d40a6ca1
+index 0000000000000000000000000000000000000000..d40a6ca160a2b8a67545e40d463f0e3b3c63610e
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-fr.strings
 @@ -0,0 +1,12075 @@
@@ -232535,7 +232535,7 @@ index 00000000..d40a6ca1
 +"Your_cards_security_code_is_invalid" = "Vous avez entré un code de sécurité invalide.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ga.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ga.strings
 new file mode 100644
-index 00000000..f5b1cf9b
+index 0000000000000000000000000000000000000000..f5b1cf9bf17129d7fa9c3b90e22382d9f42985b4
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ga.strings
 @@ -0,0 +1,12321 @@
@@ -244862,7 +244862,7 @@ index 00000000..f5b1cf9b
 +"Your_cards_security_code_is_invalid" = "Tá cód slándála neamhbhailí curtha isteach agat.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-gl.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-gl.strings
 new file mode 100644
-index 00000000..6105a5a7
+index 0000000000000000000000000000000000000000..6105a5a77ce07d6dfd6455206fc1b879a558f1ab
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-gl.strings
 @@ -0,0 +1,7803 @@
@@ -252671,7 +252671,7 @@ index 00000000..6105a5a7
 +"Your_cards_security_code_is_invalid" = "Inseriches un código de seguridade inválido.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-gu.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-gu.strings
 new file mode 100644
-index 00000000..de698cba
+index 0000000000000000000000000000000000000000..de698cbae791f335e6071658c7ea658257c7eb1f
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-gu.strings
 @@ -0,0 +1,501 @@
@@ -253178,7 +253178,7 @@ index 00000000..de698cba
 +"Widget.AuthRequired" = "Nexusમાં લોગ ઇન કરો";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-he.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-he.strings
 new file mode 100644
-index 00000000..43ba01b2
+index 0000000000000000000000000000000000000000..43ba01b24cf6dec70b11f105cbb9f030d3962213
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-he.strings
 @@ -0,0 +1,12172 @@
@@ -265356,7 +265356,7 @@ index 00000000..43ba01b2
 +"Your_cards_security_code_is_invalid" = "קוד האבטחה שהזנת שגוי.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hi.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hi.strings
 new file mode 100644
-index 00000000..981be680
+index 0000000000000000000000000000000000000000..981be6804f285e860e29ec69713a59538e1f4180
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hi.strings
 @@ -0,0 +1,1019 @@
@@ -266381,7 +266381,7 @@ index 00000000..981be680
 +"Widget.AuthRequired" = "Nexus में लॉग इन करें";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hr.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hr.strings
 new file mode 100644
-index 00000000..90b9e283
+index 0000000000000000000000000000000000000000..90b9e2832406708b6acf10084da74cb2e8792562
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hr.strings
 @@ -0,0 +1,12060 @@
@@ -278447,7 +278447,7 @@ index 00000000..90b9e283
 +"Your_cards_security_code_is_invalid" = "Unijeli ste pogrešan sigurnosni kod.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hu.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hu.strings
 new file mode 100644
-index 00000000..86306039
+index 0000000000000000000000000000000000000000..86306039701b3995cea5c91311e52111c4b86950
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-hu.strings
 @@ -0,0 +1,12013 @@
@@ -290466,7 +290466,7 @@ index 00000000..86306039
 +"Your_cards_security_code_is_invalid" = "Érvénytelen biztonsági kódot adtál meg.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-id.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-id.strings
 new file mode 100644
-index 00000000..0b6e2b8c
+index 0000000000000000000000000000000000000000..0b6e2b8ca6848de60341b0af120ec46bd5608318
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-id.strings
 @@ -0,0 +1,11422 @@
@@ -301894,7 +301894,7 @@ index 00000000..0b6e2b8c
 +"Your_cards_security_code_is_invalid" = "Anda memasukan kode keamanan yang tidak valid.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-it.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-it.strings
 new file mode 100644
-index 00000000..ad56c46e
+index 0000000000000000000000000000000000000000..ad56c46ec66350f29510a2b188949256f8a1360d
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-it.strings
 @@ -0,0 +1,12089 @@
@@ -313989,7 +313989,7 @@ index 00000000..ad56c46e
 +"Your_cards_security_code_is_invalid" = "Hai inserito un codice di sicurezza non valido.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ja.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ja.strings
 new file mode 100644
-index 00000000..838e0b59
+index 0000000000000000000000000000000000000000..838e0b5993185f133b3908030000ed67d74ffae1
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ja.strings
 @@ -0,0 +1,11413 @@
@@ -325408,7 +325408,7 @@ index 00000000..838e0b59
 +"Your_cards_security_code_is_invalid" = "無効なセキュリティコードです。";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-kk.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-kk.strings
 new file mode 100644
-index 00000000..78e5f4a8
+index 0000000000000000000000000000000000000000..78e5f4a819e96b2c0e08c548127e2d1cead1d8cb
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-kk.strings
 @@ -0,0 +1,12028 @@
@@ -337442,7 +337442,7 @@ index 00000000..78e5f4a8
 +"Your_cards_security_code_is_invalid" = "Қауіпсіздік кодын қате енгіздіңіз.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-kn.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-kn.strings
 new file mode 100644
-index 00000000..afd8cc2b
+index 0000000000000000000000000000000000000000..afd8cc2b98a06b11aded6a04c845528db09fc6dc
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-kn.strings
 @@ -0,0 +1,2860 @@
@@ -340308,7 +340308,7 @@ index 00000000..afd8cc2b
 +"Your_cards_security_code_is_invalid" = "ನೀವು ಬರೆದ ಸೆಕ್ಯೂರಿಟಿ ಕೋಡ್ ಸರಿ ಇಲ್ಲ.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ko.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ko.strings
 new file mode 100644
-index 00000000..8ef29eb2
+index 0000000000000000000000000000000000000000..8ef29eb2af14a54a7be6d1dd5e05f6d91f650d43
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ko.strings
 @@ -0,0 +1,11423 @@
@@ -351737,7 +351737,7 @@ index 00000000..8ef29eb2
 +"Your_cards_security_code_is_invalid" = "올바르지 않은 보안코드를 입력하였습니다.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ml.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ml.strings
 new file mode 100644
-index 00000000..6039711f
+index 0000000000000000000000000000000000000000..6039711ffc9c44a0d0e1a1dcc558b6f8ced837fb
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ml.strings
 @@ -0,0 +1,2527 @@
@@ -354270,7 +354270,7 @@ index 00000000..6039711f
 +"Weekday.Yesterday" = "ഇന്നലെ";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-mr.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-mr.strings
 new file mode 100644
-index 00000000..b434f022
+index 0000000000000000000000000000000000000000..b434f022dfd92699c7c09c110676d64c1c45e378
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-mr.strings
 @@ -0,0 +1,489 @@
@@ -354765,7 +354765,7 @@ index 00000000..b434f022
 +"Weekday.Yesterday" = "काल";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ms.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ms.strings
 new file mode 100644
-index 00000000..147d277e
+index 0000000000000000000000000000000000000000..147d277ef270046700ba23db1ee399bc305056ff
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ms.strings
 @@ -0,0 +1,11424 @@
@@ -366195,7 +366195,7 @@ index 00000000..147d277e
 +"Your_cards_security_code_is_invalid" = "Anda telah masukkan nombor kod sekuriti yang tidak sah.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-nb.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-nb.strings
 new file mode 100644
-index 00000000..8384e2ba
+index 0000000000000000000000000000000000000000..8384e2babb4999775e8c135447bc350d71c4eb72
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-nb.strings
 @@ -0,0 +1,11985 @@
@@ -378186,7 +378186,7 @@ index 00000000..8384e2ba
 +"Your_cards_security_code_is_invalid" = "Du har oppgitt en ugyldig sikkerhetskode.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-nl.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-nl.strings
 new file mode 100644
-index 00000000..c9d1c905
+index 0000000000000000000000000000000000000000..c9d1c905e35c63bbfd38800de06ea0211881ff3e
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-nl.strings
 @@ -0,0 +1,12088 @@
@@ -390280,7 +390280,7 @@ index 00000000..c9d1c905
 +"Your_cards_security_code_is_invalid" = "Je hebt een ongeldige beveiligingscode ingevoerd.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-or.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-or.strings
 new file mode 100644
-index 00000000..a292ac86
+index 0000000000000000000000000000000000000000..a292ac869691187c6329adc04d45f0a630ece151
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-or.strings
 @@ -0,0 +1,1042 @@
@@ -391328,7 +391328,7 @@ index 00000000..a292ac86
 +"WebSearch.RecentSectionClear" = "ହଟାନ୍ତୁ";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pl.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pl.strings
 new file mode 100644
-index 00000000..f02fe591
+index 0000000000000000000000000000000000000000..f02fe59129d7861368323c07286dee08ed8bb03d
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pl.strings
 @@ -0,0 +1,12220 @@
@@ -403554,7 +403554,7 @@ index 00000000..f02fe591
 +"Your_cards_security_code_is_invalid" = "Wpisano nieprawidłowy kod weryfikacyjny.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pt-br.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pt-br.strings
 new file mode 100644
-index 00000000..98fa35da
+index 0000000000000000000000000000000000000000..98fa35da608b7dd65e86df11908485ffef5a002f
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pt-br.strings
 @@ -0,0 +1,12082 @@
@@ -415642,7 +415642,7 @@ index 00000000..98fa35da
 +"Your_cards_security_code_is_invalid" = "Você inseriu um código de segurança inválido.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pt-pt.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pt-pt.strings
 new file mode 100644
-index 00000000..eaaf1f7a
+index 0000000000000000000000000000000000000000..eaaf1f7a4ea5738a2a06b7f4cb3c7249032f1e2d
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-pt-pt.strings
 @@ -0,0 +1,3336 @@
@@ -418984,7 +418984,7 @@ index 00000000..eaaf1f7a
 +"Your_cards_security_code_is_invalid" = "Você inseriu um código de segurança inválido.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ro.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ro.strings
 new file mode 100644
-index 00000000..17ee4dfb
+index 0000000000000000000000000000000000000000..17ee4dfba31b340fd270156c5c98710e613d1315
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ro.strings
 @@ -0,0 +1,12228 @@
@@ -431218,7 +431218,7 @@ index 00000000..17ee4dfb
 +"Your_cards_security_code_is_invalid" = "Ai introdus un cod de securitate invalid.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ru.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ru.strings
 new file mode 100644
-index 00000000..6be8a4d0
+index 0000000000000000000000000000000000000000..6be8a4d0ef035e351a563499629038c5bfc11142
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-ru.strings
 @@ -0,0 +1,12209 @@
@@ -443433,7 +443433,7 @@ index 00000000..6be8a4d0
 +"Your_cards_security_code_is_invalid" = "Вы ввели неверный код безопасности.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sk.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sk.strings
 new file mode 100644
-index 00000000..79c4b750
+index 0000000000000000000000000000000000000000..79c4b7505e6214a10273488af051c8d5bd646b03
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sk.strings
 @@ -0,0 +1,11654 @@
@@ -455093,7 +455093,7 @@ index 00000000..79c4b750
 +"Your_cards_security_code_is_invalid" = "Zadali ste neplatný bezpečnostný kód.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sq.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sq.strings
 new file mode 100644
-index 00000000..029c35f4
+index 0000000000000000000000000000000000000000..029c35f45030fbfd19f5f13bb82d4392702f5d17
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sq.strings
 @@ -0,0 +1,658 @@
@@ -455757,7 +455757,7 @@ index 00000000..029c35f4
 +"Weekday.ShortWednesday" = "Mer";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sr.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sr.strings
 new file mode 100644
-index 00000000..c597cfc7
+index 0000000000000000000000000000000000000000..c597cfc7129ad5add41e2ee0730d339fbd7f636a
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sr.strings
 @@ -0,0 +1,12058 @@
@@ -467821,7 +467821,7 @@ index 00000000..c597cfc7
 +"Your_cards_security_code_is_invalid" = "Унели сте неважећи безбедносни кôд.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sv.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sv.strings
 new file mode 100644
-index 00000000..68bd7863
+index 0000000000000000000000000000000000000000..68bd78633fac5bfc5df367187f45afba2fed53ad
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sv.strings
 @@ -0,0 +1,12065 @@
@@ -479892,7 +479892,7 @@ index 00000000..68bd7863
 +"Your_cards_security_code_is_invalid" = "Du har angett en felaktig säkerhetskod.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sw.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sw.strings
 new file mode 100644
-index 00000000..5d261fb3
+index 0000000000000000000000000000000000000000..5d261fb3c12fccb48c2fa745a5674129520780f2
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-sw.strings
 @@ -0,0 +1,1220 @@
@@ -481118,7 +481118,7 @@ index 00000000..5d261fb3
 +"Your_cards_security_code_is_invalid" = "Umeingiza msimbosiri usiofaa.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-tr.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-tr.strings
 new file mode 100644
-index 00000000..5ba8ab7f
+index 0000000000000000000000000000000000000000..5ba8ab7f1ea1a1f5e0e8c644166b88864bdb6fa4
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-tr.strings
 @@ -0,0 +1,12093 @@
@@ -493217,7 +493217,7 @@ index 00000000..5ba8ab7f
 +"Your_cards_security_code_is_invalid" = "Geçersiz bir güvenlik kodu girdiniz.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-uk.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-uk.strings
 new file mode 100644
-index 00000000..c379da8e
+index 0000000000000000000000000000000000000000..c379da8e1d8bc4e96aa9673666f02b1c9fd1608e
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-uk.strings
 @@ -0,0 +1,12217 @@
@@ -505440,7 +505440,7 @@ index 00000000..c379da8e
 +"Your_cards_security_code_is_invalid" = "Ви ввели неправильний код безпеки.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-uz.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-uz.strings
 new file mode 100644
-index 00000000..83bd50be
+index 0000000000000000000000000000000000000000..83bd50be484fb67bb13de39aa890ab5c2309819c
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-uz.strings
 @@ -0,0 +1,10937 @@
@@ -516383,7 +516383,7 @@ index 00000000..83bd50be
 +"Your_cards_security_code_is_invalid" = "Tekshirish kodini xato kiritdingiz.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-vi.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-vi.strings
 new file mode 100644
-index 00000000..c8ae06ae
+index 0000000000000000000000000000000000000000..c8ae06aedde1f2212516e1a71e2a72a0bcd27e10
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-vi.strings
 @@ -0,0 +1,11403 @@
@@ -527792,7 +527792,7 @@ index 00000000..c8ae06ae
 +"Your_cards_security_code_is_invalid" = "Bạn đã nhập sai mã bảo mật.";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-zh-hans.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-zh-hans.strings
 new file mode 100644
-index 00000000..a507eef1
+index 0000000000000000000000000000000000000000..a507eef167b374cbd2e7bc77f4dafe0d865982c0
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-zh-hans.strings
 @@ -0,0 +1,11420 @@
@@ -539218,7 +539218,7 @@ index 00000000..a507eef1
 +"Your_cards_security_code_is_invalid" = "您输入的安全码无效。";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-zh-hant.strings b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-zh-hant.strings
 new file mode 100644
-index 00000000..bbaecc57
+index 0000000000000000000000000000000000000000..bbaecc57cf28e3878e448012bd33c2a0805e1c79
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalization-zh-hant.strings
 @@ -0,0 +1,11422 @@
@@ -550646,7 +550646,7 @@ index 00000000..bbaecc57
 +"Your_cards_security_code_is_invalid" = "您輸入了無效的安全碼。";
 diff --git a/Telegram/Telegram-iOS/Resources/NexusNativeLocalizations.json b/Telegram/Telegram-iOS/Resources/NexusNativeLocalizations.json
 new file mode 100644
-index 00000000..22de8242
+index 0000000000000000000000000000000000000000..22de8242048b3d79919b2eab77722cf7f84ef7b9
 --- /dev/null
 +++ b/Telegram/Telegram-iOS/Resources/NexusNativeLocalizations.json
 @@ -0,0 +1,394 @@
@@ -576307,7 +576307,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/Telegram/Telegram-iOS/Telegram.icon/icon.json b/Telegram/Telegram-iOS/Telegram.icon/icon.json
-index b1143f63..9555f9de 100644
+index b1143f6343b9d5df3a2f8d33cc6f63b4a2567edd..9555f9dede589b9813caedcceb55a6faf01a9342 100644
 --- a/Telegram/Telegram-iOS/Telegram.icon/icon.json
 +++ b/Telegram/Telegram-iOS/Telegram.icon/icon.json
 @@ -1,122 +1,44 @@
@@ -579375,7 +579375,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/Telegram/Telegram-iOS/ar.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/ar.lproj/AppIntentVocabulary.plist
-index 0a71b7ad..6a928b8b 100644
+index 0a71b7adbae416f6ed953ee05f95e6a0068c7df0..6a928b8b7906626502695d551cb21f2e26a50ec8 100644
 --- a/Telegram/Telegram-iOS/ar.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/ar.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579388,7 +579388,7 @@ index 0a71b7ad..6a928b8b 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
-index 174276a9..42cb9509 100644
+index 174276a9040d93b400fe68fc64c556c5d52f3d3d..42cb95090afed12f1e876a23817676c23367a1c2 100644
 --- a/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/ar.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579407,7 +579407,7 @@ index 174276a9..42cb9509 100644
  "NSPhotoLibraryUsageDescription" = "نحتاج ذلك لتتمكن من إرسال الصور والفيديوهات من ألبوم الصور.";
  "NSPhotoLibraryAddUsageDescription" = "نحتاج هذه الصلاحية لتتمكن من حفظ وسائطك في مكتبة الصور الخاصة بك.";
 diff --git a/Telegram/Telegram-iOS/be.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/be.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/be.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/be.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579420,7 +579420,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/be.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/be.lproj/InfoPlist.strings
-index 3f3e41d3..04b8f0a8 100644
+index 3f3e41d337ea718d892431b4973b15384e277ab0..04b8f0a8d273c6636c42211c47eb5d6706128e33 100644
 --- a/Telegram/Telegram-iOS/be.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/be.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579438,7 +579438,7 @@ index 3f3e41d3..04b8f0a8 100644
  "NSPhotoLibraryUsageDescription" = "Нам неабходны гэты дазвол, каб вы маглі абагульваць фота і відэа са сваёй галерэі.";
  "NSPhotoLibraryAddUsageDescription" = "Нам неабходны гэты дазвол, каб вы маглі захоўваць фота і відэа ў сваю галерэю.";
 diff --git a/Telegram/Telegram-iOS/ca.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/ca.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/ca.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/ca.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579451,7 +579451,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/ca.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ca.lproj/InfoPlist.strings
-index f57e0cec..5366a0ca 100644
+index f57e0cecfb4c1f29ccef62bf574ca3353411f040..5366a0cace09087cc7785f9cb1c4adcc50519d45 100644
 --- a/Telegram/Telegram-iOS/ca.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/ca.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579469,7 +579469,7 @@ index f57e0cec..5366a0ca 100644
  "NSPhotoLibraryUsageDescription" = "Ens cal això perquè pugueu compartir fotos i vídeos de la biblioteca de fotos.";
  "NSPhotoLibraryAddUsageDescription" = "Ens cal això perquè així pugueu desar fotos i vídeos a la biblioteca de fotos.";
 diff --git a/Telegram/Telegram-iOS/de.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/de.lproj/AppIntentVocabulary.plist
-index 39561210..b73e0093 100644
+index 3956121060619e527df6b5bc929077c5c95427d9..b73e0093b47ac60d051a772b2633239682475f6c 100644
 --- a/Telegram/Telegram-iOS/de.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/de.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579482,7 +579482,7 @@ index 39561210..b73e0093 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/de.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/de.lproj/InfoPlist.strings
-index 792eaa3c..e575c6f0 100644
+index 792eaa3cc31afda93a4f3873d624124745fc6dd7..e575c6f0f8eecf49e0f352ef263cb65b40a945bc 100644
 --- a/Telegram/Telegram-iOS/de.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/de.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579500,7 +579500,7 @@ index 792eaa3c..e575c6f0 100644
  "NSPhotoLibraryUsageDescription" = "Brauchen wir, damit du Bilder und Videos aus deiner Fotomediathek teilen kannst.";
  "NSPhotoLibraryAddUsageDescription" = "Brauchen wir, damit du Bilder und Videos in deiner Fotomediathek speichern kannst.";
 diff --git a/Telegram/Telegram-iOS/en.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/en.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/en.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/en.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579513,7 +579513,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/en.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/en.lproj/InfoPlist.strings
-index e77338c5..c2fdb6a5 100644
+index e77338c5d5295d4d773285132d139e4c7c0a0f7e..c2fdb6a56b7886284f8a1cac50319a31ee072cd7 100644
 --- a/Telegram/Telegram-iOS/en.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/en.lproj/InfoPlist.strings
 @@ -1,12 +1,14 @@
@@ -579536,7 +579536,7 @@ index e77338c5..c2fdb6a5 100644
 +
 +"NSMotionUsageDescription" = "Nexus uses motion data to improve location sharing when you choose to share your location.";
 diff --git a/Telegram/Telegram-iOS/en.lproj/Localizable.strings b/Telegram/Telegram-iOS/en.lproj/Localizable.strings
-index 8fe2749c..04b63136 100644
+index 8fe2749c34026ceca7c881e8b532a33a89d999d3..04b63136160449601e938e77d7c4561c9f4e5363 100644
 --- a/Telegram/Telegram-iOS/en.lproj/Localizable.strings
 +++ b/Telegram/Telegram-iOS/en.lproj/Localizable.strings
 @@ -7730,7 +7730,7 @@ Sorry for the inconvenience.";
@@ -579558,7 +579558,7 @@ index 8fe2749c..04b63136 100644
  "Settings.AddAnotherAccount.PremiumHelp" = "You can add up to four accounts with different phone numbers.";
  
 diff --git a/Telegram/Telegram-iOS/es.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/es.lproj/AppIntentVocabulary.plist
-index fd11102f..6adff0f3 100644
+index fd11102f14df98b9d0d5b7cd01bf536cf2c09aca..6adff0f359bf9381be7a6598aa08e3579144bd65 100644
 --- a/Telegram/Telegram-iOS/es.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/es.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579571,7 +579571,7 @@ index fd11102f..6adff0f3 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/es.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/es.lproj/InfoPlist.strings
-index 672fbd1a..c3f40a7e 100644
+index 672fbd1a9cf27338f1dc45885c17d3c2466fb6aa..c3f40a7eb8845b77e18084c17298f48bac55ed1d 100644
 --- a/Telegram/Telegram-iOS/es.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/es.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579589,7 +579589,7 @@ index 672fbd1a..c3f40a7e 100644
  "NSPhotoLibraryUsageDescription" = "Es requerido para que puedas compartir fotos y vídeos desde tu biblioteca de fotos.";
  "NSPhotoLibraryAddUsageDescription" = "Necesitamos esto para que puedas guardar fotos y videos en tu biblioteca de fotos.";
 diff --git a/Telegram/Telegram-iOS/fa.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/fa.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/fa.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/fa.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579602,7 +579602,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/fa.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/fa.lproj/InfoPlist.strings
-index d23604b6..c8a28714 100644
+index d23604b69e2dbbc87c9c507821a8ee6016025406..c8a287146ea3c29a100a1f1a9ccd303e15a92664 100644
 --- a/Telegram/Telegram-iOS/fa.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/fa.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579620,7 +579620,7 @@ index d23604b6..c8a28714 100644
  "NSPhotoLibraryUsageDescription" = "ما به این دسترسی نیاز داریم تا شما بتوانید از گالری تصاویر خود عکس و ویدیو به اشتراک بگذارید.";
  "NSPhotoLibraryAddUsageDescription" = "ما به این دسترسی نیاز داریم تا شما بتوانید عکس‌ها و ویدیوها را در گالری تصاویر خود ذخیره کنید.";
 diff --git a/Telegram/Telegram-iOS/fr.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/fr.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/fr.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/fr.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579633,7 +579633,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/fr.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/fr.lproj/InfoPlist.strings
-index fa15291c..66e2e4f5 100644
+index fa15291c28a74f0a545a1256dc28a327734961d0..66e2e4f5d35e53e9d81aba4ab299642762e29891 100644
 --- a/Telegram/Telegram-iOS/fr.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/fr.lproj/InfoPlist.strings
 @@ -1,12 +1,12 @@
@@ -579655,7 +579655,7 @@ index fa15291c..66e2e4f5 100644
 -"NSFaceIDUsageDescription" = "Vous pouvez déverrouiller Telegram avec Face ID.";
 +"NSFaceIDUsageDescription" = "Vous pouvez déverrouiller Nexus avec Face ID.";
 diff --git a/Telegram/Telegram-iOS/id.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/id.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/id.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/id.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579668,7 +579668,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/id.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/id.lproj/InfoPlist.strings
-index 8291c51d..6ca5424d 100644
+index 8291c51d7fd53e91d7fc5ca98206da2c3c286f21..6ca5424dc31afce7c0c9a1e41721124e2e9e27f0 100644
 --- a/Telegram/Telegram-iOS/id.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/id.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579686,7 +579686,7 @@ index 8291c51d..6ca5424d 100644
  "NSPhotoLibraryUsageDescription" = "Kami membutuhkan hal ini agar Anda dapat berbagi foto dan video dari galeri foto Anda.";
  "NSPhotoLibraryAddUsageDescription" = "Kami membutuhkan hal ini agar Anda dapat menyimpan foto dan video ke galeri foto.";
 diff --git a/Telegram/Telegram-iOS/it.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/it.lproj/AppIntentVocabulary.plist
-index 8710a6c6..1100e442 100644
+index 8710a6c624b52984d8d025af4c574340dd969d9b..1100e4424534a23cb29eef9628e79d1d07960ef4 100644
 --- a/Telegram/Telegram-iOS/it.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/it.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579699,7 +579699,7 @@ index 8710a6c6..1100e442 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/it.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/it.lproj/InfoPlist.strings
-index a9a5ed17..00b3c376 100644
+index a9a5ed1752242086726364ae95e185d3184bc048..00b3c37693d28972d56a5cf6dd9da740bd794c85 100644
 --- a/Telegram/Telegram-iOS/it.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/it.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579717,7 +579717,7 @@ index a9a5ed17..00b3c376 100644
  "NSPhotoLibraryUsageDescription" = "Ci serve per farti condividere foto e video dalla tua libreria foto.";
  "NSPhotoLibraryAddUsageDescription" = "Ci serve per farti salvare foto e video nella tua libreria foto.";
 diff --git a/Telegram/Telegram-iOS/ko.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/ko.lproj/AppIntentVocabulary.plist
-index 932e5f6d..a026f906 100644
+index 932e5f6d28bd2832de17022e73bb26725783664a..a026f90625ac247ee25df8767205ec5d34b0d369 100644
 --- a/Telegram/Telegram-iOS/ko.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/ko.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579730,7 +579730,7 @@ index 932e5f6d..a026f906 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
-index b692e0af..2f4fa760 100644
+index b692e0af6cf3a6e06a55c536cae9cbcc57a9e945..2f4fa76000578d86f53710b2961755ce48d04923 100644
 --- a/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/ko.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579749,7 +579749,7 @@ index b692e0af..2f4fa760 100644
  "NSPhotoLibraryUsageDescription" = "촬영한 사진과 비디오를 공유하기 위하여 필요합니다.";
  "NSPhotoLibraryAddUsageDescription" = "사진과 동영상을 갤러리에 저장하기 위해 이 권한이 필요합니다.";
 diff --git a/Telegram/Telegram-iOS/ms.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/ms.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/ms.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/ms.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579762,7 +579762,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/ms.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ms.lproj/InfoPlist.strings
-index c6d7bf72..ec3b33aa 100644
+index c6d7bf72f92b7e8ac1d5845fb2d486d676274abd..ec3b33aab5f5ed10e8e187928b6c0fd639821248 100644
 --- a/Telegram/Telegram-iOS/ms.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/ms.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579780,7 +579780,7 @@ index c6d7bf72..ec3b33aa 100644
  "NSPhotoLibraryUsageDescription" = "Kita perlu ini agar anda boleh kongsi foto dan video dari librari foto anda.";
  "NSPhotoLibraryAddUsageDescription" = "Kita perlu ini agar anda boleh simpan foto dan video ke librari foto anda.";
 diff --git a/Telegram/Telegram-iOS/nl.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/nl.lproj/AppIntentVocabulary.plist
-index 5c709b84..007eb3c8 100644
+index 5c709b84ee3ba70a686d0582c340aaf46c44e981..007eb3c8c16f0bc5f8959e9f241983a32351fc95 100644
 --- a/Telegram/Telegram-iOS/nl.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/nl.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579793,7 +579793,7 @@ index 5c709b84..007eb3c8 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/nl.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/nl.lproj/InfoPlist.strings
-index 1bddf64f..11f27164 100644
+index 1bddf64f04a9d30e6485c61a6711b10506dfe759..11f27164912cd3840dc9d41a69cddd0ebf81d506 100644
 --- a/Telegram/Telegram-iOS/nl.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/nl.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579811,7 +579811,7 @@ index 1bddf64f..11f27164 100644
  "NSPhotoLibraryUsageDescription" = "We hebben dit nodig zodat je foto's en video's kunt delen vanuit je fotobibliotheek.";
  "NSPhotoLibraryAddUsageDescription" = "We hebben dit nodig zodat je foto's en video's kunt opslaan in je fotobibliotheek.";
 diff --git a/Telegram/Telegram-iOS/pl.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/pl.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/pl.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/pl.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579824,7 +579824,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/pl.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/pl.lproj/InfoPlist.strings
-index e2edd5f9..0e0936e1 100644
+index e2edd5f9900b2aa1584a3251fe4c5a4612155ebe..0e0936e11e88c048f30d64357989235bd4a9fa51 100644
 --- a/Telegram/Telegram-iOS/pl.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/pl.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579842,7 +579842,7 @@ index e2edd5f9..0e0936e1 100644
  "NSPhotoLibraryUsageDescription" = "Potrzebujemy tego, aby można było udostępniać zdjęcia i wideo ze swojej biblioteki zdjęć.";
  "NSPhotoLibraryAddUsageDescription" = "Potrzebujemy tego, aby można było zapisywać zdjęcia i wideo w swojej bibliotece zdjęć.";
 diff --git a/Telegram/Telegram-iOS/pt.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/pt.lproj/AppIntentVocabulary.plist
-index 018471db..303e1501 100644
+index 018471dbc6f10750a14a922bc9e08dd5dd2128a7..303e1501634dbaf781f6be62faf7bb9610accc25 100644
 --- a/Telegram/Telegram-iOS/pt.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/pt.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579855,7 +579855,7 @@ index 018471db..303e1501 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/pt.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/pt.lproj/InfoPlist.strings
-index ddc65bbd..c21f67f8 100644
+index ddc65bbd02fb10ab965aaa34a14cbb54adb518aa..c21f67f80bb98d43d667e42d677a563e94541b1a 100644
 --- a/Telegram/Telegram-iOS/pt.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/pt.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579873,7 +579873,7 @@ index ddc65bbd..c21f67f8 100644
  "NSPhotoLibraryUsageDescription" = "Precisamos disso para que você possa compartilhar fotos e vídeos de sua galeria.";
  "NSPhotoLibraryAddUsageDescription" = "Precisamos disso para que você possa salvar fotos e vídeos em sua galeria de fotos.";
 diff --git a/Telegram/Telegram-iOS/ru.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/ru.lproj/AppIntentVocabulary.plist
-index 72fd63d7..73a93c95 100644
+index 72fd63d7384daba6b39d0cbaf4ce392f04feee26..73a93c95c7ad6db5408c6ffc2f5441984bcfabc8 100644
 --- a/Telegram/Telegram-iOS/ru.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/ru.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579886,7 +579886,7 @@ index 72fd63d7..73a93c95 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/ru.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/ru.lproj/InfoPlist.strings
-index 08c349a3..7d7d5869 100644
+index 08c349a3c3e23c652e8f70c586631626eef03d1f..7d7d5869aaaa2cc1188c206680dd12153a75a33b 100644
 --- a/Telegram/Telegram-iOS/ru.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/ru.lproj/InfoPlist.strings
 @@ -1,7 +1,7 @@
@@ -579900,7 +579900,7 @@ index 08c349a3..7d7d5869 100644
  "NSLocationAlwaysUsageDescription" = "Фоновый доступ к геопозиции требуется, чтобы обновлять вашу геопозицию, когда вы транслируете её в чат с друзьями. Он также необходим для отправки геопозиции с Apple Watch.";
  "NSCameraUsageDescription" = "Это необходимо, чтобы вы могли делиться снятыми фотографиями и видео.";
 diff --git a/Telegram/Telegram-iOS/tr.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/tr.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/tr.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/tr.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579913,7 +579913,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/tr.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/tr.lproj/InfoPlist.strings
-index 283b1f2a..8cbbf16f 100644
+index 283b1f2a25fa211336d559c7060d59e5eef80c4f..8cbbf16f6db308b126fecffd21fc58b95b63128f 100644
 --- a/Telegram/Telegram-iOS/tr.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/tr.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579931,7 +579931,7 @@ index 283b1f2a..8cbbf16f 100644
  "NSPhotoLibraryUsageDescription" = "Fotoğraf arşivinizdeki fotoğraf ve videoları paylaşabilmeniz için buna ihtiyacımız var.";
  "NSPhotoLibraryAddUsageDescription" = "Fotoğraf arşivine fotoğraf ve video kaydedebilmeniz için buna ihtiyacımız var.";
 diff --git a/Telegram/Telegram-iOS/uk.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/uk.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/uk.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/uk.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579944,7 +579944,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/uk.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/uk.lproj/InfoPlist.strings
-index f9e8f941..0362bd19 100644
+index f9e8f941992f9be57c99c5a9e1c95218d41ff091..0362bd1997b15508a16b3841e930c0fe4dd1ab7d 100644
 --- a/Telegram/Telegram-iOS/uk.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/uk.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579962,7 +579962,7 @@ index f9e8f941..0362bd19 100644
  "NSPhotoLibraryUsageDescription" = "Нам це потрібно, щоб ви могли ділитися фото та відео з вашої бібліотеки фото.";
  "NSPhotoLibraryAddUsageDescription" = "Нам це потрібно, щоб ви могли зберігати фото та відео до вашої бібліотеки фото.";
 diff --git a/Telegram/Telegram-iOS/uz.lproj/AppIntentVocabulary.plist b/Telegram/Telegram-iOS/uz.lproj/AppIntentVocabulary.plist
-index 504ece44..20c878fe 100644
+index 504ece448367bc15ccd3a4f8daf2cec4128983f7..20c878feb43eb8a48e06012d6c27205cf35abf5e 100644
 --- a/Telegram/Telegram-iOS/uz.lproj/AppIntentVocabulary.plist
 +++ b/Telegram/Telegram-iOS/uz.lproj/AppIntentVocabulary.plist
 @@ -9,7 +9,7 @@
@@ -579975,7 +579975,7 @@ index 504ece44..20c878fe 100644
  		</dict>
  	</array>
 diff --git a/Telegram/Telegram-iOS/uz.lproj/InfoPlist.strings b/Telegram/Telegram-iOS/uz.lproj/InfoPlist.strings
-index ec5ffb65..59a46911 100644
+index ec5ffb65847fdc1d46f9c4e9a0e547243f10eecf..59a469113a4969856f89f5bc2ecc5e3e3bdcb450 100644
 --- a/Telegram/Telegram-iOS/uz.lproj/InfoPlist.strings
 +++ b/Telegram/Telegram-iOS/uz.lproj/InfoPlist.strings
 @@ -1,9 +1,9 @@
@@ -579994,7 +579994,7 @@ index ec5ffb65..59a46911 100644
  "NSPhotoLibraryAddUsageDescription" = "Bu bizga rasm va videolaringizni galereyangizga saqlay olishingiz uchun kerak.";
 diff --git a/Telegram/strip_framework.sh b/Telegram/strip_framework.sh
 new file mode 100755
-index 00000000..02633e64
+index 0000000000000000000000000000000000000000..02633e647b686b11fca4da16039a46cf0407cdd5
 --- /dev/null
 +++ b/Telegram/strip_framework.sh
 @@ -0,0 +1,15 @@
@@ -580014,7 +580014,7 @@ index 00000000..02633e64
 +    xcrun strip -ST "$framework/${binary_name%.framework}"
 +done
 diff --git a/build-system/GenerateStrings/GenerateStrings.py b/build-system/GenerateStrings/GenerateStrings.py
-index e10ff2b8..51bec395 100644
+index e10ff2b8a797200c6027b3310f66f5cf61000d4c..51bec395de59a908b9d321d31f6364209c324467 100644
 --- a/build-system/GenerateStrings/GenerateStrings.py
 +++ b/build-system/GenerateStrings/GenerateStrings.py
 @@ -11,6 +11,55 @@ import struct
@@ -580101,7 +580101,7 @@ index e10ff2b8..51bec395 100644
          result = fallbackDict[key]; 
      }
 diff --git a/build-system/Make/Make.py b/build-system/Make/Make.py
-index bb65a436..ebf256fb 100644
+index bb65a4367f0bff7dbe09e6d260640ab4fc0c693f..ebf256fb6b2134c6352a077bd5b89a79f1d1a16c 100644
 --- a/build-system/Make/Make.py
 +++ b/build-system/Make/Make.py
 @@ -579,7 +579,7 @@ def generate_project(bazel, arguments):
@@ -580114,7 +580114,7 @@ index bb65a436..ebf256fb 100644
      xcodeproj_path = generate(
          build_environment=bazel_command_line.build_environment,
 diff --git a/submodules/AccountContext/Sources/AccountContext.swift b/submodules/AccountContext/Sources/AccountContext.swift
-index 37397476..404831b0 100644
+index 373974769faec739eef97b143b50b96b214a4050..404831b0b8a235dd3e1517c0adb221fd7a29d246 100644
 --- a/submodules/AccountContext/Sources/AccountContext.swift
 +++ b/submodules/AccountContext/Sources/AccountContext.swift
 @@ -1773,6 +1773,24 @@ public protocol AccountContext: AnyObject {
@@ -580143,7 +580143,7 @@ index 37397476..404831b0 100644
      public static var defaultValue: AntiSpamBotConfiguration {
          return AntiSpamBotConfiguration(antiSpamBotId: nil, minimumGroupParticipants: 100)
 diff --git a/submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputPanelNode.swift b/submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputPanelNode.swift
-index 78e5e734..166e81f5 100644
+index 78e5e734260cf60e536dc84e07d9c37d9a3b2b14..166e81f598abaec8b55dd9595f7ccde87777302b 100644
 --- a/submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputPanelNode.swift
 +++ b/submodules/AttachmentTextInputPanelNode/Sources/AttachmentTextInputPanelNode.swift
 @@ -276,9 +276,6 @@ public class AttachmentTextInputPanelNode: ASDisplayNode, TGCaptionPanelView, AS
@@ -580269,7 +580269,7 @@ index 78e5e734..166e81f5 100644
          let inputTextMaxLength: Int32?
          if let maxCaptionLength = self.maxCaptionLength {
 diff --git a/submodules/AttachmentUI/Sources/AttachmentPanel.swift b/submodules/AttachmentUI/Sources/AttachmentPanel.swift
-index d5d7c95b..f2cfb8bf 100644
+index d5d7c95b663c3fde41cb7075c22bbeef2801b928..f2cfb8bff72e39b368349f2ef308d285c7011182 100644
 --- a/submodules/AttachmentUI/Sources/AttachmentPanel.swift
 +++ b/submodules/AttachmentUI/Sources/AttachmentPanel.swift
 @@ -2251,21 +2251,12 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
@@ -580295,7 +580295,7 @@ index d5d7c95b..f2cfb8bf 100644
                  if let strongSelf = self, focus {
                      strongSelf.beganTextEditing()
 diff --git a/submodules/BrowserUI/Sources/BrowserWebContent.swift b/submodules/BrowserUI/Sources/BrowserWebContent.swift
-index 31353c2a..1c9090f4 100644
+index 31353c2a99524129f79ade0c2774723ffe62e1ad..1c9090f46c31173904955221b7ea7ab409d9e4d5 100644
 --- a/submodules/BrowserUI/Sources/BrowserWebContent.swift
 +++ b/submodules/BrowserUI/Sources/BrowserWebContent.swift
 @@ -1775,14 +1775,11 @@ private final class ErrorComponent: CombinedComponent {
@@ -580343,7 +580343,7 @@ index 31353c2a..1c9090f4 100644
                  .position(CGPoint(x: context.availableSize.width / 2.0, y: originY + title.size.height / 2.0))
              )
 diff --git a/submodules/CallListUI/Sources/CallListControllerNode.swift b/submodules/CallListUI/Sources/CallListControllerNode.swift
-index ca0a0018..0b4a24cb 100644
+index ca0a001822edf05d8958516c4843ffc41873dac9..0b4a24cb2301f8ee1950d25dc87e9df2a9c54ae5 100644
 --- a/submodules/CallListUI/Sources/CallListControllerNode.swift
 +++ b/submodules/CallListUI/Sources/CallListControllerNode.swift
 @@ -298,7 +298,6 @@ final class CallListControllerNode: ASDisplayNode {
@@ -580400,7 +580400,7 @@ index ca0a0018..0b4a24cb 100644
      
      func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, transition: ContainedViewLayoutTransition) {
 diff --git a/submodules/ChatListFilterSettingsHeaderItem/Sources/ChatListFilterSettingsHeaderItem.swift b/submodules/ChatListFilterSettingsHeaderItem/Sources/ChatListFilterSettingsHeaderItem.swift
-index 4fc9515c..3e74afb6 100644
+index 4fc9515ce8c62d6908f6b43fd45b150c44023dfd..3e74afb60c88badcecd296593af555dcc92f16c8 100644
 --- a/submodules/ChatListFilterSettingsHeaderItem/Sources/ChatListFilterSettingsHeaderItem.swift
 +++ b/submodules/ChatListFilterSettingsHeaderItem/Sources/ChatListFilterSettingsHeaderItem.swift
 @@ -114,7 +114,7 @@ class ChatListFilterSettingsHeaderItemNode: ListViewItemNode {
@@ -580457,7 +580457,7 @@ index 4fc9515c..3e74afb6 100644
                  }
              })
 diff --git a/submodules/ChatListUI/Sources/ChatListController.swift b/submodules/ChatListUI/Sources/ChatListController.swift
-index eafe9575..18589dc4 100644
+index eafe9575f3cfdc4022741c87389ae36dbd87aac4..18589dc4371280a2d7495a726b924c84ad70dc8d 100644
 --- a/submodules/ChatListUI/Sources/ChatListController.swift
 +++ b/submodules/ChatListUI/Sources/ChatListController.swift
 @@ -1,4 +1,17 @@
@@ -580497,7 +580497,7 @@ index eafe9575..18589dc4 100644
                  let text = presentationData.strings.State_Connecting
                  if let proxy = proxy, proxy.hasConnectionIssues {
 diff --git a/submodules/ChatListUI/Sources/ChatListEmptyNode.swift b/submodules/ChatListUI/Sources/ChatListEmptyNode.swift
-index 0a633df9..ecec6a9d 100644
+index 0a633df9d10932119404c8ea1804d22dee8a661a..ecec6a9d392e3e32c0ce0d86ac5b3582e64877d1 100644
 --- a/submodules/ChatListUI/Sources/ChatListEmptyNode.swift
 +++ b/submodules/ChatListUI/Sources/ChatListEmptyNode.swift
 @@ -95,29 +95,22 @@ final class ChatListEmptyNode: ASDisplayNode {
@@ -580541,7 +580541,7 @@ index 0a633df9..ecec6a9d 100644
          
          let textSize = self.textNode.updateLayout(CGSize(width: size.width - 40.0, height: size.height - insets.top - insets.bottom))
 diff --git a/submodules/ChatListUI/Sources/ChatListSearchContainerNode.swift b/submodules/ChatListUI/Sources/ChatListSearchContainerNode.swift
-index d0324f38..14f5cb55 100644
+index d0324f3882f05b1799169b4c0111925927cb3cec..14f5cb55e47e263abf90c5df0eeeaae741c92dc1 100644
 --- a/submodules/ChatListUI/Sources/ChatListSearchContainerNode.swift
 +++ b/submodules/ChatListUI/Sources/ChatListSearchContainerNode.swift
 @@ -1825,7 +1825,6 @@ final class ActionSheetAnimationAndTextItemNode: ActionSheetItemNode {
@@ -580592,7 +580592,7 @@ index d0324f38..14f5cb55 100644
          self.textLabel.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - textSize.width) / 2.0), y: size.height - textSize.height - bottomInset), size: textSize)
          
 diff --git a/submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift b/submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift
-index 44368c71..c4c28dc1 100644
+index 44368c71e0cde8357f4a20a591b625ee8cbcd9fb..c4c28dc15d0d6fac33489792733bbe7124400f61 100644
 --- a/submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift
 +++ b/submodules/ChatListUI/Sources/ChatListSearchListPaneNode.swift
 @@ -1722,8 +1722,6 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
@@ -580791,7 +580791,7 @@ index 44368c71..c4c28dc1 100644
                          strongSelf.emptyResultsButtonSubtitle?.view?.isHidden = emptyResults
                      }
 diff --git a/submodules/ChatListUI/Sources/Node/ChatListEmptyInfoItem.swift b/submodules/ChatListUI/Sources/Node/ChatListEmptyInfoItem.swift
-index 06615f98..c5f811ec 100644
+index 06615f98756d2b0d44fee01c6c54e0c662c5a749..c5f811ec84c7b6bcb1b7bbd7ac68f66612505dbc 100644
 --- a/submodules/ChatListUI/Sources/Node/ChatListEmptyInfoItem.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListEmptyInfoItem.swift
 @@ -115,9 +115,9 @@ class ChatListEmptyInfoItemNode: ListViewItemNode {
@@ -580823,7 +580823,7 @@ index 06615f98..c5f811ec 100644
  }
 -
 diff --git a/submodules/ChatListUI/Sources/Node/ChatListHoleItem.swift b/submodules/ChatListUI/Sources/Node/ChatListHoleItem.swift
-index 324f4245..ccb450e6 100644
+index 324f424570577ad87bdb7932fce81b306afb9735..ccb450e69050887e61f151a4248ff117a99c08fc 100644
 --- a/submodules/ChatListUI/Sources/Node/ChatListHoleItem.swift
 +++ b/submodules/ChatListUI/Sources/Node/ChatListHoleItem.swift
 @@ -140,7 +140,6 @@ class ChatListSearchEmptyFooterItemNode: ListViewItemNode {
@@ -580887,7 +580887,7 @@ index 324f4245..ccb450e6 100644
                  self.titleNode.frame = titleFrame
                  contentY += titleLayout.0.size.height
 diff --git a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift b/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift
-index 41e7493d..ac0d2cf5 100644
+index 41e7493dff21b088c94f3750109104f873543111..ac0d2cf542b64dcddfde72a3101c8ba1445e1a56 100644
 --- a/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift
 +++ b/submodules/ChatSendMessageActionUI/Sources/ChatSendMessageContextScreen.swift
 @@ -140,7 +140,7 @@ final class ChatSendMessageContextScreenComponent: Component {
@@ -580909,7 +580909,7 @@ index 41e7493d..ac0d2cf5 100644
                          getEmojiContent: { animationCache, animationRenderer in
                              return EmojiPagerContentComponent.messageEffectsInputData(
 diff --git a/submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift b/submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift
-index d3b7db7a..f97bdda4 100644
+index d3b7db7a98f4106259a67f666edbe375379ea9c9..f97bdda477de10efc058ec3eea6fb26cadb69580 100644
 --- a/submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift
 +++ b/submodules/ContactListUI/Sources/ContactsSearchContainerNode.swift
 @@ -245,8 +245,6 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
@@ -580978,7 +580978,7 @@ index d3b7db7a..f97bdda4 100644
          }
      }
 diff --git a/submodules/DebugSettingsUI/Sources/DebugController.swift b/submodules/DebugSettingsUI/Sources/DebugController.swift
-index f9ee4065..1811353a 100644
+index f9ee4065497be38823afaadc16077b7184476799..1811353a9c422aa445d0ef12934295992f735525 100644
 --- a/submodules/DebugSettingsUI/Sources/DebugController.swift
 +++ b/submodules/DebugSettingsUI/Sources/DebugController.swift
 @@ -319,7 +319,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
@@ -581108,7 +581108,7 @@ index f9ee4065..1811353a 100644
  
                              let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled]))
 diff --git a/submodules/Display/Source/Navigation/NavigationController.swift b/submodules/Display/Source/Navigation/NavigationController.swift
-index 452418ad..bd806ef2 100644
+index 452418ad57546a2d56ebf0c311a14a5f0fe9af39..bd806ef2ca4afa34eeffeac6ddd121eadf434883 100644
 --- a/submodules/Display/Source/Navigation/NavigationController.swift
 +++ b/submodules/Display/Source/Navigation/NavigationController.swift
 @@ -223,7 +223,9 @@ open class NavigationController: UINavigationController, ContainableController,
@@ -581136,7 +581136,7 @@ index 452418ad..bd806ef2 100644
              presentingViewController.dismiss(animated: false, completion: nil)
          }
 diff --git a/submodules/Display/Source/ViewController.swift b/submodules/Display/Source/ViewController.swift
-index 413d8a6d..e05ef923 100644
+index 413d8a6de04f5a263b9e15347b9d900e16cc2803..e05ef92310e9b2afc27e9be005135b8117e37c50 100644
 --- a/submodules/Display/Source/ViewController.swift
 +++ b/submodules/Display/Source/ViewController.swift
 @@ -573,6 +573,12 @@ public protocol CustomViewControllerNavigationDataSummary: AnyObject {
@@ -581153,7 +581153,7 @@ index 413d8a6d..e05ef923 100644
              var animated = flag
              if case .standaloneModal = self.navigationPresentation {
 diff --git a/submodules/InviteLinksUI/Sources/InviteRequestsEmptyItem.swift b/submodules/InviteLinksUI/Sources/InviteRequestsEmptyItem.swift
-index e17ddb99..013f1282 100644
+index e17ddb99ee6a88bbfc705225682abcb9ddaf1afa..013f128292338ff9cf1f373050e7cdabfa35e12f 100644
 --- a/submodules/InviteLinksUI/Sources/InviteRequestsEmptyItem.swift
 +++ b/submodules/InviteLinksUI/Sources/InviteRequestsEmptyItem.swift
 @@ -5,8 +5,6 @@ import Display
@@ -581221,7 +581221,7 @@ index e17ddb99..013f1282 100644
      }
  }
 diff --git a/submodules/LegacyComponents/Sources/TGCameraInterfaceAssets.m b/submodules/LegacyComponents/Sources/TGCameraInterfaceAssets.m
-index da9fab9f..8acfd6c1 100644
+index da9fab9f9593950120b1cc4bc0554e10a5892ab0..8acfd6c1fb41b1deb5bd7a116d08874c1ea81360 100644
 --- a/submodules/LegacyComponents/Sources/TGCameraInterfaceAssets.m
 +++ b/submodules/LegacyComponents/Sources/TGCameraInterfaceAssets.m
 @@ -1,22 +1,6 @@
@@ -581263,7 +581263,7 @@ index da9fab9f..8acfd6c1 100644
  
  @end
 diff --git a/submodules/LegacyComponents/Sources/TGLocalization.m b/submodules/LegacyComponents/Sources/TGLocalization.m
-index 05dd9f6e..548cb50e 100644
+index 05dd9f6e0d9e3495b65eed3578a8ef01f9894832..548cb50e7b0e31daf03075a7b79d993897e71066 100644
 --- a/submodules/LegacyComponents/Sources/TGLocalization.m
 +++ b/submodules/LegacyComponents/Sources/TGLocalization.m
 @@ -2,6 +2,52 @@
@@ -581358,7 +581358,7 @@ index 05dd9f6e..548cb50e 100644
          
          NSString *rawCode = code;
 diff --git a/submodules/LocationUI/Sources/LocationPlaceholderNode.swift b/submodules/LocationUI/Sources/LocationPlaceholderNode.swift
-index 0caf1c7e..8485605d 100644
+index 0caf1c7e6acb2a40108abf5af0a564e1b02f1b43..8485605d2aa6dae324953db3abbc5aa849ea2032 100644
 --- a/submodules/LocationUI/Sources/LocationPlaceholderNode.swift
 +++ b/submodules/LocationUI/Sources/LocationPlaceholderNode.swift
 @@ -3,8 +3,6 @@ import UIKit
@@ -581468,7 +581468,7 @@ index 0caf1c7e..8485605d 100644
  
 -
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift b/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift
-index 3ff0fbe0..0d1de2ea 100644
+index 3ff0fbe058cecf78615fc5721546b82a30783eee..0d1de2eafe96388de705862eae7453ec162d4f10 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift
 @@ -3,8 +3,6 @@ import UIKit
@@ -581570,7 +581570,7 @@ index 3ff0fbe0..0d1de2ea 100644
  
 -
 diff --git a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift b/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
-index 67004334..5b1a5d2d 100644
+index 670043340b8aa6f8ddc30ddde00b90f0b87115e6..5b1a5d2d94fcbd82ce8c0468f5df700eebb215e8 100644
 --- a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
 +++ b/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
 @@ -212,9 +212,7 @@ private final class TwoFactorAuthSplashScreenNode: ViewControllerTracingNode {
@@ -581594,7 +581594,7 @@ index 67004334..5b1a5d2d 100644
          let buttonHeight: CGFloat = 50.0
          
 diff --git a/submodules/PaymentMethodUI/Sources/AddPaymentMethodSheetScreen.swift b/submodules/PaymentMethodUI/Sources/AddPaymentMethodSheetScreen.swift
-index f3cd2ef6..52a8526f 100644
+index f3cd2ef68538d5d34713d4ba4c71156b4faa522c..52a8526f6e15752f8c3a66b95245b6f116258f5a 100644
 --- a/submodules/PaymentMethodUI/Sources/AddPaymentMethodSheetScreen.swift
 +++ b/submodules/PaymentMethodUI/Sources/AddPaymentMethodSheetScreen.swift
 @@ -72,7 +72,7 @@ private final class AddPaymentMethodSheetContent: CombinedComponent {
@@ -581607,7 +581607,7 @@ index f3cd2ef6..52a8526f 100644
                      maximumNumberOfLines: 0
                  ),
 diff --git a/submodules/PaymentMethodUI/Sources/PaymentMethodListScreen.swift b/submodules/PaymentMethodUI/Sources/PaymentMethodListScreen.swift
-index 072d6e03..473986b6 100644
+index 072d6e0360c4eda255a671fb6c886ce9e55d83c1..473986b6b1837aef922cf69f31b1782a381578bc 100644
 --- a/submodules/PaymentMethodUI/Sources/PaymentMethodListScreen.swift
 +++ b/submodules/PaymentMethodUI/Sources/PaymentMethodListScreen.swift
 @@ -148,7 +148,7 @@ private enum InviteLinksListEntry: ItemListNodeEntry {
@@ -581619,8 +581619,153 @@ index 072d6e03..473986b6 100644
      
      entries.append(.methodsHeader("PAYMENT METHOD"))
      entries.append(.addMethod("Add Payment Method"))
+diff --git a/submodules/Postbox/Sources/NexusMessagingSnapshot.swift b/submodules/Postbox/Sources/NexusMessagingSnapshot.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..b39e2cf39e80bf4c54796aa958df686752c785fa
+--- /dev/null
++++ b/submodules/Postbox/Sources/NexusMessagingSnapshot.swift
+@@ -0,0 +1,66 @@
++import Foundation
++
++#if targetEnvironment(simulator)
++/// Read-only migration evidence from one Postbox transaction. These values are
++/// not an independent runtime codec and must not be written back as a repair.
++public struct NexusMessagingRawRow {
++    public let table: String
++    public let key: Data
++    public let integerKey: Int64?
++    public let value: Data
++
++    init(table: String, key: Data, integerKey: Int64?, value: Data) {
++        self.table = table
++        self.key = key
++        self.integerKey = integerKey
++        self.value = value
++    }
++}
++
++public enum NexusMessagingExportRecord {
++    case raw(NexusMessagingRawRow)
++    case message(Message, NexusMessagingRawRow)
++    case draft(peerId: PeerId, threadId: Int64?, row: NexusMessagingRawRow)
++    case pending(MessageId)
++}
++
++public enum NexusMessagingExportError: Error {
++    case unavailable
++    case invalidKey
++    case unreadableMessage
++    case recordTooLarge
++}
++
++/// Scans only a caller-selected table. Integer SQL keys are represented by both
++/// their exact decimal identity and the native ValueBox big-endian key bytes.
++func nexusReadOnlyRows(_ source: Table, name: String, emit: (NexusMessagingRawRow, ValueBoxKey) throws -> Void) throws {
++    var failure: Error?
++    func visit(_ key: ValueBoxKey, integerKey: Int64?, value: ReadBuffer) -> Bool {
++        guard failure == nil else { return false }
++        guard key.length <= 1_048_576, value.length <= 6 * 1024 * 1024 else {
++            failure = NexusMessagingExportError.recordTooLarge
++            return false
++        }
++        do {
++            try emit(NexusMessagingRawRow(table: name, key: Data(bytes: key.memory, count: key.length), integerKey: integerKey, value: value.makeData()), key)
++            return true
++        } catch {
++            failure = error
++            return false
++        }
++    }
++    switch source.table.keyType {
++    case .binary:
++        source.valueBox.scan(source.table, values: { key, value in
++            visit(key, integerKey: nil, value: value)
++        })
++    case .int64:
++        source.valueBox.scanInt64(source.table, values: { integer, value in
++            let key = ValueBoxKey(length: 8)
++            key.setInt64(0, value: integer)
++            return visit(key, integerKey: integer, value: value)
++        })
++    }
++    if let failure { throw failure }
++}
++#endif
+diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
+index 88bce4189eff31f723e994bc3f216b39a9e19d45..da1b34e724b68a62431c620ce536f91c2277cbce 100644
+--- a/submodules/Postbox/Sources/Postbox.swift
++++ b/submodules/Postbox/Sources/Postbox.swift
+@@ -30,6 +30,68 @@ public final class Transaction {
+         self.queue = queue
+         self.postbox = postbox
+     }
++
++    #if targetEnvironment(simulator)
++    /// Explicit QA export only. No writes, network requests, cache cleanup or
++    /// migration activation. The caller must retain raw evidence for unknown
++    /// attributes/codecs and publish its package only after source validation.
++    public func nexusReadOnlyMessagingExport(rawOnly: Bool = false, composerPreferencePrefix: Int32, emit: (NexusMessagingExportRecord) throws -> Void) throws {
++        assert(self.queue.isCurrent())
++        guard !self.disposed, let postbox = self.postbox else { throw NexusMessagingExportError.unavailable }
++        let sources: [(String, Table)] = [
++            ("peers", postbox.peerTable),
++            ("history", postbox.messageHistoryTable),
++            ("historyIndex", postbox.messageHistoryIndexTable),
++            ("media", postbox.mediaTable),
++            ("chatList", postbox.chatListTable),
++            ("chatListIndex", postbox.chatListIndexTable),
++            ("drafts", postbox.peerChatInterfaceStateTable),
++            ("threadDrafts", postbox.peerChatThreadInterfaceStateTable),
++            ("readStates", postbox.readStateTable),
++            ("historyHoles", postbox.messageHistoryHoleIndexTable),
++            ("threads", postbox.messageHistoryThreadsTable),
++            ("threadIndex", postbox.messageHistoryThreadIndexTable),
++            ("threadHoles", postbox.messageHistoryThreadHoleIndexTable),
++            ("threadPinned", postbox.messageHistoryThreadPinnedTable),
++            ("threadCombinedState", postbox.peerThreadCombinedStateTable),
++            ("unsent", postbox.messageHistoryUnsentTable),
++            ("failed", postbox.messageHistoryFailedTable),
++            ("pendingActions", postbox.pendingMessageActionsTable),
++            ("pendingActionsMetadata", postbox.pendingMessageActionsMetadataTable),
++            ("customTagIDs", postbox.messageCustomTagIdTable),
++            ("customTags", postbox.messageCustomTagTable),
++            ("customTagMappings", postbox.messageCustomTagWithTagTable)
++        ]
++        for (name, table) in sources {
++            try nexusReadOnlyRows(table, name: name, emit: { row, key in
++                try emit(.raw(row))
++                guard !rawOnly else { return }
++                if name == "history" {
++                    guard key.length == 20 else { throw NexusMessagingExportError.invalidKey }
++                    let id = MessageId(peerId: PeerId(key.getInt64(0)), namespace: key.getInt32(8), id: key.getInt32(16))
++                    guard let message = self.getMessage(id) else { throw NexusMessagingExportError.unreadableMessage }
++                    try emit(.message(message, row))
++                } else if name == "drafts" {
++                    guard key.length == 8 else { throw NexusMessagingExportError.invalidKey }
++                    try emit(.draft(peerId: PeerId(key.getInt64(0)), threadId: nil, row: row))
++                } else if name == "threadDrafts" {
++                    guard key.length == 16 else { throw NexusMessagingExportError.invalidKey }
++                    try emit(.draft(peerId: PeerId(key.getInt64(0)), threadId: key.getInt64(8), row: row))
++                }
++            })
++        }
++        try nexusReadOnlyRows(postbox.preferencesTable, name: "composerPreferences", emit: { row, key in
++            if key.length == 12 && key.getInt32(0) == composerPreferencePrefix {
++                try emit(.raw(row))
++            }
++        })
++        if !rawOnly {
++            for id in postbox.messageHistoryUnsentTable.get() {
++                try emit(.pending(id))
++            }
++        }
++    }
++    #endif
+     
+     public func keychainEntryForKey(_ key: String) -> Data? {
+         assert(self.queue.isCurrent())
 diff --git a/submodules/PremiumUI/Sources/PremiumIntroScreen.swift b/submodules/PremiumUI/Sources/PremiumIntroScreen.swift
-index d60d0ca1..348abca8 100644
+index d60d0ca1a38071b74fbec16e69038ddbc159ca26..348abca8f9f2c104990e98148795b3fce03fe63c 100644
 --- a/submodules/PremiumUI/Sources/PremiumIntroScreen.swift
 +++ b/submodules/PremiumUI/Sources/PremiumIntroScreen.swift
 @@ -1,5 +1,4 @@
@@ -581815,7 +581960,7 @@ index d60d0ca1..348abca8 100644
          super.init(component: PremiumIntroScreenComponent(
              overNavigationContainer: self.overNavigationContainer,
 diff --git a/submodules/QrCodeUI/Sources/QrCodeScanScreen.swift b/submodules/QrCodeUI/Sources/QrCodeScanScreen.swift
-index bee53f95..c2a38d47 100644
+index bee53f957d50d7a70bcf653c95d5f38ef9dd776a..c2a38d47550f835c285a16507ed29fa4b610e501 100644
 --- a/submodules/QrCodeUI/Sources/QrCodeScanScreen.swift
 +++ b/submodules/QrCodeUI/Sources/QrCodeScanScreen.swift
 @@ -126,7 +126,7 @@ public final class QrCodeScanScreen: ViewController {
@@ -581828,7 +581973,7 @@ index bee53f95..c2a38d47 100644
                      let _ = activeSessionsContext.remove(hash: session.hash).start()
                      return true
 diff --git a/submodules/SearchBarNode/Sources/SearchBarNode.swift b/submodules/SearchBarNode/Sources/SearchBarNode.swift
-index e585e4c3..dff75cc5 100644
+index e585e4c3fb16439558394f6d0cd4698a5afbba0e..dff75cc5adeb7984f4a218ef0b35ed0b219c0309 100644
 --- a/submodules/SearchBarNode/Sources/SearchBarNode.swift
 +++ b/submodules/SearchBarNode/Sources/SearchBarNode.swift
 @@ -1119,6 +1119,8 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
@@ -581857,7 +582002,7 @@ index e585e4c3..dff75cc5 100644
              guard let self else {
                  return
 diff --git a/submodules/SearchBarNode/Sources/SearchBarPlaceholderNode.swift b/submodules/SearchBarNode/Sources/SearchBarPlaceholderNode.swift
-index 31bed130..4438a60f 100644
+index 31bed130c43b3c76a7059c165d55b2268652a0fa..4438a60ff04ff84da7aab718da43af621c6dc022 100644
 --- a/submodules/SearchBarNode/Sources/SearchBarPlaceholderNode.swift
 +++ b/submodules/SearchBarNode/Sources/SearchBarPlaceholderNode.swift
 @@ -23,6 +23,14 @@ private class SearchBarPlaceholderNodeView: UIView {
@@ -581943,7 +582088,7 @@ index 31bed130..4438a60f 100644
                      let closeFrame = CGRect(origin: CGPoint(x: params.constrainedSize.width - 44.0, y: 0.0), size: CGSize(width: 44.0, height: 44.0)).offsetBy(dx: 44.0 + 40.0, dy: 0.0)
                      transition.setPosition(view: closeBackground, position: closeFrame.center)
 diff --git a/submodules/SettingsUI/Sources/Language Selection/LocalizationListController.swift b/submodules/SettingsUI/Sources/Language Selection/LocalizationListController.swift
-index 103e3af4..1c588699 100644
+index 103e3af4b73c44afb96cb50157109fe65172f884..1c5886996d6fb44eb8baea5369352fe4e7ebfb40 100644
 --- a/submodules/SettingsUI/Sources/Language Selection/LocalizationListController.swift	
 +++ b/submodules/SettingsUI/Sources/Language Selection/LocalizationListController.swift	
 @@ -25,6 +25,7 @@ public enum LocalizationListEntryTag: ItemListItemTag, Equatable {
@@ -581977,7 +582122,7 @@ index 103e3af4..1c588699 100644
          self.controllerNode.listNode.visibleContentOffsetChanged = { [weak self] offset, _ in
              if let strongSelf = self {
 diff --git a/submodules/SettingsUI/Sources/Language Selection/LocalizationListControllerNode.swift b/submodules/SettingsUI/Sources/Language Selection/LocalizationListControllerNode.swift
-index ed9aef7f..cc2e3c4e 100644
+index ed9aef7f0c36a4e84aec4b0af81c21dccfbda0eb..cc2e3c4ed111a9aac6e2240cd97f270f54900284 100644
 --- a/submodules/SettingsUI/Sources/Language Selection/LocalizationListControllerNode.swift	
 +++ b/submodules/SettingsUI/Sources/Language Selection/LocalizationListControllerNode.swift	
 @@ -2,6 +2,7 @@ import Foundation
@@ -582110,7 +582255,7 @@ index ed9aef7f..cc2e3c4e 100644
                  return
 diff --git a/submodules/SettingsUI/Sources/Language Selection/NexusBundledLocalizations.swift b/submodules/SettingsUI/Sources/Language Selection/NexusBundledLocalizations.swift
 new file mode 100644
-index 00000000..ef929ab9
+index 0000000000000000000000000000000000000000..ef929ab9073c1a05ecb823688de06b134943369f
 --- /dev/null
 +++ b/submodules/SettingsUI/Sources/Language Selection/NexusBundledLocalizations.swift	
 @@ -0,0 +1,117 @@
@@ -582232,7 +582377,7 @@ index 00000000..ef929ab9
 +    }
 +}
 diff --git a/submodules/SettingsUI/Sources/Search/SettingsSearchItem.swift b/submodules/SettingsUI/Sources/Search/SettingsSearchItem.swift
-index 8d1bd13a..0a91dd21 100644
+index 8d1bd13a1963c7ad665263e2ad014466be25a6ae..0a91dd21e994b5cdb3cbb6a744d8fe06c704a06a 100644
 --- a/submodules/SettingsUI/Sources/Search/SettingsSearchItem.swift
 +++ b/submodules/SettingsUI/Sources/Search/SettingsSearchItem.swift
 @@ -334,9 +334,11 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
@@ -582251,7 +582396,7 @@ index 8d1bd13a..0a91dd21 100644
              return self.searchQuery.get()
              |> mapToSignal { query -> Signal<(String, [SettingsSearchableItem])?, NoError> in
 diff --git a/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift b/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
-index ef18cdaa..7cf081d0 100644
+index ef18cdaa6ee4045d4868ed575517db9f512c498b..7cf081d0d22dfdf9d51a60f815cc90af5b42686b 100644
 --- a/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
 +++ b/submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
 @@ -744,31 +744,6 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
@@ -582400,7 +582545,7 @@ index ef18cdaa..7cf081d0 100644
      }
  }
 diff --git a/submodules/TabBarUI/Sources/TabBarController.swift b/submodules/TabBarUI/Sources/TabBarController.swift
-index a71c2b09..18c0af8d 100644
+index a71c2b09de7d0ea796e937435d406487295d9c2f..18c0af8d97ddd0223ceb40709f0118199927d8d8 100644
 --- a/submodules/TabBarUI/Sources/TabBarController.swift
 +++ b/submodules/TabBarUI/Sources/TabBarController.swift
 @@ -181,18 +181,14 @@ open class TabBarControllerImpl: ViewController, TabBarController {
@@ -582456,7 +582601,7 @@ index a71c2b09..18c0af8d 100644
              
              currentController.containerLayoutUpdated(updatedLayout, transition: .immediate)
 diff --git a/submodules/TelegramCallsUI/Sources/CallKitIntegration.swift b/submodules/TelegramCallsUI/Sources/CallKitIntegration.swift
-index 74dc2a80..7571c7bf 100644
+index 74dc2a809c0b7403f56ed21f1f42b5ae9eb7917d..7571c7bf7bfe427ab4f68bef830ec05ea6504318 100644
 --- a/submodules/TelegramCallsUI/Sources/CallKitIntegration.swift
 +++ b/submodules/TelegramCallsUI/Sources/CallKitIntegration.swift
 @@ -158,7 +158,7 @@ class CallKitProviderDelegate: NSObject, CXProviderDelegate {
@@ -582469,7 +582614,7 @@ index 74dc2a80..7571c7bf 100644
          providerConfiguration.supportsVideo = true
          providerConfiguration.maximumCallsPerCallGroup = 1
 diff --git a/submodules/TelegramCore/Sources/Network/Network.swift b/submodules/TelegramCore/Sources/Network/Network.swift
-index 5410e714..d1e2b67a 100644
+index 5410e714b2501d8233d4c55e091b81f263f4c384..d1e2b67af35de9a6956be6a0b5d7df7ce725116c 100644
 --- a/submodules/TelegramCore/Sources/Network/Network.swift
 +++ b/submodules/TelegramCore/Sources/Network/Network.swift
 @@ -5,6 +5,17 @@ import SwiftSignalKit
@@ -582529,7 +582674,7 @@ index 5410e714..d1e2b67a 100644
          }
          |> distinctUntilChanged
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
-index cb645478..673b6059 100644
+index cb645478125d144c8e7d9e6af2ed9008e62a820b..673b6059a4aee5064020edcd54e68ff6b8e2e216 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
 +++ b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
 @@ -11,6 +11,21 @@ public extension TelegramEngine {
@@ -582612,7 +582757,7 @@ index cb645478..673b6059 100644
              return self.account.postbox.transaction { transaction -> Void in
                  if let file = file {
 diff --git a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
-index b3a77212..207730c5 100644
+index b3a77212301ea9b5fe55984af461e5a96f25ad7e..207730c5f964f585cea6c07e403a828ef8316bf0 100644
 --- a/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
 +++ b/submodules/TelegramPresentationData/Sources/Resources/PresentationResourcesSettings.swift
 @@ -116,239 +116,158 @@ let colorPurple = UIColor(rgb: 0xAF52DE)
@@ -582993,7 +583138,7 @@ index b3a77212..207730c5 100644
 +    public static let download = renderNexusSettingsIcon(name: "Item List/Icons/Download", backgroundColors: [colorGreen])
  }
 diff --git a/submodules/TelegramUI/BUILD b/submodules/TelegramUI/BUILD
-index 5da8c15e..50ee9e8b 100644
+index 5da8c15e85019bd57dec08b22ee8518319ca5611..50ee9e8bc0200d61c7c1dd89f2256d171178b95e 100644
 --- a/submodules/TelegramUI/BUILD
 +++ b/submodules/TelegramUI/BUILD
 @@ -49,6 +49,8 @@ swift_library(
@@ -583014,7 +583159,7 @@ index 5da8c15e..50ee9e8b 100644
          "//submodules/ManagedFile:ManagedFile",
          "//submodules/FetchManagerImpl:FetchManagerImpl",
 diff --git a/submodules/TelegramUI/Components/AlertComponent/Sources/AlertActionComponent.swift b/submodules/TelegramUI/Components/AlertComponent/Sources/AlertActionComponent.swift
-index 97c171af..fdc6041b 100644
+index 97c171af9d5e571a3f812d8d854af94657aca1c9..fdc6041bfb6cc53d2c86eadaa59b3249658df92b 100644
 --- a/submodules/TelegramUI/Components/AlertComponent/Sources/AlertActionComponent.swift
 +++ b/submodules/TelegramUI/Components/AlertComponent/Sources/AlertActionComponent.swift
 @@ -64,6 +64,8 @@ final class AlertActionComponent: Component {
@@ -583078,7 +583223,7 @@ index 97c171af..fdc6041b 100644
              let attributedString = NSMutableAttributedString(string: component.title, font: component.theme.font == .bold ? boldTitleFont : titleFont, textColor: .white, paragraphAlignment: .center)
              if let range = attributedString.string.range(of: "$") {
 diff --git a/submodules/TelegramUI/Components/AlertComponent/Sources/AlertComponent.swift b/submodules/TelegramUI/Components/AlertComponent/Sources/AlertComponent.swift
-index 2cc5f0ef..02c39bd4 100644
+index 2cc5f0ef27940b1b416f9467f70dfd2a55a36cc8..02c39bd479c467f139371c7427364ec5ae06d253 100644
 --- a/submodules/TelegramUI/Components/AlertComponent/Sources/AlertComponent.swift
 +++ b/submodules/TelegramUI/Components/AlertComponent/Sources/AlertComponent.swift
 @@ -107,6 +107,8 @@ private final class AlertScreenComponent: Component {
@@ -583130,7 +583275,7 @@ index 2cc5f0ef..02c39bd4 100644
                              self.backgroundView.contentView.addSubview(itemView)
                          }
 diff --git a/submodules/TelegramUI/Components/AlertComponent/Sources/AlertContent.swift b/submodules/TelegramUI/Components/AlertComponent/Sources/AlertContent.swift
-index 231d46cb..c7b43881 100644
+index 231d46cbbe29c373756713a538ec172e26be0c22..c7b438818b744fd5bb4adf1358f5c2970317ce5f 100644
 --- a/submodules/TelegramUI/Components/AlertComponent/Sources/AlertContent.swift
 +++ b/submodules/TelegramUI/Components/AlertComponent/Sources/AlertContent.swift
 @@ -62,6 +62,9 @@ public final class AlertTitleComponent: Component {
@@ -583154,7 +583299,7 @@ index 231d46cb..c7b43881 100644
              var hasCenterAlignment = component.alignment == .center
              switch component.style {
 diff --git a/submodules/TelegramUI/Components/AttachmentFileController/Sources/AttachmentFileEmptyItem.swift b/submodules/TelegramUI/Components/AttachmentFileController/Sources/AttachmentFileEmptyItem.swift
-index 5065c353..6a67c22c 100644
+index 5065c353a9a94cdd34ea19b5273a0aa742533bd8..6a67c22c24c6948535f2ea7984fa764a05570a89 100644
 --- a/submodules/TelegramUI/Components/AttachmentFileController/Sources/AttachmentFileEmptyItem.swift
 +++ b/submodules/TelegramUI/Components/AttachmentFileController/Sources/AttachmentFileEmptyItem.swift
 @@ -5,8 +5,6 @@ import Display
@@ -583246,7 +583391,7 @@ index 5065c353..6a67c22c 100644
          transition.updateFrame(node: self.buttonNode, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left + floor((layout.size.width - buttonWidth - layout.safeInsets.left - layout.safeInsets.right) / 2.0), y: self.textNode.frame.maxY + buttonSpacing), size: CGSize(width: buttonWidth, height: buttonHeight)))
      }
 diff --git a/submodules/TelegramUI/Components/CameraScreen/Sources/PlaceholderComponent.swift b/submodules/TelegramUI/Components/CameraScreen/Sources/PlaceholderComponent.swift
-index 9d566dd9..45510899 100644
+index 9d566dd9d9801eb50034cf09ddc94fca2a0b80cd..455108995db94266a42fce985b89de11e684d396 100644
 --- a/submodules/TelegramUI/Components/CameraScreen/Sources/PlaceholderComponent.swift
 +++ b/submodules/TelegramUI/Components/CameraScreen/Sources/PlaceholderComponent.swift
 @@ -43,7 +43,6 @@ final class PlaceholderComponent: Component {
@@ -583313,7 +583458,7 @@ index 9d566dd9..45510899 100644
                  origin: CGPoint(
                      x: floorToScreenPixels((availableSize.width - titleSize.width) / 2.0),
 diff --git a/submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift b/submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift
-index 669604b1..0d34c410 100644
+index 669604b158578c062b5e6e1b7b0a4ee395e9aeb7..0d34c410ddc80a01ff9f98cf3bfe3cf0839471fe 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift
 @@ -163,6 +163,10 @@ public final class ChatEmptyNodeGreetingChatContent: ASDisplayNode, ChatEmptyNod
@@ -583447,7 +583592,7 @@ index 669604b1..0d34c410 100644
          
          let contentFrame = CGRect(origin: CGPoint(x: displayRect.minX + leftInset + floor((displayRect.width - leftInset - rightInset - contentSize.width) / 2.0), y: displayRect.minY + floor((displayRect.height - contentSize.height) / 2.0)), size: contentSize)
 diff --git a/submodules/TelegramUI/Components/Chat/ChatInlineSearchResultsListComponent/Sources/ChatInlineSearchResultsListComponent.swift b/submodules/TelegramUI/Components/Chat/ChatInlineSearchResultsListComponent/Sources/ChatInlineSearchResultsListComponent.swift
-index 79e59151..fb9524d2 100644
+index 79e59151fcc2950c4bf05ddc65c679b2a883e444..fb9524d268761d5568b77b18d8bbf6caaab028f3 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatInlineSearchResultsListComponent/Sources/ChatInlineSearchResultsListComponent.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatInlineSearchResultsListComponent/Sources/ChatInlineSearchResultsListComponent.swift
 @@ -271,7 +271,6 @@ public final class ChatInlineSearchResultsListComponent: Component {
@@ -583521,7 +583666,7 @@ index 79e59151..fb9524d2 100644
                      fadeTransition.setAlpha(view: view, alpha: 0.0, completion: { _ in
                          view.removeFromSuperview()
 diff --git a/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift b/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift
-index b32cf102..8c7c031c 100644
+index b32cf1027de83f3b097ce555bd159b2b4b2d5808..8c7c031cc3f5614fdb0fe887f98b1c41de2ca39b 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatQrCodeScreen/Sources/ChatQrCodeScreen.swift
 @@ -659,6 +659,7 @@ public final class ChatQrCodeScreenImpl: ViewController, ChatQrCodeScreen {
@@ -583642,7 +583787,7 @@ index b32cf102..8c7c031c 100644
          self.linkTextNode = ImmediateTextNode()
          self.linkTextNode.displaysAsynchronously = false
 diff --git a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
-index 826bdb40..c97f9a34 100644
+index 826bdb4098d8763d494c39dce0d7ddad1a762101..c97f9a349f163e12f3ff94b9d0d788098c7a12d6 100644
 --- a/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 +++ b/submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift
 @@ -250,12 +250,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
@@ -583793,7 +583938,7 @@ index 826bdb40..c97f9a34 100644
                  hasPremium = true
              }
 diff --git a/submodules/TelegramUI/Components/Communities/CommunityRequestsScreen/Sources/CommunityRequestsScreen.swift b/submodules/TelegramUI/Components/Communities/CommunityRequestsScreen/Sources/CommunityRequestsScreen.swift
-index d0233a93..797179af 100644
+index d0233a9319581096a21b866883047d662b509e42..797179af9bf919f57d30b5d22d793afcc3076042 100644
 --- a/submodules/TelegramUI/Components/Communities/CommunityRequestsScreen/Sources/CommunityRequestsScreen.swift
 +++ b/submodules/TelegramUI/Components/Communities/CommunityRequestsScreen/Sources/CommunityRequestsScreen.swift
 @@ -36,25 +36,13 @@ private struct PendingCommunityRequestAction {
@@ -583873,7 +584018,7 @@ index d0233a93..797179af 100644
                  size: textSize
              ))
 diff --git a/submodules/TelegramUI/Components/ContentReportScreen/Sources/ContentReportScreen.swift b/submodules/TelegramUI/Components/ContentReportScreen/Sources/ContentReportScreen.swift
-index 2672ee56..80c494f7 100644
+index 2672ee56256b708ef9c071df239c1eeed746176b..80c494f759c8a698753781abab0a7889368d1af6 100644
 --- a/submodules/TelegramUI/Components/ContentReportScreen/Sources/ContentReportScreen.swift
 +++ b/submodules/TelegramUI/Components/ContentReportScreen/Sources/ContentReportScreen.swift
 @@ -106,7 +106,6 @@ private final class SheetPageContent: CombinedComponent {
@@ -583909,7 +584054,7 @@ index 2672ee56..80c494f7 100644
                      AnyComponentWithIdentity(id: items.count, component: AnyComponent(ListMultilineTextFieldItemComponent(
                          externalState: state.textInputState,
 diff --git a/submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiPagerContentSignals.swift b/submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiPagerContentSignals.swift
-index c7b08f6f..aeb80260 100644
+index c7b08f6fa26bd411d9402d3012fb8d7f0a3e39ae..aeb802607f20866276ef361690cfaa708348fa47 100644
 --- a/submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiPagerContentSignals.swift
 +++ b/submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiPagerContentSignals.swift
 @@ -13,7 +13,9 @@ import FlatSerialization
@@ -583924,7 +584069,7 @@ index c7b08f6f..aeb80260 100644
          } else {
              hasPremium = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
 diff --git a/submodules/TelegramUI/Components/Gifts/GiftStoreScreen/Sources/GiftStoreScreen.swift b/submodules/TelegramUI/Components/Gifts/GiftStoreScreen/Sources/GiftStoreScreen.swift
-index 79e9e748..677a7a35 100644
+index 79e9e7484644606888526d9c8f1bce4d21c9400b..677a7a35e235e8624d6f378b7891ff98b585a1e6 100644
 --- a/submodules/TelegramUI/Components/Gifts/GiftStoreScreen/Sources/GiftStoreScreen.swift
 +++ b/submodules/TelegramUI/Components/Gifts/GiftStoreScreen/Sources/GiftStoreScreen.swift
 @@ -113,7 +113,6 @@ public final class GiftStoreContentComponent: Component {
@@ -583996,7 +584141,7 @@ index 79e9e748..677a7a35 100644
                      fadeTransition.setAlpha(view: view, alpha: 0.0, completion: { _ in
                          view.removeFromSuperview()
 diff --git a/submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift b/submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift
-index 2e37f87f..6f1236dd 100644
+index 2e37f87f3001ee505ca8ba046ac79642ce54a60c..6f1236ddaad311940122e1f9fc215e020e2f9ac6 100644
 --- a/submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift
 +++ b/submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift
 @@ -69,8 +69,6 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
@@ -584084,7 +584229,7 @@ index 2e37f87f..6f1236dd 100644
          switch self.currentInputMode {
          case .text:
 diff --git a/submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/MessageInputPanelComponent.swift b/submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/MessageInputPanelComponent.swift
-index 5ad64b0b..d29a2c71 100644
+index 5ad64b0bbb55db1fc77c851879424fc7ef4d57fe..d29a2c71ed3cdca45772b6252702efbc67b54354 100644
 --- a/submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/MessageInputPanelComponent.swift
 +++ b/submodules/TelegramUI/Components/MessageInputPanelComponent/Sources/MessageInputPanelComponent.swift
 @@ -298,7 +298,6 @@ public final class MessageInputPanelComponent: Component {
@@ -584218,7 +584363,7 @@ index 5ad64b0b..d29a2c71 100644
                  let disabledPlaceholder: ComponentView<Empty>
                  var disabledPlaceholderTransition = transition
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift
-index 69c09e98..82b1337f 100644
+index 69c09e989e6430791b14463e0759225a3b814946..82b1337f5b4c6e2a25e598ba22335e6695c35439 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift
 @@ -453,7 +453,7 @@ public final class PeerCopyProtectionInfoScreen: ViewControllerComponentContaine
@@ -584231,7 +584376,7 @@ index 69c09e98..82b1337f 100644
                          guard let self else {
                              return true
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
-index 09315ffb..8276a06d 100644
+index 09315ffb4d4b40a8062f8a3c8a9058e66120bd57..8276a06dd30274d0bd41af313bb37b956489cbbe 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD
 @@ -10,6 +10,7 @@ swift_library(
@@ -584243,7 +584388,7 @@ index 09315ffb..8276a06d 100644
          "//submodules/AccountUtils",
          "//submodules/ActionSheetPeerItem",
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButton.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButton.swift
-index fe4c0b06..9b34b851 100644
+index fe4c0b06a051eda78cf46b40629a47dc1881dbec..9b34b8511b5921fa51373ce1e5fdb934e7a52ebc 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButton.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButton.swift
 @@ -168,6 +168,17 @@ final class PeerInfoHeaderNavigationButton: HighlightableButtonNode {
@@ -584284,7 +584429,7 @@ index fe4c0b06..9b34b851 100644
          let textInset: CGFloat = 12.0
          
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButtonContainerNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButtonContainerNode.swift
-index 5e19348b..f1b229db 100644
+index 5e19348be0afc41837b66c1c700ab07f26fd5449..f1b229db04d0362bd9518c5282a281e268f17488 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButtonContainerNode.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNavigationButtonContainerNode.swift
 @@ -337,6 +337,15 @@ final class PeerInfoHeaderNavigationButtonContainerNode: SparseNode {
@@ -584304,7 +584449,7 @@ index 5e19348b..f1b229db 100644
          self.updateBackgroundColors(transition: ComponentTransition(transition))
      }
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
-index c5f58f4b..c3604983 100644
+index c5f58f4bb56ab1413da157b7c5aab6f04c1f0a8c..c36049837eeaee6c7f7bcb4ea87b484e01299afc 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift
 @@ -3,6 +3,7 @@ import UIKit
@@ -584556,7 +584701,7 @@ index c5f58f4b..c3604983 100644
      var result: [(AnyHashable, [PeerInfoScreenItem])] = []
      for section in Section.allCases {
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
-index e1c98a1a..55e03d53 100644
+index e1c98a1ac32d61961402313f71a3ebdbfa1eddce..55e03d53fa15a2bf45993596c1908c919b4285d1 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/GiftsListView.swift
 @@ -44,7 +44,6 @@ final class GiftsListView: UIView {
@@ -584629,7 +584774,7 @@ index e1c98a1a..55e03d53 100644
                  fadeTransition.setAlpha(view: view, alpha: 0.0, completion: { _ in
                      self.emptyResultsClippingView.isHidden = true
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoStoryPaneNode.swift b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoStoryPaneNode.swift
-index 921303fe..8b1763d4 100644
+index 921303febf3fb7d4303feb204d11722552686d73..8b1763d479b258793adffb58d464470b6e2aa0f9 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoStoryPaneNode.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PeerInfoVisualMediaPaneNode/Sources/PeerInfoStoryPaneNode.swift
 @@ -4576,7 +4576,7 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
@@ -584642,7 +584787,7 @@ index 921303fe..8b1763d4 100644
                          text: isArchived ? presentationData.strings.StoryList_ArchivedEmptyState_Text : presentationData.strings.StoryList_SavedEmptyPosts_Text,
                          actionTitle: (isArchived || !self.canManageStories) ? nil : presentationData.strings.StoryList_SavedAddAction,
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PostSuggestionsSettingsScreen/Sources/PostSuggestionsSettingsScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PostSuggestionsSettingsScreen/Sources/PostSuggestionsSettingsScreen.swift
-index dcd3c16d..beef1bd9 100644
+index dcd3c16db3d4b8eeae34a7a6cf9d6609ddd03191..beef1bd9bc8612b35f0009cb3805daeba0deb189 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PostSuggestionsSettingsScreen/Sources/PostSuggestionsSettingsScreen.swift
 +++ b/submodules/TelegramUI/Components/PeerInfo/PostSuggestionsSettingsScreen/Sources/PostSuggestionsSettingsScreen.swift
 @@ -319,26 +319,7 @@ final class PostSuggestionsSettingsScreenComponent: Component {
@@ -584674,7 +584819,7 @@ index dcd3c16d..beef1bd9 100644
              let subtitleString = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.ChannelMessages_Info, attributes: MarkdownAttributes(
                  body: MarkdownAttributeSet(font: Font.regular(15.0), textColor: environment.theme.list.freeTextColor),
 diff --git a/submodules/TelegramUI/Components/PeerReportScreen/Sources/ReportPeerHeaderActionSheetItem.swift b/submodules/TelegramUI/Components/PeerReportScreen/Sources/ReportPeerHeaderActionSheetItem.swift
-index fa1e4679..a4415d56 100644
+index fa1e467967a2c8c1dab08ab22736e4f42ef6eae9..a4415d5601be0bc8256611189b863f1c22abce30 100644
 --- a/submodules/TelegramUI/Components/PeerReportScreen/Sources/ReportPeerHeaderActionSheetItem.swift
 +++ b/submodules/TelegramUI/Components/PeerReportScreen/Sources/ReportPeerHeaderActionSheetItem.swift
 @@ -5,8 +5,6 @@ import TelegramCore
@@ -584733,7 +584878,7 @@ index fa1e4679..a4415d56 100644
                 
          self.updateInternalLayout(size, constrainedSize: constrainedSize)
 diff --git a/submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionControllerNode.swift b/submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionControllerNode.swift
-index c0f9b662..e87e9955 100644
+index c0f9b662b71881bd7b2aabac2e50661fc98bf8e0..e87e9955d3d777225b620ec581ebb704b2a5b1b1 100644
 --- a/submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionControllerNode.swift
 +++ b/submodules/TelegramUI/Components/PeerSelectionController/Sources/PeerSelectionControllerNode.swift
 @@ -57,8 +57,6 @@ final class PeerSelectionControllerNode: ASDisplayNode {
@@ -584810,7 +584955,7 @@ index c0f9b662..e87e9955 100644
                  let requirements = NSMutableAttributedString(string: self.presentationData.strings.RequestPeer_Requirements + "\n", font: Font.semibold(13.0), textColor: self.presentationData.theme.list.itemSecondaryTextColor)
                  requirements.append(NSAttributedString(string: requirementsText, font: Font.regular(13.0), textColor: self.presentationData.theme.list.itemSecondaryTextColor))
 diff --git a/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift b/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
-index b486eb29..8d5bbfbf 100644
+index b486eb29a384ebcf64f92c4fe7a6eef327c8de8c..8d5bbfbffdb67f6e8d9aad2fc1d5aa6d1a957816 100644
 --- a/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
 +++ b/submodules/TelegramUI/Components/RichTextAttachmentScreen/Sources/RichTextAttachmentScreen.swift
 @@ -434,7 +434,7 @@ final class RichTextAttachmentScreenComponent: Component {
@@ -585051,7 +585196,7 @@ index b486eb29..8d5bbfbf 100644
                  if actionBarView.superview == nil {
                      self.addSubview(actionBarView)
 diff --git a/submodules/TelegramUI/Components/Settings/AccountFreezeInfoScreen/Sources/AccountFreezeInfoScreen.swift b/submodules/TelegramUI/Components/Settings/AccountFreezeInfoScreen/Sources/AccountFreezeInfoScreen.swift
-index 34fdb7f4..917085da 100644
+index 34fdb7f49558632dffee93d53871b6a3a62d94dc..917085da5762cdb3154a142f9c15398dabe4ac27 100644
 --- a/submodules/TelegramUI/Components/Settings/AccountFreezeInfoScreen/Sources/AccountFreezeInfoScreen.swift
 +++ b/submodules/TelegramUI/Components/Settings/AccountFreezeInfoScreen/Sources/AccountFreezeInfoScreen.swift
 @@ -67,7 +67,6 @@ private final class SheetContent: CombinedComponent {
@@ -585087,7 +585232,7 @@ index 34fdb7f4..917085da 100644
                  component: BalancedTextComponent(
                      text: .plain(NSAttributedString(string: strings.FrozenAccount_Title, font: titleFont, textColor: textColor)),
 diff --git a/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/CountriesMultiselectionScreen.swift b/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/CountriesMultiselectionScreen.swift
-index 20f40edb..15f073d9 100644
+index 20f40edbe2381bef55a350194cedf77bd983e833..15f073d90736bbad5df0255a53d3b90eee5d5b1b 100644
 --- a/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/CountriesMultiselectionScreen.swift
 +++ b/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/CountriesMultiselectionScreen.swift
 @@ -137,7 +137,6 @@ final class CountriesMultiselectionScreenComponent: Component {
@@ -585161,7 +585306,7 @@ index 20f40edb..15f073d9 100644
                      fadeTransition.setAlpha(view: view, alpha: 0.0, completion: { _ in
                          view.removeFromSuperview()
 diff --git a/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/ShareWithPeersScreen.swift b/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/ShareWithPeersScreen.swift
-index 848ae4f3..9e3df841 100644
+index 848ae4f389bb3dfd0a800761c4d0c8d580f60d0d..9e3df84114ab5fa4c8b19f82a653fee3d011a001 100644
 --- a/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/ShareWithPeersScreen.swift
 +++ b/submodules/TelegramUI/Components/ShareWithPeersScreen/Sources/ShareWithPeersScreen.swift
 @@ -317,7 +317,6 @@ final class ShareWithPeersScreenComponent: Component {
@@ -585235,7 +585380,7 @@ index 848ae4f3..9e3df841 100644
                      fadeTransition.setAlpha(view: view, alpha: 0.0, completion: { _ in
                          view.removeFromSuperview()
 diff --git a/submodules/TelegramUI/Components/StorageUsageScreen/Sources/StorageUsageScreen.swift b/submodules/TelegramUI/Components/StorageUsageScreen/Sources/StorageUsageScreen.swift
-index 1ef40fde..2a1d2476 100644
+index 1ef40fde80cfb23929b365e195b3cc1e7ee880e8..2a1d2476c1a31c1f581d744c7cfb8ceb165ca869 100644
 --- a/submodules/TelegramUI/Components/StorageUsageScreen/Sources/StorageUsageScreen.swift
 +++ b/submodules/TelegramUI/Components/StorageUsageScreen/Sources/StorageUsageScreen.swift
 @@ -3560,7 +3560,6 @@ private class StorageUsageClearProgressOverlayNode: ASDisplayNode {
@@ -585310,7 +585455,7 @@ index 1ef40fde..2a1d2476 100644
          self.descriptionTextNode.frame = descriptionTextFrame
      }
 diff --git a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetViewListComponent.swift b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetViewListComponent.swift
-index 7eb69708..b54a65b3 100644
+index 7eb6970858e6f03b9061ea0a9cb1de01e0595604..b54a65b364d47aa2b298bbc85eb2b16e7afa46e0 100644
 --- a/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetViewListComponent.swift
 +++ b/submodules/TelegramUI/Components/Stories/StoryContainerScreen/Sources/StoryItemSetViewListComponent.swift
 @@ -276,7 +276,6 @@ public final class StoryItemSetViewListComponent: Component {
@@ -585426,7 +585571,7 @@ index 7eb69708..b54a65b3 100644
                      self.emptyText = nil
                      emptyText.view?.removeFromSuperview()
 diff --git a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
-index d2ad61f9..9052a6a0 100644
+index d2ad61f9a699c00001092bc301483e84d3ac701b..9052a6a0b8fe8a1cc1c1e3cbed6d99eba106eb8c 100644
 --- a/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 +++ b/submodules/TelegramUI/Components/TabBarComponent/Sources/TabBarComponent.swift
 @@ -15,6 +15,40 @@ import AppBundle
@@ -585813,7 +585958,7 @@ wstA>n{P*XNo`TO12+W55?g#iR&KJun9<!SyGMY&KQBEiV0RxJQ>zvm8KXz?qdH?_b
 
 diff --git a/submodules/TelegramUI/Images.xcassets/NexusPreviewAvatar.imageset/Contents.json b/submodules/TelegramUI/Images.xcassets/NexusPreviewAvatar.imageset/Contents.json
 new file mode 100644
-index 00000000..3f3a02b6
+index 0000000000000000000000000000000000000000..3f3a02b6ba68b768ee7fb0cd67e683ae2e3cd098
 --- /dev/null
 +++ b/submodules/TelegramUI/Images.xcassets/NexusPreviewAvatar.imageset/Contents.json
 @@ -0,0 +1,12 @@
@@ -586280,7 +586425,7 @@ HcmV?d00001
 
 diff --git a/submodules/TelegramUI/Images.xcassets/Share/NexusQrIcon.imageset/Contents.json b/submodules/TelegramUI/Images.xcassets/Share/NexusQrIcon.imageset/Contents.json
 new file mode 100644
-index 00000000..644430c2
+index 0000000000000000000000000000000000000000..644430c222af466248d79a0ba9675a6601070d5c
 --- /dev/null
 +++ b/submodules/TelegramUI/Images.xcassets/Share/NexusQrIcon.imageset/Contents.json
 @@ -0,0 +1,12 @@
@@ -586298,7 +586443,7 @@ index 00000000..644430c2
 +}
 diff --git a/submodules/TelegramUI/Images.xcassets/Share/NexusQrIcon.imageset/nexus-qr-n.pdf b/submodules/TelegramUI/Images.xcassets/Share/NexusQrIcon.imageset/nexus-qr-n.pdf
 new file mode 100644
-index 00000000..3b183170
+index 0000000000000000000000000000000000000000..3b183170cda5ce53e659fc9cf07c143911209edd
 --- /dev/null
 +++ b/submodules/TelegramUI/Images.xcassets/Share/NexusQrIcon.imageset/nexus-qr-n.pdf
 @@ -0,0 +1,68 @@
@@ -588842,7 +588987,7 @@ lKzx*O&{i^s1iyK7oky?HdvUU%`?g<({|~pD>r~|z0sv;tB=rCQ
 
 diff --git a/submodules/TelegramUI/Resources/Animations/NexusFeedTab.json b/submodules/TelegramUI/Resources/Animations/NexusFeedTab.json
 new file mode 100644
-index 00000000..8e2153af
+index 0000000000000000000000000000000000000000..8e2153aff4c8beb8396330f816479c18a7fa39d7
 --- /dev/null
 +++ b/submodules/TelegramUI/Resources/Animations/NexusFeedTab.json
 @@ -0,0 +1 @@
@@ -590818,7 +590963,7 @@ z9o+CK^6R|LdK{xej>R~2!uJ#$ClGytX7g8YAv<{S(3#K}L%<PUB*y?7-0Zv)u|>BN
 uzM&^hnvNZAY(^3*Bu=&O8gm!j{}@SqjhrpHnLb&87DRsnmFuNnoc{wVHwS3|
 
 diff --git a/submodules/TelegramUI/Sources/AccountContext.swift b/submodules/TelegramUI/Sources/AccountContext.swift
-index 4d971fd3..43e4a365 100644
+index 4d971fd333f485619cd59108c0c41b467a6d3834..43e4a3653294db931b6fd2409f46444b0ce79ffb 100644
 --- a/submodules/TelegramUI/Sources/AccountContext.swift
 +++ b/submodules/TelegramUI/Sources/AccountContext.swift
 @@ -299,7 +299,24 @@ public final class AccountContextImpl: AccountContext {
@@ -590848,7 +590993,7 @@ index 4d971fd3..43e4a365 100644
              self.tonContext = self.engine.payments.peerTonContext()
              self.giftAuctionsManager = GiftAuctionsManager(account: account)
 diff --git a/submodules/TelegramUI/Sources/AppDelegate.swift b/submodules/TelegramUI/Sources/AppDelegate.swift
-index b1ea96b8..72564d31 100644
+index b1ea96b8da71d9c49d1d3afdd3e424e2edf89844..72564d318a0397592f665c97dfeadf436d18c108 100644
 --- a/submodules/TelegramUI/Sources/AppDelegate.swift
 +++ b/submodules/TelegramUI/Sources/AppDelegate.swift
 @@ -1,4 +1,5 @@
@@ -591195,7 +591340,7 @@ index b1ea96b8..72564d31 100644
          guard let buildConfig = self.buildConfig else {
              return
 diff --git a/submodules/TelegramUI/Sources/ApplicationContext.swift b/submodules/TelegramUI/Sources/ApplicationContext.swift
-index db742a0b..db6c041e 100644
+index db742a0b15debbf6e6654ed80d92f55b1bea14d4..db6c041ef647a8ceda6e14814d42603c96c9b5d2 100644
 --- a/submodules/TelegramUI/Sources/ApplicationContext.swift
 +++ b/submodules/TelegramUI/Sources/ApplicationContext.swift
 @@ -775,7 +775,28 @@ final class AuthorizedApplicationContext {
@@ -591229,7 +591374,7 @@ index db742a0b..db6c041e 100644
          |> mapToSignal { preferences -> Signal<[DeviceContactNormalizedPhoneNumber: ImportableDeviceContactData], NoError> in
              let settings: ContactsSettings = preferences?.get(ContactsSettings.self) ?? .defaultSettings
 diff --git a/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift b/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift
-index 4669b24c..9cd82c67 100644
+index 4669b24c8aeb2e7b98ebeea4244f6b84264fb3da..9cd82c6758d7a70c488152dbc751201c50cd2130 100644
 --- a/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift
 +++ b/submodules/TelegramUI/Sources/Chat/ChatMessageActionOptions.swift
 @@ -47,7 +47,7 @@ private func maybePresentForwardRichTextPremiumToast(selfController: ChatControl
@@ -591242,7 +591387,7 @@ index 4669b24c..9cd82c67 100644
                  timeout: 5.0,
                  linkAction: { [weak selfController, weak contextController] _ in
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 23695c21..b3990f7e 100644
+index 23695c21df0f7dc229f888fc1f56d40482588c0a..b3990f7e953aeb4fb9c137109cda5e70297062ef 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
 @@ -4881,7 +4881,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
@@ -591271,7 +591416,7 @@ index 23695c21..b3990f7e 100644
          if allowInlineWebpageResolution, let message, let webpage = message.media.first(where: { $0 is TelegramMediaWebpage }) as? TelegramMediaWebpage, case let .Loaded(content) = webpage.content, content.url == url {
              if content.instantPage != nil {
 diff --git a/submodules/TelegramUI/Sources/ChatControllerNode.swift b/submodules/TelegramUI/Sources/ChatControllerNode.swift
-index 83c19884..ce2edeb2 100644
+index 83c19884c8d1643e2083d353e18fb924e2630418..ce2edeb28266832af1c89575d2214e0869969bb9 100644
 --- a/submodules/TelegramUI/Sources/ChatControllerNode.swift
 +++ b/submodules/TelegramUI/Sources/ChatControllerNode.swift
 @@ -943,10 +943,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
@@ -591312,7 +591457,7 @@ index 83c19884..ce2edeb2 100644
                                  firstLockedPremiumEmoji = file
                              }
 diff --git a/submodules/TelegramUI/Sources/ChatInterfaceStateInputPanels.swift b/submodules/TelegramUI/Sources/ChatInterfaceStateInputPanels.swift
-index 64a34729..94f5e971 100644
+index 64a34729ab1b0944cb107935cf6d0f72ae481623..94f5e971e96ca2f456e436fded656f5f04b72529 100644
 --- a/submodules/TelegramUI/Sources/ChatInterfaceStateInputPanels.swift
 +++ b/submodules/TelegramUI/Sources/ChatInterfaceStateInputPanels.swift
 @@ -503,10 +503,6 @@ func inputPanelForChatPresentationIntefaceState(_ chatPresentationInterfaceState
@@ -591327,7 +591472,7 @@ index 64a34729..94f5e971 100644
                  panel.textInputContextPanel = textInputContextPanel
                  panel.chatControllerInteraction = chatControllerInteraction
 diff --git a/submodules/TelegramUI/Sources/ComposeController.swift b/submodules/TelegramUI/Sources/ComposeController.swift
-index 5cfef2a4..40ecc7f5 100644
+index 5cfef2a4fd39016cae2ad5d379697d181c4850fb..40ecc7f55000f9b3adc2b2c02a00a6f8e98f9a4e 100644
 --- a/submodules/TelegramUI/Sources/ComposeController.swift
 +++ b/submodules/TelegramUI/Sources/ComposeController.swift
 @@ -234,7 +234,7 @@ public class ComposeControllerImpl: ViewController, ComposeController {
@@ -591341,7 +591486,7 @@ index 5cfef2a4..40ecc7f5 100644
                          (strongSelf.navigationController as? NavigationController)?.replaceTopController(createChannelController(context: strongSelf.context), animated: true)
 diff --git a/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift b/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift
 new file mode 100644
-index 00000000..9f6c5e9a
+index 0000000000000000000000000000000000000000..9f6c5e9ac950a98e136053296852eb4c684c6a2f
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusFeedLocalForward.swift
 @@ -0,0 +1,117 @@
@@ -591464,7 +591609,7 @@ index 00000000..9f6c5e9a
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusFeedShareDraftText.swift b/submodules/TelegramUI/Sources/NexusFeedShareDraftText.swift
 new file mode 100644
-index 00000000..84dda034
+index 0000000000000000000000000000000000000000..84dda034eb0b5e4145bfba9ef34906828b9836ca
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusFeedShareDraftText.swift
 @@ -0,0 +1,16 @@
@@ -591486,7 +591631,7 @@ index 00000000..84dda034
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusHostController.swift b/submodules/TelegramUI/Sources/NexusHostController.swift
 new file mode 100644
-index 00000000..8cd5d8cc
+index 0000000000000000000000000000000000000000..8cd5d8cc38049130aa5dbbd8fdf8093fcec0dcdd
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusHostController.swift
 @@ -0,0 +1,151 @@
@@ -591641,8 +591786,606 @@ index 00000000..8cd5d8cc
 +        self.searchAction?(false)
 +    }
 +}
+diff --git a/submodules/TelegramUI/Sources/NexusMessagingExporter.swift b/submodules/TelegramUI/Sources/NexusMessagingExporter.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..fc5b6ad06d133062dbf3e92c0fd14894642ca834
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/NexusMessagingExporter.swift
+@@ -0,0 +1,592 @@
++import Foundation
++import Postbox
++import TelegramCore
++import SwiftSignalKit
++import ChatInterfaceState
++import AccountContext
++
++#if DEBUG && targetEnvironment(simulator)
++import CryptoKit
++import Darwin
++
++private enum NexusExportFailure: Error {
++    case invalidSource, invalidRecord, sourceChanged, unsafePath, limitExceeded, io
++}
++
++// JSONEncoder cannot encode native RawObjectData: its encode(to:) traps.
++// This projection boundary intercepts that explicit wrapper at every level,
++// retaining type identity and bytes rather than calling its implementation.
++private final class NexusProjectionNode {
++    var scalar: Any = NSNull()
++    var object: [String: NexusProjectionNode]?
++    var array: [NexusProjectionNode]?
++    var resolved: Any {
++        if let object { return object.mapValues { $0.resolved } }
++        if let array { return array.map { $0.resolved } }
++        return scalar
++    }
++    static func capture<T: Encodable>(_ value: T, path: [CodingKey]) throws -> NexusProjectionNode {
++        let node = NexusProjectionNode()
++        if let raw = value as? AdaptedPostboxEncoder.RawObjectData {
++            node.scalar = ["nativeTypeHash": raw.typeHash, "nativeRawBase64": raw.data.base64EncodedString()] as [String: Any]
++        } else if let bytes = value as? Data {
++            node.scalar = bytes.base64EncodedString()
++        } else {
++            try value.encode(to: NexusProjectionEncoder(node: node, codingPath: path))
++        }
++        return node
++    }
++}
++private struct NexusProjectionKey: CodingKey {
++    let stringValue: String
++    let intValue: Int?
++    init(stringValue: String) { self.stringValue = stringValue; self.intValue = nil }
++    init(intValue: Int) { self.stringValue = String(intValue); self.intValue = intValue }
++}
++private final class NexusProjectionEncoder: Encoder {
++    let node: NexusProjectionNode
++    let codingPath: [CodingKey]
++    var userInfo: [CodingUserInfoKey: Any] = [:]
++    init(node: NexusProjectionNode, codingPath: [CodingKey]) { self.node = node; self.codingPath = codingPath }
++    func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
++        if node.object == nil { node.object = [:] }
++        return KeyedEncodingContainer(NexusProjectionKeyed<Key>(encoder: self))
++    }
++    func unkeyedContainer() -> UnkeyedEncodingContainer {
++        if node.array == nil { node.array = [] }
++        return NexusProjectionArray(encoder: self)
++    }
++    func singleValueContainer() -> SingleValueEncodingContainer { NexusProjectionSingle(encoder: self) }
++    func keyedChild(_ key: CodingKey) -> NexusProjectionEncoder {
++        let child = NexusProjectionNode()
++        node.object![key.stringValue] = child
++        return NexusProjectionEncoder(node: child, codingPath: codingPath + [key])
++    }
++    func arrayChild() -> NexusProjectionEncoder {
++        let child = NexusProjectionNode()
++        let key = NexusProjectionKey(intValue: node.array!.count)
++        node.array!.append(child)
++        return NexusProjectionEncoder(node: child, codingPath: codingPath + [key])
++    }
++}
++private struct NexusProjectionKeyed<Key: CodingKey>: KeyedEncodingContainerProtocol {
++    let encoder: NexusProjectionEncoder
++    var codingPath: [CodingKey] { encoder.codingPath }
++    mutating func encodeNil(forKey key: Key) throws { encoder.node.object![key.stringValue] = NexusProjectionNode() }
++    mutating func encode<T: Encodable>(_ value: T, forKey key: Key) throws {
++        encoder.node.object![key.stringValue] = try NexusProjectionNode.capture(value, path: codingPath + [key])
++    }
++    mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
++        encoder.keyedChild(key).container(keyedBy: type)
++    }
++    mutating func nestedUnkeyedContainer(forKey key: Key) -> UnkeyedEncodingContainer { encoder.keyedChild(key).unkeyedContainer() }
++    mutating func superEncoder() -> Encoder { encoder.keyedChild(NexusProjectionKey(stringValue: "super")) }
++    mutating func superEncoder(forKey key: Key) -> Encoder { encoder.keyedChild(key) }
++}
++private struct NexusProjectionArray: UnkeyedEncodingContainer {
++    let encoder: NexusProjectionEncoder
++    var codingPath: [CodingKey] { encoder.codingPath }
++    var count: Int { encoder.node.array!.count }
++    mutating func encodeNil() throws { encoder.node.array!.append(NexusProjectionNode()) }
++    mutating func encode<T: Encodable>(_ value: T) throws {
++        encoder.node.array!.append(try NexusProjectionNode.capture(value, path: codingPath + [NexusProjectionKey(intValue: count)]))
++    }
++    mutating func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> { encoder.arrayChild().container(keyedBy: type) }
++    mutating func nestedUnkeyedContainer() -> UnkeyedEncodingContainer { encoder.arrayChild().unkeyedContainer() }
++    mutating func superEncoder() -> Encoder { encoder.arrayChild() }
++}
++private struct NexusProjectionSingle: SingleValueEncodingContainer {
++    let encoder: NexusProjectionEncoder
++    var codingPath: [CodingKey] { encoder.codingPath }
++    mutating func encodeNil() throws { encoder.node.scalar = NSNull() }
++    mutating func encode<T: Encodable>(_ value: T) throws {
++        let node = try NexusProjectionNode.capture(value, path: codingPath)
++        encoder.node.scalar = node.scalar
++        encoder.node.object = node.object
++        encoder.node.array = node.array
++    }
++    mutating func encode(_ value: Bool) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: String) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: Double) throws { guard value.isFinite else { throw NexusExportFailure.invalidRecord }; encoder.node.scalar = value }
++    mutating func encode(_ value: Float) throws { guard value.isFinite else { throw NexusExportFailure.invalidRecord }; encoder.node.scalar = value }
++    mutating func encode(_ value: Int) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: Int8) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: Int16) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: Int32) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: Int64) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: UInt) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: UInt8) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: UInt16) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: UInt32) throws { encoder.node.scalar = value }
++    mutating func encode(_ value: UInt64) throws { encoder.node.scalar = value }
++}
++private func nexusJSON<T: Encodable>(_ value: T) throws -> Any {
++    try NexusProjectionNode.capture(value, path: []).resolved
++}
++private func nexusVerifyProjectionEncoder() throws {
++    struct Probe: Encodable {
++        enum Key: String, CodingKey { case keyed, unkeyed, bytes, minimum, maximum, absent, nested, optional, missing }
++        let raw = AdaptedPostboxEncoder.RawObjectData(typeHash: -17, data: Data([0, 255]))
++        func encode(to encoder: Encoder) throws {
++            var keyed = encoder.container(keyedBy: Key.self)
++            try keyed.encode(raw, forKey: .keyed)
++            try keyed.encode(Data([1, 2, 3]), forKey: .bytes)
++            try keyed.encode(Int64.min, forKey: .minimum)
++            try keyed.encode(UInt64.max, forKey: .maximum)
++            try keyed.encodeNil(forKey: .absent)
++            try keyed.encode(Optional.some(raw), forKey: .optional)
++            try keyed.encode(Optional<AdaptedPostboxEncoder.RawObjectData>.none, forKey: .missing)
++            var array = keyed.nestedUnkeyedContainer(forKey: .unkeyed)
++            try array.encode(raw)
++            try array.encodeNil()
++            var nested = array.nestedContainer(keyedBy: Key.self)
++            try nested.encode([raw], forKey: .nested)
++        }
++    }
++    let value = try nexusJSON(Probe())
++    let bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
++    let decoded = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
++    guard let decoded, let keyed = decoded["keyed"] as? [String: Any],
++          keyed["nativeRawBase64"] as? String == "AP8=",
++          (keyed["nativeTypeHash"] as? NSNumber)?.int32Value == -17,
++          decoded["bytes"] as? String == "AQID",
++          (decoded["minimum"] as? NSNumber)?.stringValue == String(Int64.min),
++          (decoded["maximum"] as? NSNumber)?.stringValue == String(UInt64.max),
++          decoded["absent"] is NSNull,
++          (decoded["optional"] as? [String: Any])?["nativeRawBase64"] as? String == "AP8=",
++          decoded["missing"] is NSNull,
++          let array = decoded["unkeyed"] as? [Any], array.count == 3,
++          (array[0] as? [String: Any])?["nativeRawBase64"] as? String == "AP8=",
++          array[1] is NSNull,
++          let nested = array[2] as? [String: Any],
++          let nestedArray = nested["nested"] as? [[String: Any]],
++          nestedArray.first?["nativeRawBase64"] as? String == "AP8=" else { throw NexusExportFailure.invalidRecord }
++}
++private func nexusOptional<T: Encodable>(_ value: T?) throws -> Any {
++    if let value { return try nexusJSON(value) }
++    return NSNull()
++}
++private func nexusPeerKey(_ id: PeerId) -> String { "peer:\(id.toInt64())" }
++private func nexusMessageKey(_ id: MessageId) -> String { "message:\(id.peerId.toInt64()):\(id.namespace):\(id.id)" }
++private func nexusPosition(_ value: ChatInputPosition) -> [String: Any] {
++    ["path": value.path.map { ["blockIndex": $0.blockIndex, "slot": $0.slot] }, "offset": value.offset]
++}
++private func nexusRaw(_ row: NexusMessagingRawRow) -> [String: Any] {
++    var result: [String: Any] = ["table": row.table, "keyBase64": row.key.base64EncodedString(), "valueBase64": row.value.base64EncodedString()]
++    if let key = row.integerKey { result["integerKey"] = String(key) }
++    return result
++}
++private func nexusNativeObject(_ value: PostboxCoding) -> [String: Any] {
++    let encoder = PostboxEncoder()
++    encoder.encodeRootObject(value)
++    return ["type": String(describing: type(of: value)), "rawBase64": encoder.memoryBuffer().makeData().base64EncodedString(), "encoding": "native-reencoded-projection"]
++}
++
++private final class NexusExportStream {
++    let kind: String
++    let path: String
++    private let handle: FileHandle
++    private var digest = SHA256()
++    private var count: UInt64 = 0
++    private var size: UInt64 = 0
++    private var closed = false
++
++    init(kind: String, directory: URL) throws {
++        self.kind = kind
++        self.path = kind + ".ndjson"
++        let fd = Darwin.open(directory.appendingPathComponent(self.path).path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
++        guard fd >= 0 else { throw NexusExportFailure.io }
++        self.handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
++    }
++    deinit { try? self.handle.close() }
++    func append(_ object: [String: Any]) throws {
++        var bytes = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
++        guard bytes.count <= 8 * 1024 * 1024 else { throw NexusExportFailure.limitExceeded }
++        bytes.append(0x0a)
++        try self.handle.write(contentsOf: bytes)
++        self.digest.update(data: bytes)
++        self.count += 1
++        self.size += UInt64(bytes.count)
++    }
++    func finish() throws -> [String: Any] {
++        guard !closed else { throw NexusExportFailure.io }
++        try handle.synchronize()
++        try handle.close()
++        closed = true
++        return ["kind": kind, "path": path, "sha256": digest.finalize().map { String(format: "%02x", $0) }.joined(), "bytes": size, "records": count]
++    }
++}
++
++/// Only the persisted source is decoded here. The immutable original row is
++/// retained even when native Codable silently ignores fields it does not know.
++private struct NexusStoredComposer: Decodable {
++    let synchronizeableInputState: SynchronizeableChatInputState?
++    let historyScrollMessageIndex: MessageIndex?
++    let mediaDraftState: MediaDraftState?
++    let opaqueData: Data?
++}
++
++private final class NexusMessagingExport {
++    let identifier: UUID
++    let accountID: String
++    let actorID: String
++    let parent: URL
++    let stage: URL
++    let destination: URL
++    private let mediaRoot: URL
++    private let capturedAt: Int64
++    private var streams: [String: NexusExportStream] = [:]
++    private var fingerprint = SHA256()
++    private var expectedFingerprint: String?
++    private var requestedResources = Set<String>()
++    private var mediaFiles: [[String: Any]] = []
++    private var mediaHashes = Set<String>()
++    private var sourceMedia: [String: String] = [:]
++    private var opaqueMediaTypes = Set<String>()
++    private var issues: [[String: String]] = []
++    private var published = false
++
++    init(account: Account, recordId: AccountRecordId, identifier: UUID) throws {
++        try nexusVerifyProjectionEncoder()
++        self.identifier = identifier
++        self.accountID = "native-account:\(recordId.int64)"
++        self.actorID = nexusPeerKey(account.peerId)
++        self.capturedAt = Int64(Date().timeIntervalSince1970 * 1000)
++        self.mediaRoot = URL(fileURLWithPath: account.postbox.mediaBox.basePath, isDirectory: true)
++        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
++        self.parent = support.appendingPathComponent("nexus-migration-exports", isDirectory: true)
++        self.stage = parent.appendingPathComponent(".partial-" + identifier.uuidString.lowercased(), isDirectory: true)
++        self.destination = parent.appendingPathComponent(identifier.uuidString.lowercased(), isDirectory: true)
++        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
++        guard !FileManager.default.fileExists(atPath: stage.path), !FileManager.default.fileExists(atPath: destination.path) else { throw NexusExportFailure.unsafePath }
++        try Self.validateDirectory(parent)
++        try Self.validateDirectory(mediaRoot)
++        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
++        try FileManager.default.createDirectory(at: stage.appendingPathComponent("media"), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
++        for kind in ["messages", "drafts", "pending", "rawTables", "resources"] {
++            streams[kind] = try NexusExportStream(kind: kind, directory: stage)
++        }
++    }
++    deinit {
++        if !published { try? FileManager.default.removeItem(at: stage) }
++    }
++    private static func validateDirectory(_ url: URL) throws {
++        var info = stat()
++        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { throw NexusExportFailure.unsafePath }
++    }
++    private static func update(_ digest: inout SHA256, row: NexusMessagingRawRow) {
++        for part in [Data(row.table.utf8), row.key, row.value] {
++            var length = UInt64(part.count).bigEndian
++            withUnsafeBytes(of: &length) { digest.update(data: Data($0)) }
++            digest.update(data: part)
++        }
++    }
++    private func scope(peerId: PeerId, threadId: Int64?) -> [String: Any] {
++        var result: [String: Any] = ["accountID": accountID, "actorID": actorID, "chatID": nexusPeerKey(peerId)]
++        if let threadId { result["threadID"] = "thread:\(threadId)" }
++        return result
++    }
++    private func stableDraftID(peerId: PeerId, threadId: Int64?, row: NexusMessagingRawRow) -> String {
++        var input = Data("\(accountID)|\(actorID)|\(peerId.toInt64())|\(threadId.map(String.init) ?? "none")|".utf8)
++        input.append(row.value)
++        var digest = Array(SHA256.hash(data: input).prefix(16))
++        digest[6] = (digest[6] & 0x0f) | 0x50
++        digest[8] = (digest[8] & 0x3f) | 0x80
++        let hex = digest.map { String(format: "%02x", $0) }.joined()
++        let parts = [8, 4, 4, 4, 12]
++        var offset = hex.startIndex
++        return parts.map { count in
++            let end = hex.index(offset, offsetBy: count)
++            defer { offset = end }
++            return String(hex[offset ..< end])
++        }.joined(separator: "-")
++    }
++    func capture(_ transaction: Transaction) throws {
++        try transaction.nexusReadOnlyMessagingExport(composerPreferencePrefix: PreferencesKeys.persistentChatInterfaceData(peerId: PeerId(0)).getInt32(0)) { record in
++            switch record {
++            case let .raw(row):
++                Self.update(&self.fingerprint, row: row)
++                try self.streams["rawTables"]!.append(nexusRaw(row))
++            case let .message(message, row):
++                try self.writeMessage(message, row: row)
++            case let .draft(peerId, threadId, row):
++                try self.writeDraft(peerId: peerId, threadId: threadId, row: row)
++            case let .pending(id):
++                try self.streams["pending"]!.append(["messageKey": nexusMessageKey(id), "source": ["state": "awaiting_reconciliation", "sourceUnsent": true, "automaticSending": false]])
++            }
++        }
++        expectedFingerprint = fingerprint.finalize().map { String(format: "%02x", $0) }.joined()
++    }
++    func verify(_ transaction: Transaction) throws {
++        var current = SHA256()
++        try transaction.nexusReadOnlyMessagingExport(rawOnly: true, composerPreferencePrefix: PreferencesKeys.persistentChatInterfaceData(peerId: PeerId(0)).getInt32(0)) { record in
++            if case let .raw(row) = record { Self.update(&current, row: row) }
++        }
++        guard current.finalize().map({ String(format: "%02x", $0) }).joined() == expectedFingerprint else { throw NexusExportFailure.sourceChanged }
++    }
++    private func resources(_ media: Media, depth: Int = 0) -> [String] {
++        guard depth < 12 else {
++            issues.append(["kind": "resource_reference_depth_limit", "mediaType": String(describing: type(of: media))])
++            return []
++        }
++        var values: [String] = []
++        if let image = media as? TelegramMediaImage {
++            values += image.representations.map { $0.resource.id.stringRepresentation }
++            values += image.videoRepresentations.map { $0.resource.id.stringRepresentation }
++            if let video = image.video { values += resources(video, depth: depth + 1) }
++        } else if let file = media as? TelegramMediaFile {
++            values.append(file.resource.id.stringRepresentation)
++            values += file.previewRepresentations.map { $0.resource.id.stringRepresentation }
++            values += file.videoThumbnails.map { $0.resource.id.stringRepresentation }
++            if let cover = file.videoCover { values += resources(cover, depth: depth + 1) }
++            for alternative in file.alternativeRepresentations { values += resources(alternative, depth: depth + 1) }
++        } else {
++            opaqueMediaTypes.insert(String(describing: type(of: media)))
++        }
++        requestedResources.formUnion(values)
++        return values
++    }
++    private func draftResources(_ content: ChatInputContent, depth: Int = 0) {
++        guard depth < 64 else {
++            issues.append(["kind": "draft_resource_reference_depth_limit"])
++            return
++        }
++        for block in content.blocks {
++            switch block {
++            case let .media(media):
++                for item in media.items { _ = resources(item.media) }
++            case let .blockQuote(quote): draftResources(quote.content, depth: depth + 1)
++            default: break
++            }
++        }
++    }
++    private func writeMessage(_ message: Message, row: NexusMessagingRawRow) throws {
++        let attributes = message.attributes.map(nexusNativeObject)
++        let media: [[String: Any]] = message.media.map { item in
++            var value = nexusNativeObject(item)
++            value["resourceIDs"] = resources(item)
++            return value
++        }
++        var source: [String: Any] = ["timestamp": message.timestamp, "rawRow": nexusRaw(row), "attributes": attributes, "media": media, "stableID": String(message.stableId), "stableVersion": String(message.stableVersion), "flags": message.flags.rawValue, "tags": message.tags.rawValue, "globalTags": message.globalTags.rawValue, "localTags": message.localTags.rawValue, "customTags": message.customTags.map { $0.makeData().base64EncodedString() }]
++        if let id = message.globallyUniqueId { source["globallyUniqueID"] = String(id) }
++        if let key = message.groupingKey { source["groupingKey"] = String(key) }
++        if let info = message.forwardInfo {
++            source["forwardInfo"] = ["date": info.date, "authorID": info.author.map { nexusPeerKey($0.id) } as Any? ?? NSNull(), "sourceID": info.source.map { nexusPeerKey($0.id) } as Any? ?? NSNull(), "sourceMessageID": info.sourceMessageId.map(nexusMessageKey) as Any? ?? NSNull(), "authorSignature": info.authorSignature as Any? ?? NSNull(), "psaType": info.psaType as Any? ?? NSNull(), "flags": info.flags.rawValue]
++        }
++        var result = scope(peerId: message.id.peerId, threadId: message.threadId)
++        result["messageKey"] = nexusMessageKey(message.id)
++        let regularNamespaces: Set<Int32> = [Namespaces.Message.Cloud, Namespaces.Message.Local, Namespaces.Message.SecretIncoming]
++        result["lane"] = regularNamespaces.contains(message.id.namespace) ? "regular" : "native-namespace:\(message.id.namespace)"
++        result["order"] = ["timestamp": Int64(message.timestamp) * 1000, "namespace": Int64(message.id.namespace), "id": Int64(message.id.id)]
++        result["text"] = message.text
++        result["attributes"] = attributes
++        result["media"] = media
++        result["flags"] = message.flags.rawValue
++        if let author = message.author { result["authorID"] = nexusPeerKey(author.id) }
++        if let outgoing = message.attributes.compactMap({ $0 as? OutgoingMessageInfoAttribute }).first {
++            result["clientID"] = String(outgoing.uniqueId)
++            source["outgoing"] = ["uniqueID": String(outgoing.uniqueId), "acknowledged": outgoing.acknowledged, "flags": outgoing.flags.rawValue, "correlationID": outgoing.correlationId.map(String.init) as Any? ?? NSNull()]
++        }
++        result["source"] = source
++        try streams["messages"]!.append(result)
++    }
++    private func writeDraft(peerId: PeerId, threadId: Int64?, row: NexusMessagingRawRow) throws {
++        var document: [String: Any] = ["id": stableDraftID(peerId: peerId, threadId: threadId, row: row), "projectionStatus": "opaque", "nativeAuthority": true]
++        var source = nexusRaw(row)
++        do {
++            let stored = try AdaptedPostboxDecoder().decode(StoredPeerChatInterfaceState.self, from: row.value)
++            source["storedProjection"] = try nexusJSON(stored)
++            if let data = stored.data {
++                let internalState = try AdaptedPostboxDecoder().decode(NexusStoredComposer.self, from: data)
++                source["internalDataBase64"] = data.base64EncodedString()
++                let state: ChatInterfaceState
++                if let opaque = internalState.opaqueData {
++                    let persisted = try EngineDecoder.decode(ChatInterfaceState.self, from: opaque)
++                    document["nativePersistedProjection"] = try nexusJSON(persisted)
++                    state = persisted.withUpdatedSynchronizeableInputState(internalState.synchronizeableInputState)
++                } else {
++                    state = ChatInterfaceState().withUpdatedSynchronizeableInputState(internalState.synchronizeableInputState)
++                }
++                document["nativeProjection"] = try nexusJSON(state)
++                document["projectionStatus"] = "native_decoded_unverified"
++                document["text"] = state.composeInputState.inputText.string
++                document["selection"] = ["offset": state.composeInputState.selectionRange.lowerBound, "length": state.composeInputState.selectionRange.count]
++                document["content"] = try nexusJSON(state.composeInputState.content)
++                document["structuralSelection"] = ["start": nexusPosition(state.composeInputState.selection.start), "end": nexusPosition(state.composeInputState.selection.end)]
++                draftResources(state.composeInputState.content)
++                if let edit = state.editMessage { draftResources(edit.inputState.content) }
++                document["composeInputState"] = try nexusJSON(state.composeInputState)
++                document["timestamp"] = state.timestamp
++                document["composeDisableUrlPreviews"] = state.composeDisableUrlPreviews
++                document["replyMessageSubject"] = try nexusOptional(state.replyMessageSubject)
++                document["forwardMessageIds"] = try nexusOptional(state.forwardMessageIds)
++                document["forwardOptionsState"] = try nexusOptional(state.forwardOptionsState)
++                document["editMessage"] = try nexusOptional(state.editMessage)
++                document["selectionState"] = try nexusOptional(state.selectionState)
++                document["messageActionsState"] = try nexusJSON(state.messageActionsState)
++                document["historyScrollState"] = try nexusOptional(state.historyScrollState)
++                document["mediaRecordingMode"] = state.mediaRecordingMode.rawValue
++                document["mediaDraftState"] = try nexusOptional(state.mediaDraftState)
++                document["silentPosting"] = state.silentPosting
++                document["inputLanguage"] = state.inputLanguage as Any? ?? NSNull()
++                document["sendMessageEffect"] = state.sendMessageEffect.map(String.init) as Any? ?? NSNull()
++                document["postSuggestionState"] = try nexusOptional(state.postSuggestionState)
++                if let draft = state.mediaDraftState {
++                    switch draft {
++                    case let .audio(audio): requestedResources.insert(audio.resource.id.stringRepresentation)
++                    case .video: issues.append(["kind": "live_video_frames_not_persisted", "chatID": nexusPeerKey(peerId)])
++                    }
++                }
++            }
++        } catch {
++            // The exact source is still retained; a decoder fallback must never
++            // be promoted to a fabricated empty independent draft.
++            issues.append(["kind": "opaque_draft_requires_codec", "chatID": nexusPeerKey(peerId)])
++        }
++        try streams["drafts"]!.append(["scope": scope(peerId: peerId, threadId: threadId), "document": document, "source": source])
++    }
++
++    private func copyFile(_ source: URL) throws -> (String, UInt64) {
++        let fd = Darwin.open(source.path, O_RDONLY | O_NOFOLLOW)
++        guard fd >= 0 else { throw NexusExportFailure.io }
++        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
++        defer { try? input.close() }
++        var before = stat()
++        guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_size >= 0 else { throw NexusExportFailure.unsafePath }
++        let temporary = stage.appendingPathComponent("media/.copy-" + UUID().uuidString)
++        let outFD = Darwin.open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
++        guard outFD >= 0 else { throw NexusExportFailure.io }
++        let output = FileHandle(fileDescriptor: outFD, closeOnDealloc: true)
++        defer { try? output.close(); try? FileManager.default.removeItem(at: temporary) }
++        var digest = SHA256()
++        var size: UInt64 = 0
++        while let chunk = try input.read(upToCount: 1024 * 1024), !chunk.isEmpty {
++            try output.write(contentsOf: chunk)
++            digest.update(data: chunk)
++            size += UInt64(chunk.count)
++        }
++        var after = stat()
++        var pathAfter = stat()
++        guard fstat(fd, &after) == 0, lstat(source.path, &pathAfter) == 0,
++              before.st_dev == after.st_dev, before.st_ino == after.st_ino,
++              after.st_dev == pathAfter.st_dev, after.st_ino == pathAfter.st_ino,
++              before.st_size == after.st_size, size == UInt64(after.st_size),
++              before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
++              before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
++              before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
++              before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else { throw NexusExportFailure.sourceChanged }
++        try output.synchronize()
++        try output.close()
++        let hash = digest.finalize().map { String(format: "%02x", $0) }.joined()
++        if mediaHashes.insert(hash).inserted {
++            let path = "media/" + hash
++            try FileManager.default.moveItem(at: temporary, to: stage.appendingPathComponent(path))
++            mediaFiles.append(["kind": "media", "path": path, "sha256": hash, "bytes": size])
++        }
++        return (hash, size)
++    }
++    func copyMedia() throws {
++        let urls = try FileManager.default.contentsOfDirectory(at: mediaRoot, includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }
++        var available = Set<String>()
++        for url in urls {
++            var info = stat()
++            guard lstat(url.path, &info) == 0 else { throw NexusExportFailure.sourceChanged }
++            if info.st_mode & S_IFMT == S_IFDIR { continue }
++            guard info.st_mode & S_IFMT == S_IFREG else { throw NexusExportFailure.unsafePath }
++            let name = url.lastPathComponent
++            let partial = name.hasSuffix("_partial") || name.hasSuffix("_partial.meta")
++            let id = MediaBox.idForFileName(name: name)
++            let (hash, bytes) = try copyFile(url)
++            sourceMedia[name] = hash
++            if !partial { available.insert(id) }
++            try streams["resources"]!.append(["resourceID": id, "sourcePath": name, "status": partial ? "partial" : "available", "role": name.hasSuffix("_partial.meta") ? "metadata" : (partial ? "partial" : "original"), "mediaPath": "media/" + hash, "sha256": hash, "bytes": bytes])
++        }
++        for id in requestedResources.subtracting(available).sorted() {
++            try streams["resources"]!.append(["resourceID": id, "status": "missing"])
++            issues.append(["kind": "missing_local_resource", "resourceID": id])
++        }
++    }
++    func verifyMedia() throws {
++        let urls = try FileManager.default.contentsOfDirectory(at: mediaRoot, includingPropertiesForKeys: nil)
++        var found = Set<String>()
++        for url in urls {
++            var info = stat()
++            guard lstat(url.path, &info) == 0 else { throw NexusExportFailure.sourceChanged }
++            if info.st_mode & S_IFMT == S_IFDIR { continue }
++            guard info.st_mode & S_IFMT == S_IFREG, let expected = sourceMedia[url.lastPathComponent] else { throw NexusExportFailure.sourceChanged }
++            let (hash, _) = try copyFile(url)
++            guard hash == expected else { throw NexusExportFailure.sourceChanged }
++            found.insert(url.lastPathComponent)
++        }
++        guard found == Set(sourceMedia.keys) else { throw NexusExportFailure.sourceChanged }
++    }
++    func publish() throws {
++        var files = mediaFiles
++        for key in streams.keys.sorted() { files.append(try streams[key]!.finish()) }
++        let manifest: [String: Any] = ["format": "nexus.messaging.export", "version": 1, "exportID": identifier.uuidString.lowercased(), "context": ["accountID": accountID, "actorID": actorID], "capturedAtMilliseconds": capturedAt, "qualificationOnly": true, "source": ["kind": "postbox-qa-simulator", "fingerprint": expectedFingerprint ?? "", "nativeAuthority": true], "files": files, "issues": issues, "opaqueMediaResourceTypes": opaqueMediaTypes.sorted(), "capabilities": ["automaticSending": false, "liveComposerCaptured": false, "unknownCodecsPreservedAsRaw": true, "derivedMediaCachesIncluded": false, "resourceReferenceCoverageComplete": false, "projectionEncoderSelfTest": true], "excluded": ["credentials", "keychain", "derived-media-cache-directories", "live-only-composer-objects"]]
++        let data = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
++        try data.write(to: stage.appendingPathComponent("export.json"), options: [.withoutOverwriting])
++        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stage.appendingPathComponent("export.json").path)
++        let manifestHandle = try FileHandle(forWritingTo: stage.appendingPathComponent("export.json"))
++        try manifestHandle.synchronize()
++        try manifestHandle.close()
++        try FileManager.default.moveItem(at: stage, to: destination)
++        published = true
++    }
++}
++
++private func nexusExportFailed(_ identifier: UUID, _ error: Error) {
++    guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
++    let parent = support.appendingPathComponent("nexus-migration-exports", isDirectory: true)
++    try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
++    let receipt: [String: Any] = ["exportID": identifier.uuidString.lowercased(), "status": "failed", "code": String(describing: error)]
++    if let data = try? JSONSerialization.data(withJSONObject: receipt, options: [.sortedKeys]) {
++        try? data.write(to: parent.appendingPathComponent("failed-" + identifier.uuidString.lowercased() + ".json"), options: [.withoutOverwriting])
++    }
++}
++#endif
++
++/// A nonce is the only accepted trigger; callers cannot choose an arbitrary
++/// destination. Release/device builds cannot activate this qualification hook.
++func nexusMessagingExportIfRequested(account: Account, recordId: AccountRecordId) -> Signal<Void, NoError>? {
++    #if DEBUG && targetEnvironment(simulator)
++    guard !CommandLine.arguments.contains("--nexus-auth"), account.testingEnvironment,
++          account.peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(90000001)),
++          let value = ProcessInfo.processInfo.environment["NEXUS_MESSAGING_EXPORT_ID"], let identifier = UUID(uuidString: value) else { return nil }
++    return account.postbox.transaction { transaction -> Result<NexusMessagingExport, Error> in
++        do {
++            let exporter = try NexusMessagingExport(account: account, recordId: recordId, identifier: identifier)
++            try exporter.capture(transaction)
++            return .success(exporter)
++        } catch { return .failure(error) }
++    }
++    |> mapToSignal { result -> Signal<Result<NexusMessagingExport, Error>, NoError> in
++        switch result {
++        case .failure: return .single(result)
++        case let .success(exporter):
++            return Signal { subscriber in
++                DispatchQueue.global(qos: .utility).async {
++                    do { try exporter.copyMedia(); try exporter.verifyMedia(); subscriber.putNext(.success(exporter)) }
++                    catch { subscriber.putNext(.failure(error)) }
++                    subscriber.putCompletion()
++                }
++                return EmptyDisposable
++            }
++        }
++    }
++    |> mapToSignal { result -> Signal<Void, NoError> in
++        switch result {
++        case let .failure(error):
++            nexusExportFailed(identifier, error)
++            return .single(())
++        case let .success(exporter):
++            return account.postbox.transaction { transaction -> Void in
++                do { try exporter.verify(transaction); try exporter.publish() }
++                catch { nexusExportFailed(identifier, error) }
++            }
++        }
++    }
++    #else
++    return nil
++    #endif
++}
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
-index 5637c9e3..7c73dc64 100644
+index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..9aedad4ca789fbf4f679ceffa66314d142589e0a 100644
 --- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
 +++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
 @@ -111,6 +111,126 @@ import TextProcessingScreen
@@ -591772,7 +592515,7 @@ index 5637c9e3..7c73dc64 100644
  
  private final class AccountUserInterfaceInUseContext {
      let subscribers = Bag<(Bool) -> Void>()
-@@ -643,13 +763,85 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -643,13 +763,89 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                          switch result {
                              case let .authorized(account):
                                  setupAccount(account, fetchCachedResourceRepresentation: fetchCachedResourceRepresentation, transformOutgoingMessageMedia: transformOutgoingMessageMedia)
@@ -591786,7 +592529,11 @@ index 5637c9e3..7c73dc64 100644
 +                                let fixtureReady: Signal<Void, NoError>
 +                                #if NEXUS_LOCAL_PREVIEW || (DEBUG && targetEnvironment(simulator))
 +                                let fixtureAccountId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(90000001))
-+                                if usesNexusLocalFixture, account.testingEnvironment, account.peerId == fixtureAccountId {
++                                if let export = nexusMessagingExportIfRequested(account: account, recordId: id) {
++                                    // An explicit simulator export observes the existing account
++                                    // before fixture backfills; it never becomes a second writer.
++                                    fixtureReady = export
++                                } else if usesNexusLocalFixture, account.testingEnvironment, account.peerId == fixtureAccountId {
 +                                    let fixtureMedia = nexusLocalPreviewMedia(postbox: account.postbox)
 +                                    fixtureReady = account.postbox.transaction { transaction -> Void in
 +                                        guard let state = transaction.getState() as? AuthorizedAccountState, state.isTestingEnvironment, state.peerId == fixtureAccountId else {
@@ -591865,7 +592612,7 @@ index 5637c9e3..7c73dc64 100644
                                  |> map { limitsConfiguration, contentSettings, appConfiguration, availableReplyColors, availableProfileColors -> AddedAccountResult in
                                      return .ready(id, account, attributes.sortIndex, (limitsConfiguration._asLimits(), contentSettings, appConfiguration, availableReplyColors, availableProfileColors))
                                  }
-@@ -666,6 +858,56 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -666,6 +862,56 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                  |> mapToSignal { result -> Signal<UnauthorizedAccount?, NoError> in
                      switch result {
                          case let .unauthorized(account):
@@ -591923,7 +592670,7 @@ index 5637c9e3..7c73dc64 100644
                          case .upgrading:
                              return .complete()
 diff --git a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift b/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
-index b1220948..24064c4d 100644
+index b1220948a099e626130db934b885b638c156bbec..24064c4d884a93c9aea944a3ec80d6c9f2db281f 100644
 --- a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
 +++ b/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
 @@ -9,7 +9,7 @@ import AccountContext
@@ -591936,7 +592683,7 @@ index b1220948..24064c4d 100644
          
          let fetchResult = PHAssetCollection.fetchAssetCollections(
 diff --git a/submodules/TelegramUI/Sources/TelegramRootController.swift b/submodules/TelegramUI/Sources/TelegramRootController.swift
-index c5ea2111..b2169db8 100644
+index c5ea211173bcb307f551e83f4af4e1078a446eb5..b2169db8941047d8b9021b985ef6e7fdbb70daf6 100644
 --- a/submodules/TelegramUI/Sources/TelegramRootController.swift
 +++ b/submodules/TelegramUI/Sources/TelegramRootController.swift
 @@ -1,5 +1,6 @@
@@ -592497,7 +593244,7 @@ index c5ea2111..b2169db8 100644
      public func openChatsController(activateSearch: Bool, filter: ChatListSearchFilter = .chats, query: String? = nil) {
          guard let rootTabController = self.rootTabController else {
 diff --git a/submodules/WidgetItems/Sources/WidgetItems.swift b/submodules/WidgetItems/Sources/WidgetItems.swift
-index 548c2c0b..56e98eee 100644
+index 548c2c0b5c5c233abec64a30ec0f038c6389631c..56e98eee9cea916ec73530f885542e490212bfe0 100644
 --- a/submodules/WidgetItems/Sources/WidgetItems.swift
 +++ b/submodules/WidgetItems/Sources/WidgetItems.swift
 @@ -398,7 +398,7 @@ public extension WidgetPresentationData {

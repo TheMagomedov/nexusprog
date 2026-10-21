@@ -41,6 +41,8 @@ python3 telegram-integration/scripts/prepare_rust_feed.py --platform all --swift
 | `python3 nexus-migration/dev.py check` | Boundary/lockfile, Python, Rust tests, rustfmt и Clippy |
 | `python3 nexus-migration/dev.py bridge` | Реальные host-вызовы Swift → C → Rust, сравнительные Feed-сценарии и тест коллизии SQLite |
 | `python3 nexus-migration/swift-bridge/run.py --apple-targets` | Те же host-сценарии и связывание production-адаптера для iOS device/simulator |
+| `python3 telegram-integration/scripts/verify_source_snapshot.py` | Чистое применение/обратное применение native-патча и соответствие зеркала |
+| `python3 nexus-migration/check_native_phase6.py --working-tree` | Точный P5→P6 экспортёр без соседних UI-изменений и совпадение рабочего native checkout с патчем |
 | `python3 nexus-migration/dev.py audit` | Размеры отслеживаемых файлов; команда ничего не удаляет |
 
 Bridge harness создаёт временные synthetic-контейнеры. Старый репозиторий
@@ -91,11 +93,13 @@ python3 nexus-migration/dev.py simulator --device UUID
 
 ## Граница изменения
 
-Актуальные правила: [P4 boundary](PHASE4_BOUNDARY.md),
-[состояние ленты](FEED_PORT_STATUS.md), [проверки P4](PHASE4_VERIFICATION.md).
-Исторические P2/P3 approvals и [визуальный эталон](visual-baseline/2026-10-20/README.md)
-сохраняются. Точные разрешения P4 не являются разрешением менять любые соседние
-экраны, ресурсы или зависимости.
+Актуальные правила: [P6: экспорт и изолированный импорт](PHASE6_BOUNDARY.md),
+[проверки P6](PHASE6_VERIFICATION.md), [полная карта переноса](FULL_MIGRATION_STATUS.md).
+[Хранилище черновиков P5](PHASE5_BOUNDARY.md) пока не подключено вместо текущего composer.
+Лента сохраняет [границу P4](PHASE4_BOUNDARY.md) и [результаты проверки](PHASE4_VERIFICATION.md).
+Исторические P0–P5 approvals и [визуальный эталон](visual-baseline/2026-10-20/README.md)
+сохраняются. Разрешены только точные native-пути экспортёра; соседние экраны,
+ресурсы, зависимости, активные writer и отправка не переключаются.
 
 После изменения: выполнить проверки, подготовить Apple-библиотеки, пересобрать
 native-приложение и отдельно сверить UI. Успех Rust-тестов не подтверждает

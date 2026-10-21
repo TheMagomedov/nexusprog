@@ -1,4 +1,4 @@
-# Swift → C → Rust Feed adapter
+# Swift → C → Rust adapters
 
 The production `RustFeedRepository` conforms to the unchanged Swift Feed protocol.
 Posts, comments, reactions, polls, collections, subscriptions, preferences, drafts,
@@ -21,7 +21,8 @@ The runner verifies the migration boundary, uses locked offline dependencies,
 prepares symbol-isolated Apple archives, and compiles Swift 6 with strict
 concurrency and warnings as errors. Host runtime tests use new synthetic temporary
 containers only. macOS 14 and iOS 17 are the minimum deployment targets. No app
-or simulator data path is accepted by the parity executable.
+or simulator database is opened by the parity executables. The explicit P6
+import mode below accepts only a published, checksummed export package.
 
 The Apple option compiles and links the actual production Swift adapter with the
 C/Rust archive for device and simulator. Cross-linking is distinct from running
@@ -132,3 +133,32 @@ remain strings at the Swift envelope boundary to prevent numeric narrowing.
 This check does not export the native database, import actual media, restore a
 visible composer or submit messages. Consuming a draft only returns its payload;
 atomic integration with a future independent outbox is a separate stage.
+
+## Isolated history and outbox qualification (P6)
+
+`MessagingStoreBridge.swift` and `MessagingStoreParity.swift` qualify the combined
+Rust messaging store. They are not instantiated by native chat screens. The
+regular runner checks atomic draft consumption/history/outbox creation, an actual
+SQL insertion failure followed by reload and retry, stale autosave rejection,
+restart during an in-flight attempt, receipt replay and server reconciliation.
+Every result denies automatic network authorization; no test sends a message.
+
+To verify a published native snapshot against a new isolated database:
+
+```sh
+python3 nexus-migration/swift-bridge/run.py --import-native /absolute/export/package /absolute/new/messages.sqlite /absolute/private/report.json
+```
+
+The exporter and its exact limits are documented in
+[NATIVE_MESSAGING_EXPORT.md](../NATIVE_MESSAGING_EXPORT.md). Keep real packages and
+reports outside Git. This mode hashes source files before and after import,
+compares every message, draft and pending-source JSON field through Swift/C/Rust,
+checks parent-chat and thread pages, closes/reopens the database, and verifies
+repeat import. Unknown numeric lexemes and distinct UTF-8 Unicode keys remain
+exact; Foundation's normalized string equality is not used for field parity.
+The report contains aggregate counts and hashes rather than message content.
+
+The source raw records and media are retained separately from decoded projections.
+This does not establish an independent decoder, a restored live composer or a
+production history renderer. Only persisted state is exported; active editor
+capture and the production writer transition remain separate acceptance gates.

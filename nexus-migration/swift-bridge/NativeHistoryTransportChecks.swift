@@ -16,7 +16,7 @@ private enum Fixture {
     static let epoch = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     static let draftSource = "99999999-8888-7777-6666-555555555555"
     static let hash = String(repeating: "a", count: 64)
-    static let tables = ["ft41", "t2", "t3", "t4", "t7"]
+    static let tables = ["ft41", "t11", "t2", "t3", "t4", "t7"]
     static let session: UInt64 = 71
 
     static func cursor(_ sequence: Int64 = 2) -> [String: Any] {
@@ -84,6 +84,16 @@ private final class MockHistoryABI: @unchecked Sendable {
     private var closes = 0
     private var calls: [[String: Any]] = []
     private var faults: [String] = []
+    private var outboxFault: String?
+    func setOutboxFault(_ value: String?) { lock.lock(); defer { lock.unlock() }; outboxFault = value }
+    private func outboxReceipt() -> [String: Any] {
+        ["sourceID": Fixture.source, "sourceEpoch": Fixture.epoch, "sequence": 1,
+         "fingerprint": Fixture.hash, "historyCursor": Fixture.cursor(), "draftCursor": Fixture.draft, "candidateCount": 2]
+    }
+    private func outboxStatus() -> [String: Any] {
+        ["cursor": outboxReceipt(), "pending": NSNull(), "authority": "rust-candidate-ledger",
+         "networkAuthorized": false, "ownerGeneration": 1, "revision": 1, "queueCount": 2]
+    }
 
     func queue(_ operation: String, _ response: Response) {
         lock.lock(); defer { lock.unlock() }
@@ -110,7 +120,34 @@ private final class MockHistoryABI: @unchecked Sendable {
                 result = ["session": Fixture.session, "result_json": try! Fixture.json(Fixture.status(0))]
             case "messaging_native_history_status":
                 result = ["result_json": try! Fixture.json(Fixture.status(0))]
-            case "messaging_native_history_close": result = ["closed": true]
+            case "messaging_native_history_close", "messaging_native_outbox_close": result = ["closed": true]
+            case "messaging_native_outbox_open":
+                result = ["session": 72, "result_json": outboxFault == "malformed_open" ? "not json" : try! Fixture.json(outboxStatus())]
+            case "messaging_native_outbox_status", "messaging_native_outbox_commit":
+                var status = outboxStatus()
+                if operation == "messaging_native_outbox_commit" { status["replayed"] = false }
+                if outboxFault == "foreign_pending" {
+                    var pending = outboxReceipt(); pending["draftCursor"] = ["sourceID": "foreign", "lastSequence": 0, "lastEventID": NSNull(), "lastFingerprint": NSNull()]
+                    status["pending"] = pending
+                }
+                if outboxFault == "network" { status["networkAuthorized"] = true }
+                if outboxFault == "extra_status" { status["delivery"] = true }
+                if outboxFault == "missing_pending" { status.removeValue(forKey: "pending") }
+                if outboxFault == "extra_session" { result = ["result_json": try! Fixture.json(status), "session": 73] }
+                else { result = ["result_json": try! Fixture.json(status)] }
+            case "messaging_native_outbox_prepare":
+                result = ["result_json": try! Fixture.json(["receipt": outboxReceipt(), "committed": false, "replayed": false, "networkAuthorized": false])]
+            case "messaging_native_outbox_page":
+                let keys = [Data(repeating: 255, count: 16).base64EncodedString(), Data(repeating: 0, count: 16).base64EncodedString()]
+                var rows: [[String: Any]] = keys.map { ["queueKeyBase64": $0, "candidateID": Fixture.hash, "state": "queued", "revision": 1] }
+                if outboxFault == "binary_order" { rows.reverse() }
+                if outboxFault == "duplicates" { rows[1] = rows[0] }
+                if outboxFault == "key_size" { rows[0]["queueKeyBase64"] = "AA==" }
+                if outboxFault == "state" { rows[0]["state"] = "delivered_by_magic" }
+                var page: [String: Any] = ["cursor": outboxReceipt(), "records": rows, "nextQueueKey": NSNull(), "networkAuthorized": false]
+                if outboxFault == "continuation" { page["nextQueueKey"] = "not-last" }
+                if outboxFault == "count" { page["records"] = [rows[0]] }
+                result = ["result_json": try! Fixture.json(page)]
             default:
                 faults.append("Unscripted operation \(operation)")
                 return 0
@@ -465,7 +502,7 @@ private enum NativeHistoryTransportChecks {
         let readID: UInt64 = 9_007_199_254_740_993
         func readLease() -> [String: Any] {
             ["readID": readID, "cursor": Fixture.cursor(), "draftCursor": Fixture.draft,
-             "tables": [["table": "t4", "keyPolicy": "blob-v1"], ["table": "t7", "keyPolicy": "blob-v1"]],
+             "tables": [["table": "t11", "keyPolicy": "blob-v1"], ["table": "t4", "keyPolicy": "blob-v1"], ["table": "t7", "keyPolicy": "blob-v1"]],
              "storage": "rust", "networkAuthorized": false]
         }
         func readPage() -> [String: Any] {
@@ -551,6 +588,38 @@ private enum NativeHistoryTransportChecks {
             do { _ = try transport.queryReadJSON(readID: String(readID), table: "t7", afterBase64: nil) }
             catch { rejected = true }
             try check(rejected, "Duplicate read keys accepted")
+        }
+        func outboxRun(_ acknowledged: Data? = nil, failBeforeCommit: Bool = false) throws -> Data {
+            let transport = NexusLiveOutboxTransport(path: "/unused/outbox.sqlite", accountID: "mock-account", actorID: "mock-actor",
+                sourceID: Fixture.source, sourceEpoch: Fixture.epoch)
+            defer { transport.close() }
+            return try transport.synchronize(historySession: Fixture.session,
+                expectedCursorJSON: Data(Fixture.json(Fixture.cursor()).utf8), expectedDraftJSON: Data(Fixture.json(Fixture.draft).utf8),
+                acknowledgedJSON: acknowledged, failBeforeCommit: failBeforeCommit)
+        }
+        test("NXO exact source, Base64 pagination order, immutable intake and reopen marker") {
+            let data = try outboxRun()
+            let object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            try check((object["queueKeys"] as? [String])?.count == 2, "NXO queue truncated")
+            let marker = try JSONSerialization.data(withJSONObject: object["receipt"]!)
+            _ = try outboxRun(marker)
+            let duplicate = Data(("{\"sequence\":1," + String(decoding: marker, as: UTF8.self).dropFirst()).utf8)
+            var rejected = false
+            do { _ = try outboxRun(duplicate) } catch { rejected = true }
+            try check(rejected, "Duplicate acknowledgement keys accepted")
+        }
+        for fault in ["foreign_pending", "network", "extra_status", "missing_pending", "binary_order", "duplicates", "key_size", "continuation", "count", "state", "malformed_open", "extra_session"] {
+            test("NXO rejects \(fault)") {
+                abi.setOutboxFault(fault); defer { abi.setOutboxFault(nil) }
+                var rejected = false
+                do { _ = try outboxRun() } catch { rejected = true }
+                try check(rejected, "Invalid NXO snapshot accepted: \(fault)")
+            }
+        }
+        test("NXO failure before commit preserves prepared command without queue publication") {
+            var rejected = false
+            do { _ = try outboxRun(failBeforeCommit: true) } catch { rejected = true }
+            try check(rejected, "Before-commit failure published queue")
         }
         try abi.verify()
         if !failures.isEmpty {

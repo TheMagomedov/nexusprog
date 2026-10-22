@@ -12,7 +12,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT / "nexus-migration"))
-from native_journal_sources import materialize, materialize_history
+from native_journal_sources import materialize, materialize_history, materialize_outbox
 
 
 def run(args: list[str]) -> None:
@@ -93,13 +93,18 @@ def main() -> None:
     run(["python3", str(ROOT / "nexus-migration/native-history-authority/run.py"), "--debug"])
     run(["python3", str(HERE / "run_native_history_transport_checks.py")])
     with tempfile.TemporaryDirectory(prefix="nexus-reviewed-history-") as native_directory:
-        _, history_transport = materialize_history(ROOT, Path(native_directory))
+        history_directory = Path(native_directory) / "history"
+        outbox_directory = Path(native_directory) / "outbox"
+        history_directory.mkdir()
+        outbox_directory.mkdir()
+        _, history_transport = materialize_history(ROOT, history_directory)
+        (outbox_transport,) = materialize_outbox(ROOT, outbox_directory)
         with tempfile.TemporaryDirectory(prefix="nexus-live-history-contract-") as temporary:
             fixture = Path(temporary) / "fixture"
             run(["python3", str(ROOT / "nexus-migration/native-history-journal/run.py"), "--emit-fixture", str(fixture)])
             executable = Path(temporary) / "native-history-parity"
             run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
-                 "-parse-as-library", "-I", str(HERE / "include"), str(history_transport), str(HERE / "NativeHistoryParity.swift"),
+                 "-parse-as-library", "-I", str(HERE / "include"), str(history_transport), str(outbox_transport), str(HERE / "NativeHistoryParity.swift"),
                  str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
             run([str(executable), str(fixture)])
         if options.apple_targets:
@@ -111,7 +116,7 @@ def main() -> None:
                 with tempfile.TemporaryDirectory(prefix="nexus-history-apple-link-") as output:
                     run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
                          "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
-                         "-emit-library", "-parse-as-library", "-I", str(HERE / "include"), str(history_transport),
+                         "-emit-library", "-parse-as-library", "-I", str(HERE / "include"), str(history_transport), str(outbox_transport),
                          str(isolated_archives / target / "libnexus_core_ffi.a"),
                          "-o", str(Path(output) / "libNexusHistoryBridgeProbe.dylib")])
     swift_target = f"{architecture}-apple-macosx14.0"

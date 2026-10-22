@@ -28,6 +28,7 @@ pub mod messaging;
 pub mod messaging_drafts;
 pub mod native_history;
 pub mod native_journal;
+pub mod native_outbox;
 
 fn snapshot_limit(namespace: &str) -> usize {
     // The document itself remains bounded to 64 MiB. Its versioned envelope

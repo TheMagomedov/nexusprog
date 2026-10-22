@@ -46,7 +46,12 @@ def main() -> int:
     parser.add_argument("--mode", choices=tuple(METHODS), required=True)
     parser.add_argument("--fail-history", choices=("before_apply", "after_apply", "after_chunk"))
     parser.add_argument("--probe-history", action="store_true")
+    parser.add_argument("--hold-native-dispatch", action="store_true",
+                        help="Keep synthetic messages pending in the DEBUG local-preview fixture")
+    parser.add_argument("--fail-outbox", choices=("before_commit", "after_commit"))
     args = parser.parse_args()
+    if args.fail_outbox and not args.hold_native_dispatch:
+        parser.error("--fail-outbox requires the isolated --hold-native-dispatch fixture")
     identifier, name = validate_fixture(args.receipt)
 
     work = ROOT / "nexus-migration/.local/native-history-ui" / str(uuid.uuid4())
@@ -78,6 +83,8 @@ def main() -> int:
         "NEXUS_QA_HISTORY_AUTHORIZED": "1",
         "NEXUS_QA_HISTORY_FAIL": args.fail_history or "",
         "NEXUS_QA_HISTORY_PROBE": "1" if args.probe_history else "",
+        "NEXUS_QA_HOLD_NATIVE_DISPATCH": "1" if args.hold_native_dispatch else "",
+        "NEXUS_QA_OUTBOX_FAIL": args.fail_outbox or "",
     }.items():
         ET.SubElement(variables, "EnvironmentVariable", key=key, value=value, isEnabled="YES")
     document.write(scheme, encoding="utf-8", xml_declaration=True)

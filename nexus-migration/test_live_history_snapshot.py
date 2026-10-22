@@ -1,5 +1,6 @@
 """Stopped current-byte parity is evidence, never a runtime migration claim."""
 from contextlib import closing
+import copy
 import json
 from pathlib import Path
 import sqlite3
@@ -92,6 +93,18 @@ class LiveHistorySnapshotTests(unittest.TestCase):
     def verify(self):
         return snapshot.verify(self.native, self.rust)
 
+    def outbox_receipt(self):
+        with closing(sqlite3.connect(self.native)) as db:
+            draft = snapshot.native_draft_cursor(db)
+        return {"sourceID": SOURCE, "sourceEpoch": EPOCH, "sequence": 1, "fingerprint": "a" * 64,
+                "historyCursor": {key: self.meta[key] for key in (
+                    "sourceID", "sourceEpoch", "lastSequence", "lastTransactionID", "lastFingerprint")},
+                "draftCursor": draft, "candidateCount": 1}
+
+    def write_outbox_receipt(self, receipt):
+        self.mutate(self.native, f"INSERT OR REPLACE INTO {snapshot.NXH} VALUES(?,?)",
+                    (b"\x08", json.dumps(receipt).encode()))
+
     def update_meta(self, **changes):
         self.meta.update(changes)
         self.mutate(self.native, f"UPDATE {snapshot.NXH} SET value=? WHERE key=?", (json.dumps(self.meta).encode(), b"\x00"))
@@ -110,6 +123,72 @@ class LiveHistorySnapshotTests(unittest.TestCase):
         report = json.dumps(result)
         for secret in (SOURCE, EPOCH, DRAFT_SOURCE, "Русский", str(self.native), "unknown-codec"):
             self.assertNotIn(secret, report)
+
+    def test_optional_p11_outbox_acknowledgement_matches_current_metadata_without_writes(self):
+        self.assertFalse(self.verify()["nativeOutboxReceiptMetadataMatched"])
+        self.write_outbox_receipt(self.outbox_receipt())
+        before = (self.native.read_bytes(), self.rust.read_bytes())
+        result = self.verify()
+        self.assertEqual(result["result"], "PASS")
+        self.assertTrue(result["nativeOutboxReceiptMetadataMatched"])
+        self.assertFalse(result["outboxRepositoryQualified"])
+        self.assertEqual(result["matchedRawRows"], 8)
+        self.assertEqual((self.native.read_bytes(), self.rust.read_bytes()), before)
+        for private in (SOURCE, EPOCH, DRAFT_SOURCE):
+            self.assertNotIn(private, json.dumps(result))
+
+    def test_p11_empty_queue_receipt_preserves_zero_candidates(self):
+        self.mutate(self.native, "DELETE FROM t11")
+        self.mutate(self.rust, "DELETE FROM records WHERE table_name='t11'")
+        receipt = self.outbox_receipt(); receipt["candidateCount"] = 0
+        self.write_outbox_receipt(receipt)
+        result = self.verify()
+        self.assertTrue(result["nativeOutboxReceiptMetadataMatched"])
+        self.assertEqual(result["rowsByTable"]["t11"], 0)
+        self.assertEqual(result["matchedRawRows"], 7)
+
+    def test_outbox_acknowledgement_rejects_malformed_bytes_and_extra_capture_keys(self):
+        for raw in (b"[]", b"{", b" " * 16385, b'{"sourceID":1,"sourceID":2}', "not-a-blob", None):
+            with self.subTest(raw_type=type(raw).__name__, length=len(raw) if raw is not None else 0):
+                self.ready()
+                self.mutate(self.native, f"INSERT INTO {snapshot.NXH} VALUES(?,?)", (b"\x08", raw))
+                with self.assertRaises(ValueError): self.verify()
+        for key in (b"\x08suffix", b"\x09", b"", None):
+            with self.subTest(key=key):
+                self.ready(); self.write_outbox_receipt(self.outbox_receipt())
+                self.mutate(self.native, f"INSERT INTO {snapshot.NXH} VALUES(?,?)", (key, b"{}"))
+                with self.assertRaisesRegex(ValueError, "pending"): self.verify()
+
+    def test_outbox_acknowledgement_rejects_wrong_identity_cursor_shape_and_count(self):
+        original = self.outbox_receipt()
+        cases = [
+            (("sourceID",), EPOCH), (("sourceID",), SOURCE.upper()), (("sourceEpoch",), SOURCE),
+            (("sequence",), 0), (("sequence",), True), (("sequence",), 2**63),
+            (("fingerprint",), "G" * 64), (("candidateCount",), -1), (("candidateCount",), True),
+            (("candidateCount",), 65_537), (("candidateCount",), 0), (("candidateCount",), 2),
+            (("historyCursor",), None), (("historyCursor", "sourceID"), EPOCH),
+            (("historyCursor", "sourceEpoch"), SOURCE), (("historyCursor", "lastSequence"), True),
+            (("historyCursor", "lastSequence"), 2), (("historyCursor", "lastTransactionID"), EPOCH + ":2"),
+            (("historyCursor", "lastFingerprint"), "b" * 64), (("draftCursor",), None),
+            (("draftCursor", "sourceID"), SOURCE), (("draftCursor", "lastSequence"), 1),
+            (("draftCursor", "lastSequence"), True), (("draftCursor", "lastEventID"), DRAFT_SOURCE + ":1"),
+            (("draftCursor", "lastFingerprint"), "b" * 64), (("extra",), False),
+            (("historyCursor", "extra"), False), (("draftCursor", "extra"), False),
+        ]
+        for keys, value in cases:
+            with self.subTest(keys=keys, value=value):
+                self.ready()
+                altered = copy.deepcopy(original)
+                target = altered if len(keys) == 1 else altered[keys[0]]
+                target[keys[-1]] = value
+                self.write_outbox_receipt(altered)
+                with self.assertRaises(ValueError): self.verify()
+        for key in original:
+            with self.subTest(missing=key):
+                self.ready()
+                altered = copy.deepcopy(original); del altered[key]
+                self.write_outbox_receipt(altered)
+                with self.assertRaises(ValueError): self.verify()
 
     def test_signed_integer_boundaries_are_big_endian(self):
         keys = {key for table, key, _ in self.rows if table == "t2"}

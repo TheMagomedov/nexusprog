@@ -2,7 +2,9 @@
 """Read-only NXH1 QA on explicit, cleanly stopped native and Rust SQLite files.
 
 Compares the complete declared 47 KV tables plus logical ft41 rows, current
-source/epoch/ACK, linked NXJ1 cursor, and the canonical snapshot digest. Opaque
+source/epoch/ACK, linked NXJ1 cursor, and the canonical snapshot digest. An optional
+P11 NXO1 acknowledgement is checked only against current native metadata; the
+separate outbox repository and its command history are not qualified here. Opaque
 message/media metadata bytes are compared without decoding them; MediaBox file
 payloads, UI read authority, sending and independent codecs are not qualified.
 No payloads, database paths, or account/source identifiers enter the report.
@@ -27,6 +29,7 @@ NXH = f"t{0x4e584831}"
 NXJ = f"t{0x4e584a31}"
 MAX_KEY = 1024 * 1024
 MAX_VALUE = 8 * 1024 * 1024
+MAX_OUTBOX_CANDIDATES = 65_536
 
 
 def require(condition, message):
@@ -128,7 +131,8 @@ def one(db, sql, parameters=()):
 
 
 def native_metadata(db):
-    require(db.execute(f"SELECT count(*) FROM {NXH} WHERE key != ?", (b"\x00",)).fetchone()[0] == 0,
+    require(db.execute(f"SELECT count(*) FROM {NXH} WHERE key IS NULL OR key NOT IN (?,?)",
+                       (b"\x00", b"\x08")).fetchone()[0] == 0,
             "Native history has pending, failed or unsealed capture evidence")
     meta = decode(one(db, f"SELECT value FROM {NXH} WHERE key=?", (b"\x00",))[0])
     require(set(meta) == {"version", "sourceID", "sourceEpoch", "tables", "lastSequence", "lastTransactionID",
@@ -177,6 +181,40 @@ def native_draft_cursor(db):
     require((sequence == 0 and event_id is None and fingerprint is None)
             or (sequence > 0 and event_id == f"{source}:{sequence}" and is_hash(fingerprint)), "Invalid draft cursor witness")
     return {"sourceID": source, "lastSequence": sequence, "lastEventID": event_id, "lastFingerprint": fingerprint}
+
+
+def native_outbox_acknowledgement(db, meta, draft):
+    """Only P11's exact acknowledgement key is optional; no pending evidence is."""
+    rows = db.execute(f"SELECT value FROM {NXH} WHERE key=?", (b"\x08",)).fetchmany(2)
+    if not rows:
+        return None
+    require(len(rows) == 1, "Duplicate native outbox acknowledgement")
+    raw = rows[0][0]
+    require(isinstance(raw, bytes) and 0 < len(raw) <= 16384, "Invalid native outbox acknowledgement bytes")
+    receipt = decode(raw)
+    require(isinstance(receipt, dict) and set(receipt) == {
+        "sourceID", "sourceEpoch", "sequence", "fingerprint", "historyCursor", "draftCursor", "candidateCount"
+    }, "Invalid native outbox acknowledgement shape")
+    require(canonical_uuid(receipt["sourceID"]) == meta["sourceID"]
+            and canonical_uuid(receipt["sourceEpoch"]) == meta["sourceEpoch"],
+            "Native outbox acknowledgement source mismatch")
+    integer(receipt["sequence"], 1)
+    require(is_hash(receipt["fingerprint"]), "Invalid native outbox acknowledgement fingerprint")
+    require(integer(receipt["candidateCount"]) <= MAX_OUTBOX_CANDIDATES,
+            "Native outbox acknowledgement exceeds candidate limit")
+    history = receipt["historyCursor"]
+    fields = {"sourceID", "sourceEpoch", "lastSequence", "lastTransactionID", "lastFingerprint"}
+    require(isinstance(history, dict) and set(history) == fields,
+            "Invalid native outbox history cursor shape")
+    integer(history["lastSequence"], 1)
+    require(history == {key: meta[key] for key in fields}, "Native outbox history cursor mismatch")
+    linked_draft = receipt["draftCursor"]
+    require(isinstance(linked_draft, dict) and set(linked_draft) == {
+        "sourceID", "lastSequence", "lastEventID", "lastFingerprint"
+    }, "Invalid native outbox draft cursor shape")
+    integer(linked_draft["lastSequence"])
+    require(linked_draft == draft, "Native outbox draft cursor mismatch")
+    return receipt
 
 
 def fts_payload(columns):
@@ -249,13 +287,18 @@ def verify(native_database, rust_database):
                 and manifest.get("sequence") == sequence and manifest.get("transactionID") == transaction_id
                 and manifest.get("transactionFingerprint") == fingerprint and manifest.get("tables") == TABLES,
                 "Committed receipt differs from native ACK")
-        require(manifest.get("draftAfter") == native_draft_cursor(native), "Linked draft cursor differs from committed source")
+        draft = native_draft_cursor(native)
+        require(manifest.get("draftAfter") == draft, "Linked draft cursor differs from committed source")
+        outbox_ack = native_outbox_acknowledgement(native, meta, draft)
         ordered.execute("CREATE TABLE native(table_name TEXT NOT NULL,key_b64 TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(table_name,key_b64)) WITHOUT ROWID")
         count = 0; raw_bytes = 0; per_table = dict.fromkeys(TABLES, 0)
         for table, key, value in native_rows(native):
             require(0 < len(key) <= MAX_KEY and len(value) <= MAX_VALUE, "Oversized or invalid native raw row")
             ordered.execute("INSERT INTO native VALUES(?,?,?)", (table, b64(key), b64(value)))
             count += 1; raw_bytes += len(value); per_table[table] += 1
+        if outbox_ack is not None:
+            require(outbox_ack["candidateCount"] == per_table["t11"],
+                    "Native outbox candidate count differs from live unsent rows")
         expected_hash = snapshot_hash(meta, ordered.execute("SELECT table_name,key_b64,payload FROM native ORDER BY table_name,key_b64"), count)
         previous_identity = None; tombstones = 0; actual_count = 0
         for table, key, row_sequence, initial_sequence, initial_payload, payload, checksum in rust.execute(
@@ -288,6 +331,7 @@ def verify(native_database, rust_database):
             "matchedRawBytes": raw_bytes, "rowsByTable": per_table, "tombstones": tombstones,
             "snapshotFingerprint": expected_hash, "nativeDatabaseSHA256": initial[0][-1], "rustDatabaseSHA256": initial[1][-1],
             "sourceEpochAndAcknowledgementMatched": True, "linkedDraftCursorMatched": True,
+            "nativeOutboxReceiptMetadataMatched": outbox_ack is not None, "outboxRepositoryQualified": False,
             "runtimeAuthorityQualified": False, "networkSendingQualified": False, "mediaFilesQualified": False,
             "independentDecodingQualified": False, "historicalReplayAuditQualified": False}
 

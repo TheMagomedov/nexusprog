@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "7859da4ca08b72a46af5907a623e0928d3b955f3",
+  "parentTree": "a6333988be8679e95a087795143894c74769a50f",
+  "previousApprovalSHA256": "7d583e1e9ba72ccff4e859aea1ada649f471da8f4cf4e9d90b4e69abdb124c24",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a3100c1b7dcfa76716a53f3e7e63c1a9d593d8279b746f9e9122cedd8b5d40e6"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a3100c1b7dcfa76716a53f3e7e63c1a9d593d8279b746f9e9122cedd8b5d40e6"
+        },
+        {
+          "mode": "100644",
+          "sha256": "98f2a1e6d908d898334cdd9767756332ec46b5d7e8fb54740368db4308c293db"
+        }
+      ]
+    },
+    "README.md": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c812efb12ef4ef4a93145e486e589bfe7cc2dfd7ed596c32d18b5056cee88545"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c812efb12ef4ef4a93145e486e589bfe7cc2dfd7ed596c32d18b5056cee88545"
+        },
+        {
+          "mode": "100644",
+          "sha256": "8306a77fafe5f1fcacc2368036ad7490bf370c0862f17ffe476486d8583c61a6"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "fa206085234be0c68589cc3aaf094936388aa0e51d59c99ba5f473cb8384079b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "fa206085234be0c68589cc3aaf094936388aa0e51d59c99ba5f473cb8384079b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "81f0f3482f49944e4632407b1234970bb965af2e70e2277dcd7d301533c3e445"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "fa206085234be0c68589cc3aaf094936388aa0e51d59c99ba5f473cb8384079b",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "95c130a394f02eb84138c6ecd18ca3bd249a06a4e7a81528ef5908fdc727838b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "95c130a394f02eb84138c6ecd18ca3bd249a06a4e7a81528ef5908fdc727838b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "ac48d1b720c620c299f1244ee2c0339fe3f05e9ffd44c0170fc9a6ecdc89eb09"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryJournal.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "dea364b6820031a58aa5b4df4a158bbff9f0638d5d457f57970b3fb7b0eab0ce"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "dea364b6820031a58aa5b4df4a158bbff9f0638d5d457f57970b3fb7b0eab0ce"
+        },
+        {
+          "mode": "100644",
+          "sha256": "8c8cd27b678027fb8c84df5d96356de4bbb290ba8d0d04e8877bfd84327cd0aa"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/Postbox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "7eac91e71cbe5e178dd1884fa52eb9d47e2f1b472eb705a99b08a66852fabffa"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "7eac91e71cbe5e178dd1884fa52eb9d47e2f1b472eb705a99b08a66852fabffa"
+        },
+        {
+          "mode": "100644",
+          "sha256": "f10a76226e8e18a02296eade1cc11a609160ae7d266d3966081c27f7aa7c28aa"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/Account/Account.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "2630ca28e05deaf034bd9d15d6687301f04ff319163bbc7e97ecb63313479902"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "2630ca28e05deaf034bd9d15d6687301f04ff319163bbc7e97ecb63313479902"
+        },
+        {
+          "mode": "100644",
+          "sha256": "a75cdab2d84597770009d357cf4c21c1b613051368d5fc6580ed796f6aec230b"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c1c81122d93c2d971531e33086a2d063e0ef6d5fc558a0cf0e685d5cd6a112c7"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c1c81122d93c2d971531e33086a2d063e0ef6d5fc558a0cf0e685d5cd6a112c7"
+        },
+        {
+          "mode": "100644",
+          "sha256": "0dfb3c88266836d8aaf9ab3088a26033adfa1a4ca4ef76391b69cad52b358ec7"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "6e3f250f6a3cd9082456068d7000787f51c8cc6f4294da781cecde44670bd4fd"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "6e3f250f6a3cd9082456068d7000787f51c8cc6f4294da781cecde44670bd4fd"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7f838e8a9e52fe75a2c5e1adc7ceda5f7ada80126f2764e330ecb4f1b913f8bd"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveOutboxTransport.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "c16afdc45e220ed783664f7b3de7c90d13d2c513bd23ea1a419a67b651ef7bc2"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [
+    "src/native_outbox.rs"
+  ],
+  "runtimeAuthority": "rust-committed-unsent-reads-with-durable-command-journal-and-native-ingress-sender",
+  "serverActivation": false,
+  "scope": "Promote actual committed t11 unsent reads to the existing complete Rust-derived history snapshot and durably reconcile immutable NXO1 commands, projections, claims and outcomes from exact committed snapshots. Preserve P8 draft authority, P10 history authority, native transactional ingress, codecs, UI and sender. The local command journal does not activate a transport, replace native sending, or make composer draft consumption and enqueue atomic. A DEBUG simulator-only fixture pauses native dispatch for account 90000001 to verify retained pending rows. No production server activation, source retirement or full application independence."
+}

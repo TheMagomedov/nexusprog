@@ -226,7 +226,7 @@ pub(super) fn execute(
             mapped
         })
 }
-fn error(source: Error) -> ApiError {
+pub(super) fn error(source: Error) -> ApiError {
     match source {
         Error::Storage(source) => storage_error(source),
         Error::Sqlite(_) | Error::Io(_) => ApiError::new("storage_error"),

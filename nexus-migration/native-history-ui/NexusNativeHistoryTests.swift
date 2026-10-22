@@ -22,6 +22,12 @@ final class NexusNativeHistoryTests: XCTestCase {
         if env["NEXUS_QA_HISTORY_PROBE"] == "1" {
             app.launchEnvironment["NEXUS_HISTORY_AUTHORITY_PROBE"] = "1"
         }
+        if env["NEXUS_QA_HOLD_NATIVE_DISPATCH"] == "1" {
+            app.launchEnvironment["NEXUS_OUTBOX_QA_HOLD_NATIVE_DISPATCH"] = "1"
+        }
+        if let point = env["NEXUS_QA_OUTBOX_FAIL"], !point.isEmpty {
+            app.launchEnvironment["NEXUS_OUTBOX_AUTHORITY_FAIL_ONCE"] = point
+        }
         app.launch()
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Команда Nexus · Демо")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 45))
@@ -115,7 +121,13 @@ final class NexusNativeHistoryTests: XCTestCase {
         screenshot(app, "Synthetic message context menu")
         let tree = XCTAttachment(string: app.debugDescription)
         tree.name = "Synthetic message context accessibility"; tree.lifetime = .keepAlways; add(tree)
-        try tapSyntheticContextDelete(app)
+        // A pending bubble exposes Cancel Sending; failed/offline history
+        // exposes Delete. Follow the real action for the explicit QA mode.
+        if ProcessInfo.processInfo.environment["NEXUS_QA_HOLD_NATIVE_DISPATCH"] == "1" {
+            try tapSyntheticContextDelete(app, labels: ["Cancel Sending", "Отменить отправку"])
+        } else {
+            try tapSyntheticContextDelete(app)
+        }
         // No global history clear or multi-selection is used.
         if !app.buttons["Dismiss Context Menu"].waitForNonExistence(timeout: 2) {
             screenshot(app, "Synthetic message delete confirmation")

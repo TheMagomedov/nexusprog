@@ -733,3 +733,154 @@ fn full_document_api_preserves_identity_and_rejects_cross_protocol_handles() {
         true
     );
 }
+
+#[test]
+fn native_outbox_abi_links_real_history_and_rejects_unverified_delivery() {
+    use nexus_core::storage::native_history::{Change, Chunk, DraftCursor, Manifest};
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let source = "4602B386-39E0-44A4-9B2C-FF22AEE8AF6D";
+    let epoch = "AC6810CB-F8F5-49CD-9204-992C22A25278";
+    let context = json!({"accountID":"native-outbox","actorID":"self"});
+    let h = invoke(
+        json!({"op":"messaging_native_history_open","path":fixture.database(),"context":context,"source_id":source,"source_epoch":epoch,"tables":["t11","t4","t7"],"acknowledged_cursor":null}),
+    );
+    assert_eq!(h["ok"], true, "{h}");
+    let history = h["result"]["session"].as_u64().unwrap();
+    let open = json!({"op":"messaging_native_outbox_open","path":fixture.0.join("queue.sqlite"),"context":context,"source_id":source,"source_epoch":epoch,"acknowledged_cursor":null});
+    let mut omitted = open.clone();
+    omitted
+        .as_object_mut()
+        .unwrap()
+        .remove("acknowledged_cursor");
+    assert_eq!(invoke(omitted)["ok"], false);
+    let o = invoke(open.clone());
+    assert_eq!(o["ok"], true, "{o}");
+    let outbox = o["result"]["session"].as_u64().unwrap();
+    let status: Value = serde_json::from_str(o["result"]["result_json"].as_str().unwrap()).unwrap();
+    assert_eq!(status["authority"], "rust-candidate-ledger");
+    assert_eq!(status["networkAuthorized"], false);
+    let cursor =
+        store_result(json!({"op":"messaging_native_history_status","session":history}))["cursor"]
+            .clone();
+    let zero=store_result(json!({"op":"messaging_native_outbox_prepare","session":outbox,"history_session":history,"expected_cursor":cursor,"expected_draft_cursor":null}))["receipt"].clone();
+    store_result(
+        json!({"op":"messaging_native_outbox_commit","session":outbox,"receipt_json":zero.to_string()}),
+    );
+    let draft = DraftCursor {
+        source_id: source.into(),
+        last_sequence: 0,
+        last_event_id: None,
+        last_fingerprint: None,
+    };
+    // namespace=0, message=1, peer=2, timestamp=3. Values preserve native bytes.
+    let mut chunk = Chunk {
+        manifest: Manifest {
+            source_id: source.into(),
+            source_epoch: epoch.into(),
+            sequence: 1,
+            transaction_id: format!("{epoch}:1"),
+            kind: "baseline".into(),
+            previous_sequence: 0,
+            previous_transaction_id: None,
+            previous_fingerprint: None,
+            tables: vec!["t11".into(), "t4".into(), "t7".into()],
+            draft_before: draft.clone(),
+            draft_after: draft.clone(),
+            chunk_count: 1,
+            transaction_fingerprint: "0".repeat(64),
+        },
+        chunk_index: 0,
+        chunk_fingerprint: String::new(),
+        changes: vec![
+            Change {
+                table: "t11".into(),
+                key_base64: "AAAAAAAAAAEAAAAAAAAAAg==".into(),
+                before_base64: None,
+                after_base64: Some(String::new()),
+            },
+            Change {
+                table: "t4".into(),
+                key_base64: "AAAAAAAAAAIAAAAAAAAAAQ==".into(),
+                before_base64: None,
+                after_base64: Some("AAMAAAA=".into()),
+            },
+            Change {
+                table: "t7".into(),
+                key_base64: "AAAAAAAAAAIAAAAAAAAAAwAAAAE=".into(),
+                before_base64: None,
+                after_base64: Some("b3BhcXVlIG1lZGlh".into()),
+            },
+        ],
+    };
+    chunk.chunk_fingerprint = chunk.fingerprint();
+    chunk.manifest.transaction_fingerprint = chunk
+        .manifest
+        .fingerprint(&[chunk.chunk_fingerprint.clone()]);
+    let cursor=store_result(json!({"op":"messaging_native_history_apply_chunk","session":history,"chunk_json":chunk.to_value().to_string()}))["cursor"].clone();
+    let prepare = json!({"op":"messaging_native_outbox_prepare","session":outbox,"history_session":history,"expected_cursor":cursor,"expected_draft_cursor":draft});
+    let receipt = store_result(prepare.clone())["receipt"].clone();
+    assert_eq!(receipt["candidateCount"], 1);
+    let mut wrong = prepare.clone();
+    wrong["history_session"] = json!(outbox);
+    assert_eq!(invoke(wrong)["error"]["code"], "session_closed");
+    let commit = store_result(
+        json!({"op":"messaging_native_outbox_commit","session":outbox,"receipt_json":receipt.to_string()}),
+    );
+    assert_eq!(commit["queueCount"], 1);
+    assert_eq!(commit["replayed"], false);
+    let page = store_result(
+        json!({"op":"messaging_native_outbox_page","session":outbox,"expected_cursor":receipt,"after_queue_key":null,"limit":1}),
+    );
+    let candidate = page["records"][0]["candidateID"].clone();
+    assert_eq!(
+        page["records"][0]["queueKeyBase64"],
+        chunk.changes[0].key_base64
+    );
+    let payload = store_result(
+        json!({"op":"messaging_native_outbox_candidate","session":outbox,"candidate_id":candidate}),
+    );
+    assert_eq!(
+        payload["payload"]["native"]["historyPayloadBase64"],
+        "b3BhcXVlIG1lZGlh"
+    );
+    let request = json!({"operationID":"claim","candidateID":candidate,"ownerGeneration":commit["ownerGeneration"],"expectedRevision":page["records"][0]["revision"],"control":{"action":"claim"}});
+    let claim = store_result(
+        json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":request.to_string()}),
+    );
+    assert_eq!(claim["current"]["state"], "inFlight");
+    assert_eq!(claim["networkAuthorized"], false);
+    let mut fake = request.clone();
+    fake["control"] = json!({"action":"accepted","verified":true,"serverID":"invented"});
+    assert_eq!(
+        invoke(
+            json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":fake.to_string()})
+        )["ok"],
+        false
+    );
+    let duplicate = "{\"operationID\":\"a\",\"operationID\":\"b\"}";
+    assert_eq!(
+        invoke(
+            json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":duplicate})
+        )["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_outbox_close","session":outbox}))["ok"],
+        true
+    );
+    let mut reopen = open;
+    reopen["acknowledged_cursor"] = receipt;
+    let o = invoke(reopen.clone());
+    assert_eq!(o["ok"], true, "{o}");
+    let outbox = o["result"]["session"].as_u64().unwrap();
+    let recovered = store_result(
+        json!({"op":"messaging_native_outbox_candidate","session":outbox,"candidate_id":candidate}),
+    );
+    assert_eq!(recovered["control"]["state"], "awaitingReconciliation");
+    invoke(json!({"op":"messaging_native_outbox_close","session":outbox}));
+    fs::remove_file(fixture.0.join("queue.sqlite")).unwrap();
+    assert_eq!(invoke(reopen)["error"]["code"], "conflict");
+    assert!(!fixture.0.join("queue.sqlite").exists());
+    invoke(json!({"op":"messaging_native_history_close","session":history}));
+}

@@ -157,16 +157,26 @@ final class FakeDraftJournal {
 }
 final class FakeHistoryJournal {
     var versionValid = true
-    var current = NexusHistoryJournalInfo(sourceID: "22222222-2222-2222-2222-222222222222", sourceEpoch: "33333333-3333-3333-3333-333333333333", tables: ["t4", "t7"], lastSequence: 1, lastTransactionID: "33333333-3333-3333-3333-333333333333:1", lastFingerprint: String(repeating: "a", count: 64), acknowledgedSequence: 1, acknowledgedTransactionID: "33333333-3333-3333-3333-333333333333:1", acknowledgedFingerprint: String(repeating: "a", count: 64))
+    var outboxMarker: Data?
+    func outboxAcknowledgement() throws -> Data? { outboxMarker }
+    func acknowledgeOutbox(_ data: Data) throws { outboxMarker = data }
+    var current = NexusHistoryJournalInfo(sourceID: "22222222-2222-2222-2222-222222222222", sourceEpoch: "33333333-3333-3333-3333-333333333333", tables: ["t4", "t7", "t11"], lastSequence: 1, lastTransactionID: "33333333-3333-3333-3333-333333333333:1", lastFingerprint: String(repeating: "a", count: 64), acknowledgedSequence: 1, acknowledgedTransactionID: "33333333-3333-3333-3333-333333333333:1", acknowledgedFingerprint: String(repeating: "a", count: 64))
     func info() throws -> NexusHistoryJournalInfo { current }
     func validateNativeVersion(_ version: Int64) throws { if !versionValid { throw CheckFailure(message: "source changed") } }
     func chunk(sequence: Int64, chunkIndex: Int) throws -> Data { throw CheckFailure(message: "unexpected chunk") }
     func acknowledge(sourceID: String, sourceEpoch: String, sequence: Int64, transactionID: String, fingerprint: String) throws {}
 }
+final class FakeUnsentTable {
+    let table = ValueBoxTable(id: 11, keyType: .binary, compactValuesOnCreation: false)
+    let valueBox: NexusHistoryAuthorityValueBox
+    init(_ valueBox: NexusHistoryAuthorityValueBox) { self.valueBox = valueBox }
+    func get() -> [Int] { Array(0..<valueBox.count(table)) }
+}
 final class PostboxImpl {
     let queue = FakeQueue(), metadataTable = FakeMetadata(), nexusDraftJournal = FakeDraftJournal(), nexusHistoryJournal = FakeHistoryJournal()
     let valueBox = SqliteValueBox()
     lazy var nexusHistoryValueBox = NexusHistoryAuthorityValueBox(base: valueBox)
+    lazy var messageHistoryUnsentTable = FakeUnsentTable(nexusHistoryValueBox)
     let messageHistoryIndexTable = FakeHistoryTable(4), messageHistoryTable = FakeHistoryTable(7)
 }
 
@@ -177,8 +187,8 @@ private enum NativeHistoryAuthorityChecks {
         let t7 = ValueBoxTable(id: 7, keyType: .binary, compactValuesOnCreation: false)
         let keys = [Data([0, 0]), Data([0, 1]), Data([1]), Data([1, 0]), Data([127]), Data([128]), Data([255, 254])]
         let rows = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($1, Data([$0 == 0 ? 0 : UInt8($0)])) })
-        let cache = try NexusHistoryAuthorityCache(rows: [4: rows, 7: [Data([10]): Data()]])
-        let physical = SqliteValueBox(); physical.rows = [4: rows, 7: [Data([10]): Data()]]
+        let cache = try NexusHistoryAuthorityCache(rows: [4: rows, 7: [Data([10]): Data()], 11: [:]])
+        let physical = SqliteValueBox(); physical.rows = [4: rows, 7: [Data([10]): Data()], 11: [:]]
         let box = NexusHistoryAuthorityValueBox(base: physical)
         try expect(box.get(t4, key: makeKey(keys[0]))?.makeData() == rows[keys[0]], "unpromoted branch")
         box.install(cache); physical.rows = [:]; physical.readForbidden = true
@@ -237,10 +247,10 @@ private enum NativeHistoryAuthorityChecks {
         print("PASS staged insert/update/empty/delete/copy/byte access/bulk and overlay reset")
 
         try reject("invalid scope rejected") { _ = try NexusHistoryAuthorityCache(rows: [4: [:]]) }
-        try reject("oversized individual value rejected") { _ = try NexusHistoryAuthorityCache(rows: [4: [Data([1]): Data(count: 8 * 1024 * 1024 + 1)], 7: [:]]) }
+        try reject("oversized individual value rejected") { _ = try NexusHistoryAuthorityCache(rows: [4: [Data([1]): Data(count: 8 * 1024 * 1024 + 1)], 7: [:], 11: [:]]) }
         let shared = Data(count: 8 * 1024 * 1024)
         let oversized = Dictionary(uniqueKeysWithValues: (0..<17).map { (Data([UInt8($0)]), shared) })
-        try reject("complete decoded-byte cap rejects account, never truncates") { _ = try NexusHistoryAuthorityCache(rows: [4: oversized, 7: [:]]) }
+        try reject("complete decoded-byte cap rejects account, never truncates") { _ = try NexusHistoryAuthorityCache(rows: [4: oversized, 7: [:], 11: [:]]) }
         print("PASS explicit complete-snapshot limits")
         try coordinatorChecks()
         try publicationChecks()
@@ -259,7 +269,7 @@ private enum NativeHistoryAuthorityChecks {
             let finalText = change == "same" ? "captured insert" : "latest edit"
             let finalRows: [Data: Data] = change == "deleted" ? [:] : [finalKey: Data(finalText.utf8)]
             physical.rows = [7: finalRows]
-            box.install(try NexusHistoryAuthorityCache(rows: [4: [:], 7: finalRows]))
+            box.install(try NexusHistoryAuthorityCache(rows: [4: [:], 7: finalRows, 11: [:]]))
             physical.rows = [:] // Final refresh must use the installed Rust snapshot.
             let batch = NexusHistoryPublicationBatch(), history = ViewState(), point = ViewState(), chat = ViewState(), unsent = ViewState()
             let pipes = [Pipe(), Pipe(), Pipe(), Pipe()]
@@ -320,7 +330,7 @@ private enum NativeHistoryAuthorityChecks {
             let source = PostboxImpl()
             source.messageHistoryTable.messageAvailable = !failDecoder
             let edgeRows: [Int32: [Data: Data]] = [4: [Data(repeating: 0, count: 16): Data([1]), Data(repeating: 255, count: 16): Data([2])],
-                                                 7: [Data(repeating: 0, count: 20): Data([3]), Data(repeating: 255, count: 20): Data([4])]]
+                                                 7: [Data(repeating: 0, count: 20): Data([3]), Data(repeating: 255, count: 20): Data([4])], 11: [Data(repeating: 1, count: 16): Data()]]
             source.valueBox.rows = edgeRows
             let backend = FixtureBackend(source)
             var proof: [String: Int]?
@@ -329,7 +339,7 @@ private enum NativeHistoryAuthorityChecks {
                 try reject("decoder proof failure propagates") { try coordinator.synchronize() }
             } else {
                 try coordinator.synchronize(); coordinator.publishReadyStatus()
-                try expect(proof?["noNativeFallback"] == 1 && proof?["points"] == 4 && proof?["ranges"] == 4, "projection proof records actual adapter reads")
+                try expect(proof?["noNativeFallback"] == 1 && proof?["points"] == 5 && proof?["ranges"] == 6 && proof?["decodedUnsent"] == 1, "projection proof records actual adapter reads")
             }
             try expect(source.valueBox.rows == edgeRows, "projection restored before either success or failure returns")
         }
@@ -339,7 +349,7 @@ private enum NativeHistoryAuthorityChecks {
 
     private static func coordinatorChecks() throws {
         let source = PostboxImpl()
-        source.valueBox.rows = [4: [Data([1]): Data([2])], 7: [Data([3]): Data()]]
+        source.valueBox.rows = [4: [Data([1]): Data([2])], 7: [Data([3]): Data()], 11: [:]]
         let backend = FixtureBackend(source)
         var states: [NexusHistoryAuthorityStatus] = []
         let coordinator = NexusHistoryAuthorityCoordinator(postbox: source, factory: { _ in backend }, report: { states.append($0) })
@@ -355,8 +365,8 @@ private enum NativeHistoryAuthorityChecks {
         try reject("unobserved source commit fenced") { _ = try coordinator.matchesNativeCursor() }
         print("PASS full coordinator hydration, exact witnesses, cursor reuse and external-source fence")
 
-        for fault in ["query", "partial", "cursor", "scope", "end"] {
-            let source = PostboxImpl(); source.valueBox.rows = [4: [Data([1]): Data([2])], 7: [:]]
+        for fault in ["query", "partial", "cursor", "scope", "end", "outbox_io", "outbox_cursor", "outbox_keys"] {
+            let source = PostboxImpl(); source.valueBox.rows = [4: [Data([1]): Data([2])], 7: [:], 11: [:]]
             let backend = FixtureBackend(source); backend.fault = fault
             let coordinator = NexusHistoryAuthorityCoordinator(postbox: source, factory: { _ in backend }, report: { _ in })
             try reject("fault must reject complete hydration: \(fault)") { try coordinator.synchronize() }
@@ -380,7 +390,7 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
     func beginReadJSON(expectedCursorJSON: Data, expectedDraftJSON: Data) throws -> Data {
         try JSONSerialization.data(withJSONObject: ["readID": 1, "cursor": JSONSerialization.jsonObject(with: expectedCursorJSON),
             "draftCursor": JSONSerialization.jsonObject(with: expectedDraftJSON), "tables": [
-                ["table": "t4", "keyPolicy": fault == "scope" ? "int64-be-v1" : "blob-v1"], ["table": "t7", "keyPolicy": "blob-v1"]],
+                ["table": "t11", "keyPolicy": "blob-v1"], ["table": "t4", "keyPolicy": fault == "scope" ? "int64-be-v1" : "blob-v1"], ["table": "t7", "keyPolicy": "blob-v1"]],
             "storage": "rust", "networkAuthorized": false])
     }
     func queryReadJSON(readID: String, table: String, afterBase64: String?) throws -> Data {
@@ -392,5 +402,17 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
             "records": records, "nextBase64": NSNull(), "includesValues": true])
     }
     func endRead(readID: String) throws { ends += 1; if fault == "end" { throw CheckFailure(message: "injected end") } }
+    func synchronizeOutboxJSON(expectedCursorJSON: Data, expectedDraftJSON: Data,
+                               acknowledgedJSON: Data?, failBeforeCommit: Bool) throws -> Data {
+        if fault == "outbox_io" || failBeforeCommit { throw CheckFailure(message: "injected outbox IO") }
+        let receipt = NexusOutboxAuthorityReceipt(sourceID: source.nexusHistoryJournal.current.sourceID,
+            sourceEpoch: source.nexusHistoryJournal.current.sourceEpoch, sequence: 1,
+            fingerprint: String(repeating: "b", count: 64),
+            historyCursor: try JSONDecoder().decode(NexusHistoryAuthorityCursor.self, from: expectedCursorJSON),
+            draftCursor: fault == "outbox_cursor" ? nil : try JSONDecoder().decode(NexusHistoryDraftCursor.self, from: expectedDraftJSON),
+            candidateCount: source.valueBox.rows[11]?.count ?? 0)
+        let keys = fault == "outbox_keys" ? ["bad"] : (source.valueBox.rows[11] ?? [:]).keys.map { $0.base64EncodedString() }
+        return try JSONSerialization.data(withJSONObject: ["receipt": object(receipt), "queueKeys": keys, "networkAuthorized": false])
+    }
     func close() {}
 }

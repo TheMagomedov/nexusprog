@@ -13,6 +13,7 @@ HISTORY_JOURNAL = "submodules/Postbox/Sources/NexusHistoryJournal.swift"
 HISTORY_TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift"
 HISTORY_MIRROR = "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift"
 HISTORY_AUTHORITY = "submodules/Postbox/Sources/NexusHistoryAuthority.swift"
+OUTBOX_TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveOutboxTransport.swift"
 HISTORY_SQLITE = "submodules/Postbox/Sources/SqliteValueBox.swift"
 PATCH = "telegram-integration/patches/0001-nexus-telegram-source-integration.patch"
 
@@ -40,6 +41,11 @@ def materialize_history(root: Path, destination: Path, *, include_mirror: bool =
     return result
 
 
+def materialize_outbox(root: Path, destination: Path) -> tuple[Path, ...]:
+    """Extract the exact own command-journal transport, without native codecs."""
+    return _materialize(root, destination, (OUTBOX_TRANSPORT,))
+
+
 def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     native = root / "telegram-ios"
     source = native / name
@@ -49,7 +55,9 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     data = source.read_bytes()
     after = source.stat()
     mode = "100755" if before.st_mode & 0o111 else "100644"
-    records = check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"]
+    records = (check_boundary.phase9_approval()["nativeReviewedFiles"] |
+               check_boundary.phase10_approval()["nativeReviewedFiles"] |
+               check_boundary.phase11_approval()["nativeReviewedFiles"])
     expected = records[name]["approved"][-1]
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_mode) != (
             after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_mode):
@@ -62,10 +70,11 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
 def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple[Path, ...]:
     if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
         raise ValueError("Source extraction requires a fresh temporary directory")
-    approval = check_boundary.phase10_approval()
+    approval = check_boundary.phase11_approval()
     records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
                check_boundary.phase8_approval()["nativeReviewedFiles"] |
-               check_boundary.phase9_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
+               check_boundary.phase9_approval()["nativeReviewedFiles"] |
+               check_boundary.phase10_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
     patch_path = root / PATCH
     if (patch_path.is_symlink() or not patch_path.is_file() or
             check_boundary.working_state(patch_path) != approval["reviewedFiles"][PATCH]["approved"][-1]):

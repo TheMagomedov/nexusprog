@@ -50,3 +50,49 @@ All logs, screenshots, copied projects, result bundles and simulator identities
 stay under `nexus-migration/.local/native-draft-ui/`. Do not commit those artifacts
 or real account content. A pass covers the seeded Unicode/newline text draft;
 it does not imply a rich-media draft, every codec, or a production UI cutover.
+
+## Ongoing saved-draft qualification
+
+After installing the reviewed live-journal build on the same disposable QA copy,
+run `--mode verify` first. The additional modes are sequential and refuse text
+other than their exact synthetic prerequisite:
+
+- `--mode replace`: replace the seeded marker with a second multiline draft
+  containing a joined emoji and a decomposed combining mark.
+- `--mode clear`: clear only that replacement draft.
+- `--mode restore`: restore the original marker only when text is empty.
+
+Each step navigates back, terminates and relaunches the app, then compares the
+restored UTF-8 bytes. Editing uses native Select All, Delete and Paste; no Return
+or Send is pressed. A UI pass proves editor persistence only, not which storage supplied it. Separately compare
+the Rust journal's current raw rows with a coherent native snapshot and verify
+that message/pending streams are unchanged before claiming mirrored parity.
+
+`--pause-journal` sets the DEBUG simulator fixture's drain pause on every launch
+in that test. Native journal capture continues while acknowledgement and pruning
+stop. Use `replace --pause-journal`, verify retained pending events, then launch
+normally and require caught-up cursors and exact raw-row parity. This exercises
+restart before Rust application; committed-but-unacknowledged Rust replay is
+covered separately by the transport/storage contract tests. Do not describe a
+controlled pause/termination as a power-loss test.
+
+## Rust committed-read qualification
+
+On the P8 build, `--probe-authority` asks the application to prove that normal chat,
+thread and scoped-preference getters use the exact Rust snapshot. The DEBUG probe
+runs on the serialized database queue, temporarily removes only native draft
+projection rows, and restores them before commit or publication. Review the fresh
+runtime receipt; zero tested thread rows is not thread UI coverage. The ordinary
+UI test alone and the standalone SQLite parity verifier cannot establish read
+ownership.
+
+Use `--fail-authority before_apply` or `--fail-authority after_apply` with an
+explicit synthetic `replace`, `clear` or `restore` step. A failure is injected
+once per app launch after startup, only on a draft-changing commit. The same flag
+is present on the test's restart, so inspect both the durable journal and runtime
+retry evidence; a passing editor assertion alone is not failure proof. Compare
+full raw rows and unchanged history, pending messages and media after recovery.
+
+`--pause-journal` is a historical P7 mirror test. P8 refuses to activate draft
+reads while that pause is requested. It must not silently open a native-only
+editor. All authority flags are restricted to the DEBUG simulator fixture.

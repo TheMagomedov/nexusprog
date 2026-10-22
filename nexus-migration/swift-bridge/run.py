@@ -6,10 +6,13 @@ import platform
 import sqlite3
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT / "nexus-migration"))
+from native_journal_sources import materialize
 
 
 def run(args: list[str]) -> None:
@@ -85,19 +88,45 @@ def main() -> None:
              str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
         run([str(executable)])
     messaging_store_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target)
-    if options.apple_targets:
-        for target, sdk, swift_target in (
-            ("aarch64-apple-ios", "iphoneos", "arm64-apple-ios17.0"),
-            ("aarch64-apple-ios-sim", "iphonesimulator", "arm64-apple-ios17.0-simulator"),
-        ):
-            sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
-            with tempfile.TemporaryDirectory(prefix="nexus-apple-bridge-link-") as output:
-                run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
-                     "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
-                     "-emit-library", "-parse-as-library", "-I", str(HERE / "include"),
-                     str(HERE / "NexusRustBridge.swift"), str(HERE / "MessagingDraftBridge.swift"), str(HERE / "MessagingStoreBridge.swift"), *feed_sources, "-D", "NEXUS_RUST_FEED",
-                     str(isolated_archives / target / "libnexus_core_ffi.a"),
-                     "-o", str(Path(output) / "libNexusBridgeProbe.dylib")])
+    run(["python3", str(ROOT / "nexus-migration/native-draft-journal/run.py")])
+    run(["python3", str(ROOT / "nexus-migration/native-draft-authority/run.py")])
+    with tempfile.TemporaryDirectory(prefix="nexus-reviewed-journal-") as native_directory:
+        native_journal, live_journal_transport = materialize(ROOT, Path(native_directory))
+        # Compile the real native Codable DTO definitions, without substituting a
+        # test encoder or pulling the storage implementation into this host probe.
+        journal_source = native_journal.read_text()
+        dto_marker = "\nstruct NexusDraftJournalKey: Hashable {"
+        if journal_source.count(dto_marker) != 1:
+            raise RuntimeError("Native journal DTO boundary changed; review the production serialization probe")
+        with tempfile.TemporaryDirectory(prefix="nexus-live-journal-contract-") as temporary:
+            executable = Path(temporary) / "native-journal-parity"
+            dto_source = Path(temporary) / "NativeJournalDTO.swift"
+            dto_source.write_text(journal_source.split(dto_marker)[0])
+            run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+                 "-parse-as-library", "-I", str(HERE / "include"),
+                 str(dto_source), str(live_journal_transport), str(HERE / "NativeJournalParity.swift"),
+                 str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
+            run([str(executable)])
+        with tempfile.TemporaryDirectory(prefix="nexus-native-snapshot-contract-") as temporary:
+            executable = Path(temporary) / "native-snapshot-parity"
+            run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+                 "-parse-as-library", "-I", str(HERE / "include"),
+                 str(live_journal_transport), str(HERE / "NativeSnapshotParity.swift"),
+                 str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
+            run([str(executable)])
+        if options.apple_targets:
+            for target, sdk, swift_target in (
+                ("aarch64-apple-ios", "iphoneos", "arm64-apple-ios17.0"),
+                ("aarch64-apple-ios-sim", "iphonesimulator", "arm64-apple-ios17.0-simulator"),
+            ):
+                sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
+                with tempfile.TemporaryDirectory(prefix="nexus-apple-bridge-link-") as output:
+                    run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
+                         "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+                         "-emit-library", "-parse-as-library", "-I", str(HERE / "include"),
+                         str(HERE / "NexusRustBridge.swift"), str(HERE / "MessagingDraftBridge.swift"), str(HERE / "MessagingStoreBridge.swift"), str(live_journal_transport), *feed_sources, "-D", "NEXUS_RUST_FEED",
+                         str(isolated_archives / target / "libnexus_core_ffi.a"),
+                         "-o", str(Path(output) / "libNexusBridgeProbe.dylib")])
 
 
 def messaging_store_probe(archive: Path, swift_target: str, native: list[str] | None = None) -> None:

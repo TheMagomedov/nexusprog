@@ -28,6 +28,7 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
+    NativeJournal(crate::native_journal::Command),
     Messaging(crate::messaging::Command),
     MessagingDraft(crate::messaging_draft::Command),
     Document(crate::document::Command),
@@ -91,6 +92,7 @@ struct Registry {
     documents: BTreeMap<u64, nexus_core::storage::document::DocumentRepository>,
     messaging_drafts: BTreeMap<u64, nexus_core::storage::messaging_drafts::DraftRepository>,
     messaging: BTreeMap<u64, nexus_core::storage::messaging::MessagingRepository>,
+    native_journals: BTreeMap<u64, nexus_core::storage::native_journal::NativeJournalRepository>,
     responses: BTreeMap<u64, Vec<u8>>,
     response_bytes: usize,
 }
@@ -101,6 +103,7 @@ impl Registry {
             + self.documents.len()
             + self.messaging_drafts.len()
             + self.messaging.len()
+            + self.native_journals.len()
     }
 
     fn id(&mut self) -> Option<u64> {
@@ -113,6 +116,15 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::NativeJournal(command) => {
+                if command.is_open() && self.session_count() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::native_journal::execute(command, &mut self.native_journals, id)
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
             RequestCommand::Messaging(command) => {
                 if command.is_open() && self.session_count() >= MAX_SESSIONS {
                     Err(ApiError::new("session_limit"))

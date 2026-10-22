@@ -10,8 +10,12 @@ on:
       - "telegram-integration/**"
       - "nexus-chat-swift/Sources/**"
       - "nexus-migration/check_native_phase6.py"
+      - "nexus-migration/check_native_phase7.py"
+      - "nexus-migration/check_native_phase8.py"
       - "nexus-migration/check_boundary.py"
       - "nexus-migration/phase6-approval.json"
+      - "nexus-migration/phase7-approval.json"
+      - "nexus-migration/phase8-approval.json"
   # Report a terminal result for every pull request and merge-queue candidate.
   pull_request:
   merge_group:
@@ -35,7 +39,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # Exact P5-to-P6 comparison needs the preserved parent commit.
+          # Exact historical P6/P7 and current P8 comparisons need preserved parents.
           fetch-depth: 0
           # Nested dependencies are not needed: the validator rejects patches
           # inside them and verifies their gitlinks remain exactly upstream.
@@ -44,8 +48,8 @@ jobs:
       - name: Verify clean patch replay and shared-source snapshot
         run: python3 telegram-integration/scripts/verify_source_snapshot.py
 
-      - name: Verify exact read-only native export delta from P5
-        run: python3 nexus-migration/check_native_phase6.py
+      - name: Verify historical export/journal and exact committed-draft read deltas
+        run: python3 nexus-migration/check_native_phase8.py
 
       - name: Verify distribution configuration rejection cases
         run: python3 -m unittest discover -s telegram-integration/scripts -p test_nexus_testflight.py

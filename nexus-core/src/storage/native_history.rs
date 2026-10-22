@@ -115,7 +115,7 @@ pub struct CommittedCursor {
     pub last_fingerprint: Option<String>,
 }
 impl CommittedCursor {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         uuid(&self.source_id)?;
         uuid(&self.source_epoch)?;
         if self.last_sequence < 0 {
@@ -147,7 +147,7 @@ pub struct DraftCursor {
     pub last_fingerprint: Option<String>,
 }
 impl DraftCursor {
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         uuid(&self.source_id)?;
         if self.last_sequence < 0 {
             return Err(Error::InvalidInput);
@@ -970,6 +970,112 @@ impl NativeHistoryRepository {
             });
             self.next_read_id = next_id;
             Ok(reply)
+        })();
+        self.finish(result)
+    }
+
+    /// Extract only pending queue candidates, at the exact committed source witness.
+    /// t4/t7 remain opaque native payloads; media bytes remain owned by MediaBox.
+    pub(crate) fn outbox_snapshot(
+        &mut self,
+        expected: &CommittedCursor,
+        expected_draft: Option<&DraftCursor>,
+    ) -> Result<super::native_outbox::SourceSnapshot> {
+        let result = (|| {
+            self.ready()?;
+            expected.validate()?;
+            if let Some(draft) = expected_draft {
+                draft.validate()?;
+            }
+            if self.read_snapshot.is_some() {
+                return Err(Error::ReadBusy);
+            }
+            for table in ["t11", "t4", "t7"] {
+                if !self.tables.iter().any(|t| t == table) {
+                    return Err(Error::Conflict);
+                }
+            }
+            let tx = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            audit_if_changed(
+                &tx,
+                &self.context,
+                &self.source,
+                &self.epoch,
+                &self.tables,
+                &mut self.data_version,
+            )?;
+            let actual = cursor(&tx, &self.source, &self.epoch)?;
+            let draft = read_manifest(&tx, actual.last_sequence)?.map(|m| m.draft_after);
+            if actual != *expected
+                || draft.as_ref() != expected_draft
+                || pending_manifest(&tx)?.is_some()
+            {
+                return Err(Error::Conflict);
+            }
+            let mut candidates = Vec::new();
+            let mut bytes = 0usize;
+            {
+                let mut stmt = tx.prepare("SELECT table_name,key_b64,sequence,initial_sequence,initial_payload,payload,checksum FROM records WHERE table_name='t11' AND payload IS NOT NULL ORDER BY key_b64")?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    if candidates.len() >= super::native_outbox::MAX_CANDIDATES {
+                        return Err(Error::SnapshotTooLarge);
+                    }
+                    let queue = StoredRecord::from_row(row)?;
+                    queue.validate()?;
+                    let raw = decoded_key(&queue.key)?;
+                    if raw.len() != 16 || queue.payload.as_deref() != Some("") {
+                        return Err(Error::Conflict);
+                    }
+                    let mut index_key = raw[8..16].to_vec();
+                    index_key.extend_from_slice(&raw[..8]);
+                    let index_key = super::native_outbox::encode_base64(&index_key);
+                    let index = read_record(&tx, "t4", &index_key)?
+                        .and_then(|r| r.payload)
+                        .ok_or(Error::Conflict)?;
+                    let index_bytes = decoded_key(&index)?;
+                    if index_bytes.len() < 5 || index_bytes[0] & 1 != 0 {
+                        return Err(Error::Conflict);
+                    }
+                    let timestamp = i32::from_le_bytes(
+                        index_bytes[1..5].try_into().map_err(|_| Error::Conflict)?,
+                    );
+                    let mut history_key = raw[8..16].to_vec();
+                    history_key.extend_from_slice(&raw[..4]);
+                    history_key.extend_from_slice(&timestamp.to_be_bytes());
+                    history_key.extend_from_slice(&raw[4..8]);
+                    let history_key = super::native_outbox::encode_base64(&history_key);
+                    let history = read_record(&tx, "t7", &history_key)?
+                        .and_then(|r| r.payload)
+                        .filter(|p| !p.is_empty())
+                        .ok_or(Error::Conflict)?;
+                    let candidate = super::native_outbox::SourceCandidate {
+                        queue_key_base64: queue.key,
+                        queue_payload_base64: queue.payload.ok_or(Error::Conflict)?,
+                        index_key_base64: index_key,
+                        index_payload_base64: index,
+                        history_key_base64: history_key,
+                        history_payload_base64: history,
+                    };
+                    bytes = bytes
+                        .checked_add(encode(&candidate)?.len())
+                        .ok_or(Error::SnapshotTooLarge)?;
+                    if bytes > super::native_outbox::MAX_SNAPSHOT_BYTES {
+                        return Err(Error::SnapshotTooLarge);
+                    }
+                    candidates.push(candidate);
+                }
+            }
+            tx.commit()?;
+            self.verify_identity()?;
+            Ok(super::native_outbox::SourceSnapshot {
+                context: self.context.clone(),
+                cursor: actual,
+                draft_cursor: draft,
+                candidates,
+            })
         })();
         self.finish(result)
     }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "checkpoint": "39409bbc4d04c991e3d32dbc05bc663d2e53c873",
+  "checkpoint": "7859da4ca08b72a46af5907a623e0928d3b955f3",
   "featureCount": 239,
   "independentApplicationComplete": false,
   "nativeSourceRetirementAllowed": false,
@@ -24,7 +24,7 @@
     },
     "CHAT": {
       "native": "ChatListUI, TelegramUI/Engine, Postbox, MediaBox",
-      "own": "P6: независимые rich history/outbox в изолированной NXM1 SQLite. P8: committed-чтение Rust с durable ACK квалифицировано на обычном текстовом черновике local preview; native ingress, codecs, renderer, history и sender сохранены. Topic/reply/media/IME runtime ещё не квалифицирован",
+      "own": "P6: независимые rich history/outbox в изолированной NXM1 SQLite. P8: committed-чтение Rust с durable ACK квалифицировано на обычном текстовом черновике local preview; native ingress, codecs, renderer, history и sender сохранены. Topic/reply/media/IME runtime ещё не квалифицирован P10/P11 подключают committed history/unsent reads и NXO1 command journal в bounded preview; live producer и sender пока native.",
       "platform": "Text input, layout, pasteboard, notifications",
       "backend": "Доставка/ack/read/права только от Nexus backend"
     },
@@ -84,7 +84,7 @@
     },
     "PLATFORM": {
       "native": "Postbox/MediaBox, account host, legacy adapters",
-      "own": "Feed использует Rust; P6 NXM1 сохраняет draft/history/outbox изолированно. P8 подключает committed-чтения NXJ1 с native ingress. Postbox/MediaBox и платформенные зависимости действующего клиента остаются",
+      "own": "Feed использует Rust; P6 NXM1 сохраняет draft/history/outbox изолированно. P8 подключает committed-чтения NXJ1 с native ingress. Postbox/MediaBox и платформенные зависимости действующего клиента остаются P11 добавляет durable NXO1 для committed queue candidates; сетевой транспорт не подключён.",
       "platform": "SQLite, Security, OS background/permissions/accessibility",
       "backend": "Push/sync/E2EE/account deletion gates сохраняются"
     }
@@ -3030,7 +3030,8 @@
     "P7 подключает журнал сохранённых peer/thread/persistent-composer изменений только для существующего локального preview-аккаунта. Rust NXJ1 хранит точные значения, tombstones, исходное состояние и cursor/receipts, но не является владельцем composer или sender. Пропуски/конфликты/утрата базы после acknowledgement блокируют mirror; автоматическая замена исходных native-данных запрещена. Несохранённое editor/IME state, собственные codecs/media ownership, live history/outbox cutover и управляемый rollback остаются впереди.",
     "P8 подключает committed-чтение сохранённых peer/topic/composer-черновиков из Rust с синхронным durable ACK и native transactional ingress. Два draft ID имеют частичную квалификацию: обычный текстовый черновик и persistent-значения local preview, два сбоя, отсутствующая база и совместимость P8→P7→P8. Thread runtime count=0; reply/media/IME, внешняя конкурирующая запись и все codecs не квалифицированы. Это не sole Rust writer, не самостоятельный editor/codec и не перенос history/outbox. Следующий срез обязан связать addMessages, resend, UI draft-clear и оба sender-пути одним проверенным контрактом.",
     "P9: проверен durable mirror действующих native history/unsent транзакций в отдельной NXH1. Полная native-сборка, enqueue/delete с перезапуском и внедрённые ошибки до/после Rust apply пройдены. Согласованные снимки native/Rust совпали: 488 исходных → 545 сырых записей в области из 48 таблиц; исходные 15 строк t7 и 7 media-файлов сохранены. В проверенном экране группы P8/P9 геометрия совпала, кроме часов; это не квалификация всего UI. History reads, indices и sender остаются native, NXM1/NXJ1 не заменены. Отсутствующая acknowledged NXH1 отклонена без создания пустой базы; возвращённый исходный файл догнал журнал. Финальная пересборка и повторная проверка сохранённого черновика с probe чтения Rust прошли. Все 239 feature-status и доказательства строк остаются без повышения. Следующий шаг — собственный read provider и атомарный draft/history/outbox контракт.",
-    "P10 реализует committed-чтение t4/t7 из проверенного Rust snapshot, native ingress/codec/UI и sender сохранены. Полный снимок готовится до caller или публикации, предел 128 MiB decoded key/value и 1 000 000 строк; это не RSS-лимит. При превышении история не усекается, публикация удерживается. Ограниченная квалификация local preview пройдена: сборка, enqueue/delete и restart, до/после apply, отсутствие/возврат Rust-хранилища, прежний черновик. Финально 625 raw rows в 48 таблицах при sequence 159 совпали; все 16 исходных строк истории и семь media-файлов сохранены. Большие аккаунты и полный UI ещё не квалифицированы; все 239 статусов и доказательства строк сохранены. Остаются остальные индексы, атомарный live draft/history/outbox, единственный владелец отправки и server integration."
+    "P10 реализует committed-чтение t4/t7 из проверенного Rust snapshot, native ingress/codec/UI и sender сохранены. Полный снимок готовится до caller или публикации, предел 128 MiB decoded key/value и 1 000 000 строк; это не RSS-лимит. При превышении история не усекается, публикация удерживается. Ограниченная квалификация local preview пройдена: сборка, enqueue/delete и restart, до/после apply, отсутствие/возврат Rust-хранилища, прежний черновик. Финально 625 raw rows в 48 таблицах при sequence 159 совпали; все 16 исходных строк истории и семь media-файлов сохранены. Большие аккаунты и полный UI ещё не квалифицированы; все 239 статусов и доказательства строк сохранены. Остаются остальные индексы, атомарный live draft/history/outbox, единственный владелец отправки и server integration.",
+    "P11 подключает committed-чтение t11 из NXO1 после сверки с точным NXH1 snapshot и native projection. Durable prepare/commit/ACK сохраняет неизменяемые кандидаты, версии, попытки и неопределённые результаты. Native ingress, media ownership, codecs и действующий sender остаются. Это не атомарный live composer/history/outbox и не независимая сетевая отправка. Результаты и границы проверок приведены в PHASE11_VERIFICATION.md; статусы и evidence всех 239 строк не повышены."
   ],
   "completionCriteria": [
     "Каждый ID каталога и найденные дополнительные ветви имеют исходный сценарий, критерии поведения, новую реализацию, ошибки/отмену/перезапуск и проверяемые результаты. Нельзя считать 239 крупных пунктов полным покрытием всех скрытых меню.",
@@ -3042,5 +3043,5 @@
     "Независимый артефакт собирается в чистом checkout без исходного native fork и применения его патча, с pinned dependencies. Проверены dependency graph, link map/object origins, bundled assets/fonts/localizations, SBOM/notices, отсутствие скрытых ссылок на старую реализацию и работа без legacy caches.",
     "Лишь после parity, сохранности и независимой сборки принимается точный список старых production-исходников/ресурсов для архивирования. Перед удалением создаётся проверенный remote checkpoint; guard разрешает конкретные path/mode/hash удаления, а не ослабляет защиту целого каталога."
   ],
-  "retirementRule": "P10 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников."
+  "retirementRule": "P11 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников."
 }

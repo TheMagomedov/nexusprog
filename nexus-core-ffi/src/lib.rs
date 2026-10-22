@@ -12,6 +12,7 @@ mod messaging;
 mod messaging_draft;
 mod native_history;
 mod native_journal;
+mod native_outbox;
 #[cfg(test)]
 mod tests;
 

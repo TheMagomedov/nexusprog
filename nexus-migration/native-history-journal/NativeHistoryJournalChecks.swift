@@ -185,6 +185,36 @@ private enum NativeHistoryJournalChecks {
             try NexusHistoryCodec.encoder().encode(baseline).write(to: destination.appendingPathComponent("info.json"))
             try NexusHistoryCodec.encoder().encode(baselineSnapshot).write(to: destination.appendingPathComponent("snapshot-baseline.json"))
 
+            // P11 queue ingress uses real binary identities and exact production
+            // NXH1 capture; message payload stays opaque and includes media refs.
+            let outboxDestination = destination.appendingPathComponent("outbox-fixture", isDirectory: true)
+            try FileManager.default.createDirectory(at: outboxDestination, withIntermediateDirectories: false)
+            let outboxBox = TestValueBox()
+            let outboxJournal = NexusHistoryJournalTable(valueBox: outboxBox, table: spec, useCaches: false)
+            let namespace = Data([0, 0, 0, 0]), identifier = Data([0, 0, 0, 23]), peer = rawKey(-9)
+            let queueKey = namespace + identifier + peer
+            let indexKey = peer + namespace + identifier
+            let historyKey = peer + namespace + Data([0, 0, 0, 42]) + identifier
+            var outboxRows: [String: [Data: Data]] = ["t11": [queueKey: Data()],
+                "t4": [indexKey: Data([0, 42, 0, 0, 0])],
+                "t7": [historyKey: Data("message🙂;media:opaque-resource-42;reply:23;scheduled:false".utf8)]]
+            let outboxInfo = try outboxJournal.start(draft: draft(), nativeVersion: 1) { table, emit in
+                for (key, value) in outboxRows[table] ?? [:] { try emit(key, value) }
+            }
+            try outboxJournal.finishCapture(draft: draft(), nativeVersion: 1) { table, key in outboxRows[table]?[key] }
+            try outboxJournal.chunk(sequence: 1, chunkIndex: 0).write(to: outboxDestination.appendingPathComponent("baseline.json"))
+            try outboxJournal.beginCapture(draft: draft(), nativeVersion: 1)
+            outboxJournal.capture(table: "t7", key: historyKey, before: outboxRows["t7"]?[historyKey])
+            outboxRows["t7"]?[historyKey] = Data("edited🙂;media:opaque-resource-42;reply:23;scheduled:false".utf8)
+            try outboxJournal.finishCapture(draft: draft(1), nativeVersion: 2) { table, key in outboxRows[table]?[key] }
+            try outboxJournal.chunk(sequence: 2, chunkIndex: 0).write(to: outboxDestination.appendingPathComponent("edit.json"))
+            try outboxJournal.beginCapture(draft: draft(1), nativeVersion: 2)
+            outboxJournal.capture(table: "t11", key: queueKey, before: Data())
+            outboxRows["t11"]?[queueKey] = nil
+            try outboxJournal.finishCapture(draft: draft(1), nativeVersion: 3) { table, key in outboxRows[table]?[key] }
+            try outboxJournal.chunk(sequence: 3, chunkIndex: 0).write(to: outboxDestination.appendingPathComponent("remove.json"))
+            try NexusHistoryCodec.encoder().encode(outboxInfo).write(to: outboxDestination.appendingPathComponent("info.json"))
+
             // A separate P10 fixture leaves all P9 receipt/parity cases intact.
             // These are synthetic opaque records, not copied message codecs.
             // The exact production journal creates every baseline/delta chunk.

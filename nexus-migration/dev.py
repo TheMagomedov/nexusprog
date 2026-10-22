@@ -46,7 +46,8 @@ def status() -> None:
     for path in ["nexus-core/Cargo.toml", "nexus-core-ffi/Cargo.toml",
                  "telegram-integration/.local/Nexus.app"]:
         print(f"{'present' if (ROOT / path).exists() else 'not built/present'}: {path}")
-    print("Plan: nexus-migration/PLAN.md\nApp cutover: not enabled")
+    print("Plan: nexus-migration/PLAN.md\nP11: Rust draft authority, committed t4/t7/t11 reads and durable NXO1 intake; "
+          "native producers, codecs and sender remain active. Server activation: disabled.")
 
 
 def audit() -> None:

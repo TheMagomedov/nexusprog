@@ -13,8 +13,14 @@ struct NativeHistoryParity {
     private struct Chunk: Decodable { let changes: [Change] }
 
     static func main() throws {
-        guard CommandLine.arguments.count == 2 else { throw HistoryCheckFailure(message: "Fixture directory required") }
+        guard CommandLine.arguments.count == 2 || (CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "--outbox-only") else {
+            throw HistoryCheckFailure(message: "Fixture directory required")
+        }
         let fixture = URL(fileURLWithPath: CommandLine.arguments[1])
+        if CommandLine.arguments.count == 3 {
+            try verifyOutboxFixture(fixture.appendingPathComponent("outbox-fixture"))
+            return
+        }
         let info = try JSONDecoder().decode(Info.self, from: Data(contentsOf: fixture.appendingPathComponent("info.json")))
         let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: fixture.appendingPathComponent("snapshot-baseline.json")))
         func data(_ name: String) throws -> Data { try Data(contentsOf: fixture.appendingPathComponent(name + ".json")) }
@@ -115,7 +121,68 @@ struct NativeHistoryParity {
         _ = try verify(transport, delta.cursor)
         transport.close()
         try verifyReadFixture(fixture.appendingPathComponent("read-fixture"))
+        try verifyOutboxFixture(fixture.appendingPathComponent("outbox-fixture"))
         print("PASS: actual native NXH1 chunks -> Swift -> Rust; staging/restart/replay/ACK, linked drafts, byte parity, pagination and source snapshot hash")
+    }
+
+    private static func verifyOutboxFixture(_ fixture: URL) throws {
+        let info = try JSONDecoder().decode(Info.self, from: Data(contentsOf: fixture.appendingPathComponent("info.json")))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-outbox-bridge-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let history = try NexusLiveHistoryTransport(path: directory.appendingPathComponent("history.sqlite").path,
+            accountID: "outbox-qa", actorID: "actor-qa", sourceID: info.sourceID, sourceEpoch: info.sourceEpoch,
+            tables: info.tables, acknowledged: nil)
+        defer { history.close() }
+        func open(_ name: String = "outbox.sqlite", account: String = "outbox-qa") -> NexusLiveOutboxTransport {
+            NexusLiveOutboxTransport(path: directory.appendingPathComponent(name).path, accountID: account,
+                actorID: "actor-qa", sourceID: info.sourceID, sourceEpoch: info.sourceEpoch)
+        }
+        func snapshot(_ transport: NexusLiveOutboxTransport, status: NexusLiveHistoryStatus,
+                      marker: Data?, fail: Bool = false) throws -> [String: Any] {
+            let draft = try JSONEncoder().encode(status.draftCursor)
+            return try JSONSerialization.jsonObject(with: transport.synchronize(historySession: history.historySession!,
+                expectedCursorJSON: JSONEncoder().encode(status.cursor), expectedDraftJSON: draft,
+                acknowledgedJSON: marker, failBeforeCommit: fail)) as! [String: Any]
+        }
+        func marker(_ snapshot: [String: Any]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: snapshot["receipt"]!, options: [.sortedKeys])
+        }
+        func count(_ snapshot: [String: Any]) -> Int { (snapshot["queueKeys"] as! [String]).count }
+        func reject(_ operation: () throws -> Void, _ label: String) throws {
+            do { try operation() } catch { return }
+            throw HistoryCheckFailure(message: label)
+        }
+        var status = try history.apply(chunkJSON: Data(contentsOf: fixture.appendingPathComponent("baseline.json")))
+        var outbox = open()
+        try reject({ _ = try snapshot(outbox, status: status, marker: nil, fail: true) }, "Prepared intake escaped the publication fence")
+        outbox.close()
+        outbox = open()
+        let first = try snapshot(outbox, status: status, marker: nil)
+        try check(count(first) == 1, "Committed native enqueue did not reach Rust queue")
+        let firstMarker = try marker(first)
+        outbox.close(); outbox = open()
+        try check(try marker(snapshot(outbox, status: status, marker: firstMarker)) == firstMarker,
+                  "Reopened exact intake created a duplicate command")
+        status = try history.apply(chunkJSON: Data(contentsOf: fixture.appendingPathComponent("edit.json")))
+        let edited = try snapshot(outbox, status: status, marker: firstMarker)
+        let editedMarker = try marker(edited)
+        try check(count(edited) == 1 && editedMarker != firstMarker, "Changed opaque payload was not a new immutable candidate version")
+        // Simulates process death after Rust commit and before the native marker
+        // transaction commits: restart presents the previous durable marker.
+        outbox.close(); outbox = open()
+        try check(try marker(snapshot(outbox, status: status, marker: firstMarker)) == editedMarker,
+                  "Unknown commit recovery duplicated or discarded immutable intake")
+        status = try history.apply(chunkJSON: Data(contentsOf: fixture.appendingPathComponent("remove.json")))
+        let removed = try snapshot(outbox, status: status, marker: editedMarker)
+        try check(count(removed) == 0, "Removed source membership remains in committed Rust queue")
+        let finalMarker = try marker(removed)
+        outbox.close()
+        let missing = open("missing.sqlite"); defer { missing.close() }
+        try reject({ _ = try snapshot(missing, status: status, marker: finalMarker) }, "Acknowledged queue store was silently recreated")
+        let wrong = open(account: "foreign"); defer { wrong.close() }
+        try reject({ _ = try snapshot(wrong, status: status, marker: finalMarker) }, "Foreign account reused the queue ledger")
+        print("PASS: exact native capture -> NXH -> NXO -> Swift committed queue; pending restart, immutable edit, unknown commit, source removal, missing ACK store and account fencing")
     }
 
     private struct ReadFixture: Decodable { let baselineChunks: Int; let deltaChunks: Int }
@@ -203,7 +270,7 @@ struct NativeHistoryParity {
             try check(lease.cursor == status.cursor && lease.readID > 0, "Incorrect begin-read lease")
             try check(try transport.status().cursor == lease.cursor, "Status changed during pinned read")
             try reject("A stale token accessed a live read") { _ = try transport.queryReadJSON(readID: String(lease.readID) + "0", table: "t4", afterBase64: nil) }
-            try reject("A foreign table entered the promoted scope") { _ = try transport.queryReadJSON(readID: String(lease.readID), table: "t11", afterBase64: nil) }
+            try reject("A foreign table entered the promoted scope") { _ = try transport.queryReadJSON(readID: String(lease.readID), table: "t12", afterBase64: nil) }
             let t4 = try scan(transport, lease, table: "t4")
             let t7 = try scan(transport, lease, table: "t7")
             if large {

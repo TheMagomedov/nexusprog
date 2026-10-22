@@ -581619,6 +581619,434 @@ index 072d6e0360c4eda255a671fb6c886ce9e55d83c1..473986b6b1837aef922cf69f31b1782a
      
      entries.append(.methodsHeader("PAYMENT METHOD"))
      entries.append(.addMethod("Add Payment Method"))
+diff --git a/submodules/Postbox/Sources/NexusDraftAuthority.swift b/submodules/Postbox/Sources/NexusDraftAuthority.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..041d79dc90fdbdcc8fb49292011fe77de9fba00e
+--- /dev/null
++++ b/submodules/Postbox/Sources/NexusDraftAuthority.swift
+@@ -0,0 +1,422 @@
++import Foundation
++import CryptoKit
++
++/// The compatibility commit journal is the write ingress. Confirmed draft
++/// values and committed reads come from the independent Rust store.
++/// Every method is invoked on the owning Postbox queue, never concurrently.
++public protocol NexusDraftAuthorityBackend: AnyObject {
++    func statusJSON() throws -> Data
++    func applyJSON(batchJSON: Data) throws -> Data
++    func snapshotJSON(expectedSequence: Int64, eventID: String?, fingerprint: String?) throws -> Data
++    func close()
++}
++
++public struct NexusDraftAuthorityError: Error {
++    public let code: String
++    public init(code: String) { self.code = code }
++}
++
++public struct NexusDraftAuthorityStatus {
++    public let state: String
++    public let errorCode: String?
++    public let info: NexusDraftJournalInfo?
++    public let rustSequence: Int64?
++    public let retryCount: Int
++    public let completionWithheld: Bool
++    public let projectionProof: [String: Int]?
++}
++
++struct NexusDraftAuthorityCursor: Decodable {
++    let sourceID: String
++    let lastSequence: Int64
++    let lastEventID: String?
++    let lastFingerprint: String?
++    let authority: String
++    let networkAuthorized: Bool
++    let ackSequence: Int64?
++    let ackEventID: String?
++    let ackFingerprint: String?
++
++    func validate(sourceID: String) throws {
++        guard self.sourceID == sourceID, self.lastSequence >= 0,
++              self.authority == "native", !self.networkAuthorized,
++              (self.lastSequence == 0) == (self.lastEventID == nil),
++              (self.lastSequence == 0) == (self.lastFingerprint == nil) else {
++            throw NexusDraftAuthorityError(code: "invalid_cursor")
++        }
++    }
++}
++
++struct NexusDraftAuthoritySnapshot: Decodable {
++    struct Record: Decodable {
++        let kind: String
++        let chatID: String
++        let threadID: String?
++        let sequence: Int64
++        let initialSequence: Int64
++        let initialBase64: String?
++        let payloadBase64: String?
++    }
++    let cursor: NexusDraftAuthorityCursor
++    let records: [Record]
++    let snapshotFingerprint: String
++    let storage: String
++    let writeIngress: String
++    let networkAuthorized: Bool
++
++    func validatedRows(expected: NexusDraftAuthorityCursor) throws -> [NexusDraftJournalKey: Data] {
++        try cursor.validate(sourceID: expected.sourceID)
++        guard storage == "rust", writeIngress == "native_commit_journal", !networkAuthorized,
++              cursor.lastSequence == expected.lastSequence,
++              cursor.lastEventID == expected.lastEventID,
++              cursor.lastFingerprint == expected.lastFingerprint else {
++            throw NexusDraftAuthorityError(code: "snapshot_cursor_mismatch")
++        }
++        var hash = SHA256()
++        func field(_ value: String?) {
++            if let value {
++                let data = Data(value.utf8)
++                hash.update(data: Data("\(data.count):".utf8))
++                hash.update(data: data)
++            } else { hash.update(data: Data("-1:".utf8)) }
++        }
++        ["NXJ1.snapshot.v1", cursor.sourceID, String(cursor.lastSequence), cursor.lastEventID,
++         cursor.lastFingerprint, String(records.count)].forEach(field)
++        var rows: [NexusDraftJournalKey: Data] = [:]
++        var seen = Set<NexusDraftJournalKey>()
++        var previous: Record?
++        func ordered(_ a: Record, _ b: Record) -> Bool {
++            if a.kind != b.kind { return a.kind.utf8.lexicographicallyPrecedes(b.kind.utf8) }
++            if a.chatID != b.chatID { return a.chatID.utf8.lexicographicallyPrecedes(b.chatID.utf8) }
++            switch (a.threadID, b.threadID) {
++            case (nil, .some): return true
++            case let (.some(a), .some(b)): return a.utf8.lexicographicallyPrecedes(b.utf8)
++            default: return false
++            }
++        }
++        for record in records {
++            guard let chatID = Int64(record.chatID), String(chatID) == record.chatID,
++                  ["chat", "thread", "persistent"].contains(record.kind),
++                  (record.kind == "thread") == (record.threadID != nil),
++                  record.initialSequence > 0, record.sequence >= record.initialSequence,
++                  record.sequence <= cursor.lastSequence else {
++                throw NexusDraftAuthorityError(code: "invalid_snapshot_record")
++            }
++            var threadID: Int64?
++            if let raw = record.threadID {
++                guard let value = Int64(raw), String(value) == raw else {
++                    throw NexusDraftAuthorityError(code: "invalid_snapshot_record")
++                }
++                threadID = value
++            }
++            let key = NexusDraftJournalKey(kind: record.kind, chatID: chatID, threadID: threadID)
++            guard seen.insert(key).inserted, previous.map({ ordered($0, record) }) ?? true else {
++                throw NexusDraftAuthorityError(code: "invalid_snapshot_order")
++            }
++            for raw in [record.initialBase64, record.payloadBase64] {
++                if let raw {
++                    guard let bytes = Data(base64Encoded: raw), bytes.base64EncodedString() == raw else {
++                        throw NexusDraftAuthorityError(code: "invalid_snapshot_bytes")
++                    }
++                }
++            }
++            if let raw = record.payloadBase64 { rows[key] = Data(base64Encoded: raw) }
++            [record.kind, record.chatID, record.threadID, String(record.sequence),
++             String(record.initialSequence), record.initialBase64, record.payloadBase64].forEach(field)
++            previous = record
++        }
++        let fingerprint = hash.finalize().map { String(format: "%02x", $0) }.joined()
++        guard fingerprint == snapshotFingerprint else { throw NexusDraftAuthorityError(code: "snapshot_fingerprint_mismatch") }
++        return rows
++    }
++}
++
++/// An immutable, fully verified snapshot. Missing keys are confirmed absence;
++/// they never cause a read from the retained compatibility projection.
++final class NexusDraftAuthorityCache {
++    let prefix: Int32
++    let rows: [NexusDraftJournalKey: Data]
++    let chats: [PeerId: StoredPeerChatInterfaceState]
++    let threads: [PeerChatThreadId: StoredPeerChatInterfaceState]
++    let preferences: [ValueBoxKey: PreferencesEntry]
++
++    init(prefix: Int32, rows: [NexusDraftJournalKey: Data]) throws {
++        self.prefix = prefix
++        self.rows = rows
++        var chats: [PeerId: StoredPeerChatInterfaceState] = [:]
++        var threads: [PeerChatThreadId: StoredPeerChatInterfaceState] = [:]
++        var preferences: [ValueBoxKey: PreferencesEntry] = [:]
++        for (key, bytes) in rows {
++            switch key.kind {
++            case "chat":
++                chats[PeerId(key.chatID)] = try AdaptedPostboxDecoder().decode(StoredPeerChatInterfaceState.self, from: bytes)
++            case "thread":
++                guard let threadID = key.threadID else { throw NexusDraftAuthorityError(code: "invalid_snapshot_record") }
++                threads[PeerChatThreadId(peerId: PeerId(key.chatID), threadId: threadID)] = try AdaptedPostboxDecoder().decode(StoredPeerChatInterfaceState.self, from: bytes)
++            case "persistent": preferences[key.nativeKey(prefix: prefix)] = PreferencesEntry(data: bytes)
++            default: throw NexusDraftAuthorityError(code: "invalid_snapshot_record")
++            }
++        }
++        self.chats = chats
++        self.threads = threads
++        self.preferences = preferences
++    }
++
++    func containsPreference(_ key: ValueBoxKey) -> Bool { key.length == 12 && key.getInt32(0) == prefix }
++}
++
++/// Buffers the initial events of a transactionSignal until its durable receipt.
++/// Opening drains under a logical gate so concurrent/reentrant events cannot
++/// overtake buffered values. Callbacks execute outside the mutex.
++final class NexusDraftPublicationGate {
++    private let lock = NSLock()
++    private var events: [() -> Void] = []
++    private var opened = false
++    private var cancelled = false
++    func submit(_ event: @escaping () -> Void) {
++        lock.lock()
++        if cancelled { lock.unlock(); return }
++        if opened { lock.unlock(); event() }
++        else { events.append(event); lock.unlock() }
++    }
++    func open() {
++        while true {
++            lock.lock()
++            if cancelled { events.removeAll(); lock.unlock(); return }
++            if events.isEmpty { opened = true; lock.unlock(); return }
++            let batch = events
++            events.removeAll()
++            lock.unlock()
++            for event in batch {
++                lock.lock(); let allowed = !cancelled; lock.unlock()
++                if allowed { event() }
++            }
++        }
++    }
++    func cancel() { lock.lock(); cancelled = true; events.removeAll(); lock.unlock() }
++}
++
++final class NexusDraftAuthorityCoordinator {
++    private unowned let postbox: PostboxImpl
++    private let factory: (String) throws -> NexusDraftAuthorityBackend
++    private let report: (NexusDraftAuthorityStatus) -> Void
++    private var backend: NexusDraftAuthorityBackend?
++    private var cursor: NexusDraftAuthorityCursor?
++    private var info: NexusDraftJournalInfo?
++    private var promoted = false
++    private var retryCount = 0
++    private var proof: [String: Int]?
++    private var readyStatus: NexusDraftAuthorityStatus?
++    #if DEBUG
++    private var injectedFailure = false
++    #endif
++
++    init(postbox: PostboxImpl, factory: @escaping (String) throws -> NexusDraftAuthorityBackend,
++         report: @escaping (NexusDraftAuthorityStatus) -> Void) {
++        self.postbox = postbox
++        self.factory = factory
++        self.report = report
++    }
++
++    deinit { backend?.close() }
++
++    func failure(_ error: Error) {
++        readyStatus = nil
++        backend?.close()
++        backend = nil
++        retryCount += 1
++        report(NexusDraftAuthorityStatus(state: promoted ? "retrying" : "startup_retrying",
++            errorCode: (error as? NexusDraftAuthorityError)?.code ?? "storage_unavailable", info: info,
++            rustSequence: cursor?.lastSequence, retryCount: retryCount, completionWithheld: true, projectionProof: proof))
++    }
++
++    private func readNative<T>(_ body: () throws -> T) rethrows -> T {
++        // The caller retains one native transaction across drain, snapshot
++        // verification, provider installation and deferred view publication.
++        // Never release this lock between validation and its consumer.
++        assert(postbox.queue.isCurrent())
++        return try body()
++    }
++
++    func publishReadyStatus() {
++        if let status = readyStatus {
++            readyStatus = nil
++            report(status)
++        }
++    }
++
++    private func nativeRows(prefix: Int32) throws -> [NexusDraftJournalKey: Data] {
++        var rows: [NexusDraftJournalKey: Data] = [:]
++        postbox.valueBox.scanInt64(postbox.peerChatInterfaceStateTable.table, values: { peer, value in
++            rows[NexusDraftJournalKey(kind: "chat", chatID: peer, threadID: nil)] = value.makeData()
++            return true
++        })
++        var invalid = false
++        postbox.valueBox.scan(postbox.peerChatThreadInterfaceStateTable.table, values: { key, value in
++            guard key.length == 16 else { invalid = true; return false }
++            rows[NexusDraftJournalKey(kind: "thread", chatID: key.getInt64(0), threadID: key.getInt64(8))] = value.makeData()
++            return true
++        })
++        guard !invalid else { throw NexusDraftAuthorityError(code: "invalid_native_key") }
++        postbox.valueBox.scan(postbox.preferencesTable.table, values: { key, value in
++            if key.length == 12, key.getInt32(0) == prefix {
++                rows[NexusDraftJournalKey(kind: "persistent", chatID: key.getInt64(4), threadID: nil)] = value.makeData()
++            }
++            return true
++        })
++        return rows
++    }
++
++    /// Called while the native write transaction is held. An external source
++    /// commit must be drained before the caller can read or mutate a draft.
++    func matchesNativeCursor() throws -> Bool {
++        let native = try postbox.nexusDraftJournal.info()
++        return promoted && cursor?.sourceID == native.sourceID && cursor?.lastSequence == native.lastSequence
++            && native.acknowledgedSequence == native.lastSequence
++            && cursor?.lastEventID == native.acknowledgedEventID
++            && cursor?.lastFingerprint == native.acknowledgedFingerprint
++    }
++
++    func synchronize() throws {
++        assert(postbox.queue.isCurrent())
++        var native = try readNative { try postbox.nexusDraftJournal.info() }
++        info = native
++        // No draft changed: the immutable installed snapshot remains valid.
++        // Avoid rescanning every Rust row and fsyncing status for view-only
++        // transactions; every source mutation still requires a durable check.
++        if promoted, backend != nil, cursor?.sourceID == native.sourceID,
++           cursor?.lastSequence == native.lastSequence, native.acknowledgedSequence == native.lastSequence,
++           cursor?.lastEventID == native.acknowledgedEventID, cursor?.lastFingerprint == native.acknowledgedFingerprint {
++            return
++        }
++        #if DEBUG
++        // The old async-mirror pause must never expose an unacknowledged UI.
++        if ProcessInfo.processInfo.environment["NEXUS_DRAFT_JOURNAL_PAUSE"] == "1" {
++            throw NexusDraftAuthorityError(code: "qa_pause_blocks_authority")
++        }
++        #endif
++        if backend == nil { backend = try factory(native.sourceID) }
++        guard let backend else { throw NexusDraftAuthorityError(code: "backend_unavailable") }
++        var current = try JSONDecoder().decode(NexusDraftAuthorityCursor.self, from: backend.statusJSON())
++        try current.validate(sourceID: native.sourceID)
++        guard current.lastSequence >= native.acknowledgedSequence, current.lastSequence <= native.lastSequence else {
++            throw NexusDraftAuthorityError(code: "journal_cursor_mismatch")
++        }
++        if current.lastSequence == native.acknowledgedSequence {
++            guard current.lastEventID == native.acknowledgedEventID, current.lastFingerprint == native.acknowledgedFingerprint else {
++                throw NexusDraftAuthorityError(code: "journal_receipt_mismatch")
++            }
++        }
++        let changed = cursor?.lastSequence != native.lastSequence
++        #if DEBUG
++        if promoted, changed, !injectedFailure, ProcessInfo.processInfo.environment["NEXUS_DRAFT_AUTHORITY_FAIL_ONCE"] == "before_apply" {
++            injectedFailure = true
++            throw NexusDraftAuthorityError(code: "qa_before_apply")
++        }
++        #endif
++        while native.acknowledgedSequence < native.lastSequence {
++            let batch = try readNative { try postbox.nexusDraftJournal.batch() }
++            guard let last = batch.events.last else { throw NexusDraftAuthorityError(code: "journal_gap") }
++            let applied = try JSONDecoder().decode(NexusDraftAuthorityCursor.self, from: backend.applyJSON(batchJSON: JSONEncoder().encode(batch)))
++            try applied.validate(sourceID: native.sourceID)
++            let verified = try JSONDecoder().decode(NexusDraftAuthorityCursor.self, from: backend.statusJSON())
++            try verified.validate(sourceID: native.sourceID)
++            let fingerprint = last.fingerprint(sourceID: native.sourceID)
++            guard applied.lastSequence >= last.sequence, applied.lastSequence <= native.lastSequence,
++                  applied.ackSequence == last.sequence, applied.ackEventID == last.eventID, applied.ackFingerprint == fingerprint,
++                  verified.lastSequence == applied.lastSequence, verified.lastEventID == applied.lastEventID,
++                  verified.lastFingerprint == applied.lastFingerprint else { throw NexusDraftAuthorityError(code: "journal_receipt_mismatch") }
++            #if DEBUG
++            if promoted, changed, !injectedFailure, ProcessInfo.processInfo.environment["NEXUS_DRAFT_AUTHORITY_FAIL_ONCE"] == "after_apply" {
++                injectedFailure = true
++                throw NexusDraftAuthorityError(code: "qa_after_apply")
++            }
++            #endif
++            try readNative {
++                try postbox.nexusDraftJournal.acknowledge(sourceID: native.sourceID, sequence: last.sequence,
++                    eventID: last.eventID, fingerprint: fingerprint)
++                native = try postbox.nexusDraftJournal.info()
++            }
++            info = native
++            current = verified
++        }
++        guard current.lastSequence == native.lastSequence,
++              current.lastEventID == native.acknowledgedEventID,
++              current.lastFingerprint == native.acknowledgedFingerprint else {
++            throw NexusDraftAuthorityError(code: "journal_receipt_mismatch")
++        }
++        if changed || !promoted {
++            let data = try backend.snapshotJSON(expectedSequence: current.lastSequence, eventID: current.lastEventID, fingerprint: current.lastFingerprint)
++            guard data.count <= 64 * 1024 * 1024 else { throw NexusDraftAuthorityError(code: "snapshot_too_large") }
++            let snapshot = try JSONDecoder().decode(NexusDraftAuthoritySnapshot.self, from: data)
++            let rows = try snapshot.validatedRows(expected: current)
++            let prefix = try readNative { try postbox.nexusDraftJournal.preferencePrefix() }
++            let projection = try readNative { try nativeRows(prefix: prefix) }
++            guard rows == projection else { throw NexusDraftAuthorityError(code: "native_projection_mismatch") }
++            let cache = try NexusDraftAuthorityCache(prefix: prefix, rows: rows)
++            postbox.peerChatInterfaceStateTable.nexusAuthority = cache
++            postbox.peerChatThreadInterfaceStateTable.nexusAuthority = cache
++            postbox.preferencesTable.nexusAuthority = cache
++            #if DEBUG
++            if !promoted, ProcessInfo.processInfo.environment["NEXUS_DRAFT_AUTHORITY_PROBE"] == "1" {
++                proof = try projectionProbe(cache)
++            }
++            #endif
++        }
++        cursor = current
++        promoted = true
++        readyStatus = NexusDraftAuthorityStatus(state: "active", errorCode: nil, info: native,
++            rustSequence: current.lastSequence, retryCount: retryCount, completionWithheld: false, projectionProof: proof)
++    }
++
++    #if DEBUG
++    /// The retained projection is temporarily absent inside an unpublished
++    /// transaction. Restore always runs before commit, even on a failed check.
++    private func projectionProbe(_ cache: NexusDraftAuthorityCache) throws -> [String: Int] {
++        return try readNative {
++            func table(_ key: NexusDraftJournalKey) -> Table {
++                switch key.kind {
++                case "chat": return postbox.peerChatInterfaceStateTable
++                case "thread": return postbox.peerChatThreadInterfaceStateTable
++                default: return postbox.preferencesTable
++                }
++            }
++            for (key, _) in cache.rows {
++                postbox.valueBox.remove(table(key).table, key: key.nativeKey(prefix: cache.prefix), secure: false)
++            }
++            defer {
++                for (key, bytes) in cache.rows {
++                    postbox.valueBox.set(table(key).table, key: key.nativeKey(prefix: cache.prefix), value: ReadBuffer(data: bytes))
++                }
++                postbox.peerChatInterfaceStateTable.clearMemoryCache()
++                postbox.peerChatThreadInterfaceStateTable.clearMemoryCache()
++                postbox.preferencesTable.clearMemoryCache()
++            }
++            postbox.peerChatInterfaceStateTable.clearMemoryCache()
++            postbox.peerChatThreadInterfaceStateTable.clearMemoryCache()
++            postbox.preferencesTable.clearMemoryCache()
++            for (id, expected) in cache.chats {
++                guard postbox.peerChatInterfaceStateTable.get(id) == expected else { throw NexusDraftAuthorityError(code: "projection_probe_chat_failed") }
++            }
++            for (id, expected) in cache.threads {
++                guard postbox.peerChatThreadInterfaceStateTable.get(id) == expected else { throw NexusDraftAuthorityError(code: "projection_probe_thread_failed") }
++            }
++            for (key, expected) in cache.preferences {
++                guard postbox.preferencesTable.get(key: key)?.data == expected.data else { throw NexusDraftAuthorityError(code: "projection_probe_persistent_failed") }
++            }
++            let prefix = ValueBoxKey(length: 4)
++            prefix.setInt32(0, value: cache.prefix)
++            guard Set(postbox.preferencesTable.getKeysWithPrefix(keyPrefix: prefix)) == Set(cache.preferences.keys) else {
++                throw NexusDraftAuthorityError(code: "projection_probe_keys_failed")
++            }
++            var enumerated = Set<Data>()
++            postbox.preferencesTable.enumerateEntries { entry in enumerated.insert(entry.data); return true }
++            guard cache.preferences.values.allSatisfy({ enumerated.contains($0.data) }) else {
++                throw NexusDraftAuthorityError(code: "projection_probe_enumeration_failed")
++            }
++            return ["chat": cache.chats.count, "thread": cache.threads.count, "persistent": cache.preferences.count,
++                    "keys": cache.preferences.count, "enumerated": cache.preferences.count, "noNativeFallback": 1]
++        }
++    }
++    #endif
++}
 diff --git a/submodules/Postbox/Sources/NexusDraftJournal.swift b/submodules/Postbox/Sources/NexusDraftJournal.swift
 new file mode 100644
 index 0000000000000000000000000000000000000000..1ecc99b8fb22222b327cc4a0ebc332d34b7af63a
@@ -581923,8 +582351,80 @@ index 0000000000000000000000000000000000000000..b39e2cf39e80bf4c54796aa958df6867
 +    if let failure { throw failure }
 +}
 +#endif
+diff --git a/submodules/Postbox/Sources/PeerChatInterfaceStateTable.swift b/submodules/Postbox/Sources/PeerChatInterfaceStateTable.swift
+index 2467e38467e2e2cae66699471ccdd47986b92537..d2e35f9fbe9257eb303474fa0671adb38df1ceec 100644
+--- a/submodules/Postbox/Sources/PeerChatInterfaceStateTable.swift
++++ b/submodules/Postbox/Sources/PeerChatInterfaceStateTable.swift
+@@ -5,6 +5,8 @@ final class PeerChatInterfaceStateTable: Table {
+         return ValueBoxTable(id: id, keyType: .int64, compactValuesOnCreation: false)
+     }
+     
++    var nexusAuthority: NexusDraftAuthorityCache?
++
+     private var states: [PeerId: StoredPeerChatInterfaceState?] = [:]
+     private var peerIdsWithUpdatedStates = Set<PeerId>()
+     
+@@ -16,6 +18,13 @@ final class PeerChatInterfaceStateTable: Table {
+     }
+     
+     func get(_ peerId: PeerId) -> StoredPeerChatInterfaceState? {
++        if self.peerIdsWithUpdatedStates.contains(peerId) {
++            // An explicit nil is a staged clear, not a cache miss.
++            return self.states[peerId] ?? nil
++        }
++        if let authority = self.nexusAuthority {
++            return authority.chats[peerId]
++        }
+         if let cachedValue = self.states[peerId] {
+             return cachedValue
+         } else if let value = self.valueBox.get(self.table, key: self.key(peerId, sharedKey: self.sharedKey)), let state = try? AdaptedPostboxDecoder().decode(StoredPeerChatInterfaceState.self, from: value.makeData()) {
+@@ -43,7 +52,7 @@ final class PeerChatInterfaceStateTable: Table {
+             updatedEmbeddedState = true
+         }
+         if updated {
+-            self.states[peerId] = state
++            self.states.updateValue(state, forKey: peerId)
+             self.peerIdsWithUpdatedStates.insert(peerId)
+         }
+         return (updated, updatedEmbeddedState)
+diff --git a/submodules/Postbox/Sources/PeerChatThreadInterfaceStateTable.swift b/submodules/Postbox/Sources/PeerChatThreadInterfaceStateTable.swift
+index 12f7818461be7ee78129e549dada25430186cddd..b8d57357df72a42e4ae07d9ef64d33268f560f4c 100644
+--- a/submodules/Postbox/Sources/PeerChatThreadInterfaceStateTable.swift
++++ b/submodules/Postbox/Sources/PeerChatThreadInterfaceStateTable.swift
+@@ -15,6 +15,8 @@ final class PeerChatThreadInterfaceStateTable: Table {
+         return ValueBoxTable(id: id, keyType: .binary, compactValuesOnCreation: false)
+     }
+     
++    var nexusAuthority: NexusDraftAuthorityCache?
++
+     private var states: [PeerChatThreadId: StoredPeerChatInterfaceState?] = [:]
+     private var peerIdsWithUpdatedStates = Set<PeerChatThreadId>()
+     
+@@ -27,6 +29,13 @@ final class PeerChatThreadInterfaceStateTable: Table {
+     }
+     
+     func get(_ peerId: PeerChatThreadId) -> StoredPeerChatInterfaceState? {
++        if self.peerIdsWithUpdatedStates.contains(peerId) {
++            // An explicit nil is a staged clear, not a cache miss.
++            return self.states[peerId] ?? nil
++        }
++        if let authority = self.nexusAuthority {
++            return authority.threads[peerId]
++        }
+         if let cachedValue = self.states[peerId] {
+             return cachedValue
+         } else if let value = self.valueBox.get(self.table, key: self.key(peerId, sharedKey: self.sharedKey)), let state = try? AdaptedPostboxDecoder().decode(StoredPeerChatInterfaceState.self, from: value.makeData()) {
+@@ -49,7 +58,7 @@ final class PeerChatThreadInterfaceStateTable: Table {
+             updated = true
+         }
+         if updated {
+-            self.states[peerId] = state
++            self.states.updateValue(state, forKey: peerId)
+             self.peerIdsWithUpdatedStates.insert(peerId)
+         }
+         return updated
 diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
-index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495ac76e3e1 100644
+index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af3e65f228 100644
 --- a/submodules/Postbox/Sources/Postbox.swift
 +++ b/submodules/Postbox/Sources/Postbox.swift
 @@ -30,6 +30,90 @@ public final class Transaction {
@@ -582018,7 +582518,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
      
      public func keychainEntryForKey(_ key: String) -> Data? {
          assert(self.queue.isCurrent())
-@@ -1592,6 +1676,10 @@ final class PostboxImpl {
+@@ -1592,6 +1676,14 @@ final class PostboxImpl {
      public let seedConfiguration: SeedConfiguration
      private let basePath: String
      let valueBox: SqliteValueBox
@@ -582026,10 +582526,14 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
 +    let nexusDraftJournalPipe = ValuePipe<Void>()
 +    private var nexusDraftBefore: [NexusDraftJournalKey: Data?] = [:]
 +    private var nexusDraftDidAppend = false
++    private var nexusDraftAuthority: NexusDraftAuthorityCoordinator?
++    private var nexusDraftCommitPending = false
++    private var nexusDraftPendingTransactions: [() -> Void] = []
++    private var nexusDraftDeferredViews: (() -> Void)?
      private let tempDir: TempBoxDirectory?
      
      private let ipcNotificationsDisposable = MetaDisposable()
-@@ -1875,6 +1963,7 @@ final class PostboxImpl {
+@@ -1875,6 +1967,7 @@ final class PostboxImpl {
          self.tempDir = tempDir
  
          self.valueBox = valueBox
@@ -582037,7 +582541,22 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
          
          self.isInTransaction = isInTransaction
          
-@@ -2785,6 +2874,29 @@ final class PostboxImpl {
+@@ -2717,7 +2810,13 @@ final class PostboxImpl {
+         var updatedTransactionState: Int64?
+         var updatedMasterClientId: Int64?
+         if !transaction.isEmpty {
+-            self.viewTracker.updateViews(postbox: self, currentTransaction: currentTransaction, transaction: transaction)
++            if self.nexusDraftAuthority != nil {
++                self.nexusDraftDeferredViews = {
++                    self.viewTracker.updateViews(postbox: self, currentTransaction: currentTransaction, transaction: transaction)
++                }
++            } else {
++                self.viewTracker.updateViews(postbox: self, currentTransaction: currentTransaction, transaction: transaction)
++            }
+             self.transactionStateVersion = self.metadataTable.incrementTransactionStateVersion()
+             updatedTransactionState = self.transactionStateVersion
+             
+@@ -2785,6 +2884,29 @@ final class PostboxImpl {
          for table in self.tables {
              table.beforeCommit()
          }
@@ -582067,7 +582586,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
          
          return (updatedTransactionState, updatedMasterClientId)
      }
-@@ -2976,12 +3088,72 @@ final class PostboxImpl {
+@@ -2976,12 +3098,72 @@ final class PostboxImpl {
          }
      }
      
@@ -582140,7 +582659,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
          let updatedState = state
          let (_, updatedEmbeddedState) = self.peerChatInterfaceStateTable.set(id, state: updatedState)
          if updatedEmbeddedState {
-@@ -2990,6 +3162,7 @@ final class PostboxImpl {
+@@ -2990,6 +3172,7 @@ final class PostboxImpl {
      }
      
      fileprivate func setPeerChatThreadInterfaceState(_ id: PeerId, threadId: Int64, state: StoredPeerChatInterfaceState?) {
@@ -582148,18 +582667,250 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
          let updatedState = state
          let _ = self.peerChatThreadInterfaceStateTable.set(PeerChatThreadId(peerId: id, threadId: threadId), state: updatedState)
          self.currentUpdatedPeerChatListEmbeddedStates.insert(id)
-@@ -3251,6 +3424,10 @@ final class PostboxImpl {
-         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
-         transaction.disposed = true
-         self.valueBox.commit()
-+        if self.nexusDraftDidAppend {
-+            self.nexusDraftDidAppend = false
-+            self.nexusDraftJournalPipe.putNext(())
+@@ -3215,7 +3398,7 @@ final class PostboxImpl {
+             if previous != value && value {
+                 let fs = self.queuedInternalTransactions.swap([])
+                 for f in fs {
+-                    f()
++                    self.beginInternalTransaction(f)
+                 }
+             }
+             afterTransactionIfRunning()
+@@ -3226,6 +3409,14 @@ final class PostboxImpl {
+     
+     private func beginInternalTransaction(ignoreDisabled: Bool = false, _ f: @escaping () -> Void) {
+         assert(self.queue.isCurrent())
++        if self.nexusDraftCommitPending {
++            // ignoreDisabled only bypasses the existing background gate. It
++            // never bypasses an unacknowledged durable draft transaction.
++            self.nexusDraftPendingTransactions.append { [weak self] in
++                self?.beginInternalTransaction(ignoreDisabled: ignoreDisabled, f)
++            }
++            return
 +        }
-         
-         let endTime = CFAbsoluteTimeGetCurrent()
-         let transactionDuration = endTime - startTime
-@@ -4236,6 +4413,16 @@ final class PostboxImpl {
+         if ignoreDisabled || self.canBeginTransactionsValue.with({ $0 }) {
+             f()
+         } else {
+@@ -3239,96 +3430,157 @@ final class PostboxImpl {
+     
+     let isInTransaction: Atomic<Bool>
+     
+-    private func internalTransaction<T>(_ f: (Transaction) -> T, file: String = #file, line: Int = #line) -> (result: T, updatedTransactionStateVersion: Int64?, updatedMasterClientId: Int64?) {
++    private func nexusCompleteAfterDurability(preparePublication: (() -> Void)? = nil, _ completion: @escaping () -> Void) {
++        guard let authority = self.nexusDraftAuthority else { preparePublication?(); completion(); return }
++        self.nexusDraftCommitPending = true
++        let _ = self.isInTransaction.swap(true)
++        self.valueBox.begin()
++        do {
++            // The source commit is already durable. Retain this second native
++            // lock across Rust acknowledgement, exact snapshot verification
++            // and publication so no external writer can enter the gap.
++            try authority.synchronize()
++            preparePublication?()
++            self.valueBox.commit()
++            let _ = self.isInTransaction.swap(false)
++            authority.publishReadyStatus()
++            completion()
++            self.nexusDraftCommitPending = false
++            let waiting = self.nexusDraftPendingTransactions
++            self.nexusDraftPendingTransactions.removeAll()
++            for next in waiting { self.queue.justDispatch(next) }
++        } catch {
++            // Only acknowledged journal prefixes may have changed here. The
++            // original source transaction and all unacknowledged intents stay
++            // durable, even if a later Rust batch fails.
++            self.valueBox.commit()
++            let _ = self.isInTransaction.swap(false)
++            authority.failure(error)
++            // A failed Rust write leaves the native intent durable and blocks
++            // new transactions and successful completion. Retry never spins
++            // on this serial queue and never re-runs the caller's mutation.
++            self.queue.after(2.0) { [weak self] in
++                self?.nexusCompleteAfterDurability(preparePublication: preparePublication, completion)
++            }
++        }
++    }
++
++    fileprivate func nexusInstallDraftAuthority(factory: @escaping (String) throws -> NexusDraftAuthorityBackend,
++                                                report: @escaping (NexusDraftAuthorityStatus) -> Void,
++                                                completion: @escaping () -> Void) {
++        self.beginInternalTransaction {
++            if self.nexusDraftAuthority == nil {
++                self.nexusDraftAuthority = NexusDraftAuthorityCoordinator(postbox: self, factory: factory, report: report)
++            }
++            self.nexusCompleteAfterDurability(completion)
++        }
++    }
++
++    private func internalTransaction<T>(_ f: @escaping (Transaction) -> T, file: String = #file, line: Int = #line,
++                                       completion: @escaping (T, Int64?, Int64?) -> Void) {
+         let _ = self.isInTransaction.swap(true)
+-        
+         let startTime = CFAbsoluteTimeGetCurrent()
+-        
+         self.valueBox.begin()
++        if let authority = self.nexusDraftAuthority, (try? authority.matchesNativeCursor()) != true {
++            // An external commit may land between transactions. Release this
++            // untouched native transaction, catch up, then invoke the caller
++            // exactly once under a fresh verified cursor.
++            self.valueBox.commit()
++            let _ = self.isInTransaction.swap(false)
++            self.nexusCompleteAfterDurability {
++                self.queue.justDispatch {
++                    self.beginInternalTransaction {
++                        self.internalTransaction(f, file: file, line: line, completion: completion)
++                    }
++                }
++            }
++            return
++        }
+         let transaction = Transaction(queue: self.queue, postbox: self)
+         self.afterBegin(transaction: transaction)
+         let result = f(transaction)
+         let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
+-        transaction.disposed = true
++        var publicationMasterClientId = updatedMasterClientId
++        let deferredViews = self.nexusDraftDeferredViews
++        self.nexusDraftDeferredViews = nil
++        if self.nexusDraftAuthority == nil { transaction.disposed = true }
+         self.valueBox.commit()
+-        
+-        let endTime = CFAbsoluteTimeGetCurrent()
+-        let transactionDuration = endTime - startTime
++        let journalChanged = self.nexusDraftDidAppend
++        self.nexusDraftDidAppend = false
++        let currentUpdatedState = self.currentUpdatedState
++        self.currentUpdatedState = nil
++        let _ = self.isInTransaction.swap(false)
++        let transactionDuration = CFAbsoluteTimeGetCurrent() - startTime
+         if transactionDuration > 0.01 {
+             postboxLog("Postbox transaction took \(transactionDuration * 1000.0) ms, from: \(file):\(line)")
+         }
+-        
+-        let _ = self.isInTransaction.swap(false)
+-        
+-        if let currentUpdatedState = self.currentUpdatedState {
+-            self.statePipe.putNext(currentUpdatedState)
+-        }
+-        self.currentUpdatedState = nil
+-        
+-        return (result, updatedTransactionState, updatedMasterClientId)
++        self.nexusCompleteAfterDurability(preparePublication: {
++            if self.nexusDraftAuthority != nil {
++                // Clear stale native caches before replay if another process
++                // committed during a retry. Replay our captured delta once,
++                // then refresh external state while the same lock is held.
++                if self.metadataTable.transactionStateVersion() != self.transactionStateVersion {
++                    for table in self.tables { table.clearMemoryCache() }
++                    // Do not overwrite an external master switch with the
++                    // caller's older metadata receipt after the refresh.
++                    publicationMasterClientId = self.metadataTable.masterClientId()
++                }
++                deferredViews?()
++                self.afterBegin(transaction: transaction)
++            }
++            transaction.disposed = true
++        }, {
++            if journalChanged { self.nexusDraftJournalPipe.putNext(()) }
++            if let currentUpdatedState { self.statePipe.putNext(currentUpdatedState) }
++            completion(result, updatedTransactionState, publicationMasterClientId)
++        })
+     }
+-    
++
+     public func transactionSignal<T, E>(userInteractive: Bool = false, _ f: @escaping(Subscriber<T, E>, Transaction) -> Disposable, file: String = #file, line: Int = #line) -> Signal<T, E> {
+         return Signal { subscriber in
+             let disposable = MetaDisposable()
+-            
+-            let f: () -> Void = {
++            let gate = NexusDraftPublicationGate()
++            let run: () -> Void = {
+                 self.beginInternalTransaction {
+-                    let (_, updatedTransactionState, updatedMasterClientId) = self.internalTransaction({ transaction in
+-                        disposable.set(f(subscriber, transaction))
+-                    }, file: file, line: line)
+-                    
+-                    if updatedTransactionState != nil || updatedMasterClientId != nil {
+-                        //self.pipeNotifier.notify()
+-                    }
+-                    
+-                    if let updatedMasterClientId = updatedMasterClientId {
+-                        self.masterClientId.set(.single(updatedMasterClientId))
+-                    }
++                    let promoted = self.nexusDraftAuthority != nil
++                    let target: Subscriber<T, E>
++                    if promoted {
++                        target = Subscriber(next: { value in gate.submit { subscriber.putNext(value) } },
++                            error: { error in gate.submit { subscriber.putError(error) } },
++                            completed: { gate.submit { subscriber.putCompletion() } })
++                    } else { target = subscriber }
++                    self.internalTransaction({ transaction in
++                        disposable.set(f(target, transaction))
++                    }, file: file, line: line, completion: { _, _, updatedMasterClientId in
++                        if let updatedMasterClientId { self.masterClientId.set(.single(updatedMasterClientId)) }
++                        if promoted { gate.open() }
++                    })
+                 }
+             }
+-            if userInteractive {
+-                self.queue.justDispatchWithQoS(qos: DispatchQoS.userInteractive, f)
+-            } else {
+-                self.queue.justDispatch(f)
+-            }
+-            
+-            return disposable
++            if userInteractive { self.queue.justDispatchWithQoS(qos: DispatchQoS.userInteractive, run) }
++            else { self.queue.justDispatch(run) }
++            return ActionDisposable { gate.cancel(); disposable.dispose() }
+         }
+     }
+-    
+ 
+     public func transaction<T>(userInteractive: Bool = false, ignoreDisabled: Bool = false, _ f: @escaping(Transaction) -> T, file: String = #file, line: Int = #line) -> Signal<T, NoError> {
+         return Signal { subscriber in
+-            let f: () -> Void = {
++            let run: () -> Void = {
+                 self.beginInternalTransaction(ignoreDisabled: ignoreDisabled, {
+-                    let (result, updatedTransactionState, updatedMasterClientId) = self.internalTransaction({ transaction in
+-                        return f(transaction)
+-                    }, file: file, line: line)
+-                    
+-                    if updatedTransactionState != nil || updatedMasterClientId != nil {
+-                        //self.pipeNotifier.notify()
+-                    }
+-                    
+-                    if let updatedMasterClientId = updatedMasterClientId {
+-                        self.masterClientId.set(.single(updatedMasterClientId))
+-                    }
+-                    
+-                    subscriber.putNext(result)
+-                    subscriber.putCompletion()
++                    self.internalTransaction(f, file: file, line: line, completion: { result, _, updatedMasterClientId in
++                        if let updatedMasterClientId { self.masterClientId.set(.single(updatedMasterClientId)) }
++                        subscriber.putNext(result)
++                        subscriber.putCompletion()
++                    })
+                 })
+             }
+-            if self.queue.isCurrent() && Queue.mainQueue().isCurrent() {
+-                f()
+-            } else if userInteractive {
+-                self.queue.justDispatchWithQoS(qos: DispatchQoS.userInteractive, f)
+-            } else {
+-                self.queue.justDispatch(f)
+-            }
++            if self.queue.isCurrent() && Queue.mainQueue().isCurrent() { run() }
++            else if userInteractive { self.queue.justDispatchWithQoS(qos: DispatchQoS.userInteractive, run) }
++            else { self.queue.justDispatch(run) }
+             return EmptyDisposable
+         }
+     }
+-    
++
+     func resolvedChatLocationInput(chatLocation: ChatLocationInput) -> Signal<(ResolvedChatLocationInput, Bool), NoError> {
+         switch chatLocation {
+         case let .peer(peerId, threadId):
+@@ -4236,6 +4488,16 @@ final class PostboxImpl {
      }
      
      fileprivate func setPreferencesEntry(key: ValueBoxKey, value: PreferencesEntry?) {
@@ -582176,10 +582927,26 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
          self.preferencesTable.set(key: key, value: value, operations: &self.currentPreferencesOperations)
      }
  
-@@ -4658,6 +4845,19 @@ public class Postbox {
+@@ -4658,6 +4920,35 @@ public class Postbox {
          })
      }
  
++    /// Installation completes only after complete native/Rust byte parity and
++    /// atomic provider installation. Failures remain observable and retryable;
++    /// no native-only account is exposed by this signal.
++    public func nexusInstallDraftAuthority(factory: @escaping (String) throws -> NexusDraftAuthorityBackend,
++                                          report: @escaping (NexusDraftAuthorityStatus) -> Void) -> Signal<Void, NoError> {
++        return Signal { subscriber in
++            self.impl.with { impl in
++                impl.nexusInstallDraftAuthority(factory: factory, report: report, completion: {
++                    subscriber.putNext(())
++                    subscriber.putCompletion()
++                })
++            }
++            return EmptyDisposable
++        }
++    }
++
 +    /// Wakeups are emitted only after a native commit. Subscribers drain the
 +    /// durable journal, so missed wakeups and process termination lose no rows.
 +    public func nexusDraftJournalUpdates() -> Signal<Void, NoError> {
@@ -582196,6 +582963,184 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..d58fd7bc678d649a1e676da7b81ef495
      public func keychainEntryForKey(_ key: String) -> Data? {
          return self.impl.syncWith { impl -> Data? in
              return impl.keychainEntryForKey(key)
+diff --git a/submodules/Postbox/Sources/PreferencesTable.swift b/submodules/Postbox/Sources/PreferencesTable.swift
+index 68fb95543d804539f760d1f3d6b459fa0aa338e8..88d3ecf94a0964e085980e22f5aa9d4a8747e219 100644
+--- a/submodules/Postbox/Sources/PreferencesTable.swift
++++ b/submodules/Postbox/Sources/PreferencesTable.swift
+@@ -9,6 +9,7 @@ private struct CachedEntry {
+ }
+ 
+ final class PreferencesTable: Table {
++    var nexusAuthority: NexusDraftAuthorityCache?
+     private var cachedEntries: [ValueBoxKey: CachedEntry] = [:]
+     private var updatedEntryKeys = Set<ValueBoxKey>()
+     
+@@ -17,12 +18,32 @@ final class PreferencesTable: Table {
+     }
+     
+     func enumerateEntries(_ f: (PreferencesEntry) -> Bool) {
+-        self.valueBox.scan(self.table, values: { _, value in
+-            return f(PreferencesEntry(data: value.makeData()))
+-        })
++        if let authority = self.nexusAuthority {
++            var keepGoing = true
++            self.valueBox.scan(self.table, values: { key, value in
++                if authority.containsPreference(key) { return true }
++                keepGoing = f(PreferencesEntry(data: value.makeData()))
++                return keepGoing
++            })
++            if keepGoing {
++                let prefix = ValueBoxKey(length: 4)
++                prefix.setInt32(0, value: authority.prefix)
++                for key in self.getKeysWithPrefix(keyPrefix: prefix) {
++                    if let entry = self.get(key: key), !f(entry) { break }
++                }
++            }
++        } else {
++            self.valueBox.scan(self.table, values: { _, value in
++                return f(PreferencesEntry(data: value.makeData()))
++            })
++        }
+     }
+     
+     func get(key: ValueBoxKey) -> PreferencesEntry? {
++        if let authority = self.nexusAuthority, authority.containsPreference(key) {
++            if self.updatedEntryKeys.contains(key) { return self.cachedEntries[key]?.entry }
++            return authority.preferences[key]
++        }
+         if let cached = self.cachedEntries[key] {
+             return cached.entry
+         } else {
+@@ -45,6 +66,17 @@ final class PreferencesTable: Table {
+             return true
+         }, limit: 100000)
+         
++        if let authority = self.nexusAuthority {
++            var keys = Set(result.filter { !authority.containsPreference($0) })
++            for key in authority.preferences.keys where key > keyPrefix && key < keyPrefix.successor {
++                keys.insert(key)
++            }
++            for key in self.updatedEntryKeys where authority.containsPreference(key) && key > keyPrefix && key < keyPrefix.successor {
++                if self.cachedEntries[key]?.entry != nil { keys.insert(key) }
++                else { keys.remove(key) }
++            }
++            result = keys.sorted()
++        }
+         return result
+     }
+     
+@@ -56,6 +88,7 @@ final class PreferencesTable: Table {
+     
+     override func clearMemoryCache() {
+         assert(self.updatedEntryKeys.isEmpty)
++        if self.nexusAuthority != nil { self.cachedEntries.removeAll() }
+     }
+     
+     override func beforeCommit() {
+diff --git a/submodules/Postbox/Sources/PreferencesView.swift b/submodules/Postbox/Sources/PreferencesView.swift
+index 8cb9d078f44e7b3a6a572fe9a168837a4c94052c..a152453d725bdd8546f9e088f337b4bc5004247a 100644
+--- a/submodules/Postbox/Sources/PreferencesView.swift
++++ b/submodules/Postbox/Sources/PreferencesView.swift
+@@ -21,6 +21,12 @@ final class MutablePreferencesView: MutablePostboxView {
+             switch operation {
+                 case let .update(key, value):
+                     if self.keys.contains(key) {
++                        // A deferred publication can follow an external draft
++                        // commit. Publish the verified current Rust value.
++                        var value = value
++                        if let authority = postbox.preferencesTable.nexusAuthority, authority.containsPreference(key) {
++                            value = postbox.preferencesTable.get(key: key)
++                        }
+                         let currentValue = self.values[key]
+                         var updatedValue = false
+                         if let value = value, let currentValue = currentValue {
+@@ -45,6 +51,19 @@ final class MutablePreferencesView: MutablePostboxView {
+         return updated
+     }
+ 
++    func nexusRefreshDraftAuthority(postbox: PostboxImpl) -> Bool {
++        guard let authority = postbox.preferencesTable.nexusAuthority else { return false }
++        var updated = false
++        for key in self.keys where authority.containsPreference(key) {
++            let value = postbox.preferencesTable.get(key: key)
++            if self.values[key] != value {
++                self.values[key] = value
++                updated = true
++            }
++        }
++        return updated
++    }
++
+     func refreshDueToExternalTransaction(postbox: PostboxImpl) -> Bool {
+         /*var values: [ValueBoxKey: PreferencesEntry] = [:]
+         for key in self.keys {
+@@ -96,6 +115,10 @@ final class MutablePreferencesPrefixView: MutablePostboxView {
+             switch operation {
+                 case let .update(key, value):
+                 if self.keyPrefix.isPrefix(to: key) {
++                    var value = value
++                    if let authority = postbox.preferencesTable.nexusAuthority, authority.containsPreference(key) {
++                        value = postbox.preferencesTable.get(key: key)
++                    }
+                     let currentValue = self.values[key]
+                     var updatedValue = false
+                     if let value = value, let currentValue = currentValue {
+@@ -120,6 +143,21 @@ final class MutablePreferencesPrefixView: MutablePostboxView {
+         return updated
+     }
+ 
++    func nexusRefreshDraftAuthority(postbox: PostboxImpl) -> Bool {
++        guard let authority = postbox.preferencesTable.nexusAuthority else { return false }
++        // Include prior keys so a confirmed tombstone removes a stale value.
++        let keys = Set(self.values.keys).union(postbox.preferencesTable.getKeysWithPrefix(keyPrefix: self.keyPrefix))
++        var updated = false
++        for key in keys where authority.containsPreference(key) {
++            let value = postbox.preferencesTable.get(key: key)
++            if self.values[key] != value {
++                self.values[key] = value
++                updated = true
++            }
++        }
++        return updated
++    }
++
+     func refreshDueToExternalTransaction(postbox: PostboxImpl) -> Bool {
+         return false
+     }
+diff --git a/submodules/Postbox/Sources/ViewTracker.swift b/submodules/Postbox/Sources/ViewTracker.swift
+index ff3f3252c8ff0f12e184e35ce53e910e81d07be5..71fbe610873c5ad751e1dd9eb520129370a70b5b 100644
+--- a/submodules/Postbox/Sources/ViewTracker.swift
++++ b/submodules/Postbox/Sources/ViewTracker.swift
+@@ -262,6 +262,29 @@ final class ViewTracker {
+                 pipe.putNext(PeerView(mutableView))
+             }
+         }
++
++        if postbox.preferencesTable.nexusAuthority != nil {
++            // Only the promoted draft scopes gain external refresh here. The
++            // legacy refresh policy for unrelated preferences stays unchanged.
++            for (mutableView, pipe) in self.preferencesViews.copyItems() {
++                if mutableView.nexusRefreshDraftAuthority(postbox: postbox) {
++                    pipe.putNext(PreferencesView(mutableView))
++                }
++            }
++            for (mutableView, pipe) in self.combinedViews.copyItems() {
++                var updated = false
++                for view in mutableView.views.values {
++                    if let view = view as? MutablePreferencesView {
++                        updated = view.nexusRefreshDraftAuthority(postbox: postbox) || updated
++                    } else if let view = view as? MutablePreferencesPrefixView {
++                        updated = view.nexusRefreshDraftAuthority(postbox: postbox) || updated
++                    } else if let view = view as? MutableChatInterfaceStateView {
++                        updated = view.refreshDueToExternalTransaction(postbox: postbox) || updated
++                    }
++                }
++                if updated { pipe.putNext(mutableView.immutableView()) }
++            }
++        }
+     }
+     
+     func updateViews(postbox: PostboxImpl, currentTransaction: Transaction, transaction: PostboxTransaction) {
 diff --git a/submodules/PremiumUI/Sources/PremiumIntroScreen.swift b/submodules/PremiumUI/Sources/PremiumIntroScreen.swift
 index d60d0ca1a38071b74fbec16e69038ddbc159ca26..348abca8f9f2c104990e98148795b3fce03fe63c 100644
 --- a/submodules/PremiumUI/Sources/PremiumIntroScreen.swift
@@ -592221,10 +593166,10 @@ index 0000000000000000000000000000000000000000..8cd5d8cc38049130aa5dbbd8fdf8093f
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusLiveDraftMirror.swift b/submodules/TelegramUI/Sources/NexusLiveDraftMirror.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa34d75d4cf3595932bed04da9605890af9b00cd
+index 0000000000000000000000000000000000000000..b5f433d59fdf140dd5865d4d886ea117c4afb7b0
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusLiveDraftMirror.swift
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,141 @@
 +import Foundation
 +import Darwin
 +import SwiftSignalKit
@@ -592245,8 +593190,8 @@ index 0000000000000000000000000000000000000000..fa34d75d4cf3595932bed04da9605890
 +    #endif
 +}
 +
-+private func nexusLiveDraftDirectory(_ account: Account) throws -> URL {
-+    let directory = URL(fileURLWithPath: account.basePath, isDirectory: true).resolvingSymlinksInPath().appendingPathComponent("nexus-rust", isDirectory: true)
++private func nexusLiveDraftDirectory(basePath: String) throws -> URL {
++    let directory = URL(fileURLWithPath: basePath, isDirectory: true).resolvingSymlinksInPath().appendingPathComponent("nexus-rust", isDirectory: true)
 +    guard directory.resolvingSymlinksInPath().standardizedFileURL.path == directory.standardizedFileURL.path else {
 +        throw NexusLiveDraftTransportError(code: "unsafe_path")
 +    }
@@ -592276,209 +593221,109 @@ index 0000000000000000000000000000000000000000..fa34d75d4cf3595932bed04da9605890
 +    return directory
 +}
 +
-+/// Only redacted status: never text, raw draft bytes, auth data or native IDs.
-+private func nexusLiveDraftReceipt(_ account: Account, state: String, code: String? = nil,
-+                                   info: NexusDraftJournalInfo? = nil, cursor: NexusLiveDraftCursor? = nil) {
++/// Redacted status only: no text, rich payloads, credentials or peer IDs.
++private func nexusLiveDraftReceipt(basePath: String, status: NexusDraftAuthorityStatus) {
 +    do {
-+        let directory = try nexusLiveDraftDirectory(account)
-+        var value: [String: Any] = ["version": 1, "state": state, "authority": "native", "networkAuthorized": false]
-+        if let code { value["error"] = code }
-+        if let info {
++        let directory = try nexusLiveDraftDirectory(basePath: basePath)
++        var value: [String: Any] = ["version": 2, "state": status.state, "readAuthority": "rust",
++            "writeIngress": "native_commit_journal", "networkAuthorized": false,
++            "completionWithheld": status.completionWithheld, "retryCount": status.retryCount]
++        if let code = status.errorCode { value["error"] = code }
++        if let info = status.info {
 +            value["sourceID"] = info.sourceID
 +            value["nativeLastSequence"] = info.lastSequence
 +            value["nativeAcknowledgedSequence"] = info.acknowledgedSequence
 +        }
-+        if let cursor { value["rustLastSequence"] = cursor.lastSequence }
++        if let sequence = status.rustSequence { value["rustLastSequence"] = sequence }
++        if let proof = status.projectionProof { value["projectionProof"] = proof }
++        let bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
 +        let destination = directory.appendingPathComponent("live-drafts-status.json")
-+        try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: destination, options: .atomic)
++        try bytes.write(to: destination, options: .atomic)
 +        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
++        #if DEBUG
++        // Retain the last withheld receipt so recovery cannot hide the tested
++        // failure window. This contains the same redacted counters only.
++        if status.completionWithheld {
++            let blocked = directory.appendingPathComponent("live-drafts-last-withheld.json")
++            try bytes.write(to: blocked, options: .atomic)
++            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: blocked.path)
++        }
++        #endif
 +    } catch {
-+        // A status-file failure must not become a user-draft write or a repair.
-+        Logger.shared.log("NexusDraftMirror", "Status receipt unavailable")
++        Logger.shared.log("NexusDraftAuthority", "Status receipt unavailable")
 +    }
 +}
 +
-+/// Called after fixture preparation and before the account is exposed to UI.
-+/// The baseline and source epoch are created in one native transaction.
-+func nexusPrepareLiveDraftJournal(account: Account) -> Signal<Void, NoError> {
++/// This adapter owns the only Rust session for the promoted account. All calls
++/// arrive from the Postbox queue; no asynchronous mirror competes for its lock.
++private final class NexusLiveDraftAuthorityBackend: NexusDraftAuthorityBackend {
++    private let transport: NexusLiveDraftTransport
++    init(transport: NexusLiveDraftTransport) { self.transport = transport }
++    private func checked<T>(_ f: () throws -> T) throws -> T {
++        do { return try f() }
++        catch let error as NexusLiveDraftTransportError { throw NexusDraftAuthorityError(code: error.code) }
++        catch { throw NexusDraftAuthorityError(code: "storage_unavailable") }
++    }
++    func statusJSON() throws -> Data { try checked { try JSONEncoder().encode(transport.status()) } }
++    func applyJSON(batchJSON: Data) throws -> Data { try checked { try JSONEncoder().encode(transport.apply(batchJSON: batchJSON)) } }
++    func snapshotJSON(expectedSequence: Int64, eventID: String?, fingerprint: String?) throws -> Data {
++        try checked { try transport.snapshotJSON(expectedSequence: expectedSequence, eventID: eventID, fingerprint: fingerprint) }
++    }
++    func close() { transport.close() }
++}
++
++/// Fixture preparation finishes before this hook. The account is exposed only
++/// once its complete persisted scope has a verified Rust snapshot. Failure
++/// keeps this signal pending and offers an observable retry state to the UI.
++func nexusPrepareLiveDraftJournal(account: Account, onFailure: ((String) -> Void)? = nil, onRecovered: (() -> Void)? = nil) -> Signal<Void, NoError> {
 +    guard nexusLiveDraftEligible(account) else { return .single(()) }
 +    let prefix = PreferencesKeys.persistentChatInterfaceData(peerId: PeerId(0)).getInt32(0)
-+    return account.postbox.transaction { transaction -> Result<NexusDraftJournalInfo, Error> in
++    let basePath = account.basePath
++    let accountID = String(account.id.int64)
++    let actorID = String(account.peerId.toInt64())
++    var failed = false // Read and written only on the owning Postbox queue.
++    return account.postbox.transaction { transaction -> Void in
 +        do {
 +            guard let state = transaction.getState() as? AuthorizedAccountState,
 +                  state.isTestingEnvironment, state.peerId == account.peerId else {
 +                throw NexusDraftJournalError.unavailable
 +            }
-+            return .success(try transaction.nexusStartDraftJournal(composerPreferencePrefix: prefix))
-+        } catch { return .failure(error) }
-+    }
-+    |> map { result in
-+        switch result {
-+        case let .success(info): nexusLiveDraftReceipt(account, state: "capturing", info: info)
-+        case .failure: nexusLiveDraftReceipt(account, state: "fenced", code: "native_journal_unavailable")
++            _ = try transaction.nexusStartDraftJournal(composerPreferencePrefix: prefix)
++        } catch {
++            // Installation below fences the Postbox queue and reports the
++            // persistent journal error. It cannot expose a fallback account.
 +        }
 +    }
-+}
-+
-+func nexusStartLiveDraftMirror(account: Account) -> Disposable? {
-+    guard nexusLiveDraftEligible(account) else { return nil }
-+    #if DEBUG && targetEnvironment(simulator)
-+    if ProcessInfo.processInfo.environment["NEXUS_DRAFT_JOURNAL_PAUSE"] == "1" {
-+        // Deliberate QA crash window: native capture continues; no ack/pruning.
-+        let disposable = account.postbox.transaction { transaction -> NexusDraftJournalInfo? in
-+            try? transaction.nexusDraftJournalInfo()
-+        }.start(next: { info in
-+            nexusLiveDraftReceipt(account, state: "qa_paused", info: info)
-+        })
-+        return disposable
-+    }
-+    #endif
-+    let worker = NexusLiveDraftMirror(account: account)
-+    worker.start()
-+    return ActionDisposable { worker.dispose() }
-+}
-+
-+private final class NexusLiveDraftMirror {
-+    private let account: Account
-+    private let queue = Queue(name: "Nexus-LiveDraftMirror")
-+    private let observation = MetaDisposable()
-+    private let transaction = MetaDisposable()
-+    private var retry: SwiftSignalKit.Timer?
-+    private var transport: NexusLiveDraftTransport?
-+    private var busy = false
-+    private var pendingWake = false
-+    private var stopped = false
-+
-+    init(account: Account) { self.account = account }
-+
-+    func start() {
-+        self.observation.set((account.postbox.nexusDraftJournalUpdates() |> deliverOn(queue)).start(next: { [weak self] _ in
-+            guard let self else { return }
-+            if self.busy { self.pendingWake = true }
-+            self.drain()
-+        }))
-+    }
-+
-+    func dispose() {
-+        observation.dispose()
-+        queue.async {
-+            self.stopped = true
-+            self.retry?.invalidate()
-+            self.retry = nil
-+            self.transaction.dispose()
-+            self.transport?.close()
-+            self.transport = nil
-+        }
-+    }
-+
-+    private func fail(_ code: String, info: NexusDraftJournalInfo? = nil) {
-+        busy = false
-+        transport?.close()
-+        transport = nil
-+        nexusLiveDraftReceipt(account, state: "fenced", code: code, info: info)
-+        retry?.invalidate()
-+        let timer = SwiftSignalKit.Timer(timeout: 5.0, repeat: false, completion: { [weak self] in
-+            self?.retry = nil
-+            self?.drain()
-+        }, queue: queue)
-+        retry = timer
-+        timer.start()
-+    }
-+
-+    private func drain() {
-+        guard !stopped, !busy, retry == nil else { return }
-+        busy = true
-+        pendingWake = false
-+        transaction.set((account.postbox.transaction { transaction -> Result<(NexusDraftJournalInfo, NexusDraftJournalBatch), Error> in
-+            do { return .success((try transaction.nexusDraftJournalInfo(), try transaction.nexusDraftJournalBatch())) }
-+            catch { return .failure(error) }
-+        } |> deliverOn(queue)).start(next: { [weak self] result in
-+            guard let self, !self.stopped else { return }
-+            switch result {
-+            case .failure:
-+                self.fail("native_journal_unavailable")
-+            case let .success((info, batch)):
-+                do {
-+                    if self.transport == nil {
-+                        let path = try nexusLiveDraftDirectory(self.account).appendingPathComponent("live-drafts.sqlite").path
-+                        self.transport = try NexusLiveDraftTransport(path: path, accountID: String(self.account.id.int64),
-+                            actorID: String(self.account.peerId.toInt64()), sourceID: info.sourceID)
-+                    }
-+                    guard let transport = self.transport else { throw NexusLiveDraftTransportError(code: "session_closed") }
-+                    let before = try transport.status()
-+                    // Never silently bootstrap over a lost/replaced Rust DB once
-+                    // the native journal has acknowledged (and pruned) events.
-+                    guard before.lastSequence >= info.acknowledgedSequence, before.lastSequence <= info.lastSequence else {
-+                        throw NexusLiveDraftTransportError(code: "journal_cursor_mismatch")
-+                    }
-+                    if before.lastSequence == info.acknowledgedSequence {
-+                        guard before.lastEventID == info.acknowledgedEventID,
-+                              before.lastFingerprint == info.acknowledgedFingerprint else {
-+                            throw NexusLiveDraftTransportError(code: "journal_receipt_mismatch")
-+                        }
-+                    }
-+                    guard let last = batch.events.last else {
-+                        guard before.lastSequence == info.lastSequence else {
-+                            throw NexusLiveDraftTransportError(code: "journal_cursor_mismatch")
-+                        }
-+                        self.busy = false
-+                        nexusLiveDraftReceipt(self.account, state: self.pendingWake ? "draining" : "caught_up", info: info, cursor: before)
-+                        if self.pendingWake { self.drain() }
-+                        return
-+                    }
-+                    let cursor = try transport.apply(batchJSON: JSONEncoder().encode(batch))
-+                    let verified = try transport.status()
-+                    let fingerprint = last.fingerprint(sourceID: info.sourceID)
-+                    guard cursor.lastSequence >= last.sequence, cursor.lastSequence <= info.lastSequence,
-+                          cursor.ackSequence == last.sequence, cursor.ackEventID == last.eventID,
-+                          cursor.ackFingerprint == fingerprint,
-+                          verified.lastSequence == cursor.lastSequence, verified.lastEventID == cursor.lastEventID,
-+                          verified.lastFingerprint == cursor.lastFingerprint else {
-+                        throw NexusLiveDraftTransportError(code: "journal_receipt_mismatch")
-+                    }
-+                    self.acknowledge(info: info, cursor: cursor, sequence: last.sequence, eventID: last.eventID, fingerprint: fingerprint)
-+                } catch let error as NexusLiveDraftTransportError {
-+                    // Engine codes are stable identifiers, never user payloads.
-+                    self.fail(error.code, info: info)
-+                } catch {
-+                    self.fail("storage_unavailable", info: info)
-+                }
-+            }
-+        }))
-+    }
-+
-+    private func acknowledge(info: NexusDraftJournalInfo, cursor: NexusLiveDraftCursor, sequence: Int64, eventID: String, fingerprint: String) {
-+        transaction.set((account.postbox.transaction { transaction -> Result<NexusDraftJournalInfo, Error> in
++    |> mapToSignal { [weak account] _ -> Signal<Void, NoError> in
++        guard let account else { return .never() }
++        return account.postbox.nexusInstallDraftAuthority(factory: { sourceID in
 +            do {
-+                try transaction.nexusAcknowledgeDraftJournal(sourceID: info.sourceID, sequence: sequence,
-+                    eventID: eventID, fingerprint: fingerprint)
-+                return .success(try transaction.nexusDraftJournalInfo())
-+            } catch { return .failure(error) }
-+        } |> deliverOn(queue)).start(next: { [weak self] result in
-+            guard let self, !self.stopped else { return }
-+            switch result {
-+            case .failure: self.fail("native_acknowledgement_failed", info: info)
-+            case let .success(updated):
-+                self.busy = false
-+                let caughtUp = updated.lastSequence == cursor.lastSequence && updated.acknowledgedSequence == updated.lastSequence
-+                nexusLiveDraftReceipt(self.account, state: caughtUp ? "caught_up" : "draining", info: updated, cursor: cursor)
-+                self.drain()
++                let path = try nexusLiveDraftDirectory(basePath: basePath).appendingPathComponent("live-drafts.sqlite").path
++                let transport = try NexusLiveDraftTransport(path: path, accountID: accountID, actorID: actorID, sourceID: sourceID)
++                return NexusLiveDraftAuthorityBackend(transport: transport)
++            } catch let error as NexusLiveDraftTransportError {
++                throw NexusDraftAuthorityError(code: error.code)
 +            }
-+        }))
++        }, report: { status in
++            nexusLiveDraftReceipt(basePath: basePath, status: status)
++            if let code = status.errorCode { failed = true; onFailure?(code) }
++            else if failed, status.state == "active" { failed = false; onRecovered?() }
++        })
 +    }
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusLiveDraftTransport.swift b/submodules/TelegramUI/Sources/NexusLiveDraftTransport.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..a2732b106a0f4c32ee072db0b3672ef63a6dbe22
+index 0000000000000000000000000000000000000000..73b45c2b48ed64bfce81ac8308ecfb86cf6e44a1
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusLiveDraftTransport.swift
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,334 @@
 +import Foundation
++import CryptoKit
 +import NexusRustC
 +
 +/// Serial-queue adapter for the independently authored Rust draft journal.
 +/// Rich native payloads remain opaque bytes. Nothing here authorizes delivery.
-+struct NexusLiveDraftCursor: Decodable {
++struct NexusLiveDraftCursor: Codable {
 +    let sourceID: String
 +    let lastSequence: Int64
 +    let lastEventID: String?
@@ -592488,6 +593333,205 @@ index 0000000000000000000000000000000000000000..a2732b106a0f4c32ee072db0b3672ef6
 +    let ackSequence: Int64?
 +    let ackEventID: String?
 +    let ackFingerprint: String?
++
++    private enum CodingKeys: String, CodingKey {
++        case sourceID, lastSequence, lastEventID, lastFingerprint, authority, networkAuthorized
++        case ackSequence, ackEventID, ackFingerprint
++    }
++    func encode(to encoder: Encoder) throws {
++        var values = encoder.container(keyedBy: CodingKeys.self)
++        try values.encode(sourceID, forKey: .sourceID)
++        try values.encode(lastSequence, forKey: .lastSequence)
++        try values.encode(lastEventID, forKey: .lastEventID)
++        try values.encode(lastFingerprint, forKey: .lastFingerprint)
++        try values.encode(authority, forKey: .authority)
++        try values.encode(networkAuthorized, forKey: .networkAuthorized)
++        try values.encodeIfPresent(ackSequence, forKey: .ackSequence)
++        try values.encodeIfPresent(ackEventID, forKey: .ackEventID)
++        try values.encodeIfPresent(ackFingerprint, forKey: .ackFingerprint)
++    }
++}
++
++struct NexusLiveDraftSnapshot: Decodable {
++    struct Record: Decodable {
++        let kind: String
++        let chatID: String
++        let threadID: String?
++        let sequence: Int64
++        let initialSequence: Int64
++        let initialBase64: String?
++        let payloadBase64: String?
++    }
++    let cursor: NexusLiveDraftCursor
++    let records: [Record]
++    let snapshotFingerprint: String
++    let storage: String
++    let writeIngress: String
++    let networkAuthorized: Bool
++
++    // Validate the complete transport DTO before publishing any value. String
++    // identity and ordering are UTF-8 exact, including combining characters.
++    static func verified(_ data: Data, sourceID: String, expectedSequence: Int64,
++                         eventID: String?, fingerprint: String?) throws -> Self {
++        let failure = NexusLiveDraftTransportError(code: "invalid_response")
++        guard data.count <= 64 * 1024 * 1024 else { throw failure }
++        var keys = UniqueJSONKeys(data: data)
++        try keys.validate()
++        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
++              Set(object.keys) == Set(["cursor", "records", "snapshotFingerprint", "storage", "writeIngress", "networkAuthorized"]),
++              let cursorObject = object["cursor"] as? [String: Any],
++              Set(cursorObject.keys) == Set(["sourceID", "lastSequence", "lastEventID", "lastFingerprint", "authority", "networkAuthorized"]),
++              let recordObjects = object["records"] as? [[String: Any]],
++              recordObjects.allSatisfy({ Set($0.keys) == Set(["kind", "chatID", "threadID", "sequence", "initialSequence", "initialBase64", "payloadBase64"]) }) else {
++            throw failure
++        }
++        let value = try JSONDecoder().decode(Self.self, from: data)
++        let cursor = value.cursor
++        guard same(cursor.sourceID, sourceID), cursor.lastSequence == expectedSequence,
++              same(cursor.lastEventID, eventID), same(cursor.lastFingerprint, fingerprint),
++              cursor.lastSequence >= 0, cursor.authority == "native", !cursor.networkAuthorized,
++              value.storage == "rust", value.writeIngress == "native_commit_journal", !value.networkAuthorized,
++              isHash(value.snapshotFingerprint),
++              cursor.lastSequence == 0
++                ? (cursor.lastEventID == nil && cursor.lastFingerprint == nil && value.records.isEmpty)
++                : (same(cursor.lastEventID, "\(sourceID):\(cursor.lastSequence)") && isHash(cursor.lastFingerprint) && !value.records.isEmpty) else {
++            throw failure
++        }
++        var previous: Record?
++        for record in value.records {
++            guard identifier(record.chatID), record.sequence > 0, record.sequence <= cursor.lastSequence,
++                  record.initialSequence > 0, record.initialSequence <= record.sequence,
++                  ((record.kind == "chat" || record.kind == "persistent") && record.threadID == nil)
++                    || (record.kind == "thread" && record.threadID.map(identifier) == true),
++                  canonicalBase64(record.initialBase64), canonicalBase64(record.payloadBase64),
++                  previous.map({ precedes($0, record) }) ?? true else { throw failure }
++            previous = record
++        }
++        var hash = SHA256()
++        func frame(_ value: String?) {
++            if let value {
++                hash.update(data: Data("\(value.utf8.count):".utf8))
++                hash.update(data: Data(value.utf8))
++            } else {
++                hash.update(data: Data("-1:".utf8))
++            }
++        }
++        ["NXJ1.snapshot.v1", sourceID, String(cursor.lastSequence), cursor.lastEventID,
++         cursor.lastFingerprint, String(value.records.count)].forEach(frame)
++        for record in value.records {
++            [record.kind, record.chatID, record.threadID, String(record.sequence),
++             String(record.initialSequence), record.initialBase64, record.payloadBase64].forEach(frame)
++        }
++        let calculated = hash.finalize().map { String(format: "%02x", $0) }.joined()
++        guard same(calculated, value.snapshotFingerprint) else { throw failure }
++        return value
++    }
++
++    private static func same(_ lhs: String?, _ rhs: String?) -> Bool {
++        switch (lhs, rhs) {
++        case let (.some(a), .some(b)): return a.utf8.elementsEqual(b.utf8)
++        case (.none, .none): return true
++        default: return false
++        }
++    }
++    private static func identifier(_ value: String) -> Bool {
++        !value.isEmpty && value.utf8.count <= 4096 && !value.utf8.contains(0)
++    }
++    private static func isHash(_ value: String?) -> Bool {
++        guard let value, value.utf8.count == 64 else { return false }
++        return value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
++    }
++    private static func canonicalBase64(_ value: String?) -> Bool {
++        guard let value else { return true }
++        guard value.utf8.count <= ((8 * 1024 * 1024 + 2) / 3) * 4,
++              let bytes = Data(base64Encoded: value), bytes.count <= 8 * 1024 * 1024 else { return false }
++        return same(bytes.base64EncodedString(), value)
++    }
++    private static func precedes(_ lhs: Record, _ rhs: Record) -> Bool {
++        for (a, b) in [(lhs.kind, rhs.kind), (lhs.chatID, rhs.chatID)] {
++            if !same(a, b) { return a.utf8.lexicographicallyPrecedes(b.utf8) }
++        }
++        switch (lhs.threadID, rhs.threadID) {
++        case (.none, .some): return true
++        case let (.some(a), .some(b)): return a.utf8.lexicographicallyPrecedes(b.utf8)
++        default: return false
++        }
++    }
++
++    // Foundation's decoder accepts duplicate object keys. Check those first;
++    // JSONDecoder then validates scalar types, numbers, escaping and UTF-8.
++    private struct UniqueJSONKeys {
++        let data: Data
++        var index = 0
++        mutating func validate() throws {
++            try value(depth: 0)
++            whitespace()
++            guard index == data.count else { throw invalid() }
++        }
++        private func invalid() -> NexusLiveDraftTransportError { .init(code: "invalid_response") }
++        private mutating func whitespace() {
++            while index < data.count && [9, 10, 13, 32].contains(data[index]) { index += 1 }
++        }
++        private mutating func consume(_ byte: UInt8) throws {
++            whitespace()
++            guard index < data.count, data[index] == byte else { throw invalid() }
++            index += 1
++        }
++        private mutating func string() throws -> Range<Int> {
++            whitespace()
++            let start = index
++            try consume(34)
++            while index < data.count {
++                let byte = data[index]
++                index += 1
++                if byte == 34 { return start..<index }
++                if byte == 92 {
++                    guard index < data.count else { throw invalid() }
++                    index += 1
++                }
++            }
++            throw invalid()
++        }
++        private mutating func value(depth: Int) throws {
++            whitespace()
++            guard depth <= 16, index < data.count else { throw invalid() }
++            switch data[index] {
++            case 123:
++                index += 1
++                whitespace()
++                if index < data.count && data[index] == 125 { index += 1; return }
++                var seen = Set<Data>()
++                while true {
++                    let keyRange = try string()
++                    let key = try JSONDecoder().decode(String.self, from: data.subdata(in: keyRange))
++                    guard seen.insert(Data(key.utf8)).inserted else { throw invalid() }
++                    try consume(58)
++                    try value(depth: depth + 1)
++                    whitespace()
++                    guard index < data.count else { throw invalid() }
++                    if data[index] == 125 { index += 1; return }
++                    try consume(44)
++                }
++            case 91:
++                index += 1
++                whitespace()
++                if index < data.count && data[index] == 93 { index += 1; return }
++                while true {
++                    try value(depth: depth + 1)
++                    whitespace()
++                    guard index < data.count else { throw invalid() }
++                    if data[index] == 93 { index += 1; return }
++                    try consume(44)
++                }
++            case 34:
++                _ = try string()
++            default:
++                let start = index
++                while index < data.count && ![9, 10, 13, 32, 44, 93, 125].contains(data[index]) { index += 1 }
++                guard index > start else { throw invalid() }
++            }
++        }
++    }
 +}
 +
 +struct NexusLiveDraftTransportError: Error {
@@ -592548,6 +593592,19 @@ index 0000000000000000000000000000000000000000..a2732b106a0f4c32ee072db0b3672ef6
 +        ])
 +        guard let raw = reply.result_json else { throw NexusLiveDraftTransportError(code: "invalid_response") }
 +        return raw
++    }
++
++    func snapshotJSON(expectedSequence: Int64, eventID: String?, fingerprint: String?) throws -> Data {
++        let reply = try perform("messaging_native_journal_snapshot", fields: [
++            "expected_sequence": expectedSequence,
++            "expected_event_id": eventID as Any? ?? NSNull(),
++            "expected_fingerprint": fingerprint as Any? ?? NSNull()
++        ])
++        guard let raw = reply.result_json else { throw NexusLiveDraftTransportError(code: "invalid_response") }
++        let data = Data(raw.utf8)
++        _ = try NexusLiveDraftSnapshot.verified(data, sourceID: sourceID, expectedSequence: expectedSequence,
++                                              eventID: eventID, fingerprint: fingerprint)
++        return data
 +    }
 +
 +    private func cursor(_ reply: Envelope.Reply) throws -> NexusLiveDraftCursor {
@@ -593193,7 +594250,7 @@ index 0000000000000000000000000000000000000000..fc5b6ad06d133062dbf3e92c0fd14894
 +    #endif
 +}
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
-index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..41cce79da7c4c7d258b30967ae70f96c2cf55d01 100644
+index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..b81c8265d099748bf5293ab3a9869783c7c19c7a 100644
 --- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
 +++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
 @@ -111,6 +111,126 @@ import TextProcessingScreen
@@ -593323,15 +594380,17 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..41cce79da7c4c7d258b30967ae70f96c
  
  private final class AccountUserInterfaceInUseContext {
      let subscribers = Bag<(Bool) -> Void>()
-@@ -178,6 +298,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -178,6 +298,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
          return self.activeAccountsPromise.get()
      }
      private let managedAccountDisposables = DisposableDict<AccountRecordId>()
-+    private let nexusDraftMirrorDisposables = DisposableDict<AccountRecordId>()
++    #if NEXUS_LOCAL_PREVIEW || (DEBUG && targetEnvironment(simulator))
++    private var nexusDraftRecoveryAlerts: [AccountRecordId: ViewController] = [:]
++    #endif
      private let activeAccountsWithInfoPromise = Promise<(primary: AccountRecordId?, accounts: [AccountWithInfo])>()
      public var activeAccountsWithInfo: Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> {
          return self.activeAccountsWithInfoPromise.get()
-@@ -643,13 +764,95 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -643,13 +766,110 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                          switch result {
                              case let .authorized(account):
                                  setupAccount(account, fetchCachedResourceRepresentation: fetchCachedResourceRepresentation, transformOutgoingMessageMedia: transformOutgoingMessageMedia)
@@ -593418,7 +594477,22 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..41cce79da7c4c7d258b30967ae70f96c
 +                                return fixtureReady
 +                                |> mapToSignal { _ -> Signal<Void, NoError> in
 +                                    #if NEXUS_LOCAL_PREVIEW || (DEBUG && targetEnvironment(simulator))
-+                                    if usesNexusLocalFixture { return nexusPrepareLiveDraftJournal(account: account) }
++                                    if usesNexusLocalFixture {
++                                        return nexusPrepareLiveDraftJournal(account: account, onFailure: { [weak self] _ in
++                                            Queue.mainQueue().async {
++                                                self?.nexusPresentDraftRecovery(accountId: account.id)
++                                            }
++                                        }, onRecovered: { [weak self] in
++                                            Queue.mainQueue().async {
++                                                self?.nexusDraftRecoveryAlerts.removeValue(forKey: account.id)?.dismiss()
++                                            }
++                                        })
++                                        |> afterNext { [weak self] _ in
++                                            Queue.mainQueue().async {
++                                                self?.nexusDraftRecoveryAlerts.removeValue(forKey: account.id)?.dismiss()
++                                            }
++                                        }
++                                    }
 +                                    #endif
 +                                    return .single(())
 +                                }
@@ -593434,7 +594508,7 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..41cce79da7c4c7d258b30967ae70f96c
                                  |> map { limitsConfiguration, contentSettings, appConfiguration, availableReplyColors, availableProfileColors -> AddedAccountResult in
                                      return .ready(id, account, attributes.sortIndex, (limitsConfiguration._asLimits(), contentSettings, appConfiguration, availableReplyColors, availableProfileColors))
                                  }
-@@ -666,6 +869,56 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -666,6 +886,56 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                  |> mapToSignal { result -> Signal<UnauthorizedAccount?, NoError> in
                      switch result {
                          case let .unauthorized(account):
@@ -593491,42 +594565,32 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..41cce79da7c4c7d258b30967ae70f96c
                              return .single(account)
                          case .upgrading:
                              return .complete()
-@@ -737,6 +990,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
-                             if let index = self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == account.id }) {
-                                 self.activeAccountsValue?.accounts.remove(at: index)
-                                 self.managedAccountDisposables.set(nil, forKey: account.id)
-+                                self.nexusDraftMirrorDisposables.set(nil, forKey: account.id)
-                                 assertionFailure()
-                             }
- 
-@@ -745,6 +999,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
-                             self.activeAccountsValue!.accounts.append((account.id, context, accountRecord.2))
-                             
-                             self.managedAccountDisposables.set(self.updateAccountBackupData(account: account).start(), forKey: account.id)
-+                            #if NEXUS_LOCAL_PREVIEW || (DEBUG && targetEnvironment(simulator))
-+                            if usesNexusLocalFixture {
-+                                self.nexusDraftMirrorDisposables.set(nexusStartLiveDraftMirror(account: account), forKey: account.id)
-+                            }
-+                            #endif
-                             account.resetStateManagement()
-                             hadUpdates = true
-                         }
-@@ -767,6 +1026,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
-                     if let index = self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == id }) {
-                         self.activeAccountsValue?.accounts.remove(at: index)
-                         self.managedAccountDisposables.set(nil, forKey: id)
-+                        self.nexusDraftMirrorDisposables.set(nil, forKey: id)
-                     }
-                 }
-                 var primary: AccountContext?
-@@ -1100,6 +1360,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -1099,6 +1369,25 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+         }*/
      }
      
++    #if NEXUS_LOCAL_PREVIEW || (DEBUG && targetEnvironment(simulator))
++    private func nexusPresentDraftRecovery(accountId: AccountRecordId) {
++        assert(Queue.mainQueue().isCurrent())
++        guard self.nexusDraftRecoveryAlerts[accountId] == nil, let mainWindow = self.mainWindow else {
++            return
++        }
++        let data = self.currentPresentationData.with { $0 }
++        let russian = data.strings.baseLanguageCode.hasPrefix("ru")
++        let controller = textAlertController(sharedContext: self,
++            title: russian ? "Черновики временно недоступны" : "Drafts temporarily unavailable",
++            text: russian
++                ? "Nexus не смог открыть сохранённые черновики. Они не были удалены. Повторная попытка выполняется автоматически. Продолжим после восстановления доступа."
++                : "Nexus could not open your saved drafts. They have not been deleted. We are retrying automatically and will continue when access is restored.",
++            actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})])
++        self.nexusDraftRecoveryAlerts[accountId] = controller
++        mainWindow.present(controller, on: .root)
++    }
++    #endif
++
      deinit {
-+        self.nexusDraftMirrorDisposables.dispose()
          assertionFailure("SharedAccountContextImpl is not supposed to be deallocated")
          self.registeredNotificationTokensDisposable.dispose()
-         self.presentationDataDisposable.dispose()
 diff --git a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift b/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
 index b1220948a099e626130db934b885b638c156bbec..24064c4d884a93c9aea944a3ec80d6c9f2db281f 100644
 --- a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift

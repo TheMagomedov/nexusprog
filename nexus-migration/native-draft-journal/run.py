@@ -22,8 +22,8 @@ def main() -> None:
         ], check=True)
         subprocess.run([str(executable)], check=True)
         mirror = mirror_source.read_text()
-        start = "private func nexusLiveDraftDirectory(_ account: Account) throws -> URL {"
-        end = "\n/// Only redacted status:"
+        start = "private func nexusLiveDraftDirectory(basePath: String) throws -> URL {"
+        end = "\n/// Redacted status only:"
         if mirror.count(start) != 1 or mirror.count(end) != 1:
             raise SystemExit("Production directory helper markers changed; review this extraction.")
         helper = mirror[mirror.index(start):mirror.index(end)]

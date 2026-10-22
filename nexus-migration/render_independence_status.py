@@ -10,6 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STATUSES = {
     'feed_core_integrated': 'Частично: Rust-ядро ленты подключено',
+    'draft_committed_reads_partial': 'Частично: committed-чтение черновиков Rust; native ingress и codecs сохранены',
     'draft_journal_live_partial': 'Частично: журнал черновиков проверен в local preview; writer остаётся native',
     'messaging_store_isolated_partial': 'Частично: изолированное Rust-хранилище; приложение не переключено',
     'draft_slice_in_progress': 'Rust-хранилище черновиков; подключение к приложению впереди',
@@ -25,6 +26,7 @@ BACKENDS = {
 }
 OWN = {
     'rust_feed_partial': 'Rust Feed + прежняя платформа',
+    'rust_committed_draft_reads_partial': 'Rust snapshot + durable ACK; native transactional ingress',
     'native_draft_journal_partial': 'Native-журнал → Rust; текущий writer сохранён',
     'rich_messaging_isolated': 'Rich draft/history/outbox; изолированная квалификация',
     'rich_draft_additive': 'Rich draft и хранение на Rust; приложение не переключено',
@@ -39,9 +41,9 @@ def require(ok, message):
 def load():
     ledger = json.loads((HERE / 'independence-status.json').read_text())
     require(ledger['schemaVersion'] == 1 and ledger['featureCount'] == 239, 'Unexpected ledger version/count')
-    require(ledger['checkpoint'] == '2346bf1164fe62cfbe930d8074df3330e6c87578', 'Unexpected integration checkpoint')
+    require(ledger['checkpoint'] == '0608bcc40a53b832ed41e48017f3f7e04dee2f4e', 'Unexpected integration checkpoint')
     require(ledger['independentApplicationComplete'] is False and ledger['nativeSourceRetirementAllowed'] is False,
-            'P7 cannot claim full independence or authorize native source removal')
+            'P8 cannot claim full independence or authorize native source removal')
     catalogue = {}
     for name, digest in ledger['catalogueSHA256'].items():
         path = HERE / 'catalogue' / name
@@ -81,6 +83,13 @@ def load():
             require({'nexus-migration/PHASE7_VERIFICATION.md', 'nexus-core/tests/storage_native_journal.rs',
                      'nexus-migration/swift-bridge/NativeJournalParity.swift'} <= set(row['evidence']),
                     'P7 journal status requires explicit qualification evidence')
+        if row['migrationStatus'] == 'draft_committed_reads_partial':
+            require(row['id'] in {'CHAT-018', 'COMPOSER-012'} and
+                    row['ownCodeState'] == 'rust_committed_draft_reads_partial', 'P8 committed reads cannot qualify other features')
+            require({'nexus-migration/PHASE8_VERIFICATION.md', 'nexus-core/tests/storage_native_journal.rs',
+                     'nexus-migration/swift-bridge/NativeJournalParity.swift',
+                     'nexus-migration/native-draft-authority/NativeDraftAuthorityChecks.swift'} <= set(row['evidence']),
+                    'P8 committed-read status requires explicit qualification evidence')
         require(row['evidence'] and all(isinstance(p, str) for p in row['evidence']), 'Missing status evidence')
         for name in row['evidence']:
             path = Path(name)
@@ -98,13 +107,13 @@ def render(ledger):
     counts = Counter(row['migrationStatus'] for row in ledger['features'])
     lines = [
         '# Полная карта независимого переноса Nexus', '',
-        'Срез P7, 21 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
+        'Срез P8, 22 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
         '**Полный мессенджер ещё не независим; удаление действующего native-исходника не разрешено этим срезом.**', '',
         'Все 239 ID исходного каталога сохранены. Это 239 крупных сценариев, а не доказательство отсутствия',
         'других действий: вложенные меню, ошибки и обнаруженные ветви нужно дописывать в приёмку.',
         'Исходный статус функции отделён от готовности её независимой реализации. Серверные сценарии',
         'остаются отдельной работой; локальная запись не означает доставку, прочтение или работающий звонок.', '',
-        '[Граница P7](PHASE7_BOUNDARY.md) · [Проверки P7](PHASE7_VERIFICATION.md) · [Проверки P6](PHASE6_VERIFICATION.md) · '
+        '[Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · '
         '[Native export](NATIVE_MESSAGING_EXPORT.md) · [Rich draft P5](MESSAGING_DRAFT_CONTRACT.md) · '
         '[Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)', '',
         '| Текущий статус переноса | ID |', '| --- | ---: |',
@@ -113,13 +122,14 @@ def render(ledger):
     lines += ['', '54 пункта ленты обозначают частичный перенос подсистемы: Rust управляет её',
               'локальными данными, но платформа, активный host, пересылка в чаты и происхождение ресурсов',
               'остаются отдельными зависимостями. Четыре пункта history/outbox/storage имеют только',
-              'изолированную квалификацию NXM1. Два пункта черновиков дополнены P7: сохранённые',
-              'native-изменения local preview передаются в Rust через транзакционный журнал.',
-              'Сохранение, replay, очистка, восстановление и отказ зеркала проверены в отдельном QA.',
-              'Текущие native composer,',
-              'renderer и writer не переключены. Это не шесть полностью перенесённых функций.', '',
-              'Следующие обязательные шаги: захват несохранённого live editor; собственное декодирование/rendering',
-              'сохранённых raw-полей; управляемое переключение native read/write с crash-safe rollback.',
+              'изолированную квалификацию NXM1. Два пункта черновиков имеют частичную квалификацию P8:',
+              'committed-чтение из проверенного Rust snapshot после durable ACK, с сохранённым native ingress.',
+              'Runtime проверен на обычном текстовом черновике local preview и persistent-значениях;',
+              'topic runtime равен нулю, reply/media/IME и все варианты кодеков ещё не квалифицированы.',
+              'Проверены два сбоя, отсутствующая база и совместимость P8→P7→P8 на отдельном Simulator.',
+              'Это не sole Rust writer и не шесть полностью перенесённых функций.', '',
+              'Следующие обязательные шаги: захват несохранённого editor/IME; собственные codecs/media;',
+              'связь реальных history/outbox, resend и draft-clear; оба sender-пути; crash-safe rollback.',
               'Messaging transport, подтверждения и синхронизация требуют отдельного сервера.', '',
               '## Зависимости по областям', '',
               'Для каждой строки ниже также действует общий native-host: текущий runtime использует',

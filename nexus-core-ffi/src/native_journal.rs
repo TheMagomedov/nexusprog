@@ -31,6 +31,23 @@ pub(super) enum Command {
     },
     #[serde(rename = "messaging_native_journal_reload")]
     Reload { session: u64 },
+    #[serde(rename = "messaging_native_journal_snapshot")]
+    Snapshot {
+        session: u64,
+        expected_sequence: i64,
+        #[serde(deserialize_with = "present_nullable")]
+        expected_event_id: Option<String>,
+        #[serde(deserialize_with = "present_nullable")]
+        expected_fingerprint: Option<String>,
+    },
+}
+
+// Explicit null means the empty source cursor; an omitted witness is not a
+// request to accept whichever state happens to be in the database now.
+fn present_nullable<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer)
 }
 impl Command {
     pub(super) fn is_open(&self) -> bool {
@@ -65,7 +82,8 @@ pub(super) fn execute(
         Command::Apply { session, .. }
         | Command::Status { session }
         | Command::Read { session, .. }
-        | Command::Reload { session } => *session,
+        | Command::Reload { session }
+        | Command::Snapshot { session, .. } => *session,
     };
     let repository = sessions
         .get_mut(&session)
@@ -91,6 +109,16 @@ pub(super) fn execute(
             thread_id,
         }),
         Command::Reload { .. } => repository.reload().and_then(|()| repository.status()),
+        Command::Snapshot {
+            expected_sequence,
+            expected_event_id,
+            expected_fingerprint,
+            ..
+        } => repository.snapshot(
+            expected_sequence,
+            expected_event_id.as_deref(),
+            expected_fingerprint.as_deref(),
+        ),
         Command::Open { .. } | Command::Close { .. } => unreachable!(),
     };
     result

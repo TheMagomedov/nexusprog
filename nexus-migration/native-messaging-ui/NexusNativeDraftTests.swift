@@ -20,6 +20,12 @@ final class NexusNativeDraftTests: XCTestCase {
         } else {
             app.launchEnvironment.removeValue(forKey: "NEXUS_DRAFT_JOURNAL_PAUSE")
         }
+        if env["NEXUS_QA_PROBE_AUTHORITY"] == "1" {
+            app.launchEnvironment["NEXUS_DRAFT_AUTHORITY_PROBE"] = "1"
+        }
+        if let failure = env["NEXUS_QA_FAIL_AUTHORITY"], ["before_apply", "after_apply"].contains(failure) {
+            app.launchEnvironment["NEXUS_DRAFT_AUTHORITY_FAIL_ONCE"] = failure
+        }
         app.launch()
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Анна · Демо")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 45))
@@ -113,8 +119,9 @@ final class NexusNativeDraftTests: XCTestCase {
     func testVerifySeededNativeDraftAfterExport() throws {
         let (app, input) = try openDraft()
         defer { app.terminate() }
-        XCTAssertEqual(input.value as? String, marker, "Native writer retains the unsent draft after export")
+        XCTAssertEqual(input.value as? String, marker, "The ordinary editor retains the exact unsent draft after export")
         let image = XCTAttachment(screenshot: input.screenshot()); image.name = "Native draft after export and ordinary restart"; image.lifetime = .keepAlways; add(image)
+        let screen = XCTAttachment(screenshot: app.screenshot()); screen.name = "Unchanged chat with persisted draft"; screen.lifetime = .keepAlways; add(screen)
         back(app)
     }
 }

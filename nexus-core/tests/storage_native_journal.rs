@@ -69,6 +69,145 @@ fn seed(repo: &mut NativeJournalRepository) {
     apply(repo, vec![event(1, &chat(), None, Some("AAECA/8="))]).unwrap();
 }
 
+fn snapshot(repo: &mut NativeJournalRepository, cursor: &Value) -> Result<Value, Error> {
+    repo.snapshot(
+        cursor["lastSequence"].as_i64().unwrap(),
+        cursor["lastEventID"].as_str(),
+        cursor["lastFingerprint"].as_str(),
+    )
+}
+
+#[test]
+fn complete_snapshot_retains_scopes_initial_values_tombstones_and_reopen_identity() {
+    let s = Sandbox::new();
+    let mut repo = s.open();
+    let empty = repo.snapshot(0, None, None).unwrap();
+    assert_eq!(empty["records"], json!([]));
+    assert_eq!(empty["storage"], "rust");
+    assert_eq!(empty["writeIngress"], "native_commit_journal");
+    assert_eq!(empty["cursor"]["authority"], "native");
+    assert_eq!(empty["networkAuthorized"], false);
+    let thread = scope("thread", "-9223372036854775808", Some("9007199254740993"));
+    let pref = scope("persistent", "чат:e\u{301}🙂", None);
+    let cleared = scope("chat", "0", None);
+    apply(
+        &mut repo,
+        vec![
+            event(1, &chat(), None, Some("AAECA/8=")),
+            event(2, &thread, None, Some("8J+Zgg==")),
+            event(3, &pref, None, Some("")),
+            event(4, &cleared, None, None),
+            event(5, &chat(), Some("AAECA/8="), None),
+        ],
+    )
+    .unwrap();
+    let cursor = repo.status().unwrap();
+    let value = snapshot(&mut repo, &cursor).unwrap();
+    assert_eq!(
+        value["records"],
+        json!([
+            {"kind":"chat","chatID":"0","threadID":null,"sequence":4,"initialSequence":4,"initialBase64":null,"payloadBase64":null},
+            {"kind":"chat","chatID":"9223372036854775807","threadID":null,"sequence":5,"initialSequence":1,"initialBase64":"AAECA/8=","payloadBase64":null},
+            {"kind":"persistent","chatID":"чат:e\u{301}🙂","threadID":null,"sequence":3,"initialSequence":3,"initialBase64":"","payloadBase64":""},
+            {"kind":"thread","chatID":"-9223372036854775808","threadID":"9007199254740993","sequence":2,"initialSequence":2,"initialBase64":"8J+Zgg==","payloadBase64":"8J+Zgg=="}
+        ])
+    );
+    assert_eq!(value["cursor"], cursor);
+    // Independent UTF-8 framing fixture, also used by the native snapshot
+    // consumer: nil, empty data, combining marks and wide IDs stay distinct.
+    assert_eq!(
+        value["snapshotFingerprint"],
+        "776eb8081ffd110bc5a38178c185df8ae48fd2e8fab9708d1957720083f64a8f"
+    );
+    drop(repo);
+    let mut repo = s.open();
+    assert_eq!(snapshot(&mut repo, &cursor).unwrap(), value);
+    // Exact retry changes neither the snapshot nor its fingerprint.
+    apply(&mut repo, vec![event(5, &chat(), Some("AAECA/8="), None)]).unwrap();
+    assert_eq!(snapshot(&mut repo, &cursor).unwrap(), value);
+}
+
+#[test]
+fn snapshot_requires_the_entire_exact_cursor_and_does_not_mutate_on_rejection() {
+    let s = Sandbox::new();
+    let mut repo = s.open();
+    let zero = repo.status().unwrap();
+    seed(&mut repo);
+    let one = repo.status().unwrap();
+    let before = snapshot(&mut repo, &one).unwrap();
+    assert!(matches!(snapshot(&mut repo, &zero), Err(Error::Conflict)));
+    assert!(matches!(
+        repo.snapshot(-1, None, None),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        repo.snapshot(0, Some("unexpected"), None),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        repo.snapshot(1, None, one["lastFingerprint"].as_str()),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        repo.snapshot(1, one["lastEventID"].as_str(), None),
+        Err(Error::InvalidInput)
+    ));
+    let mut changed = one.clone();
+    changed["lastFingerprint"] = json!("0".repeat(64));
+    assert!(matches!(
+        snapshot(&mut repo, &changed),
+        Err(Error::Conflict)
+    ));
+    changed = one.clone();
+    changed["lastEventID"] = json!("another-source:1");
+    assert!(matches!(
+        snapshot(&mut repo, &changed),
+        Err(Error::Conflict)
+    ));
+    assert!(!repo.requires_reload());
+    assert_eq!(snapshot(&mut repo, &one).unwrap(), before);
+    apply(
+        &mut repo,
+        vec![event(2, &chat(), Some("AAECA/8="), Some("Yg=="))],
+    )
+    .unwrap();
+    assert!(matches!(snapshot(&mut repo, &one), Err(Error::Conflict)));
+    let two = repo.status().unwrap();
+    let after = snapshot(&mut repo, &two).unwrap();
+    assert_ne!(before["snapshotFingerprint"], after["snapshotFingerprint"]);
+    assert_eq!(after["records"][0]["payloadBase64"], "Yg==");
+    assert_eq!(after["records"][0]["initialBase64"], "AAECA/8=");
+}
+
+#[test]
+fn snapshot_validates_every_record_and_fences_unrelated_corruption() {
+    let s = Sandbox::new();
+    let mut repo = s.open();
+    seed(&mut repo);
+    apply(
+        &mut repo,
+        vec![event(
+            2,
+            &scope("persistent", "other", None),
+            None,
+            Some("YQ=="),
+        )],
+    )
+    .unwrap();
+    let cursor = repo.status().unwrap();
+    s.mutate("UPDATE records SET payload='Yg==' WHERE sequence=2");
+    assert!(matches!(
+        snapshot(&mut repo, &cursor),
+        Err(Error::InvalidDatabase)
+    ));
+    assert!(repo.requires_reload());
+    assert!(matches!(
+        snapshot(&mut repo, &cursor),
+        Err(Error::ReloadRequired)
+    ));
+    assert!(repo.reload().is_err());
+}
+
 #[test]
 fn exact_opaque_bytes_initial_version_scopes_and_cursor_survive_reopen() {
     let s = Sandbox::new();

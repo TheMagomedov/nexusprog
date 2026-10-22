@@ -16,12 +16,13 @@ class NativeJournalSourceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.repository = Path(__file__).resolve().parents[1]
         cls.patch_bytes = (cls.repository / sources.PATCH).read_bytes()
-        cls.approval = check_boundary.phase7_approval()
+        cls.approval = check_boundary.phase8_approval()
+        cls.records = check_boundary.phase7_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"]
         cls.expected = {}
-        for name in (sources.JOURNAL, sources.TRANSPORT, sources.MIRROR):
+        for name in (sources.JOURNAL, sources.TRANSPORT, sources.MIRROR, sources.AUTHORITY):
             # Hashes come from the pinned approval; extraction is independent of
             # whether this developer's native checkout is initialized.
-            cls.expected[name] = cls.approval["nativeReviewedFiles"][name]["approved"][-1]
+            cls.expected[name] = cls.records[name]["approved"][-1]
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="nexus-source-extraction-test-")
@@ -71,6 +72,22 @@ class NativeJournalSourceTests(unittest.TestCase):
             sources.materialize(self.root, self.output, include_mirror=True)
         self.assertTrue(actual_mirror.read_bytes().endswith(b"\n// unreviewed\n"))
 
+    def test_authority_extracts_exact_own_source_without_other_native_tables(self):
+        journal, transport, mirror, authority = sources.materialize(
+            self.root, self.output, include_mirror=True, include_authority=True)
+        actual = {str(p.relative_to(self.output)) for p in self.output.rglob("*") if p.is_file()}
+        self.assertEqual(actual, {sources.JOURNAL, sources.TRANSPORT, sources.MIRROR, sources.AUTHORITY})
+        for name in actual:
+            self.assertEqual(check_boundary.working_state(self.output / name), self.expected[name])
+        for source in (journal, transport, mirror):
+            self.native_file(str(source.relative_to(self.output)), source.read_bytes())
+        bad = self.native_file(sources.AUTHORITY, authority.read_bytes() + b"\n// unreviewed\n")
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        with self.assertRaisesRegex(ValueError, "Native checkout differs"):
+            sources.materialize(self.root, self.output, include_authority=True)
+        self.assertTrue(bad.read_bytes().endswith(b"// unreviewed\n"))
+
     def test_unreviewed_patch_rejected_before_any_source_extraction(self):
         self.patch_path.write_bytes(self.patch_bytes + b"\nUnreviewed extra bytes\n")
         with self.assertRaisesRegex(ValueError, "Native patch is not reviewed"):
@@ -105,10 +122,10 @@ class NativeJournalSourceTests(unittest.TestCase):
 
     def test_extracted_hash_and_native_file_mode_are_checked_separately(self):
         altered = copy.deepcopy(self.approval)
-        altered["nativeReviewedFiles"][sources.JOURNAL]["approved"] = [
+        altered["nativeReviewedFiles"][sources.TRANSPORT]["approved"] = [
             {"mode": "100644", "sha256": hashlib.sha256(b"different").hexdigest()}
         ]
-        with patch.object(check_boundary, "phase7_approval", return_value=altered):
+        with patch.object(check_boundary, "phase8_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
                 sources.materialize(self.root, self.output)
         shutil.rmtree(self.output)

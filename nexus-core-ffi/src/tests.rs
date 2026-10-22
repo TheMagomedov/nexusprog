@@ -5,7 +5,12 @@ use nexus_core::storage::SqliteStore;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+// The ABI deliberately shares one bounded process-wide session registry. Keep
+// independent fixtures from exhausting its production limit in parallel tests.
+static TEST_REGISTRY: Mutex<()> = Mutex::new(());
 
 fn invoke_bytes(request: &[u8]) -> Value {
     let response = call(request);
@@ -63,6 +68,7 @@ impl Fixture {
 
 #[test]
 fn native_journal_abi_retains_nulls_exact_ids_and_acknowledges_only_committed_batches() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
     let source = "C2CBBF23-CB51-4FCA-9D2B-57DE8BFBF21E";
     let open = json!({"op":"messaging_native_journal_open","path":fixture.database(),"context":{"accountID":"local-journal","actorID":"self"},"source_id":source});
@@ -119,7 +125,59 @@ fn native_journal_abi_retains_nulls_exact_ids_and_acknowledges_only_committed_ba
 }
 
 #[test]
+fn native_journal_snapshot_abi_requires_explicit_cursor_and_retains_exact_values() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let source = "F4C236DF-BF5D-4DE5-86CB-A9714FB297A8";
+    let opened = invoke(
+        json!({"op":"messaging_native_journal_open","path":fixture.database(),"context":{"accountID":"snapshot-account","actorID":"self"},"source_id":source}),
+    );
+    assert_eq!(opened["ok"], true);
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let request = json!({"op":"messaging_native_journal_snapshot","session":session,"expected_sequence":0,"expected_event_id":null,"expected_fingerprint":null});
+    let empty = store_result(request.clone());
+    assert_eq!(empty["records"], json!([]));
+    for missing in [
+        "expected_sequence",
+        "expected_event_id",
+        "expected_fingerprint",
+    ] {
+        let mut malformed = request.clone();
+        malformed.as_object_mut().unwrap().remove(missing);
+        assert_eq!(invoke(malformed)["error"]["code"], "invalid_request");
+    }
+    let duplicate = format!(
+        "{{\"version\":1,\"command\":{{\"op\":\"messaging_native_journal_snapshot\",\"session\":{session},\"expected_sequence\":0,\"expected_sequence\":0,\"expected_event_id\":null,\"expected_fingerprint\":null}}}}"
+    );
+    assert_eq!(
+        invoke_bytes(duplicate.as_bytes())["error"]["code"],
+        "invalid_request"
+    );
+    let raw = json!({"sourceID":source,"events":[{"sequence":1,"eventID":format!("{source}:1"),"kind":"thread","chatID":"-9223372036854775808","threadID":"9007199254740993","beforeBase64":null,"afterBase64":"AAECA/8="}]}).to_string();
+    let cursor = store_result(
+        json!({"op":"messaging_native_journal_apply","session":session,"batch_json":raw}),
+    );
+    assert_eq!(invoke(request)["error"]["code"], "conflict");
+    let valid = json!({"op":"messaging_native_journal_snapshot","session":session,"expected_sequence":cursor["lastSequence"],"expected_event_id":cursor["lastEventID"],"expected_fingerprint":cursor["lastFingerprint"]});
+    let snapshot = store_result(valid);
+    assert_eq!(
+        snapshot["records"],
+        json!([{"kind":"thread","chatID":"-9223372036854775808","threadID":"9007199254740993","sequence":1,"initialSequence":1,"initialBase64":"AAECA/8=","payloadBase64":"AAECA/8="}])
+    );
+    assert_eq!(snapshot["cursor"]["authority"], "native");
+    assert_eq!(snapshot["writeIngress"], "native_commit_journal");
+    assert_eq!(snapshot["storage"], "rust");
+    assert_eq!(snapshot["networkAuthorized"], false);
+    assert_eq!(snapshot["snapshotFingerprint"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_journal_close","session":session}))["ok"],
+        true
+    );
+}
+
+#[test]
 fn messaging_store_bridge_atomically_enqueues_and_replays_without_network_authority() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
     let context = json!({"accountID":"store-qualified","actorID":"self"});
     let scope =
@@ -196,6 +254,7 @@ impl Drop for Fixture {
 
 #[test]
 fn rejects_unknown_duplicate_and_future_commands() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     for request in [
         r#"{"version":1,"version":1,"command":{"op":"read","session":1}}"#,
         r#"{"version":1,"command":{"op":"read","session":1,"session":2}}"#,
@@ -215,6 +274,7 @@ fn rejects_unknown_duplicate_and_future_commands() {
 
 #[test]
 fn rich_messaging_draft_bridge_roundtrips_and_fences_consumed_slots() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
     let context = json!({"accountID":"synthetic-rich", "actorID":"self"});
     let scope = json!({"accountID":"synthetic-rich", "actorID":"self", "chatID":"chat", "threadID":"topic"});
@@ -278,6 +338,7 @@ fn rich_messaging_draft_bridge_roundtrips_and_fences_consumed_slots() {
 
 #[test]
 fn invalid_handles_never_alias_pointers_or_open_an_account() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     assert_eq!(
         invoke(json!({"op":"read","session":u64::MAX}))["error"]["code"],
         "session_closed"
@@ -292,6 +353,7 @@ fn invalid_handles_never_alias_pointers_or_open_an_account() {
 
 #[test]
 fn text_draft_bridge_preserves_opaque_metadata_and_large_numbers() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
     let account = AccountId::new("synthetic").unwrap();
     let actor = ActorId::new("self").unwrap();
@@ -341,6 +403,7 @@ fn text_draft_bridge_preserves_opaque_metadata_and_large_numbers() {
 
 #[test]
 fn stale_cas_and_post_publish_autosave_are_rejected() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
     let session = fixture.open();
     let save = json!({"op":"save_text_draft", "session":session, "expected_revision":0,
@@ -375,6 +438,7 @@ fn stale_cas_and_post_publish_autosave_are_rejected() {
 
 #[test]
 fn single_owner_and_write_failure_fence_api_state() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
     let session = fixture.open();
     assert_eq!(
@@ -415,6 +479,7 @@ fn single_owner_and_write_failure_fence_api_state() {
 
 #[test]
 fn full_document_api_preserves_identity_and_rejects_cross_protocol_handles() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
     use nexus_core::feed::document::{Context, DocumentState};
     let fixture = Fixture::new();
     let context = Context {

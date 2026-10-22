@@ -1,6 +1,5 @@
 // Appended to the exact production directory helper by run.py, in one Swift
 // compilation unit so the private function stays private in production.
-private struct Account { let basePath: String }
 private struct NexusLiveDraftTransportError: Error { let code: String }
 private struct DirectoryCheckFailure: Error { let description: String }
 
@@ -12,13 +11,13 @@ private enum NativeDraftDirectoryChecks {
         defer { try? FileManager.default.removeItem(at: root) }
         let accountDirectory = root.appendingPathComponent("account")
         try FileManager.default.createDirectory(at: accountDirectory, withIntermediateDirectories: false)
-        let account = Account(basePath: accountDirectory.path)
-        let first = try nexusLiveDraftDirectory(account)
+        let basePath = accountDirectory.path
+        let first = try nexusLiveDraftDirectory(basePath: basePath)
         let sentinel = first.appendingPathComponent("existing-draft-bytes")
         let bytes = Data([0, 1, 255, 254])
         try bytes.write(to: sentinel)
         for _ in 0..<8 {
-            let reopened = try nexusLiveDraftDirectory(account)
+            let reopened = try nexusLiveDraftDirectory(basePath: basePath)
             guard reopened == first, try Data(contentsOf: sentinel) == bytes else {
                 throw DirectoryCheckFailure(description: "reopen must preserve existing bytes")
             }
@@ -30,14 +29,14 @@ private enum NativeDraftDirectoryChecks {
 
         let alias = root.appendingPathComponent("account-alias")
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: accountDirectory)
-        guard try nexusLiveDraftDirectory(Account(basePath: alias.path)) == first else {
+        guard try nexusLiveDraftDirectory(basePath: alias.path) == first else {
             throw DirectoryCheckFailure(description: "canonical parent alias")
         }
 
         let linkedAccount = root.appendingPathComponent("linked-account")
         try FileManager.default.createDirectory(at: linkedAccount, withIntermediateDirectories: false)
         try FileManager.default.createSymbolicLink(at: linkedAccount.appendingPathComponent("nexus-rust"), withDestinationURL: first)
-        try expectUnsafe(Account(basePath: linkedAccount.path))
+        try expectUnsafe(linkedAccount.path)
         guard try Data(contentsOf: sentinel) == bytes else {
             throw DirectoryCheckFailure(description: "symlink target untouched")
         }
@@ -46,15 +45,15 @@ private enum NativeDraftDirectoryChecks {
         try FileManager.default.createDirectory(at: fileAccount, withIntermediateDirectories: false)
         let blocked = fileAccount.appendingPathComponent("nexus-rust")
         try bytes.write(to: blocked)
-        try expectUnsafe(Account(basePath: fileAccount.path))
+        try expectUnsafe(fileAccount.path)
         guard try Data(contentsOf: blocked) == bytes else {
             throw DirectoryCheckFailure(description: "blocking file untouched")
         }
         print("PASS: 4 native draft directory groups; exact production helper create/reopen, private mode, parent alias, file/symlink rejection")
     }
 
-    static func expectUnsafe(_ account: Account) throws {
-        do { _ = try nexusLiveDraftDirectory(account) }
+    static func expectUnsafe(_ basePath: String) throws {
+        do { _ = try nexusLiveDraftDirectory(basePath: basePath) }
         catch let error as NexusLiveDraftTransportError where error.code == "unsafe_path" { return }
         throw DirectoryCheckFailure(description: "unsafe path was accepted")
     }

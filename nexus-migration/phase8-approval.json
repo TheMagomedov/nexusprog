@@ -1,0 +1,202 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "0608bcc40a53b832ed41e48017f3f7e04dee2f4e",
+  "parentTree": "6c95198a6967425ccbc2abd5a0ba07d84df3afde",
+  "previousApprovalSHA256": "1612f53597f1a6214f7aaad9d9a8921eba730ec4c6840ec25ae0c4b2c1366d06",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "9103a485a8e136b2fb389206edbf93449cde9ee46acd8ca299324c4e5c363667"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "9103a485a8e136b2fb389206edbf93449cde9ee46acd8ca299324c4e5c363667"
+        },
+        {
+          "mode": "100644",
+          "sha256": "a21f92c78199d77a2926973190f6810def6edeb44b2394ef8a123afe39de137d"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "f84cf941db45c89e3ae8d336abdd3b2f1ae46943cb40c1bec53f5a4893dc9d9c"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "f84cf941db45c89e3ae8d336abdd3b2f1ae46943cb40c1bec53f5a4893dc9d9c"
+        },
+        {
+          "mode": "100644",
+          "sha256": "005166cac4b8e23c2c232bc6d61cec5971413949a66766edb350ba0186b949e4"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "f84cf941db45c89e3ae8d336abdd3b2f1ae46943cb40c1bec53f5a4893dc9d9c",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/NexusDraftAuthority.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "758d6ecfad585bb7537733def390f8c74db4f10f92b938df1b027c373de1146f"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/PeerChatInterfaceStateTable.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "71503450626ce23d3f5d0f3fa64ce49382794e2f6576af9380881163323b72d7"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "71503450626ce23d3f5d0f3fa64ce49382794e2f6576af9380881163323b72d7"
+        },
+        {
+          "mode": "100644",
+          "sha256": "6c67e5dcbbc9b503520913ebb35c9682458d1398f5ef950e003f80fb0348b2ed"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/PeerChatThreadInterfaceStateTable.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "59cfbe65bb81d929c8e9d93b86799d159d702b45608f34709d8c1d01bf98d9a0"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "59cfbe65bb81d929c8e9d93b86799d159d702b45608f34709d8c1d01bf98d9a0"
+        },
+        {
+          "mode": "100644",
+          "sha256": "0917ea9ae80758e2d2dd2258eaa004b1821d75a0ee28f2728fa3e338b2fe9b2a"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/Postbox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "f7248df148b0fcf3ae9a10f35c554ee1a384f4687ca2acf0d0b33cd93aacb23a"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "f7248df148b0fcf3ae9a10f35c554ee1a384f4687ca2acf0d0b33cd93aacb23a"
+        },
+        {
+          "mode": "100644",
+          "sha256": "5800a74cd7dddc22c57151a09f77107b120c43809b8ca5c204db9c00e38c7282"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/PreferencesTable.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "ff120ea2b64b6e43940bde1ff8859585caac3195c8508aaf8aece91004e49508"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "ff120ea2b64b6e43940bde1ff8859585caac3195c8508aaf8aece91004e49508"
+        },
+        {
+          "mode": "100644",
+          "sha256": "ab0f3377525373d203c642835d116ba411aef137970bf38be1348683c6e8a78c"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/PreferencesView.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "5b2c2d211459d3c29a2478259385d212df3799b2a1e9f88be22ba9f80f8b16c8"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "5b2c2d211459d3c29a2478259385d212df3799b2a1e9f88be22ba9f80f8b16c8"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7adcc7b8d5196efa3303adaf88f62b7a7777cbdc97e4c149bbac4216d2269d8b"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/ViewTracker.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a40a976b94f4e1df38e1bde06a2005e19283b9a6eab818a4fb192afbb2291c37"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a40a976b94f4e1df38e1bde06a2005e19283b9a6eab818a4fb192afbb2291c37"
+        },
+        {
+          "mode": "100644",
+          "sha256": "74642b054259c41ea62c83b0c935f916ae407c2a980860e7ad76db5f251c8a21"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveDraftMirror.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "bd897c1d0576d76b0d3af5cc11b167a0a7e066910b7c110ca2b919743b122b51"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "bd897c1d0576d76b0d3af5cc11b167a0a7e066910b7c110ca2b919743b122b51"
+        },
+        {
+          "mode": "100644",
+          "sha256": "0403fef38c6c5cbb01062f017e2411aa59ad51e0d7efaebd532fa263a15add15"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveDraftTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "2345ac952c36047e9bf9f914efb1b1a9b9c15235c7c6ebafbbf94e672168c558"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "2345ac952c36047e9bf9f914efb1b1a9b9c15235c7c6ebafbbf94e672168c558"
+        },
+        {
+          "mode": "100644",
+          "sha256": "6380b1284bec556e564c752bd2b2adaf14a5e8365651263c2bb300f6fbfed8d6"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/SharedAccountContext.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "7008b7e1c9e1d356fc158bd27d430809ce97e592611b45198500589e14e4f5e7"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "7008b7e1c9e1d356fc158bd27d430809ce97e592611b45198500589e14e4f5e7"
+        },
+        {
+          "mode": "100644",
+          "sha256": "9fad58405c96a738172d23e2add2c88a496ea6cf69615d13b1648eef524a7d26"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "rust-committed-draft-reads-with-native-transactional-ingress",
+  "serverActivation": false,
+  "scope": "Local-preview saved draft reads use a verified Rust snapshot after synchronous durable Rust acknowledgement of native journal changes. Native transactions remain compatibility ingress and projection; codecs, editor, history and sender remain native. No server activation, layout change or source retirement."
+}

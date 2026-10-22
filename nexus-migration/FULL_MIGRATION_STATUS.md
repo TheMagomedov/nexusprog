@@ -1,6 +1,6 @@
 # Полная карта независимого переноса Nexus
 
-Срез P7, 21 октября 2026. Эталон интеграции: `2346bf1164fe62cfbe930d8074df3330e6c87578`.
+Срез P8, 22 октября 2026. Эталон интеграции: `0608bcc40a53b832ed41e48017f3f7e04dee2f4e`.
 **Полный мессенджер ещё не независим; удаление действующего native-исходника не разрешено этим срезом.**
 
 Все 239 ID исходного каталога сохранены. Это 239 крупных сценариев, а не доказательство отсутствия
@@ -8,12 +8,12 @@
 Исходный статус функции отделён от готовности её независимой реализации. Серверные сценарии
 остаются отдельной работой; локальная запись не означает доставку, прочтение или работающий звонок.
 
-[Граница P7](PHASE7_BOUNDARY.md) · [Проверки P7](PHASE7_VERIFICATION.md) · [Проверки P6](PHASE6_VERIFICATION.md) · [Native export](NATIVE_MESSAGING_EXPORT.md) · [Rich draft P5](MESSAGING_DRAFT_CONTRACT.md) · [Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)
+[Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · [Native export](NATIVE_MESSAGING_EXPORT.md) · [Rich draft P5](MESSAGING_DRAFT_CONTRACT.md) · [Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)
 
 | Текущий статус переноса | ID |
 | --- | ---: |
 | Частично: Rust-ядро ленты подключено | 54 |
-| Частично: журнал черновиков проверен в local preview; writer остаётся native | 2 |
+| Частично: committed-чтение черновиков Rust; native ingress и codecs сохранены | 2 |
 | Частично: изолированное Rust-хранилище; приложение не переключено | 4 |
 | Независимая замена ещё не подтверждена | 169 |
 | Сохранить намеренное отключение | 9 |
@@ -22,14 +22,15 @@
 54 пункта ленты обозначают частичный перенос подсистемы: Rust управляет её
 локальными данными, но платформа, активный host, пересылка в чаты и происхождение ресурсов
 остаются отдельными зависимостями. Четыре пункта history/outbox/storage имеют только
-изолированную квалификацию NXM1. Два пункта черновиков дополнены P7: сохранённые
-native-изменения local preview передаются в Rust через транзакционный журнал.
-Сохранение, replay, очистка, восстановление и отказ зеркала проверены в отдельном QA.
-Текущие native composer,
-renderer и writer не переключены. Это не шесть полностью перенесённых функций.
+изолированную квалификацию NXM1. Два пункта черновиков имеют частичную квалификацию P8:
+committed-чтение из проверенного Rust snapshot после durable ACK, с сохранённым native ingress.
+Runtime проверен на обычном текстовом черновике local preview и persistent-значениях;
+topic runtime равен нулю, reply/media/IME и все варианты кодеков ещё не квалифицированы.
+Проверены два сбоя, отсутствующая база и совместимость P8→P7→P8 на отдельном Simulator.
+Это не sole Rust writer и не шесть полностью перенесённых функций.
 
-Следующие обязательные шаги: захват несохранённого live editor; собственное декодирование/rendering
-сохранённых raw-полей; управляемое переключение native read/write с crash-safe rollback.
+Следующие обязательные шаги: захват несохранённого editor/IME; собственные codecs/media;
+связь реальных history/outbox, resend и draft-clear; оба sender-пути; crash-safe rollback.
 Messaging transport, подтверждения и синхронизация требуют отдельного сервера.
 
 ## Зависимости по областям
@@ -43,8 +44,8 @@ Messaging transport, подтверждения и синхронизация т
 | --- | --- | --- | --- | --- |
 | NAV | Display/navigation и текущая оболочка | Собственная оболочка и routing с той же геометрией | UIKit/SwiftUI, safe areas, keyboard, accessibility | Сессия и разрешённые маршруты; offline-policy сохраняется |
 | AUTH | Native host; сохранённые Nexus Auth/credentials adapters | Проверка происхождения Auth + независимая сессия | Keychain, URLSession, lifecycle | Актуальный Nexus auth-контракт и device migration |
-| CHAT | ChatListUI, TelegramUI/Engine, Postbox, MediaBox | P6: независимые rich history и outbox в изолированной NXM1 SQLite; P7: сохранённые черновики local preview передаются в Rust через транзакционный native-журнал, проверены restart/replay и отказ зеркала. Текущие native writer, renderer и отправка сохранены | Text input, layout, pasteboard, notifications | Доставка/ack/read/права только от Nexus backend |
-| COMPOSER | ChatInterfaceState, rich input/editor, native composer | P7: журнал сохранённых черновиков local preview передаёт точные значения в отдельный Rust NXJ1; UI/restart, raw parity, очистка/восстановление и отказ зеркала проверены. Редактор, предпросмотр и отправка остаются native. Переключение владельца и захват несохранённого editor/IME/media state впереди | IME, UTF-16, keyboard, capture, clipboard | Send permissions и подтверждения не симулировать |
+| CHAT | ChatListUI, TelegramUI/Engine, Postbox, MediaBox | P6: независимые rich history/outbox в изолированной NXM1 SQLite. P8: committed-чтение Rust с durable ACK квалифицировано на обычном текстовом черновике local preview; native ingress, codecs, renderer, history и sender сохранены. Topic/reply/media/IME runtime ещё не квалифицирован | Text input, layout, pasteboard, notifications | Доставка/ack/read/права только от Nexus backend |
+| COMPOSER | ChatInterfaceState, rich input/editor, native composer | P8 читает сохранённые peer/topic/composer значения из проверенного Rust snapshot после durable ACK. Runtime квалифицирован для обычного текстового черновика и persistent-значений local preview, thread count=0. Native редактор, codecs и транзакционный ingress остаются; reply/media/IME и единый send/clear ещё не перенесены | IME, UTF-16, keyboard, capture, clipboard | Send permissions и подтверждения не симулировать |
 | GROUP | Native group UI, peer/role state, Postbox | Собственные группы, membership и permissions | Navigation, contacts permission, photo picker | Authoritative роли, приглашения и модерация |
 | CHANNEL | Native channel/discussion UI и engine | Собственные каналы/обсуждения и публикации | Navigation, notifications, editor | Публикации, просмотры, права, обсуждения |
 | MEDIA | MediaBox, media UI/редакторы, codec/transfer stack | Собственные descriptors, ownership, durable transfer/cache | AVFoundation, Photos, camera/mic, AVAudioSession | Upload/resume/checksum и серверные media-контракты |
@@ -53,7 +54,7 @@ Messaging transport, подтверждения и синхронизация т
 | FEED | Native host и чатовая пересылка остаются | Rust DocumentState/DocumentRepository интегрированы; Swift UI/provenance отдельно | SwiftUI, codecs, Foundation locale, keyboard/playback | Локальный Feed работает; sync/delivery не включены |
 | SETTINGS | Native settings UI, profile/preferences/engine | Собственные настройки с текущими иконками и поведением | Keychain, notifications, biometrics, storage, theme | Профиль/сессии/правила приватности требуют сервера |
 | QR | Native QR sheet/rendering и текущий routing | N-monogram authored; own QR card/routing/export ещё квалифицировать | CoreImage, camera, share sheet | Реальные account/invite links требуют серверного контракта |
-| PLATFORM | Postbox/MediaBox, account host, legacy adapters | Feed уже использует Rust; P6 NXM1 сохраняет draft/history/outbox атомарно и raw origin; P7 NXJ1 принимает упорядоченный журнал сохранённых черновиков. Native Postbox/MediaBox остаются владельцами действующих чатов | SQLite, Security, OS background/permissions/accessibility | Push/sync/E2EE/account deletion gates сохраняются |
+| PLATFORM | Postbox/MediaBox, account host, legacy adapters | Feed использует Rust; P6 NXM1 сохраняет draft/history/outbox изолированно. P8 подключает committed-чтения NXJ1 с native ingress. Postbox/MediaBox и платформенные зависимости действующего клиента остаются | SQLite, Security, OS background/permissions/accessibility | Push/sync/E2EE/account deletion gates сохраняются |
 
 ## Все сценарии
 
@@ -111,7 +112,7 @@ Messaging transport, подтверждения и синхронизация т
 | CHAT-015 | Закреплённые сообщения и навигация по ним | Независимая замена ещё не подтверждена | Собственная замена не доказана | Нужен сервер; не подключён |
 | CHAT-016 | Реакции на сообщения и список отреагировавших | Независимая замена ещё не подтверждена | Собственная замена не доказана | Нужен сервер; не подключён |
 | CHAT-017 | Избранное / сообщения самому себе | Независимая замена ещё не подтверждена | Собственная замена не доказана | Отдельная проверка контракта/устройства |
-| CHAT-018 | Сохранение черновика, языка ввода и позиции истории | Частично: журнал черновиков проверен в local preview; writer остаётся native | Native-журнал → Rust; текущий writer сохранён | Текущий локальный сценарий |
+| CHAT-018 | Сохранение черновика, языка ввода и позиции истории | Частично: committed-чтение черновиков Rust; native ingress и codecs сохранены | Rust snapshot + durable ACK; native transactional ingress | Текущий локальный сценарий |
 | CHAT-019 | Пустая беседа с квадратной карточкой Nexus | Независимая замена ещё не подтверждена | Собственная замена не доказана | Текущий локальный сценарий |
 | CHAT-020 | Фон, возврат в приложение и память длинной истории | Независимая замена ещё не подтверждена | Собственная замена не доказана | Отдельная проверка контракта/устройства |
 | CHAT-021 | Настройки уведомлений, звука и mute отдельной беседы | Независимая замена ещё не подтверждена | Собственная замена не доказана | Отдельная проверка контракта/устройства |
@@ -134,7 +135,7 @@ Messaging transport, подтверждения и синхронизация т
 | COMPOSER-009 | Rich text: статьи, формулы и расширенный редактор | Независимая замена ещё не подтверждена | Собственная замена не доказана | Отдельная проверка контракта/устройства |
 | COMPOSER-010 | Вставка фото, GIF, видео и sticker data из буфера | Независимая замена ещё не подтверждена | Собственная замена не доказана | Отдельная проверка контракта/устройства |
 | COMPOSER-011 | Отсутствие AI-кнопок и зарезервированного места | Сохранить намеренное отключение | Собственная замена не доказана | Ограничение сохраняется |
-| COMPOSER-012 | Независимые черновики по беседе и теме | Частично: журнал черновиков проверен в local preview; writer остаётся native | Native-журнал → Rust; текущий writer сохранён | Текущий локальный сценарий |
+| COMPOSER-012 | Независимые черновики по беседе и теме | Частично: committed-чтение черновиков Rust; native ingress и codecs сохранены | Rust snapshot + durable ACK; native transactional ingress | Текущий локальный сценарий |
 | GROUP-001 | Открытие группового чата и отображение участников | Независимая замена ещё не подтверждена | Собственная замена не доказана | Отдельная проверка контракта/устройства |
 | GROUP-002 | Создание группы и выбор участников | Независимая замена ещё не подтверждена | Собственная замена не доказана | Нужен сервер; не подключён |
 | GROUP-003 | Профиль группы: имя, описание и изображение | Независимая замена ещё не подтверждена | Собственная замена не доказана | Нужен сервер; не подключён |
@@ -314,6 +315,7 @@ Messaging transport, подтверждения и синхронизация т
 - Новый core имеет 56 явно учтённых внешних Cargo-пакетов и системные зависимости. Они остаются сторонними компонентами. Авторство нового domain, платформенных adapters, схем, bindings и UI нужно фиксировать по каждому модулю; смена языка или имени не служит доказательством происхождения.
 - P6 добавляет read-only экспорт сохранённых Postbox drafts/history/pending и доступных primary MediaBox bytes, неизвестные raw-поля и независимое индексированное NXM1-хранилище. Это изолированная квалификация, не active-writer handoff. Остаются live composer/IME/recording state, полная resource-reference coverage, собственное декодирование/rendering raw-полей и атомарное переключение с rollback. Pending import не разрешает повторную отправку; транспорт/ack/read требуют отдельного серверного контракта.
 - P7 подключает журнал сохранённых peer/thread/persistent-composer изменений только для существующего локального preview-аккаунта. Rust NXJ1 хранит точные значения, tombstones, исходное состояние и cursor/receipts, но не является владельцем composer или sender. Пропуски/конфликты/утрата базы после acknowledgement блокируют mirror; автоматическая замена исходных native-данных запрещена. Несохранённое editor/IME state, собственные codecs/media ownership, live history/outbox cutover и управляемый rollback остаются впереди.
+- P8 подключает committed-чтение сохранённых peer/topic/composer-черновиков из Rust с синхронным durable ACK и native transactional ingress. Два draft ID имеют частичную квалификацию: обычный текстовый черновик и persistent-значения local preview, два сбоя, отсутствующая база и совместимость P8→P7→P8. Thread runtime count=0; reply/media/IME, внешняя конкурирующая запись и все codecs не квалифицированы. Это не sole Rust writer, не самостоятельный editor/codec и не перенос history/outbox. Следующий срез обязан связать addMessages, resend, UI draft-clear и оба sender-пути одним проверенным контрактом.
 
 ## Когда можно считать перенос полным
 
@@ -328,7 +330,7 @@ Messaging transport, подтверждения и синхронизация т
 
 ## Условие удаления старой реализации
 
-P7 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников.
+P8 запрещает удалять действующий native source fork, integration patch, активные ресурсы и compatibility readers. Новый прогресс не разрешает удаление автоматически. Для будущей очистки нужны выполненные критерии выше, воспроизводимый независимый артефакт, проверка ссылок/лицензий/данных, архивный тег и отдельный content-addressed inventory. Пользовательские базы, ключи и медиа не входят в очистку исходников.
 
 Dart-архивирование P4 уже выполнено отдельно: 979 файлов, из них 769 Dart. Оно не разрешает
 удаление действующих native-модулей, compatibility readers, лицензий или пользовательских данных.

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Read-only QA: compare saved native draft rows with a stopped Rust mirror.
+"""Read-only QA: compare saved native draft rows with a stopped Rust journal.
 
 Use a coherent native export and a caught-up, stopped QA mirror. This is byte
 preservation evidence, not independent decoding, UI restoration or writer cutover.
+An NXJ1 file alone cannot establish which runtime currently serves reads or
+acknowledges writes; that requires the separate application qualification.
 Only current raw rows are compared. Initial versions and replay-receipt checksums
 remain qualified by Rust's own open/status checks and corruption tests; this tool
 does not duplicate or certify that algorithm. No payloads or account identifiers
@@ -192,7 +194,7 @@ def verify(export, database, baseline=None):
     return {"result": "PASS", "mirrorSequence": sequence, "matchedRawDraftRows": len(expected),
             "matchedRawBytes": sum(map(len, expected.values())), "tombstones": tombstones,
             "messagePendingAndMediaUnchanged": no_send, "databaseSHA256": original_hash,
-            "manifestSHA256": manifest_hash, "nativeAuthority": True, "independentDecodingQualified": False}
+            "manifestSHA256": manifest_hash, "runtimeAuthorityQualified": False, "independentDecodingQualified": False}
 
 
 def main():

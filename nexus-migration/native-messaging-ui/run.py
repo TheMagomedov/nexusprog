@@ -45,7 +45,13 @@ def main() -> int:
     parser.add_argument("--receipt", required=True, type=Path)
     parser.add_argument("--mode", required=True, choices=("seed", "verify", "replace", "clear", "restore"))
     parser.add_argument("--pause-journal", action="store_true", help="DEBUG QA only: retain native capture but pause Rust drain to exercise restart replay")
+    parser.add_argument("--probe-authority", action="store_true", help="DEBUG QA only: verify real draft getters while the native projection is temporarily absent inside a serialized, nonpublishing transaction")
+    parser.add_argument("--fail-authority", choices=("before_apply", "after_apply"), help="DEBUG QA only: fail one post-startup Rust commit and verify restart recovery")
     args = parser.parse_args()
+    if args.pause_journal and (args.probe_authority or args.fail_authority):
+        parser.error("The legacy mirror pause cannot be combined with authority qualification")
+    if args.fail_authority and args.mode not in ("replace", "clear", "restore"):
+        parser.error("Failure injection requires an authorized synthetic draft edit")
     identifier, name = validate_device(json.loads(args.receipt.read_text()))
     work = ROOT / "nexus-migration/.local/native-draft-ui" / str(uuid.uuid4())
     work.mkdir(mode=0o700, parents=True)
@@ -70,7 +76,9 @@ def main() -> int:
     variables = ET.SubElement(action, "EnvironmentVariables")
     for key, value in {"NEXUS_QA_DEVICE_ID": identifier, "NEXUS_QA_DEVICE_NAME": name,
                        "NEXUS_QA_ALLOW_SEED": "0" if args.mode == "verify" else "1",
-                       "NEXUS_QA_PAUSE_JOURNAL": "1" if args.pause_journal else "0"}.items():
+                       "NEXUS_QA_PAUSE_JOURNAL": "1" if args.pause_journal else "0",
+                       "NEXUS_QA_PROBE_AUTHORITY": "1" if args.probe_authority else "0",
+                       "NEXUS_QA_FAIL_AUTHORITY": args.fail_authority or ""}.items():
         ET.SubElement(variables, "EnvironmentVariable", key=key, value=value, isEnabled="YES")
     document.write(scheme, encoding="utf-8", xml_declaration=True)
     method = {"seed": "testSeedNativeUnsentDraft", "verify": "testVerifySeededNativeDraftAfterExport",

@@ -159,6 +159,20 @@ struct Record {
     initial: Option<String>,
     payload: Option<String>,
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SnapshotRecord {
+    kind: String,
+    #[serde(rename = "chatID")]
+    chat_id: String,
+    #[serde(rename = "threadID")]
+    thread_id: Option<String>,
+    sequence: i64,
+    initial_sequence: i64,
+    initial_base64: Option<String>,
+    payload_base64: Option<String>,
+}
 pub struct NativeJournalRepository {
     connection: Connection,
     _database: File,
@@ -305,6 +319,131 @@ impl NativeJournalRepository {
                 result["initialBase64"] = json!(record.initial);
                 result["afterBase64"] = json!(record.payload);
             }
+            Ok(result)
+        })();
+        self.finish(result)
+    }
+    /// A complete, immutable read projection at an explicitly witnessed native
+    /// cursor. The native transaction journal remains the write ingress; this
+    /// operation does not grant sending authority or replace that coordinator.
+    /// A bounded failure returns no partial snapshot and never changes data.
+    pub fn snapshot(
+        &mut self,
+        expected_sequence: i64,
+        expected_event_id: Option<&str>,
+        expected_fingerprint: Option<&str>,
+    ) -> Result<Value> {
+        self.snapshot_bounded(
+            expected_sequence,
+            expected_event_id,
+            expected_fingerprint,
+            MAX_BATCH,
+        )
+    }
+
+    fn snapshot_bounded(
+        &mut self,
+        expected_sequence: i64,
+        expected_event_id: Option<&str>,
+        expected_fingerprint: Option<&str>,
+        maximum_bytes: usize,
+    ) -> Result<Value> {
+        let result = (|| {
+            self.ready()?;
+            if expected_sequence < 0
+                || (expected_sequence == 0
+                    && (expected_event_id.is_some() || expected_fingerprint.is_some()))
+                || (expected_sequence > 0
+                    && (expected_event_id.is_none_or(|s| s.is_empty() || s.len() > 56)
+                        || expected_fingerprint.is_none_or(|s| !is_hash(s))))
+            {
+                return Err(Error::InvalidInput);
+            }
+            let tx = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Deferred)?;
+            validate_schema(&tx, &self.context, &self.source)?;
+            let current = cursor(&tx, &self.source)?;
+            if current["lastSequence"].as_i64() != Some(expected_sequence)
+                || current["lastEventID"].as_str() != expected_event_id
+                || current["lastFingerprint"].as_str() != expected_fingerprint
+            {
+                return Err(Error::Conflict);
+            }
+            // Reserve conservative JSON overhead before collecting account-wide
+            // values. A later exact-size check also protects future DTO changes.
+            let lower_bound: i64 = tx.query_row(
+                "SELECT coalesce(sum(length(scope)+coalesce(length(initial_payload),0)+coalesce(length(payload),0)+1024),0) FROM records",
+                [], |r| r.get(0),
+            )?;
+            if lower_bound < 0 || lower_bound as u64 > maximum_bytes as u64 {
+                return Err(Error::InvalidInput);
+            }
+            let mut records = Vec::new();
+            {
+                let mut query = tx.prepare("SELECT scope FROM records ORDER BY scope_key")?;
+                let mut rows = query.query([])?;
+                while let Some(row) = rows.next()? {
+                    let scope_bytes: Vec<u8> = row.get(0)?;
+                    let scope: RecordScope =
+                        serde_json::from_slice(&scope_bytes).map_err(|_| Error::InvalidDatabase)?;
+                    let record = read_record(&tx, &scope)?.ok_or(Error::InvalidDatabase)?;
+                    records.push(SnapshotRecord {
+                        kind: scope.kind,
+                        chat_id: scope.chat_id,
+                        thread_id: scope.thread_id,
+                        sequence: record.sequence,
+                        initial_sequence: record.initial_sequence,
+                        initial_base64: record.initial,
+                        payload_base64: record.payload,
+                    });
+                }
+            }
+            records.sort_by(|a, b| {
+                (&a.kind, &a.chat_id, &a.thread_id).cmp(&(&b.kind, &b.chat_id, &b.thread_id))
+            });
+            let mut digest = Sha256::new();
+            for value in [
+                Some("NXJ1.snapshot.v1"),
+                Some(self.source.as_str()),
+                Some(&expected_sequence.to_string()),
+                expected_event_id,
+                expected_fingerprint,
+                Some(&records.len().to_string()),
+            ] {
+                append_frame(&mut digest, value);
+            }
+            for record in &records {
+                for value in [
+                    Some(record.kind.as_str()),
+                    Some(record.chat_id.as_str()),
+                    record.thread_id.as_deref(),
+                    Some(&record.sequence.to_string()),
+                    Some(&record.initial_sequence.to_string()),
+                    record.initial_base64.as_deref(),
+                    record.payload_base64.as_deref(),
+                ] {
+                    append_frame(&mut digest, value);
+                }
+            }
+            let fingerprint: String = digest
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let result = json!({
+                "cursor": current, "records": records, "snapshotFingerprint": fingerprint,
+                "storage": "rust", "writeIngress": "native_commit_journal", "networkAuthorized": false
+            });
+            if serde_json::to_vec(&result)
+                .map_err(|_| Error::InvalidDatabase)?
+                .len()
+                > maximum_bytes
+            {
+                return Err(Error::InvalidInput);
+            }
+            tx.commit()?;
+            self.verify_identity()?;
             Ok(result)
         })();
         self.finish(result)
@@ -770,16 +909,20 @@ fn hex_digest(bytes: &[u8]) -> String {
 fn framed_hash(values: &[Option<&str>]) -> String {
     let mut hash = Sha256::new();
     for value in values {
-        match value {
-            Some(value) => {
-                hash.update(value.len().to_string());
-                hash.update(b":");
-                hash.update(value.as_bytes());
-            }
-            None => hash.update(b"-1:"),
-        }
+        append_frame(&mut hash, *value);
     }
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn append_frame(hash: &mut Sha256, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            hash.update(value.len().to_string());
+            hash.update(b":");
+            hash.update(value.as_bytes());
+        }
+        None => hash.update(b"-1:"),
+    }
 }
 
 #[cfg(test)]
@@ -840,6 +983,30 @@ mod durability_tests {
             1
         );
         assert_eq!(repository.status().unwrap()["lastSequence"], 1);
+        let cursor = repository.status().unwrap();
+        // Exercise the actual all-or-error byte gate with a small limit rather
+        // than allocate a 64 MiB fixture merely to cross the production cap.
+        assert!(matches!(
+            repository.snapshot_bounded(
+                1,
+                cursor["lastEventID"].as_str(),
+                cursor["lastFingerprint"].as_str(),
+                64,
+            ),
+            Err(Error::InvalidInput)
+        ));
+        assert!(!repository.requires_reload());
+        let complete = repository
+            .snapshot_bounded(
+                1,
+                cursor["lastEventID"].as_str(),
+                cursor["lastFingerprint"].as_str(),
+                4096,
+            )
+            .unwrap();
+        assert_eq!(complete["records"].as_array().unwrap().len(), 1);
+        assert_eq!(complete["records"][0]["payloadBase64"], "YQ==");
+        assert_eq!(repository.status().unwrap(), cursor);
         drop(repository);
         std::fs::remove_dir_all(root).unwrap();
     }

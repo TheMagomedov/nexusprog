@@ -89,6 +89,7 @@ def main() -> None:
         run([str(executable)])
     messaging_store_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target)
     run(["python3", str(ROOT / "nexus-migration/native-draft-journal/run.py")])
+    run(["python3", str(ROOT / "nexus-migration/native-draft-authority/run.py")])
     with tempfile.TemporaryDirectory(prefix="nexus-reviewed-journal-") as native_directory:
         native_journal, live_journal_transport = materialize(ROOT, Path(native_directory))
         # Compile the real native Codable DTO definitions, without substituting a
@@ -104,6 +105,13 @@ def main() -> None:
             run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
                  "-parse-as-library", "-I", str(HERE / "include"),
                  str(dto_source), str(live_journal_transport), str(HERE / "NativeJournalParity.swift"),
+                 str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
+            run([str(executable)])
+        with tempfile.TemporaryDirectory(prefix="nexus-native-snapshot-contract-") as temporary:
+            executable = Path(temporary) / "native-snapshot-parity"
+            run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+                 "-parse-as-library", "-I", str(HERE / "include"),
+                 str(live_journal_transport), str(HERE / "NativeSnapshotParity.swift"),
                  str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
             run([str(executable)])
         if options.apple_targets:

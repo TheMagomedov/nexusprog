@@ -64,7 +64,7 @@ other than their exact synthetic prerequisite:
 
 Each step navigates back, terminates and relaunches the app, then compares the
 restored UTF-8 bytes. Editing uses native Select All, Delete and Paste; no Return
-or Send is pressed. A UI pass proves native persistence only. Separately compare
+or Send is pressed. A UI pass proves editor persistence only, not which storage supplied it. Separately compare
 the Rust journal's current raw rows with a coherent native snapshot and verify
 that message/pending streams are unchanged before claiming mirrored parity.
 
@@ -75,3 +75,24 @@ normally and require caught-up cursors and exact raw-row parity. This exercises
 restart before Rust application; committed-but-unacknowledged Rust replay is
 covered separately by the transport/storage contract tests. Do not describe a
 controlled pause/termination as a power-loss test.
+
+## Rust committed-read qualification
+
+On the P8 build, `--probe-authority` asks the application to prove that normal chat,
+thread and scoped-preference getters use the exact Rust snapshot. The DEBUG probe
+runs on the serialized database queue, temporarily removes only native draft
+projection rows, and restores them before commit or publication. Review the fresh
+runtime receipt; zero tested thread rows is not thread UI coverage. The ordinary
+UI test alone and the standalone SQLite parity verifier cannot establish read
+ownership.
+
+Use `--fail-authority before_apply` or `--fail-authority after_apply` with an
+explicit synthetic `replace`, `clear` or `restore` step. A failure is injected
+once per app launch after startup, only on a draft-changing commit. The same flag
+is present on the test's restart, so inspect both the durable journal and runtime
+retry evidence; a passing editor assertion alone is not failure proof. Compare
+full raw rows and unchanged history, pending messages and media after recovery.
+
+`--pause-journal` is a historical P7 mirror test. P8 refuses to activate draft
+reads while that pause is requested. It must not silently open a native-only
+editor. All authority flags are restricted to the DEBUG simulator fixture.

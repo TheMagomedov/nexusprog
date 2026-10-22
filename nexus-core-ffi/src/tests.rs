@@ -167,6 +167,70 @@ fn native_history_abi_stages_complete_transactions_and_fences_missing_acknowledg
     assert_eq!(second["records"][0]["payloadBase64"], "");
     assert_eq!(second["snapshotFingerprint"], first["snapshotFingerprint"]);
     assert_eq!(second["next"], Value::Null);
+    let begin = json!({"op":"messaging_native_history_read_begin","session":session,
+        "expected_cursor":committed["cursor"],"expected_draft_cursor":committed["draftCursor"],
+        "tables":[{"table":"t2","keyPolicy":"blob-v1"},{"table":"t9","keyPolicy":"blob-v1"}]});
+    let mut incomplete = begin.clone();
+    incomplete
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_draft_cursor");
+    assert_eq!(invoke(incomplete)["ok"], false);
+    let pinned = store_result(begin.clone());
+    let read_id = pinned["readID"].as_u64().unwrap();
+    assert_eq!(pinned["cursor"], committed["cursor"]);
+    assert_eq!(pinned["storage"], "rust");
+    assert_eq!(pinned["networkAuthorized"], false);
+    assert_eq!(invoke(begin)["error"]["code"], "read_busy");
+    assert_eq!(
+        invoke(apply(session, &chunks[1]))["error"]["code"],
+        "read_busy"
+    );
+    assert_eq!(
+        store_result(json!({"op":"messaging_native_history_status","session":session}))["cursor"],
+        committed["cursor"]
+    );
+    let get = json!({"op":"messaging_native_history_read_get","session":session,"read_id":read_id,"table":"t2","key_base64":"//////////8="});
+    assert_eq!(store_result(get.clone())["payloadBase64"], "AP8=");
+    assert_eq!(
+        store_result(
+            json!({"op":"messaging_native_history_read_exists","session":session,"read_id":read_id,"table":"t9","key_base64":"AA=="})
+        )["exists"],
+        true
+    );
+    let query = json!({"op":"messaging_native_history_read_query","session":session,"read_id":read_id,"table":"t2",
+        "lower":null,"upper":null,"direction":"ascending","after_base64":null,"limit":512,"include_values":true});
+    let read_page = store_result(query.clone());
+    assert_eq!(
+        read_page["records"],
+        json!([{"keyBase64":"//////////8=","payloadBase64":"AP8="}])
+    );
+    assert!(read_page["nextBase64"].is_null());
+    let mut missing = query.clone();
+    missing.as_object_mut().unwrap().remove("after_base64");
+    assert_eq!(invoke(missing)["ok"], false);
+    let mut extra = query;
+    extra["future"] = json!(true);
+    assert_eq!(invoke(extra)["ok"], false);
+    assert_eq!(
+        store_result(
+            json!({"op":"messaging_native_history_read_count","session":session,"read_id":read_id,"table":"t2","lower":null,"upper":null})
+        )["count"],
+        1
+    );
+    assert_eq!(
+        invoke(
+            json!({"op":"messaging_native_history_read_end","session":session,"read_id":read_id + 1})
+        )["error"]["code"],
+        "read_closed"
+    );
+    assert_eq!(
+        store_result(
+            json!({"op":"messaging_native_history_read_end","session":session,"read_id":read_id})
+        )["ended"],
+        true
+    );
+    assert_eq!(invoke(get)["error"]["code"], "read_closed");
     let mut bad = page;
     bad["expected_cursor"]
         .as_object_mut()

@@ -16,7 +16,7 @@ private enum Fixture {
     static let epoch = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     static let draftSource = "99999999-8888-7777-6666-555555555555"
     static let hash = String(repeating: "a", count: 64)
-    static let tables = ["ft41", "t2", "t3"]
+    static let tables = ["ft41", "t2", "t3", "t4", "t7"]
     static let session: UInt64 = 71
 
     static func cursor(_ sequence: Int64 = 2) -> [String: Any] {
@@ -459,6 +459,98 @@ private enum NativeHistoryTransportChecks {
             do { _ = try transport.apply(chunkJSON: Data([0xff])) } catch { rejectedCount += 1 }
             do { _ = try transport.apply(chunkJSON: Data(repeating: 32, count: 32 * 1024 * 1024 + 1)) } catch { rejectedCount += 1 }
             try check(rejectedCount == 4 && abi.counts().calls == before, "Invalid request crossed ABI")
+        }
+        // P10 pinned read hydration must reject false cursors, missing fields,
+        // encoded-key ordering and stale tokens before a native cache sees data.
+        let readID: UInt64 = 9_007_199_254_740_993
+        func readLease() -> [String: Any] {
+            ["readID": readID, "cursor": Fixture.cursor(), "draftCursor": Fixture.draft,
+             "tables": [["table": "t4", "keyPolicy": "blob-v1"], ["table": "t7", "keyPolicy": "blob-v1"]],
+             "storage": "rust", "networkAuthorized": false]
+        }
+        func readPage() -> [String: Any] {
+            // AA== sorts before /w== as bytes, in the opposite Base64 order.
+            ["readID": readID, "cursor": Fixture.cursor(), "table": "t7", "includesValues": true,
+             "records": [["keyBase64": "AA==", "payloadBase64": ""], ["keyBase64": "/w==", "payloadBase64": "AAE="]],
+             "nextBase64": NSNull()]
+        }
+        func beginRead(_ transport: NexusLiveHistoryTransport) throws {
+            abi.queue("messaging_native_history_read_begin", .init(bytes: try Fixture.reply(readLease())))
+            _ = try transport.beginReadJSON(expectedCursorJSON: Data(Fixture.json(Fixture.cursor()).utf8),
+                                           expectedDraftJSON: Data(Fixture.json(Fixture.draft).utf8))
+        }
+        func badRead(_ label: String, begin: Bool, _ mutation: (inout [String: Any]) -> Void) throws {
+            var object = begin ? readLease() : readPage(); mutation(&object)
+            test(label) {
+                let transport = try open(); defer { transport.close() }
+                if !begin { try beginRead(transport) }
+                abi.queue(begin ? "messaging_native_history_read_begin" : "messaging_native_history_read_query",
+                          .init(bytes: try Fixture.reply(object)))
+                var rejected = false
+                do {
+                    if begin {
+                        _ = try transport.beginReadJSON(expectedCursorJSON: Data(Fixture.json(Fixture.cursor()).utf8),
+                                                        expectedDraftJSON: Data(Fixture.json(Fixture.draft).utf8))
+                    } else { _ = try transport.queryReadJSON(readID: String(readID), table: "t7", afterBase64: nil) }
+                } catch { rejected = true }
+                try check(rejected, "Invalid read result escaped into history")
+            }
+        }
+        test("Pinned read round trip, wide token, decoded byte order and explicit nulls") {
+            let transport = try open(); defer { transport.close() }
+            try beginRead(transport)
+            abi.queue("messaging_native_history_read_query", .init(bytes: try Fixture.reply(readPage())))
+            _ = try transport.queryReadJSON(readID: String(readID), table: "t7", afterBase64: nil)
+            let command = abi.lastCommand()
+            try check(command["read_id"] as? UInt64 == readID, "Read token lost precision")
+            try check(command["lower"] is NSNull && command["upper"] is NSNull && command["after_base64"] is NSNull,
+                      "Pinned scan omitted null bounds")
+            try check(command["include_values"] as? Bool == true && command["direction"] as? String == "ascending", "Wrong read policy")
+            abi.queue("messaging_native_history_read_end", .init(bytes: try Fixture.reply(["readID": readID, "ended": true])))
+            try transport.endRead(readID: String(readID))
+            let before = abi.counts().calls
+            var rejected = false
+            do { _ = try transport.queryReadJSON(readID: String(readID), table: "t7", afterBase64: nil) }
+            catch { rejected = true }
+            try check(rejected && before == abi.counts().calls, "Ended read token crossed ABI")
+        }
+        for field in ["readID", "cursor", "draftCursor", "tables", "storage", "networkAuthorized"] {
+            try badRead("Read lease missing \(field)", begin: true) { $0.removeValue(forKey: field) }
+        }
+        for field in ["readID", "cursor", "table", "records", "nextBase64", "includesValues"] {
+            try badRead("Read page missing \(field)", begin: false) { $0.removeValue(forKey: field) }
+        }
+        try badRead("Read zero token", begin: true) { $0["readID"] = 0 }
+        try badRead("Read foreign cursor", begin: true) { $0["cursor"] = Fixture.cursor(1) }
+        try badRead("Read wrong draft", begin: true) { $0["draftCursor"] = NSNull() }
+        try badRead("Read extra policy", begin: true) { $0["tables"] = [["table": "t7", "keyPolicy": "blob-v1"]] }
+        try badRead("Read native storage", begin: true) { $0["storage"] = "native" }
+        try badRead("Read network authority", begin: true) { $0["networkAuthorized"] = true }
+        try badRead("Read stale token", begin: false) { $0["readID"] = readID - 1 }
+        try badRead("Read old cursor", begin: false) { $0["cursor"] = Fixture.cursor(1) }
+        try badRead("Read foreign table", begin: false) { $0["table"] = "t4" }
+        try badRead("Read key-only instead of payload", begin: false) { $0["includesValues"] = false }
+        try badRead("Read payload null", begin: false) { $0["records"] = [["keyBase64": "AA==", "payloadBase64": NSNull()]] }
+        try badRead("Read encoded sorting instead of byte order", begin: false) {
+            $0["records"] = [["keyBase64": "/w==", "payloadBase64": ""], ["keyBase64": "AA==", "payloadBase64": ""]]
+        }
+        try badRead("Read duplicate byte key", begin: false) {
+            $0["records"] = [["keyBase64": "AA==", "payloadBase64": ""], ["keyBase64": "AA==", "payloadBase64": ""]]
+        }
+        try badRead("Read noncanonical bytes", begin: false) { $0["records"] = [["keyBase64": "AB==", "payloadBase64": ""]] }
+        try badRead("Read false continuation", begin: false) { $0["nextBase64"] = "AA==" }
+        try badRead("Read empty page continues", begin: false) { $0["records"] = []; $0["nextBase64"] = "AA==" }
+        try badRead("Read extra field", begin: false) { $0["nativeFallback"] = true }
+        test("Duplicate keys in read result cannot collapse") {
+            let transport = try open(); defer { transport.close() }
+            try beginRead(transport)
+            let raw = try Fixture.json(readPage())
+            let duplicate = "{\"table\":\"t7\"," + raw.dropFirst()
+            abi.queue("messaging_native_history_read_query", .init(bytes: try Fixture.envelope(duplicate)))
+            var rejected = false
+            do { _ = try transport.queryReadJSON(readID: String(readID), table: "t7", afterBase64: nil) }
+            catch { rejected = true }
+            try check(rejected, "Duplicate read keys accepted")
         }
         try abi.verify()
         if !failures.isEmpty {

@@ -90,6 +90,7 @@ def main() -> None:
     messaging_store_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target)
     run(["python3", str(ROOT / "nexus-migration/native-draft-journal/run.py")])
     run(["python3", str(ROOT / "nexus-migration/native-draft-authority/run.py")])
+    run(["python3", str(ROOT / "nexus-migration/native-history-authority/run.py"), "--debug"])
     run(["python3", str(HERE / "run_native_history_transport_checks.py")])
     with tempfile.TemporaryDirectory(prefix="nexus-reviewed-history-") as native_directory:
         _, history_transport = materialize_history(ROOT, Path(native_directory))

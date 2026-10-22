@@ -114,6 +114,151 @@ struct NativeHistoryParity {
         transport = try open(delta.cursor)
         _ = try verify(transport, delta.cursor)
         transport.close()
+        try verifyReadFixture(fixture.appendingPathComponent("read-fixture"))
         print("PASS: actual native NXH1 chunks -> Swift -> Rust; staging/restart/replay/ACK, linked drafts, byte parity, pagination and source snapshot hash")
+    }
+
+    private struct ReadFixture: Decodable { let baselineChunks: Int; let deltaChunks: Int }
+    private struct ReadLease: Decodable { let readID: UInt64; let cursor: NexusLiveHistoryCursor }
+    private struct ReadPage: Decodable {
+        struct Row: Decodable { let keyBase64: String; let payloadBase64: String }
+        let readID: UInt64
+        let cursor: NexusLiveHistoryCursor
+        let table: String
+        let records: [Row]
+        let nextBase64: String?
+    }
+
+    private static func verifyReadFixture(_ fixture: URL) throws {
+        let info = try JSONDecoder().decode(Info.self, from: Data(contentsOf: fixture.appendingPathComponent("info.json")))
+        let counts = try JSONDecoder().decode(ReadFixture.self, from: Data(contentsOf: fixture.appendingPathComponent("chunks.json")))
+        try check(counts.baselineChunks > 1 && counts.deltaChunks > 0, "Missing multi-chunk native read fixture")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("nexus-history-read-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("history.sqlite").path
+        let zero = NexusLiveHistoryCursor(sourceID: info.sourceID, sourceEpoch: info.sourceEpoch,
+            lastSequence: 0, lastTransactionID: nil, lastFingerprint: nil)
+        func open(_ acknowledged: NexusLiveHistoryCursor) throws -> NexusLiveHistoryTransport {
+            try NexusLiveHistoryTransport(path: path, accountID: "read-qa", actorID: "read-actor",
+                sourceID: info.sourceID, sourceEpoch: info.sourceEpoch, tables: info.tables, acknowledged: acknowledged)
+        }
+        func chunk(_ kind: String, _ index: Int) throws -> Data {
+            try Data(contentsOf: fixture.appendingPathComponent("\(kind)-\(index).json"))
+        }
+        func reject(_ message: String, _ operation: () throws -> Void) throws {
+            do { try operation() } catch { return }
+            throw HistoryCheckFailure(message: message)
+        }
+        func draftJSON(_ status: NexusLiveHistoryStatus) throws -> Data {
+            guard let draft = status.draftCursor else { return Data("null".utf8) }
+            return try JSONSerialization.data(withJSONObject: ["sourceID": draft.sourceID, "lastSequence": draft.lastSequence,
+                "lastEventID": draft.lastEventID as Any? ?? NSNull(), "lastFingerprint": draft.lastFingerprint as Any? ?? NSNull()], options: [.sortedKeys])
+        }
+        var oracle: [String: [Data: Data]] = [:]
+        func advance(_ content: Data) throws {
+            for change in try JSONDecoder().decode(Chunk.self, from: content).changes {
+                guard let key = Data(base64Encoded: change.keyBase64) else { throw HistoryCheckFailure(message: "Bad native fixture key") }
+                let before = change.beforeBase64.flatMap { Data(base64Encoded: $0) }
+                let after = change.afterBase64.flatMap { Data(base64Encoded: $0) }
+                try check(change.beforeBase64 == before?.base64EncodedString() && change.afterBase64 == after?.base64EncodedString(), "Native fixture payload must be canonical")
+                try check(oracle[change.table]?[key] == before, "Native before-image mismatch during read fixture")
+                oracle[change.table, default: [:]][key] = after
+            }
+        }
+        func scan(_ transport: NexusLiveHistoryTransport, _ lease: ReadLease, table: String, after: Data? = nil) throws -> (pages: Int, firstCount: Int) {
+            let expected = (oracle[table] ?? [:]).keys.filter { after == nil || after!.lexicographicallyPrecedes($0) }
+                .sorted { $0.lexicographicallyPrecedes($1) }
+            var next = after?.base64EncodedString()
+            var consumed = 0
+            var pageCount = 0
+            var firstCount = 0
+            repeat {
+                let data = try transport.queryReadJSON(readID: String(lease.readID), table: table, afterBase64: next)
+                try check(data.count <= 32 * 1024 * 1024, "Read page exceeded the wire budget")
+                let page = try JSONDecoder().decode(ReadPage.self, from: data)
+                try check(page.readID == lease.readID && page.cursor == lease.cursor && page.table == table, "Page escaped pinned cursor/scope")
+                pageCount += 1
+                if pageCount == 1 { firstCount = page.records.count }
+                for row in page.records {
+                    guard consumed < expected.count, let key = Data(base64Encoded: row.keyBase64), let payload = Data(base64Encoded: row.payloadBase64) else {
+                        throw HistoryCheckFailure(message: "Extra or malformed read row")
+                    }
+                    try check(key == expected[consumed] && payload == oracle[table]?[key], "Read provider changed raw order/key/payload bytes")
+                    consumed += 1
+                }
+                if page.nextBase64 != nil {
+                    try check(!page.records.isEmpty && page.nextBase64 == page.records.last?.keyBase64, "Invalid continuation from real Rust query")
+                }
+                next = page.nextBase64
+                try check(pageCount <= max(1, expected.count + 1), "Read pagination did not make progress")
+            } while next != nil
+            try check(consumed == expected.count, "Read provider truncated a table or skipped tombstone/rekey effects")
+            return (pageCount, firstCount)
+        }
+        func verifyReads(_ transport: NexusLiveHistoryTransport, _ status: NexusLiveHistoryStatus, large: Bool) throws {
+            let begin = try transport.beginReadJSON(expectedCursorJSON: JSONEncoder().encode(status.cursor), expectedDraftJSON: draftJSON(status))
+            let lease = try JSONDecoder().decode(ReadLease.self, from: begin)
+            defer { try? transport.endRead(readID: String(lease.readID)) }
+            try check(lease.cursor == status.cursor && lease.readID > 0, "Incorrect begin-read lease")
+            try check(try transport.status().cursor == lease.cursor, "Status changed during pinned read")
+            try reject("A stale token accessed a live read") { _ = try transport.queryReadJSON(readID: String(lease.readID) + "0", table: "t4", afterBase64: nil) }
+            try reject("A foreign table entered the promoted scope") { _ = try transport.queryReadJSON(readID: String(lease.readID), table: "t11", afterBase64: nil) }
+            let t4 = try scan(transport, lease, table: "t4")
+            let t7 = try scan(transport, lease, table: "t7")
+            if large {
+                try check(t4.pages >= 2 && t4.firstCount == 512, "Fixture did not exercise the real 512-row continuation")
+                try check(t7.pages >= 3 && t7.firstCount == 2, "Fixture did not exercise byte continuation before the row limit")
+                let keys = oracle["t4"]!.keys.sorted { $0.lexicographicallyPrecedes($1) }
+                try check(keys.map { $0.base64EncodedString() } != keys.map { $0.base64EncodedString() }.sorted(), "Fixture cannot distinguish decoded BLOB and base64 order")
+                _ = try scan(transport, lease, table: "t4", after: keys[511])
+                _ = try scan(transport, lease, table: "t4", after: Data([0xff]))
+            }
+        }
+        func verifyDigest(_ transport: NexusLiveHistoryTransport, _ cursor: NexusLiveHistoryCursor, phase: String) throws {
+            let expected = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: fixture.appendingPathComponent("snapshot-\(phase).json")))
+            let page = try transport.page(expected: cursor, limit: 1)
+            try check(page.rowCount == expected.liveRowCount && page.snapshotFingerprint == expected.snapshotFingerprint,
+                "Native source digest disagrees with complete committed Rust state")
+        }
+
+        var transport = try open(zero)
+        let partial = try transport.apply(chunkJSON: chunk("baseline", 0))
+        try check(partial.committed == false, "Large baseline first chunk unexpectedly committed")
+        try verifyReads(transport, partial, large: false)
+        var baseline = partial
+        for index in 1..<counts.baselineChunks { baseline = try transport.apply(chunkJSON: chunk("baseline", index)) }
+        try check(baseline.committed == true && baseline.cursor.lastSequence == 1, "Large baseline did not commit atomically")
+        for index in 0..<counts.baselineChunks { try advance(chunk("baseline", index)) }
+        try verifyDigest(transport, baseline.cursor, phase: "baseline")
+        try verifyReads(transport, baseline, large: true)
+        let baselineDraft = try draftJSON(baseline)
+        let baselineCursor = try JSONEncoder().encode(baseline.cursor)
+        transport.close()
+        transport = try open(baseline.cursor)
+        try verifyReads(transport, transport.status(), large: true)
+        var delta = try transport.status()
+        for index in 0..<counts.deltaChunks { delta = try transport.apply(chunkJSON: chunk("delta", index)) }
+        try check(delta.committed == true && delta.cursor.lastSequence == 2, "Read fixture delta did not commit")
+        for index in 0..<counts.deltaChunks { try advance(chunk("delta", index)) }
+        try verifyDigest(transport, delta.cursor, phase: "delta")
+        try verifyReads(transport, delta, large: true)
+        try reject("A stale expected read cursor was accepted") {
+            _ = try transport.beginReadJSON(expectedCursorJSON: baselineCursor, expectedDraftJSON: baselineDraft)
+        }
+        transport = try open(delta.cursor) // failed begin closes its uncertain session
+        try reject("A changed draft witness was accepted") {
+            _ = try transport.beginReadJSON(expectedCursorJSON: JSONEncoder().encode(delta.cursor), expectedDraftJSON: baselineDraft)
+        }
+        transport = try open(delta.cursor)
+        let active = try JSONDecoder().decode(ReadLease.self, from: transport.beginReadJSON(
+            expectedCursorJSON: JSONEncoder().encode(delta.cursor), expectedDraftJSON: draftJSON(delta)))
+        try reject("An active read allowed a write") { _ = try transport.apply(chunkJSON: chunk("delta", 0)) }
+        _ = try scan(transport, active, table: "t4")
+        transport.close() // interrupted provider owner must release the core transaction
+        transport = try open(delta.cursor)
+        try verifyReads(transport, transport.status(), large: true)
+        transport.close()
+        print("PASS: native-produced t4/t7 fixture -> production Swift -> pinned Rust reads; decoded order, 512-row/32MiB pages, exact binary/empty/max-size payloads, draft/cursor fences, rekeys/deletes and reopen")
     }
 }

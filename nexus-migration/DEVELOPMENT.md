@@ -5,6 +5,10 @@
 командами не подключается. Визуальный эталон и исходные пользовательские данные
 не очищаются.
 
+P10 подключает committed-чтение t4/t7 через Rust; ограниченная проверка
+local preview описана в [отчёте P10](PHASE10_VERIFICATION.md). Сохранённые черновики используют P8-путь; native
+mutation ingress, кодеки, остальные таблицы и sender пока остаются.
+
 ## Подготовка
 
 Нужны Python 3.11+, Rust **1.97.0** с rustfmt/clippy и Apple targets,
@@ -42,11 +46,13 @@ python3 telegram-integration/scripts/prepare_rust_feed.py --platform all --swift
 | `python3 nexus-migration/dev.py bridge` | Реальные host-вызовы Swift → C → Rust, сравнительные Feed-сценарии и тест коллизии SQLite |
 | `python3 nexus-migration/swift-bridge/run.py --apple-targets` | Те же host-сценарии и связывание production-адаптера для iOS device/simulator |
 | `python3 telegram-integration/scripts/verify_source_snapshot.py` | Чистое применение/обратное применение native-патча и соответствие зеркала |
-| `python3 nexus-migration/check_native_phase9.py --working-tree` | Исторический P5→P6→P7→P8 и точная P8→P9 дельта live-history mirror; совпадение рабочего native checkout с финальным патчем |
+| `python3 nexus-migration/check_native_phase10.py --working-tree` | Исторические P5→P9 и точная P9→P10 дельта read provider; совпадение рабочего native checkout с финальным патчем |
 | `python3 nexus-migration/native-draft-authority/run.py` | Точные собственные DTO/cache/gate: проверка snapshot, очередь публикации и ошибки; реальные table routes проверяются в app |
+| `python3 nexus-migration/native-history-authority/run.py --debug` | Точный собственный адаптер t4/t7, cache/overlay и coordinator; DEBUG-ветвь probe проверяется с doubles, реальный decoder — отдельно в app |
+| `python3 nexus-migration/render_independence_status.py --check` | Полнота 239 ID и соответствие сгенерированного статуса реестру; не runtime-квалификация |
 | `python3 nexus-migration/dev.py audit` | Размеры отслеживаемых файлов; команда ничего не удаляет |
 
-Bridge и protocol harness P7/P8/P9 используют точные новые native-исходники из
+Bridge и protocol harness P7/P8/P9/P10 используют точные новые native-исходники из
 канонического патча. Если native checkout отсутствует (как в независимом core CI),
 они извлекают только эти файлы во временную папку после проверки hash approvals.
 При наличии checkout его байты должны совпадать. Это не заменяет полную сборку
@@ -100,21 +106,35 @@ python3 nexus-migration/dev.py simulator --device UUID
 
 ## Граница изменения
 
-Актуальные правила: [P9: live-history mirror](PHASE9_BOUNDARY.md),
+Актуальные правила: [P10: committed-чтение t4/t7](PHASE10_BOUNDARY.md),
+[P9: live-history mirror](PHASE9_BOUNDARY.md),
 [проверки P9](PHASE9_VERIFICATION.md), [P8: чтение сохранённых черновиков из Rust](PHASE8_BOUNDARY.md),
 [проверки P8](PHASE8_VERIFICATION.md), [полная карта переноса](FULL_MIGRATION_STATUS.md).
 Native journal остаётся транзакционным входом; после durable Rust ACK таблицы
 сохранённых peer/topic/composer-черновиков читают проверенный Rust snapshot.
 P9 durable mirror history/unsent проверен на реальных локальных enqueue/delete
-с перезапуском и внедрённых ошибках; история и sender продолжают работать через
-native. Проверены отсутствие acknowledged NXH1 без создания пустой базы, возврат
+с перезапуском и внедрённых ошибках; в этом сохранённом срезе история и sender
+работали через native. Проверены отсутствие acknowledged NXH1 без создания пустой базы, возврат
 исходного файла, финальная пересборка и повторное чтение черновика из Rust.
 Native codecs и editor сохранены. Подробные результаты — в отчёте P9.
-P0–P8 — исторические срезы;
+P10 реализует чтение committed t4/t7 из полного проверенного Rust snapshot,
+готового до входа в caller или публикации. Предел — 128 MiB декодированных
+ключей/значений и 1 000 000 строк суммарно; это не RSS-лимит. Превышение
+удерживает завершение без усечения истории и без native fallback. Native ingress,
+кодеки, остальные индексы и sender сохранены; атомарный live enqueue остаётся
+следующим этапом. Сборка, enqueue/delete, restart, оба сбоя, отсутствие/возврат базы и прежний
+черновик проверены. Все 16 исходных строк истории и семь media-файлов сохранены;
+большие аккаунты и атомарная отправка остаются отдельной квалификацией.
+P0–P9 — исторические срезы;
 их approvals, визуальный эталон, зависимости, ресурсы и gitlinks не меняются.
 Лента сохраняет [границу P4](PHASE4_BOUNDARY.md). Новый checker сначала
-проверяет сохранённые P6/P7/P8 патчи, затем точную P9-дельту. Старые
-`check_native_phase6.py`/`check_native_phase7.py` проверяют свои исторические checkout.
+проверяет сохранённые P6–P9 патчи, затем точную P10-дельту. Старые
+`check_native_phase6.py`…`check_native_phase9.py` проверяют свои исторические checkout.
+
+Сервер реализуется по [заданию backend-разработчику](NEXUS_BACKEND_HANDOFF_RU.md)
+и [карте всех 239 ID](NEXUS_BACKEND_HANDOFF_COVERAGE.json). Документ отделяет
+действующие локальные контракты от предложенных server API и не подтверждает
+настройку доменов, push, signaling или реальную доставку.
 
 После изменения: выполнить проверки, подготовить Apple-библиотеки, пересобрать
 native-приложение и отдельно сверить UI. Успех Rust-тестов не подтверждает

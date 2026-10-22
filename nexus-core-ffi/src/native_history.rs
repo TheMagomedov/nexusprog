@@ -2,7 +2,8 @@
 use crate::engine::{ApiError, storage_error};
 use nexus_core::messaging::draft::DraftContext;
 use nexus_core::storage::native_history::{
-    CommittedCursor, Error, NativeHistoryRepository, RowKey,
+    CommittedCursor, DraftCursor, Error, NativeHistoryRepository, ReadBound, ReadDirection,
+    ReadQuery, ReadTable, RowKey,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -43,6 +44,55 @@ pub(super) enum Command {
     },
     #[serde(rename = "messaging_native_history_reload")]
     Reload { session: u64 },
+    #[serde(rename = "messaging_native_history_read_begin")]
+    ReadBegin {
+        session: u64,
+        expected_cursor: CommittedCursor,
+        #[serde(deserialize_with = "present_nullable")]
+        expected_draft_cursor: Option<DraftCursor>,
+        tables: Vec<ReadTable>,
+    },
+    #[serde(rename = "messaging_native_history_read_get")]
+    ReadGet {
+        session: u64,
+        read_id: u64,
+        table: String,
+        key_base64: String,
+    },
+    #[serde(rename = "messaging_native_history_read_exists")]
+    ReadExists {
+        session: u64,
+        read_id: u64,
+        table: String,
+        key_base64: String,
+    },
+    #[serde(rename = "messaging_native_history_read_query")]
+    ReadQuery {
+        session: u64,
+        read_id: u64,
+        table: String,
+        #[serde(deserialize_with = "present_nullable")]
+        lower: Option<ReadBound>,
+        #[serde(deserialize_with = "present_nullable")]
+        upper: Option<ReadBound>,
+        direction: ReadDirection,
+        #[serde(deserialize_with = "present_nullable")]
+        after_base64: Option<String>,
+        limit: usize,
+        include_values: bool,
+    },
+    #[serde(rename = "messaging_native_history_read_count")]
+    ReadCount {
+        session: u64,
+        read_id: u64,
+        table: String,
+        #[serde(deserialize_with = "present_nullable")]
+        lower: Option<ReadBound>,
+        #[serde(deserialize_with = "present_nullable")]
+        upper: Option<ReadBound>,
+    },
+    #[serde(rename = "messaging_native_history_read_end")]
+    ReadEnd { session: u64, read_id: u64 },
 }
 impl Command {
     pub(super) fn is_open(&self) -> bool {
@@ -86,12 +136,20 @@ pub(super) fn execute(
         Command::ApplyChunk { session, .. }
         | Command::Status { session }
         | Command::Page { session, .. }
+        | Command::ReadBegin { session, .. }
+        | Command::ReadGet { session, .. }
+        | Command::ReadExists { session, .. }
+        | Command::ReadQuery { session, .. }
+        | Command::ReadCount { session, .. }
+        | Command::ReadEnd { session, .. }
         | Command::Reload { session } => *session,
     };
     let repository = sessions
         .get_mut(&session)
         .ok_or(ApiError::new("session_closed"))?;
-    if repository.requires_reload() && !matches!(command, Command::Reload { .. }) {
+    if repository.requires_reload()
+        && !matches!(command, Command::Reload { .. } | Command::ReadEnd { .. })
+    {
         return Err(ApiError {
             code: "reload_required",
             reload_required: true,
@@ -110,6 +168,54 @@ pub(super) fn execute(
             ..
         } => repository.page(&expected_cursor, after.as_ref(), limit),
         Command::Reload { .. } => repository.reload().and_then(|()| repository.status()),
+        Command::ReadBegin {
+            expected_cursor,
+            expected_draft_cursor,
+            tables,
+            ..
+        } => repository.read_begin(&expected_cursor, expected_draft_cursor.as_ref(), &tables),
+        Command::ReadGet {
+            read_id,
+            table,
+            key_base64,
+            ..
+        } => repository.read_get(read_id, &table, &key_base64),
+        Command::ReadExists {
+            read_id,
+            table,
+            key_base64,
+            ..
+        } => repository.read_exists(read_id, &table, &key_base64),
+        Command::ReadQuery {
+            read_id,
+            table,
+            lower,
+            upper,
+            direction,
+            after_base64,
+            limit,
+            include_values,
+            ..
+        } => repository.read_query(
+            read_id,
+            &table,
+            &ReadQuery {
+                lower,
+                upper,
+                direction,
+                after_base64,
+                limit,
+                include_values,
+            },
+        ),
+        Command::ReadCount {
+            read_id,
+            table,
+            lower,
+            upper,
+            ..
+        } => repository.read_count(read_id, &table, lower.as_ref(), upper.as_ref()),
+        Command::ReadEnd { read_id, .. } => repository.read_end(read_id),
         Command::Open { .. } | Command::Close { .. } => unreachable!(),
     };
     result
@@ -131,6 +237,8 @@ fn error(source: Error) -> ApiError {
         Error::SequenceGap => ApiError::new("sequence_gap"),
         Error::Conflict => ApiError::new("conflict"),
         Error::SnapshotTooLarge => ApiError::new("snapshot_too_large"),
+        Error::ReadBusy => ApiError::new("read_busy"),
+        Error::ReadClosed => ApiError::new("read_closed"),
         Error::ReloadRequired => ApiError {
             code: "reload_required",
             reload_required: true,

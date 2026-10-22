@@ -184,6 +184,75 @@ private enum NativeHistoryJournalChecks {
             for (index, chunk) in deltaChunks.enumerated() { try chunk.write(to: destination.appendingPathComponent("delta-\(index).json")) }
             try NexusHistoryCodec.encoder().encode(baseline).write(to: destination.appendingPathComponent("info.json"))
             try NexusHistoryCodec.encoder().encode(baselineSnapshot).write(to: destination.appendingPathComponent("snapshot-baseline.json"))
+
+            // A separate P10 fixture leaves all P9 receipt/parity cases intact.
+            // These are synthetic opaque records, not copied message codecs.
+            // The exact production journal creates every baseline/delta chunk.
+            let readDestination = destination.appendingPathComponent("read-fixture", isDirectory: true)
+            try FileManager.default.createDirectory(at: readDestination, withIntermediateDirectories: false)
+            let readBox = TestValueBox()
+            let readJournal = NexusHistoryJournalTable(valueBox: readBox, table: spec, useCaches: false)
+            var readRows: [String: [Data: Data]] = [:]
+            func composite(_ id: Int64, timestamp: Int64 = 1_000_000) -> Data {
+                Data([0x40]) + rawKey(timestamp) + rawKey(-1) + rawKey(id)
+            }
+            for table in ["t4", "t7"] {
+                for id in 0..<600 {
+                    readRows[table, default: [:]][composite(Int64(id))] = Data([0, 255, UInt8(id % 256)]) + Data("unknown🙂".utf8)
+                }
+                for id in [Int64.min, -1, 9_007_199_254_740_993, Int64.max] {
+                    readRows[table, default: [:]][composite(id)] = rawKey(id) + Data([255, 0])
+                }
+                // Standard base64 order differs from raw-byte BLOB order here.
+                readRows[table, default: [:]][Data([0xfb, 0])] = Data()
+                readRows[table, default: [:]][Data([0xff])] = Data([0xff])
+            }
+            // Individually legal 8MiB records force read-query byte continuation
+            // before its 512-row limit. Never pass them to an app/user database.
+            for id in 0..<3 {
+                readRows["t7", default: [:]][Data([0, UInt8(id)])] = Data(repeating: UInt8(id), count: NexusHistoryCodec.maximumValue)
+            }
+            let readBaseline = try readJournal.start(draft: draft(10), nativeVersion: 100) { table, emit in
+                for key in (readRows[table] ?? [:]).keys.sorted(by: { $0.lexicographicallyPrecedes($1) }) {
+                    try emit(key, readRows[table]![key]!)
+                }
+            }
+            try readJournal.finishCapture(draft: draft(10), nativeVersion: 100) { table, key in readRows[table]?[key] }
+            let readBaselineSnapshot = try readJournal.sourceSnapshot { table, emit in
+                for (key, value) in readRows[table] ?? [:] { try emit(key, value) }
+            }
+            let firstReadChunk = try object(readJournal.chunk(sequence: 1, chunkIndex: 0))
+            let readBaselineCount = firstReadChunk["chunkCount"] as! Int
+            for index in 0..<readBaselineCount {
+                try readJournal.chunk(sequence: 1, chunkIndex: index).write(to: readDestination.appendingPathComponent("baseline-\(index).json"))
+            }
+            try readJournal.beginCapture(draft: draft(10), nativeVersion: 100)
+            func edit(_ table: String, _ key: Data, _ payload: Data?) {
+                readJournal.capture(table: table, key: key, before: readRows[table]?[key])
+                readRows[table, default: [:]][key] = payload
+            }
+            for table in ["t4", "t7"] {
+                edit(table, composite(0), nil)
+                let rekeyed = readRows[table]![composite(1)]!
+                edit(table, composite(1), nil)
+                edit(table, composite(1, timestamp: 1_000_001), rekeyed)
+                edit(table, composite(2), Data())
+                edit(table, composite(Int64.min), Data([128, 0, 255]))
+            }
+            try readJournal.finishCapture(draft: draft(11), nativeVersion: 101) { table, key in readRows[table]?[key] }
+            let firstReadDelta = try object(readJournal.chunk(sequence: 2, chunkIndex: 0))
+            let readDeltaCount = firstReadDelta["chunkCount"] as! Int
+            for index in 0..<readDeltaCount {
+                try readJournal.chunk(sequence: 2, chunkIndex: index).write(to: readDestination.appendingPathComponent("delta-\(index).json"))
+            }
+            let readDeltaSnapshot = try readJournal.sourceSnapshot { table, emit in
+                for (key, value) in readRows[table] ?? [:] { try emit(key, value) }
+            }
+            try NexusHistoryCodec.encoder().encode(readBaseline).write(to: readDestination.appendingPathComponent("info.json"))
+            try NexusHistoryCodec.encoder().encode(readBaselineSnapshot).write(to: readDestination.appendingPathComponent("snapshot-baseline.json"))
+            try NexusHistoryCodec.encoder().encode(readDeltaSnapshot).write(to: readDestination.appendingPathComponent("snapshot-delta.json"))
+            try JSONSerialization.data(withJSONObject: ["baselineChunks": readBaselineCount, "deltaChunks": readDeltaCount], options: [.sortedKeys])
+                .write(to: readDestination.appendingPathComponent("chunks.json"))
         }
         print("PASS: 9 NXH1 native journal groups; exact production source, bounded baseline/delta, ACK, restart, coalescing, cursor gap and failure fences")
     }

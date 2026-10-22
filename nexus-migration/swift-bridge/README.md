@@ -162,3 +162,9 @@ The source raw records and media are retained separately from decoded projection
 This does not establish an independent decoder, a restored live composer or a
 production history renderer. Only persisted state is exported; active editor
 capture and the production writer transition remain separate acceptance gates.
+
+P10 adds the exact-source committed-history authority harness to the standard
+runner, including DEBUG projection restoration and coalesced external-refresh
+publication tests. The actual Swift/Rust history fixture also checks decoded-key
+ordering, more than 512 rows, 32 MiB response continuation, rekeys/deletes and
+read-lease lifecycle. These host checks remain separate from app UI qualification.

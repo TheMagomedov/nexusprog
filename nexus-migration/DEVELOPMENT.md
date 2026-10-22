@@ -42,11 +42,11 @@ python3 telegram-integration/scripts/prepare_rust_feed.py --platform all --swift
 | `python3 nexus-migration/dev.py bridge` | Реальные host-вызовы Swift → C → Rust, сравнительные Feed-сценарии и тест коллизии SQLite |
 | `python3 nexus-migration/swift-bridge/run.py --apple-targets` | Те же host-сценарии и связывание production-адаптера для iOS device/simulator |
 | `python3 telegram-integration/scripts/verify_source_snapshot.py` | Чистое применение/обратное применение native-патча и соответствие зеркала |
-| `python3 nexus-migration/check_native_phase8.py --working-tree` | Исторический P5→P6→P7 и точная P7→P8 дельта чтений черновиков и совпадение рабочего native checkout с патчем |
+| `python3 nexus-migration/check_native_phase9.py --working-tree` | Исторический P5→P6→P7→P8 и точная P8→P9 дельта live-history mirror; совпадение рабочего native checkout с финальным патчем |
 | `python3 nexus-migration/native-draft-authority/run.py` | Точные собственные DTO/cache/gate: проверка snapshot, очередь публикации и ошибки; реальные table routes проверяются в app |
 | `python3 nexus-migration/dev.py audit` | Размеры отслеживаемых файлов; команда ничего не удаляет |
 
-Bridge и protocol harness P7/P8 используют точные новые native-исходники из
+Bridge и protocol harness P7/P8/P9 используют точные новые native-исходники из
 канонического патча. Если native checkout отсутствует (как в независимом core CI),
 они извлекают только эти файлы во временную папку после проверки hash approvals.
 При наличии checkout его байты должны совпадать. Это не заменяет полную сборку
@@ -100,14 +100,20 @@ python3 nexus-migration/dev.py simulator --device UUID
 
 ## Граница изменения
 
-Актуальные правила: [P8: чтение сохранённых черновиков из Rust](PHASE8_BOUNDARY.md),
+Актуальные правила: [P9: live-history mirror](PHASE9_BOUNDARY.md),
+[проверки P9](PHASE9_VERIFICATION.md), [P8: чтение сохранённых черновиков из Rust](PHASE8_BOUNDARY.md),
 [проверки P8](PHASE8_VERIFICATION.md), [полная карта переноса](FULL_MIGRATION_STATUS.md).
 Native journal остаётся транзакционным входом; после durable Rust ACK таблицы
 сохранённых peer/topic/composer-черновиков читают проверенный Rust snapshot.
-Native codecs, editor, history и sender сохранены. P0–P7 — исторические срезы;
+P9 durable mirror history/unsent проверен на реальных локальных enqueue/delete
+с перезапуском и внедрённых ошибках; история и sender продолжают работать через
+native. Проверены отсутствие acknowledged NXH1 без создания пустой базы, возврат
+исходного файла, финальная пересборка и повторное чтение черновика из Rust.
+Native codecs и editor сохранены. Подробные результаты — в отчёте P9.
+P0–P8 — исторические срезы;
 их approvals, визуальный эталон, зависимости, ресурсы и gitlinks не меняются.
 Лента сохраняет [границу P4](PHASE4_BOUNDARY.md). Новый checker сначала
-проверяет сохранённые P6/P7 патчи, затем точную P8-дельту. Старые
+проверяет сохранённые P6/P7/P8 патчи, затем точную P9-дельту. Старые
 `check_native_phase6.py`/`check_native_phase7.py` проверяют свои исторические checkout.
 
 После изменения: выполнить проверки, подготовить Apple-библиотеки, пересобрать

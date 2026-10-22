@@ -2,6 +2,7 @@
 .DS_Store
 **/.DS_Store
 *.log
+/.local/
 
 # Generated build and dependency state
 **/.dart_tool/

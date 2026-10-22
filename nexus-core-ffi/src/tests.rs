@@ -67,6 +67,130 @@ impl Fixture {
 }
 
 #[test]
+fn native_history_abi_stages_complete_transactions_and_fences_missing_acknowledged_files() {
+    use nexus_core::storage::native_history::{Change, Chunk, DraftCursor, Manifest};
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let source = "4602B386-39E0-44A4-9B2C-FF22AEE8AF6D";
+    let epoch = "AC6810CB-F8F5-49CD-9204-992C22A25278";
+    let open = json!({"op":"messaging_native_history_open","path":fixture.database(),"context":{"accountID":"native-history","actorID":"self"},"source_id":source,"source_epoch":epoch,"tables":["t2","t9"],"acknowledged_cursor":null});
+    let mut omitted = open.clone();
+    omitted
+        .as_object_mut()
+        .unwrap()
+        .remove("acknowledged_cursor");
+    assert_eq!(invoke(omitted)["ok"], false);
+    let opened = invoke(open.clone());
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let draft = DraftCursor {
+        source_id: source.into(),
+        last_sequence: 0,
+        last_event_id: None,
+        last_fingerprint: None,
+    };
+    let manifest = Manifest {
+        source_id: source.into(),
+        source_epoch: epoch.into(),
+        sequence: 1,
+        transaction_id: format!("{epoch}:1"),
+        kind: "baseline".into(),
+        previous_sequence: 0,
+        previous_transaction_id: None,
+        previous_fingerprint: None,
+        tables: vec!["t2".into(), "t9".into()],
+        draft_before: draft.clone(),
+        draft_after: draft,
+        chunk_count: 2,
+        transaction_fingerprint: "0".repeat(64),
+    };
+    let mut chunks = vec![
+        Chunk {
+            manifest: manifest.clone(),
+            chunk_index: 0,
+            chunk_fingerprint: String::new(),
+            changes: vec![Change {
+                table: "t2".into(),
+                key_base64: "//////////8=".into(),
+                before_base64: None,
+                after_base64: Some("AP8=".into()),
+            }],
+        },
+        Chunk {
+            manifest: manifest.clone(),
+            chunk_index: 1,
+            chunk_fingerprint: String::new(),
+            changes: vec![Change {
+                table: "t9".into(),
+                key_base64: "AA==".into(),
+                before_base64: None,
+                after_base64: Some("".into()),
+            }],
+        },
+    ];
+    for chunk in &mut chunks {
+        chunk.chunk_fingerprint = chunk.fingerprint();
+    }
+    let fingerprint = manifest.fingerprint(
+        &chunks
+            .iter()
+            .map(|c| c.chunk_fingerprint.clone())
+            .collect::<Vec<_>>(),
+    );
+    for chunk in &mut chunks {
+        chunk.manifest.transaction_fingerprint = fingerprint.clone();
+    }
+    let apply = |session, chunk: &Chunk| json!({"op":"messaging_native_history_apply_chunk","session":session,"chunk_json":chunk.to_value().to_string()});
+    let staged = store_result(apply(session, &chunks[0]));
+    assert_eq!(staged["cursor"]["lastSequence"], 0);
+    assert_eq!(staged["ackCursor"], Value::Null);
+    assert_eq!(staged["pending"]["receivedChunks"], 1);
+    assert_eq!(staged["networkAuthorized"], false);
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_history_close","session":session}))["ok"],
+        true
+    );
+    let reopened = invoke(open.clone());
+    assert_eq!(reopened["ok"], true, "{reopened}");
+    let session = reopened["result"]["session"].as_u64().unwrap();
+    let committed = store_result(apply(session, &chunks[1]));
+    assert_eq!(committed["committed"], true);
+    assert_eq!(committed["ackCursor"], committed["cursor"]);
+    assert_eq!(committed["pending"], Value::Null);
+    let page = json!({"op":"messaging_native_history_page","session":session,"expected_cursor":committed["cursor"],"after":null,"limit":1});
+    let first = store_result(page.clone());
+    assert_eq!(first["rowCount"], 2);
+    assert_eq!(first["records"].as_array().unwrap().len(), 1);
+    let mut second = page.clone();
+    second["after"] = first["next"].clone();
+    let second = store_result(second);
+    assert_eq!(second["records"][0]["payloadBase64"], "");
+    assert_eq!(second["snapshotFingerprint"], first["snapshotFingerprint"]);
+    assert_eq!(second["next"], Value::Null);
+    let mut bad = page;
+    bad["expected_cursor"]
+        .as_object_mut()
+        .unwrap()
+        .remove("lastFingerprint");
+    assert_eq!(invoke(bad)["ok"], false);
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_journal_status","session":session}))["error"]["code"],
+        "session_closed"
+    );
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_history_close","session":session}))["ok"],
+        true
+    );
+    let absent = Fixture::new();
+    let mut blocked = open;
+    blocked["path"] = json!(absent.database());
+    blocked["acknowledged_cursor"] = committed["cursor"].clone();
+    assert_eq!(invoke(blocked)["error"]["code"], "conflict");
+    assert!(!absent.database().exists());
+    assert_eq!(fs::read_dir(&absent.0).unwrap().count(), 0);
+}
+
+#[test]
 fn native_journal_abi_retains_nulls_exact_ids_and_acknowledges_only_committed_batches() {
     let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();

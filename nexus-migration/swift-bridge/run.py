@@ -12,7 +12,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT / "nexus-migration"))
-from native_journal_sources import materialize
+from native_journal_sources import materialize, materialize_history
 
 
 def run(args: list[str]) -> None:
@@ -90,6 +90,30 @@ def main() -> None:
     messaging_store_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target)
     run(["python3", str(ROOT / "nexus-migration/native-draft-journal/run.py")])
     run(["python3", str(ROOT / "nexus-migration/native-draft-authority/run.py")])
+    run(["python3", str(HERE / "run_native_history_transport_checks.py")])
+    with tempfile.TemporaryDirectory(prefix="nexus-reviewed-history-") as native_directory:
+        _, history_transport = materialize_history(ROOT, Path(native_directory))
+        with tempfile.TemporaryDirectory(prefix="nexus-live-history-contract-") as temporary:
+            fixture = Path(temporary) / "fixture"
+            run(["python3", str(ROOT / "nexus-migration/native-history-journal/run.py"), "--emit-fixture", str(fixture)])
+            executable = Path(temporary) / "native-history-parity"
+            run(["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+                 "-parse-as-library", "-I", str(HERE / "include"), str(history_transport), str(HERE / "NativeHistoryParity.swift"),
+                 str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
+            run([str(executable), str(fixture)])
+        if options.apple_targets:
+            for target, sdk, swift_target in (
+                ("aarch64-apple-ios", "iphoneos", "arm64-apple-ios17.0"),
+                ("aarch64-apple-ios-sim", "iphonesimulator", "arm64-apple-ios17.0-simulator"),
+            ):
+                sdk_path = subprocess.check_output(["xcrun", "--sdk", sdk, "--show-sdk-path"], text=True).strip()
+                with tempfile.TemporaryDirectory(prefix="nexus-history-apple-link-") as output:
+                    run(["xcrun", "--sdk", sdk, "swiftc", "-sdk", sdk_path, "-target", swift_target,
+                         "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+                         "-emit-library", "-parse-as-library", "-I", str(HERE / "include"), str(history_transport),
+                         str(isolated_archives / target / "libnexus_core_ffi.a"),
+                         "-o", str(Path(output) / "libNexusHistoryBridgeProbe.dylib")])
+    swift_target = f"{architecture}-apple-macosx14.0"
     with tempfile.TemporaryDirectory(prefix="nexus-reviewed-journal-") as native_directory:
         native_journal, live_journal_transport = materialize(ROOT, Path(native_directory))
         # Compile the real native Codable DTO definitions, without substituting a

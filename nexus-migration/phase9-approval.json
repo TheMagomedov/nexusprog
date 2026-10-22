@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "9b1b1ba3d57f2aff9d3bb0e65915c40317919246",
+  "parentTree": "9cc576e08049a8c53a955294d15a4321e979072b",
+  "previousApprovalSHA256": "90f4e7da5c650d32d4dca9d93b7438825d77ed404d56212cc2b510ced01f0ab1",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a21f92c78199d77a2926973190f6810def6edeb44b2394ef8a123afe39de137d"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a21f92c78199d77a2926973190f6810def6edeb44b2394ef8a123afe39de137d"
+        },
+        {
+          "mode": "100644",
+          "sha256": "c8347230db66571989e710f85e381954b911aca65dd03386402d53bf0ab26712"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "005166cac4b8e23c2c232bc6d61cec5971413949a66766edb350ba0186b949e4"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "005166cac4b8e23c2c232bc6d61cec5971413949a66766edb350ba0186b949e4"
+        },
+        {
+          "mode": "100644",
+          "sha256": "04eab8a3d26cebd9eee77dda02a53701a68a36f0136c64b734db9c85598b7870"
+        }
+      ]
+    },
+    ".gitignore": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "54e52cf29562f77bf3c7eef507b33d2bdc232b225c2fd3d77c14ab0033c816cd"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "54e52cf29562f77bf3c7eef507b33d2bdc232b225c2fd3d77c14ab0033c816cd"
+        },
+        {
+          "mode": "100644",
+          "sha256": "01f51611a677af62077e0412883e982d60a48b097e00e4885b5a3f9534d5c76e"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "005166cac4b8e23c2c232bc6d61cec5971413949a66766edb350ba0186b949e4",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/NexusDraftJournal.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "ec078a3b2278c0e151a065690e30e605612c799fd13235043358009ad88c5621"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "ec078a3b2278c0e151a065690e30e605612c799fd13235043358009ad88c5621"
+        },
+        {
+          "mode": "100644",
+          "sha256": "9a69a90debdefb7dfa2d112cf8452b22680ca1a7b6a0b24ae1a5fcba8ad221f5"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryJournal.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "90b1c99b7927978707162676498fd43b65873d6adc8adc097fb54885ff07271e"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/Postbox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "5800a74cd7dddc22c57151a09f77107b120c43809b8ca5c204db9c00e38c7282"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "5800a74cd7dddc22c57151a09f77107b120c43809b8ca5c204db9c00e38c7282"
+        },
+        {
+          "mode": "100644",
+          "sha256": "1451bf3c63c89409c236b5fca7990bf0eef31c06874fb5268725796b48e69bde"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/SqliteValueBox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "da27e9d22d53e27a5b4be59c6e0ca0ee5fa8d5bf59ee64eaf5d2ac2877612816"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "da27e9d22d53e27a5b4be59c6e0ca0ee5fa8d5bf59ee64eaf5d2ac2877612816"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7beffa4a22e2f994a1d0602cd1f572e0ac0ef6b8f6bd2fcd0bf70c416967e860"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "3dec03da0268299b639893ad42ddfc863b7feec12e309d9b3e620a53f248a648"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "34ba85901dee35fda9fdbea4e33d44d1850879704108bf351adba536887f645f"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/SharedAccountContext.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "9fad58405c96a738172d23e2add2c88a496ea6cf69615d13b1648eef524a7d26"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "9fad58405c96a738172d23e2add2c88a496ea6cf69615d13b1648eef524a7d26"
+        },
+        {
+          "mode": "100644",
+          "sha256": "de3c27b7675d0d0324fe6dbb7d0c6e70816a32143c3a3ded6721eca3583355cd"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [
+    "src/native_history.rs"
+  ],
+  "runtimeAuthority": "native-history-outbox-with-durable-rust-mirror",
+  "serverActivation": false,
+  "scope": "Capture committed local-preview native history and unsent changes into an ordered native journal and a separate transactional Rust NXH1 mirror. Native history reads and sender remain authoritative; P8 committed draft reads remain unchanged. No layout change, server activation, existing NXM1/NXJ1 replacement, source retirement or inferred cutover qualification."
+}

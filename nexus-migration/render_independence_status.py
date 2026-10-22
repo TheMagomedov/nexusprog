@@ -41,9 +41,9 @@ def require(ok, message):
 def load():
     ledger = json.loads((HERE / 'independence-status.json').read_text())
     require(ledger['schemaVersion'] == 1 and ledger['featureCount'] == 239, 'Unexpected ledger version/count')
-    require(ledger['checkpoint'] == '9b1b1ba3d57f2aff9d3bb0e65915c40317919246', 'Unexpected integration checkpoint')
+    require(ledger['checkpoint'] == '39409bbc4d04c991e3d32dbc05bc663d2e53c873', 'Unexpected integration checkpoint')
     require(ledger['independentApplicationComplete'] is False and ledger['nativeSourceRetirementAllowed'] is False,
-            'P9 cannot claim full independence or authorize native source removal')
+            'P10 cannot claim full independence or authorize native source removal')
     catalogue = {}
     for name, digest in ledger['catalogueSHA256'].items():
         path = HERE / 'catalogue' / name
@@ -107,13 +107,13 @@ def render(ledger):
     counts = Counter(row['migrationStatus'] for row in ledger['features'])
     lines = [
         '# Полная карта независимого переноса Nexus', '',
-        'Срез P9: проверенный durable mirror, 22 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
+        'Срез P10: чтение t4/t7 из Rust, 22 октября 2026. Родительский checkpoint: `' + ledger['checkpoint'] + '`.',
         '**Полный мессенджер ещё не независим; удаление действующего native-исходника не разрешено этим срезом.**', '',
         'Все 239 ID исходного каталога сохранены. Это 239 крупных сценариев, а не доказательство отсутствия',
         'других действий: вложенные меню, ошибки и обнаруженные ветви нужно дописывать в приёмку.',
         'Исходный статус функции отделён от готовности её независимой реализации. Серверные сценарии',
         'остаются отдельной работой; локальная запись не означает доставку, прочтение или работающий звонок.', '',
-        '[Граница P9](PHASE9_BOUNDARY.md) · [Проверки P9](PHASE9_VERIFICATION.md) · [Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · '
+        '[Граница P10](PHASE10_BOUNDARY.md) · [Проверки P10](PHASE10_VERIFICATION.md) · [Серверное задание](NEXUS_BACKEND_HANDOFF_RU.md) · [Граница P9](PHASE9_BOUNDARY.md) · [Проверки P9](PHASE9_VERIFICATION.md) · [Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · '
         '[Native export](NATIVE_MESSAGING_EXPORT.md) · [Rich draft P5](MESSAGING_DRAFT_CONTRACT.md) · '
         '[Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)', '',
         '| Текущий статус переноса | ID |', '| --- | ---: |',
@@ -134,6 +134,11 @@ def render(ledger):
               'Проверенный экран группы P8/P9 сохранил геометрию, кроме часов; весь UI этим не квалифицирован.',
               'Отсутствующая NXH1 отклонена без создания пустой базы; возврат исходного файла восстановил зеркало.',
               'Финальная пересборка и повторная проверка черновика с Rust-read probe прошли.',
+              'P10 реализует actual committed-чтение t4/t7 через полный проверенный Rust snapshot.',
+              'Проверены actual enqueue/delete, restart, before/after-apply recovery, missing-store fence и прежний черновик.',
+              'Финальный снимок: 625 raw rows, 48 таблиц, sequence 159; все 16 исходных строк и семь media-файлов сохранены.',
+              'Native ingress, остальные индексы, codecs, UI и sender сохраняются; полная квалификация отдельна.',
+              'Предел снимка 128 MiB decoded key/value и 1 000 000 строк — не RSS-лимит; усечения истории нет.',
               'Ни один feature-status или результат строки не повышен.', '',
               'Следующие обязательные шаги: захват несохранённого editor/IME; собственные codecs/media;',
               'связь реальных history/outbox, resend и draft-clear; оба sender-пути; crash-safe rollback.',

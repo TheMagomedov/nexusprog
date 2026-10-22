@@ -45,6 +45,7 @@ def main() -> int:
     parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--mode", choices=tuple(METHODS), required=True)
     parser.add_argument("--fail-history", choices=("before_apply", "after_apply", "after_chunk"))
+    parser.add_argument("--probe-history", action="store_true")
     args = parser.parse_args()
     identifier, name = validate_fixture(args.receipt)
 
@@ -76,6 +77,7 @@ def main() -> int:
         "NEXUS_QA_DEVICE_NAME": name,
         "NEXUS_QA_HISTORY_AUTHORIZED": "1",
         "NEXUS_QA_HISTORY_FAIL": args.fail_history or "",
+        "NEXUS_QA_HISTORY_PROBE": "1" if args.probe_history else "",
     }.items():
         ET.SubElement(variables, "EnvironmentVariable", key=key, value=value, isEnabled="YES")
     document.write(scheme, encoding="utf-8", xml_declaration=True)

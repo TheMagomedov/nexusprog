@@ -17,6 +17,10 @@ final class NexusNativeHistoryTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.nexuscorp.chat.telegram-preview")
         if let point = env["NEXUS_QA_HISTORY_FAIL"], !point.isEmpty {
             app.launchEnvironment["NEXUS_HISTORY_FAIL_ONCE"] = point
+            app.launchEnvironment["NEXUS_HISTORY_AUTHORITY_FAIL_ONCE"] = point
+        }
+        if env["NEXUS_QA_HISTORY_PROBE"] == "1" {
+            app.launchEnvironment["NEXUS_HISTORY_AUTHORITY_PROBE"] = "1"
         }
         app.launch()
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Команда Nexus · Демо")).firstMatch

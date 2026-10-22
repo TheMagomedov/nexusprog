@@ -1,0 +1,170 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "39409bbc4d04c991e3d32dbc05bc663d2e53c873",
+  "parentTree": "047761dceb58a7119df19d0def6d2b75e773496d",
+  "previousApprovalSHA256": "7e7d88d4ede5a8288748dd539f31008a43ba0b31237fba27cc9d6a7e4f872476",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c8347230db66571989e710f85e381954b911aca65dd03386402d53bf0ab26712"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c8347230db66571989e710f85e381954b911aca65dd03386402d53bf0ab26712"
+        },
+        {
+          "mode": "100644",
+          "sha256": "a3100c1b7dcfa76716a53f3e7e63c1a9d593d8279b746f9e9122cedd8b5d40e6"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "04eab8a3d26cebd9eee77dda02a53701a68a36f0136c64b734db9c85598b7870"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "04eab8a3d26cebd9eee77dda02a53701a68a36f0136c64b734db9c85598b7870"
+        },
+        {
+          "mode": "100644",
+          "sha256": "fa206085234be0c68589cc3aaf094936388aa0e51d59c99ba5f473cb8384079b"
+        }
+      ]
+    },
+    "README.md": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "bc040a6ae64303f939b6d2d30ec3c4e35c1edb6b3c2db65dce6a7425973ce48e"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "bc040a6ae64303f939b6d2d30ec3c4e35c1edb6b3c2db65dce6a7425973ce48e"
+        },
+        {
+          "mode": "100644",
+          "sha256": "c812efb12ef4ef4a93145e486e589bfe7cc2dfd7ed596c32d18b5056cee88545"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "04eab8a3d26cebd9eee77dda02a53701a68a36f0136c64b734db9c85598b7870",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "95c130a394f02eb84138c6ecd18ca3bd249a06a4e7a81528ef5908fdc727838b"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/Postbox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "1451bf3c63c89409c236b5fca7990bf0eef31c06874fb5268725796b48e69bde"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "1451bf3c63c89409c236b5fca7990bf0eef31c06874fb5268725796b48e69bde"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7eac91e71cbe5e178dd1884fa52eb9d47e2f1b472eb705a99b08a66852fabffa"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryJournal.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "90b1c99b7927978707162676498fd43b65873d6adc8adc097fb54885ff07271e"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "90b1c99b7927978707162676498fd43b65873d6adc8adc097fb54885ff07271e"
+        },
+        {
+          "mode": "100644",
+          "sha256": "dea364b6820031a58aa5b4df4a158bbff9f0638d5d457f57970b3fb7b0eab0ce"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "34ba85901dee35fda9fdbea4e33d44d1850879704108bf351adba536887f645f"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "34ba85901dee35fda9fdbea4e33d44d1850879704108bf351adba536887f645f"
+        },
+        {
+          "mode": "100644",
+          "sha256": "6e3f250f6a3cd9082456068d7000787f51c8cc6f4294da781cecde44670bd4fd"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "3dec03da0268299b639893ad42ddfc863b7feec12e309d9b3e620a53f248a648"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "3dec03da0268299b639893ad42ddfc863b7feec12e309d9b3e620a53f248a648"
+        },
+        {
+          "mode": "100644",
+          "sha256": "c1c81122d93c2d971531e33086a2d063e0ef6d5fc558a0cf0e685d5cd6a112c7"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/SharedAccountContext.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "de3c27b7675d0d0324fe6dbb7d0c6e70816a32143c3a3ded6721eca3583355cd"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "de3c27b7675d0d0324fe6dbb7d0c6e70816a32143c3a3ded6721eca3583355cd"
+        },
+        {
+          "mode": "100644",
+          "sha256": "f8313965b6d71b57f19723594e56a22c02ece4cd6041affc5d4f485cdb58b190"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/ViewTracker.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "74642b054259c41ea62c83b0c935f916ae407c2a980860e7ad76db5f251c8a21"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "74642b054259c41ea62c83b0c935f916ae407c2a980860e7ad76db5f251c8a21"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7ccecf79229bcc459807088fb966602e46d4eb041608493d41ea7f48ab427d34"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "rust-committed-history-t4-t7-reads-with-native-ingress-and-sender",
+  "serverActivation": false,
+  "scope": "Promote actual committed t4/t7 history/index reads to a bounded complete Rust-derived snapshot, with native transactional ingress, staged read-your-writes and durable pre-publication fences. Preserve P8 draft authority, native codecs, UI and sender; no outbox dispatch cutover, server activation, source retirement or full application independence."
+}

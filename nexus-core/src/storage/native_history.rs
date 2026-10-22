@@ -76,6 +76,8 @@ pub enum Error {
     Conflict,
     SnapshotTooLarge,
     ReloadRequired,
+    ReadBusy,
+    ReadClosed,
 }
 impl From<super::Error> for Error {
     fn from(value: super::Error) -> Self {
@@ -185,6 +187,55 @@ impl DraftCursor {
 pub struct RowKey {
     pub table: String,
     pub key_base64: String,
+}
+
+/// The native composite BLOB layout is opaque. Only whole integer keys use
+/// signed numeric ordering; signed fields inside a BLOB are never reinterpreted.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ReadKeyPolicy {
+    #[serde(rename = "blob-v1")]
+    Blob,
+    #[serde(rename = "int64-be-v1")]
+    Int64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadTable {
+    pub table: String,
+    pub key_policy: ReadKeyPolicy,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadBound {
+    pub key_base64: String,
+    pub inclusive: bool,
+}
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadDirection {
+    Ascending,
+    Descending,
+}
+#[derive(Clone, Debug)]
+pub struct ReadQuery {
+    pub lower: Option<ReadBound>,
+    pub upper: Option<ReadBound>,
+    pub direction: ReadDirection,
+    pub after_base64: Option<String>,
+    pub limit: usize,
+    pub include_values: bool,
+}
+
+#[derive(Clone)]
+struct ReadIndex {
+    tables: Vec<ReadTable>,
+    cursor: CommittedCursor,
+    data_version: i64,
+}
+struct ReadSnapshot {
+    id: u64,
+    cursor: CommittedCursor,
+    tables: Vec<ReadTable>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -399,6 +450,9 @@ pub struct NativeHistoryRepository {
     reload_required: bool,
     data_version: i64,
     snapshot_cache: Option<(i64, CommittedCursor, i64, String)>,
+    read_index: Option<ReadIndex>,
+    read_snapshot: Option<ReadSnapshot>,
+    next_read_id: u64,
 }
 
 impl NativeHistoryRepository {
@@ -487,7 +541,7 @@ impl NativeHistoryRepository {
             return Err(Error::InvalidDatabase);
         }
         connection.execute_batch(
-            "PRAGMA synchronous=EXTRA; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY;",
+            "PRAGMA synchronous=EXTRA; PRAGMA secure_delete=ON; PRAGMA temp_store=FILE; PRAGMA temp.cache_size=-2048;",
         )?;
         verify_durability(&connection)?;
         if fresh {
@@ -531,14 +585,21 @@ impl NativeHistoryRepository {
             reload_required: false,
             data_version,
             snapshot_cache: None,
+            read_index: None,
+            read_snapshot: None,
+            next_read_id: 1,
         })
     }
     pub fn requires_reload(&self) -> bool {
         self.reload_required
     }
     pub fn reload(&mut self) -> Result<()> {
+        if self.read_snapshot.is_some() {
+            return Err(Error::ReadBusy);
+        }
         self.reload_required = true;
         self.snapshot_cache = None;
+        self.read_index = None;
         self.verify_identity()?;
         verify_durability(&self.connection)?;
         if !self.connection.is_autocommit() {
@@ -577,6 +638,9 @@ impl NativeHistoryRepository {
     pub fn status(&mut self) -> Result<Value> {
         let result = (|| {
             self.ready()?;
+            if self.read_snapshot.is_some() {
+                return status(&self.connection, &self.source, &self.epoch, &self.tables);
+            }
             let tx = self
                 .connection
                 .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -598,6 +662,9 @@ impl NativeHistoryRepository {
     pub fn apply_chunk_json(&mut self, bytes: &[u8]) -> Result<Value> {
         let result = (|| {
             self.ready()?;
+            if self.read_snapshot.is_some() {
+                return Err(Error::ReadBusy);
+            }
             let chunk = Chunk::parse(bytes)?;
             let manifest = &chunk.manifest;
             if manifest.source_id != self.source || manifest.source_epoch != self.epoch {
@@ -705,8 +772,12 @@ impl NativeHistoryRepository {
             let count: i64 =
                 tx.query_row("SELECT count(*) FROM pending_chunks", [], |r| r.get(0))?;
             let committed = count == manifest.chunk_count;
+            let index_tables = self.read_index.as_ref().and_then(|index| {
+                (index.data_version == self.data_version && index.cursor == current)
+                    .then_some(index.tables.as_slice())
+            });
             if committed {
-                commit_pending(&tx, manifest)?;
+                commit_pending(&tx, manifest, index_tables)?;
             }
             let mut result = status(&tx, &self.source, &self.epoch, &self.tables)?;
             result["committed"] = json!(committed);
@@ -717,6 +788,15 @@ impl NativeHistoryRepository {
                 Value::Null
             };
             tx.commit()?;
+            if committed {
+                if let Some(index) = self.read_index.as_mut() {
+                    if index.data_version == self.data_version && index.cursor == current {
+                        index.cursor = manifest.cursor();
+                    } else {
+                        self.read_index = None;
+                    }
+                }
+            }
             self.verify_identity()?;
             Ok(result)
         })();
@@ -730,6 +810,9 @@ impl NativeHistoryRepository {
     ) -> Result<Value> {
         let result = (|| {
             self.ready()?;
+            if self.read_snapshot.is_some() {
+                return Err(Error::ReadBusy);
+            }
             expected.validate()?;
             if !(1..=512).contains(&limit) {
                 return Err(Error::InvalidInput);
@@ -823,7 +906,401 @@ impl NativeHistoryRepository {
     }
 }
 
-fn commit_pending(connection: &Connection, manifest: &Manifest) -> Result<()> {
+impl NativeHistoryRepository {
+    /// Pins one verified committed state until read_end. The caller owns the
+    /// serial session and must not attempt to drain writes while this is held.
+    pub fn read_begin(
+        &mut self,
+        expected: &CommittedCursor,
+        expected_draft: Option<&DraftCursor>,
+        tables: &[ReadTable],
+    ) -> Result<Value> {
+        let result = (|| {
+            self.ready()?;
+            if self.read_snapshot.is_some() {
+                return Err(Error::ReadBusy);
+            }
+            expected.validate()?;
+            if let Some(draft) = expected_draft {
+                draft.validate()?;
+            }
+            validate_read_tables(tables, &self.tables)?;
+            let id = self.next_read_id;
+            let next_id = id.checked_add(1).ok_or(Error::ReadBusy)?;
+            let mut tx = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            audit_if_changed(
+                &tx,
+                &self.context,
+                &self.source,
+                &self.epoch,
+                &self.tables,
+                &mut self.data_version,
+            )?;
+            let actual = cursor(&tx, &self.source, &self.epoch)?;
+            let draft = read_manifest(&tx, actual.last_sequence)?.map(|m| m.draft_after);
+            if actual != *expected || draft.as_ref() != expected_draft {
+                return Err(Error::Conflict);
+            }
+            if self.read_index.as_ref().is_none_or(|index| {
+                index.cursor != actual
+                    || index.data_version != self.data_version
+                    || index.tables != tables
+            }) {
+                rebuild_read_index(&tx, tables)?;
+            }
+            super::verify_file_identity(&self.path, &self._database)?;
+            super::verify_file_identity(&self.lock_path, &self._lock)?;
+            let reply = json!({"readID":id,"cursor":actual,"draftCursor":draft,
+                "tables":tables,"storage":"rust","networkAuthorized":false});
+            // Successful ownership transfers to read_snapshot. On every earlier
+            // error the ordinary Transaction drop rolls back the temporary index.
+            tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+            drop(tx);
+            self.read_index = Some(ReadIndex {
+                tables: tables.to_vec(),
+                cursor: actual.clone(),
+                data_version: self.data_version,
+            });
+            self.read_snapshot = Some(ReadSnapshot {
+                id,
+                cursor: actual,
+                tables: tables.to_vec(),
+            });
+            self.next_read_id = next_id;
+            Ok(reply)
+        })();
+        self.finish(result)
+    }
+
+    pub fn read_end(&mut self, read_id: u64) -> Result<Value> {
+        let result = (|| {
+            if self
+                .read_snapshot
+                .as_ref()
+                .is_none_or(|read| read.id != read_id)
+            {
+                return Err(Error::ReadClosed);
+            }
+            // A failed read must still release its lock. It never makes a bad
+            // snapshot usable again; reload remains required after the cleanup.
+            if self.reload_required {
+                self.connection.execute_batch("ROLLBACK")?;
+                self.read_snapshot = None;
+                self.read_index = None;
+                return Ok(json!({"readID":read_id,"ended":true}));
+            }
+            if let Err(error) = self.verify_identity() {
+                self.connection.execute_batch("ROLLBACK")?;
+                self.read_snapshot = None;
+                self.read_index = None;
+                return Err(error);
+            }
+            if let Err(error) = self.connection.execute_batch("COMMIT") {
+                let _ = self.connection.execute_batch("ROLLBACK");
+                self.read_snapshot = None;
+                self.read_index = None;
+                return Err(error.into());
+            }
+            self.read_snapshot = None;
+            Ok(json!({"readID":read_id,"ended":true}))
+        })();
+        self.finish(result)
+    }
+
+    fn pinned(&self, read_id: u64, table: &str) -> Result<(&ReadSnapshot, ReadKeyPolicy)> {
+        self.ready()?;
+        let read = self.read_snapshot.as_ref().ok_or(Error::ReadClosed)?;
+        if read.id != read_id {
+            return Err(Error::ReadClosed);
+        }
+        if self.connection.is_autocommit() {
+            return Err(Error::InvalidDatabase);
+        }
+        let policy = read
+            .tables
+            .iter()
+            .find(|entry| entry.table == table)
+            .ok_or(Error::InvalidInput)?
+            .key_policy;
+        Ok((read, policy))
+    }
+
+    pub fn read_get(&mut self, read_id: u64, table: &str, key_base64: &str) -> Result<Value> {
+        self.read_point(read_id, table, key_base64, false)
+    }
+    pub fn read_exists(&mut self, read_id: u64, table: &str, key_base64: &str) -> Result<Value> {
+        self.read_point(read_id, table, key_base64, true)
+    }
+    fn read_point(
+        &mut self,
+        read_id: u64,
+        table: &str,
+        key_base64: &str,
+        existence: bool,
+    ) -> Result<Value> {
+        let result = (|| {
+            let (read, policy) = self.pinned(read_id, table)?;
+            ordered_key(key_base64, policy)?;
+            let payload = read_record(&self.connection, table, key_base64)?.and_then(|r| r.payload);
+            let mut result =
+                json!({"readID":read_id,"cursor":read.cursor,"table":table,"keyBase64":key_base64});
+            if existence {
+                result["exists"] = json!(payload.is_some());
+            } else {
+                result["payloadBase64"] = json!(payload);
+            }
+            self.verify_identity()?;
+            Ok(result)
+        })();
+        self.finish(result)
+    }
+
+    pub fn read_count(
+        &mut self,
+        read_id: u64,
+        table: &str,
+        lower: Option<&ReadBound>,
+        upper: Option<&ReadBound>,
+    ) -> Result<Value> {
+        let result = (|| {
+            let (read, policy) = self.pinned(read_id, table)?;
+            let (filter, parameters) =
+                ordered_filter(table, policy, lower, upper, None, ReadDirection::Ascending)?;
+            let count: i64 = self.connection.query_row(
+                &format!("SELECT count(*) FROM temp.nexus_read_index i WHERE {filter}"),
+                rusqlite::params_from_iter(parameters),
+                |row| row.get(0),
+            )?;
+            self.verify_identity()?;
+            Ok(json!({"readID":read_id,"cursor":read.cursor,"table":table,"count":count}))
+        })();
+        self.finish(result)
+    }
+
+    pub fn read_query(&mut self, read_id: u64, table: &str, query: &ReadQuery) -> Result<Value> {
+        let result = (|| {
+            let (read, policy) = self.pinned(read_id, table)?;
+            if !(1..=512).contains(&query.limit) {
+                return Err(Error::InvalidInput);
+            }
+            let (filter, mut parameters) = ordered_filter(
+                table,
+                policy,
+                query.lower.as_ref(),
+                query.upper.as_ref(),
+                query.after_base64.as_deref(),
+                query.direction,
+            )?;
+            let column = order_column(policy);
+            let order = if query.direction == ReadDirection::Ascending {
+                "ASC"
+            } else {
+                "DESC"
+            };
+            let selection = if query.include_values {
+                "r.table_name,r.key_b64,r.sequence,r.initial_sequence,r.initial_payload,r.payload,r.checksum"
+            } else {
+                "i.key_b64"
+            };
+            let join = if query.include_values {
+                " JOIN main.records r ON r.table_name=i.table_name AND r.key_b64=i.key_b64"
+            } else {
+                ""
+            };
+            parameters.push(rusqlite::types::Value::Integer((query.limit + 1) as i64));
+            let sql = format!(
+                "SELECT {selection} FROM temp.nexus_read_index i{join} WHERE {filter} ORDER BY i.{column} {order} LIMIT ?{}",
+                parameters.len()
+            );
+            let mut statement = self.connection.prepare(&sql)?;
+            let mut rows = statement.query(rusqlite::params_from_iter(parameters))?;
+            let mut records: Vec<Value> = Vec::new();
+            let mut size = 0usize;
+            let mut next: Option<String> = None;
+            while let Some(row) = rows.next()? {
+                if records.len() == query.limit {
+                    next = records
+                        .last()
+                        .and_then(|v| v["keyBase64"].as_str())
+                        .map(str::to_owned);
+                    break;
+                }
+                let value = if query.include_values {
+                    let record = StoredRecord::from_row(row)?;
+                    record.validate()?;
+                    if record.payload.is_none() {
+                        return Err(Error::InvalidDatabase);
+                    }
+                    json!({"keyBase64":record.key,"payloadBase64":record.payload})
+                } else {
+                    json!({"keyBase64":row.get::<_, String>(0)?,"payloadBase64":null})
+                };
+                let new_size = size
+                    .checked_add(encode(&value)?.len())
+                    .ok_or(Error::SnapshotTooLarge)?;
+                // The continuation repeats the last raw key, which can itself
+                // occupy over a MiB. Reserve it while choosing the page, rather
+                // than failing an otherwise pageable range after construction.
+                let with_continuation = new_size
+                    .checked_add(encode(&value["keyBase64"])?.len())
+                    .ok_or(Error::SnapshotTooLarge)?;
+                if with_continuation > MAX_CHUNK_BYTES - 16384 {
+                    if records.is_empty() {
+                        return Err(Error::SnapshotTooLarge);
+                    }
+                    next = records
+                        .last()
+                        .and_then(|v| v["keyBase64"].as_str())
+                        .map(str::to_owned);
+                    break;
+                }
+                size = new_size;
+                records.push(value);
+            }
+            let result = json!({"readID":read_id,"cursor":read.cursor,"table":table,
+                "records":records,"nextBase64":next,"includesValues":query.include_values});
+            if encode(&result)?.len() > MAX_CHUNK_BYTES {
+                return Err(Error::SnapshotTooLarge);
+            }
+            self.verify_identity()?;
+            Ok(result)
+        })();
+        self.finish(result)
+    }
+}
+
+fn validate_read_tables(tables: &[ReadTable], manifest: &[String]) -> Result<()> {
+    if tables.is_empty() || tables.len() > manifest.len() {
+        return Err(Error::InvalidInput);
+    }
+    let mut previous: Option<&str> = None;
+    for table in tables {
+        if manifest.binary_search(&table.table).is_err()
+            || previous.is_some_and(|p| p >= table.table.as_str())
+        {
+            return Err(Error::InvalidInput);
+        }
+        previous = Some(&table.table);
+    }
+    Ok(())
+}
+fn order_column(policy: ReadKeyPolicy) -> &'static str {
+    match policy {
+        ReadKeyPolicy::Blob => "key_blob",
+        ReadKeyPolicy::Int64 => "key_int",
+    }
+}
+fn decoded_key(value: &str) -> Result<Vec<u8>> {
+    base64(value, MAX_KEY)?;
+    let mut result = Vec::with_capacity(value.len() / 4 * 3);
+    for part in value.as_bytes().chunks_exact(4) {
+        let a = base64_digit(part[0]).ok_or(Error::InvalidInput)?;
+        let b = base64_digit(part[1]).ok_or(Error::InvalidInput)?;
+        result.push((a << 2) | (b >> 4));
+        if part[2] != b'=' {
+            let c = base64_digit(part[2]).ok_or(Error::InvalidInput)?;
+            result.push((b << 4) | (c >> 2));
+            if part[3] != b'=' {
+                let d = base64_digit(part[3]).ok_or(Error::InvalidInput)?;
+                result.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(result)
+}
+fn ordered_key(value: &str, policy: ReadKeyPolicy) -> Result<rusqlite::types::Value> {
+    let key = decoded_key(value)?;
+    Ok(match policy {
+        ReadKeyPolicy::Blob => rusqlite::types::Value::Blob(key),
+        ReadKeyPolicy::Int64 => rusqlite::types::Value::Integer(i64::from_be_bytes(
+            key.try_into().map_err(|_| Error::InvalidInput)?,
+        )),
+    })
+}
+fn ordered_filter(
+    table: &str,
+    policy: ReadKeyPolicy,
+    lower: Option<&ReadBound>,
+    upper: Option<&ReadBound>,
+    after: Option<&str>,
+    direction: ReadDirection,
+) -> Result<(String, Vec<rusqlite::types::Value>)> {
+    let mut sql = "i.table_name=?1".to_owned();
+    let mut parameters = vec![rusqlite::types::Value::Text(table.to_owned())];
+    let column = order_column(policy);
+    for (bound, lower) in [(lower, true), (upper, false)] {
+        if let Some(bound) = bound {
+            let comparison = match (lower, bound.inclusive) {
+                (true, true) => ">=",
+                (true, false) => ">",
+                (false, true) => "<=",
+                (false, false) => "<",
+            };
+            parameters.push(ordered_key(&bound.key_base64, policy)?);
+            sql.push_str(&format!(" AND i.{column}{comparison}?{}", parameters.len()));
+        }
+    }
+    if let Some(after) = after {
+        parameters.push(ordered_key(after, policy)?);
+        let comparison = if direction == ReadDirection::Ascending {
+            ">"
+        } else {
+            "<"
+        };
+        sql.push_str(&format!(" AND i.{column}{comparison}?{}", parameters.len()));
+    }
+    Ok((sql, parameters))
+}
+fn rebuild_read_index(connection: &Connection, tables: &[ReadTable]) -> Result<()> {
+    connection.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS nexus_read_index (
+        table_name TEXT NOT NULL,key_b64 TEXT NOT NULL,key_blob BLOB,key_int INTEGER,
+        PRIMARY KEY(table_name,key_b64)) STRICT, WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS temp.nexus_read_blob ON nexus_read_index(table_name,key_blob);
+        CREATE INDEX IF NOT EXISTS temp.nexus_read_int ON nexus_read_index(table_name,key_int);
+        DELETE FROM temp.nexus_read_index;",
+    )?;
+    let mut statement = connection.prepare("SELECT table_name,key_b64,sequence,initial_sequence,initial_payload,payload,checksum FROM records WHERE table_name=?1 AND payload IS NOT NULL")?;
+    for table in tables {
+        let mut rows = statement.query([&table.table])?;
+        while let Some(row) = rows.next()? {
+            let record = StoredRecord::from_row(row)?;
+            record.validate()?;
+            update_read_index(connection, &record, table.key_policy)?;
+        }
+    }
+    Ok(())
+}
+fn update_read_index(
+    connection: &Connection,
+    record: &StoredRecord,
+    policy: ReadKeyPolicy,
+) -> Result<()> {
+    if record.payload.is_none() {
+        connection.execute(
+            "DELETE FROM temp.nexus_read_index WHERE table_name=?1 AND key_b64=?2",
+            params![record.table, record.key],
+        )?;
+    } else {
+        let key = ordered_key(&record.key, policy)?;
+        let (blob, integer) = match policy {
+            ReadKeyPolicy::Blob => (key, rusqlite::types::Value::Null),
+            ReadKeyPolicy::Int64 => (rusqlite::types::Value::Null, key),
+        };
+        connection.execute("INSERT INTO temp.nexus_read_index VALUES(?1,?2,?3,?4)
+            ON CONFLICT(table_name,key_b64) DO UPDATE SET key_blob=excluded.key_blob,key_int=excluded.key_int",
+            params![record.table,record.key,blob,integer])?;
+    }
+    Ok(())
+}
+
+fn commit_pending(
+    connection: &Connection,
+    manifest: &Manifest,
+    read_tables: Option<&[ReadTable]>,
+) -> Result<()> {
     let mut statement = connection.prepare(
         "SELECT chunk_index,fingerprint,changes,wire_bytes FROM pending_chunks ORDER BY chunk_index",
     )?;
@@ -888,6 +1365,11 @@ fn commit_pending(connection: &Connection, manifest: &Manifest) -> Result<()> {
                 ],
             )?;
             connection.execute("INSERT INTO records VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(table_name,key_b64) DO UPDATE SET sequence=excluded.sequence,payload=excluded.payload,checksum=excluded.checksum",params![record.table,record.key,record.sequence,record.initial_sequence,record.initial,record.payload,record.checksum()])?;
+            if let Some(table) =
+                read_tables.and_then(|tables| tables.iter().find(|t| t.table == record.table))
+            {
+                update_read_index(connection, &record, table.key_policy)?;
+            }
         }
     }
     drop(rows);
@@ -1657,7 +2139,7 @@ mod audit_tests {
             ],
         )
         .unwrap();
-        commit_pending(&tx, &chunk.manifest).unwrap();
+        commit_pending(&tx, &chunk.manifest, None).unwrap();
         tx.commit().unwrap();
         validate_database(&connection, &context, source, epoch, &tables).unwrap();
         let mut version = read_data_version(&connection).unwrap();

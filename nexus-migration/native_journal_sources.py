@@ -12,6 +12,7 @@ MIRROR = "submodules/TelegramUI/Sources/NexusLiveDraftMirror.swift"
 HISTORY_JOURNAL = "submodules/Postbox/Sources/NexusHistoryJournal.swift"
 HISTORY_TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift"
 HISTORY_MIRROR = "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift"
+HISTORY_AUTHORITY = "submodules/Postbox/Sources/NexusHistoryAuthority.swift"
 HISTORY_SQLITE = "submodules/Postbox/Sources/SqliteValueBox.swift"
 PATCH = "telegram-integration/patches/0001-nexus-telegram-source-integration.patch"
 
@@ -23,12 +24,12 @@ def materialize(root: Path, destination: Path, *, include_mirror: bool = False,
 
 
 def materialize_history(root: Path, destination: Path, *, include_mirror: bool = False,
-                        include_sqlite: bool = False) -> tuple[Path, ...]:
+                        include_sqlite: bool = False, include_authority: bool = False) -> tuple[Path, ...]:
     # Existing native files cannot be reconstructed by applying an add-only
     # patch to an empty tree. The optional method harness requires a real
     # checkout and one hash-checked temporary snapshot, never a repository copy.
     sqlite = _captured_native_source(root, HISTORY_SQLITE) if include_sqlite else None
-    names = (HISTORY_JOURNAL, HISTORY_TRANSPORT) + ((HISTORY_MIRROR,) if include_mirror else ())
+    names = (HISTORY_JOURNAL, HISTORY_TRANSPORT) + ((HISTORY_MIRROR,) if include_mirror else ()) + ((HISTORY_AUTHORITY,) if include_authority else ())
     result = _materialize(root, destination, names)
     if sqlite is not None:
         target = destination / HISTORY_SQLITE
@@ -48,7 +49,8 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     data = source.read_bytes()
     after = source.stat()
     mode = "100755" if before.st_mode & 0o111 else "100644"
-    expected = check_boundary.phase9_approval()["nativeReviewedFiles"][name]["approved"][-1]
+    records = check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"]
+    expected = records[name]["approved"][-1]
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_mode) != (
             after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_mode):
         raise ValueError("Native source changed during capture")
@@ -60,9 +62,10 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
 def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple[Path, ...]:
     if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
         raise ValueError("Source extraction requires a fresh temporary directory")
-    approval = check_boundary.phase9_approval()
+    approval = check_boundary.phase10_approval()
     records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
-               check_boundary.phase8_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
+               check_boundary.phase8_approval()["nativeReviewedFiles"] |
+               check_boundary.phase9_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
     patch_path = root / PATCH
     if (patch_path.is_symlink() or not patch_path.is_file() or
             check_boundary.working_state(patch_path) != approval["reviewedFiles"][PATCH]["approved"][-1]):

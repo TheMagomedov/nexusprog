@@ -1,4 +1,14 @@
-# P10 readiness — pending implementation
+# P10 readiness — historical design proposal from P9
+
+**Current implementation:** see [PHASE10_BOUNDARY.md](PHASE10_BOUNDARY.md).
+The t4/t7 read provider has bounded local-preview qualification in
+[PHASE10_VERIFICATION.md](PHASE10_VERIFICATION.md); this note
+preserves the earlier P9 inspection and its line references. Its proposal to
+avoid complete in-memory snapshots was adapted because existing native accessors
+cannot throw safely inside a mutation. P10 instead prepares a complete verified
+decoded cache before the caller, capped at 128 MiB of key/value bytes and 1,000,000
+rows; that byte cap is not an RSS bound. Atomic live draft/history/outbox enqueue
+and transfer of sender ownership below remain pending, not implemented by P10.
 
 Inspected against P9 working sources on 2026-10-22. This is a proposed next implementation, not a completed cutover. P9 captures committed native transactions in NXH1; native history queries, decoding, views and sending retain their current behavior.
 

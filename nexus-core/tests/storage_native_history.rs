@@ -1,7 +1,7 @@
 use nexus_core::messaging::draft::DraftContext;
 use nexus_core::storage::native_history::{
     Change, Chunk, CommittedCursor, DraftCursor, Error, MAX_CHUNK_BYTES, Manifest,
-    NativeHistoryRepository, RowKey,
+    NativeHistoryRepository, ReadBound, ReadDirection, ReadKeyPolicy, ReadQuery, ReadTable, RowKey,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -303,6 +303,9 @@ fn wrong_before_bytes_never_publish_a_partial_transaction() {
     let mut repo = s.open(None).unwrap();
     let (one, _) = baseline(&mut repo);
     let snapshot = repo.page(&one, None, 512).unwrap();
+    let id = begin_read(&mut repo, &one, draft(9), ReadKeyPolicy::Blob);
+    let ordered_before = all_keys(&mut repo, id, scan_query());
+    repo.read_end(id).unwrap();
     let bad = chunks(
         Some(&one),
         draft(9),
@@ -320,6 +323,13 @@ fn wrong_before_bytes_never_publish_a_partial_transaction() {
     assert!(matches!(apply(&mut repo, &bad[1]), Err(Error::Conflict)));
     assert_eq!(repo.page(&one, None, 512).unwrap(), snapshot);
     assert_eq!(repo.status().unwrap()["pending"]["receivedChunks"], 1);
+    let id = begin_read(&mut repo, &one, draft(9), ReadKeyPolicy::Blob);
+    assert_eq!(all_keys(&mut repo, id, scan_query()), ordered_before);
+    assert_eq!(
+        repo.read_get(id, "t2", "//////////8=").unwrap()["payloadBase64"],
+        "AP+AAg=="
+    );
+    repo.read_end(id).unwrap();
     drop(repo);
     let mut repo = s.open(Some(one.clone())).unwrap();
     assert_eq!(repo.page(&one, None, 512).unwrap(), snapshot);
@@ -589,5 +599,460 @@ fn byte_bounded_pages_use_explicit_continuation_and_keep_every_large_row() {
         for row in page["records"].as_array().unwrap() {
             assert_eq!(row["payloadBase64"].as_str(), Some(payload.as_str()));
         }
+    }
+    let id = begin_read(&mut repo, &head, draft(0), ReadKeyPolicy::Blob);
+    let mut query = scan_query();
+    let first = repo.read_query(id, "t2", &query).unwrap();
+    assert_eq!(first["records"].as_array().unwrap().len(), 2);
+    assert!(first.to_string().len() <= MAX_CHUNK_BYTES);
+    query.after_base64 = first["nextBase64"].as_str().map(str::to_owned);
+    let second = repo.read_query(id, "t2", &query).unwrap();
+    assert_eq!(second["records"].as_array().unwrap().len(), 1);
+    assert!(second["nextBase64"].is_null());
+    query.include_values = false;
+    query.after_base64 = None;
+    let keys = repo.read_query(id, "t2", &query).unwrap();
+    assert_eq!(keys["records"].as_array().unwrap().len(), 3);
+    assert!(keys["records"][0]["payloadBase64"].is_null());
+    repo.read_end(id).unwrap();
+}
+
+fn b64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = String::new();
+    for part in bytes.chunks(3) {
+        result.push(DIGITS[(part[0] >> 2) as usize] as char);
+        result.push(
+            DIGITS[(((part[0] & 3) << 4) | (part.get(1).copied().unwrap_or(0) >> 4)) as usize]
+                as char,
+        );
+        result.push(if part.len() > 1 {
+            DIGITS[(((part[1] & 15) << 2) | (part.get(2).copied().unwrap_or(0) >> 6)) as usize]
+                as char
+        } else {
+            '='
+        });
+        result.push(if part.len() > 2 {
+            DIGITS[(part[2] & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    result
+}
+fn read_tables(policy: ReadKeyPolicy) -> Vec<ReadTable> {
+    vec![ReadTable {
+        table: "t2".into(),
+        key_policy: policy,
+    }]
+}
+fn begin_read(
+    repo: &mut NativeHistoryRepository,
+    head: &CommittedCursor,
+    draft: DraftCursor,
+    policy: ReadKeyPolicy,
+) -> u64 {
+    let value = repo
+        .read_begin(head, Some(&draft), &read_tables(policy))
+        .unwrap();
+    assert_eq!(value["cursor"], json!(head));
+    assert_eq!(value["draftCursor"], json!(draft));
+    assert_eq!(value["storage"], "rust");
+    assert_eq!(value["networkAuthorized"], false);
+    value["readID"].as_u64().unwrap()
+}
+fn scan_query() -> ReadQuery {
+    ReadQuery {
+        lower: None,
+        upper: None,
+        direction: ReadDirection::Ascending,
+        after_base64: None,
+        limit: 512,
+        include_values: true,
+    }
+}
+fn all_keys(repo: &mut NativeHistoryRepository, id: u64, mut query: ReadQuery) -> Vec<String> {
+    let mut result = Vec::new();
+    loop {
+        let page = repo.read_query(id, "t2", &query).unwrap();
+        assert_eq!(page["includesValues"], query.include_values);
+        result.extend(
+            page["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["keyBase64"].as_str().unwrap().to_owned()),
+        );
+        query.after_base64 = page["nextBase64"].as_str().map(str::to_owned);
+        if query.after_base64.is_none() {
+            return result;
+        }
+        assert!(result.len() < 10_000, "Pagination must make progress");
+    }
+}
+fn seed_keys(repo: &mut NativeHistoryRepository, keys: &[Vec<u8>]) -> CommittedCursor {
+    let values = keys
+        .iter()
+        .map(|key| change("t2", &b64(key), None, Some("AP+AAg==")))
+        .collect();
+    let chunks = chunks(None, draft(7), draft(7), vec![values]);
+    cursor(&apply(repo, &chunks[0]).unwrap())
+}
+
+#[test]
+fn pinned_blob_queries_preserve_decoded_order_bounds_empty_payload_and_exact_bytes() {
+    let s = Sandbox::new();
+    let mut repo = s.open(None).unwrap();
+    let mut keys = vec![
+        vec![255],
+        vec![0],
+        vec![],
+        vec![251],
+        vec![128],
+        vec![0, 255],
+        vec![127],
+        vec![0, 0],
+    ];
+    // Composite timestamp/namespace/signed-ID bytes remain opaque BLOBs.
+    for id in [i64::MIN, -1, 0, i64::MAX] {
+        let mut key = 1_000_000_i32.to_be_bytes().to_vec();
+        key.extend_from_slice(&(-1_i32).to_be_bytes());
+        key.extend_from_slice(&id.to_be_bytes());
+        keys.push(key);
+    }
+    let head = seed_keys(&mut repo, &keys);
+    keys.sort();
+    let expected = keys.iter().map(|key| b64(key)).collect::<Vec<_>>();
+    let encoded_order = repo.page(&head, None, 512).unwrap()["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["keyBase64"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_ne!(
+        encoded_order, expected,
+        "Fixture must distinguish base64 and decoded order"
+    );
+    let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+    let mut query = scan_query();
+    query.limit = 2;
+    assert_eq!(all_keys(&mut repo, id, query.clone()), expected);
+    query.direction = ReadDirection::Descending;
+    assert_eq!(
+        all_keys(&mut repo, id, query.clone()),
+        expected.iter().rev().cloned().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        repo.read_count(id, "t2", None, None).unwrap()["count"],
+        keys.len()
+    );
+    assert_eq!(
+        repo.read_get(id, "t2", "/w==").unwrap()["payloadBase64"],
+        "AP+AAg=="
+    );
+    assert_eq!(repo.read_exists(id, "t2", "/w==").unwrap()["exists"], true);
+    assert!(repo.read_get(id, "t2", "AQ==").unwrap()["payloadBase64"].is_null());
+    assert_eq!(repo.read_exists(id, "t2", "AQ==").unwrap()["exists"], false);
+    for low_inclusive in [false, true] {
+        for high_inclusive in [false, true] {
+            query.lower = Some(ReadBound {
+                key_base64: "AA==".into(),
+                inclusive: low_inclusive,
+            });
+            query.upper = Some(ReadBound {
+                key_base64: "+w==".into(),
+                inclusive: high_inclusive,
+            });
+            let expected = keys
+                .iter()
+                .filter(|key| {
+                    (key.as_slice() > [0].as_slice() || (low_inclusive && key.as_slice() == [0]))
+                        && (key.as_slice() < [251].as_slice()
+                            || (high_inclusive && key.as_slice() == [251]))
+                })
+                .map(|key| b64(key))
+                .rev()
+                .collect::<Vec<_>>();
+            assert_eq!(all_keys(&mut repo, id, query.clone()), expected);
+            assert_eq!(
+                repo.read_count(id, "t2", query.lower.as_ref(), query.upper.as_ref())
+                    .unwrap()["count"],
+                expected.len()
+            );
+        }
+    }
+    query.lower = Some(ReadBound {
+        key_base64: "AA==".into(),
+        inclusive: false,
+    });
+    query.upper = query.lower.clone();
+    assert!(all_keys(&mut repo, id, query.clone()).is_empty());
+    query.lower.as_mut().unwrap().key_base64 = "/w==".into();
+    assert_eq!(
+        repo.read_count(id, "t2", query.lower.as_ref(), query.upper.as_ref())
+            .unwrap()["count"],
+        0
+    );
+    assert!(all_keys(&mut repo, id, query).is_empty());
+    repo.read_end(id).unwrap();
+}
+
+#[test]
+fn signed_integer_reads_use_numeric_order_and_scope_policy_changes_are_explicit() {
+    let s = Sandbox::new();
+    let mut repo = s.open(None).unwrap();
+    let numbers = [
+        i64::MIN,
+        -256,
+        -1,
+        0,
+        1,
+        256,
+        9_007_199_254_740_993,
+        i64::MAX,
+    ];
+    let keys = numbers
+        .iter()
+        .map(|n| n.to_be_bytes().to_vec())
+        .collect::<Vec<_>>();
+    let head = seed_keys(&mut repo, &keys);
+    let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Int64);
+    let expected = keys.iter().map(|k| b64(k)).collect::<Vec<_>>();
+    let mut query = scan_query();
+    query.limit = 1;
+    assert_eq!(all_keys(&mut repo, id, query.clone()), expected);
+    query.direction = ReadDirection::Descending;
+    query.lower = Some(ReadBound {
+        key_base64: b64(&(-256_i64).to_be_bytes()),
+        inclusive: true,
+    });
+    query.upper = Some(ReadBound {
+        key_base64: b64(&1_i64.to_be_bytes()),
+        inclusive: false,
+    });
+    assert_eq!(
+        all_keys(&mut repo, id, query.clone()),
+        [-256_i64, -1, 0]
+            .iter()
+            .rev()
+            .map(|n| b64(&n.to_be_bytes()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        repo.read_count(id, "t2", query.lower.as_ref(), query.upper.as_ref())
+            .unwrap()["count"],
+        3
+    );
+    assert!(matches!(
+        repo.read_get(id, "t2", "AA=="),
+        Err(Error::InvalidInput)
+    ));
+    assert_eq!(
+        repo.read_exists(id, "t2", &b64(&i64::MIN.to_be_bytes()))
+            .unwrap()["exists"],
+        true
+    );
+    repo.read_end(id).unwrap();
+    let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+    let mut blobs = keys;
+    blobs.sort();
+    assert_eq!(
+        all_keys(&mut repo, id, scan_query()),
+        blobs.iter().map(|k| b64(k)).collect::<Vec<_>>()
+    );
+    repo.read_end(id).unwrap();
+}
+
+#[test]
+fn pinned_read_tokens_fence_writes_stale_cursors_scopes_and_external_writers() {
+    let s = Sandbox::new();
+    let mut repo = s.open(None).unwrap();
+    let head = seed_keys(&mut repo, &[vec![0], vec![255]]);
+    let scope = read_tables(ReadKeyPolicy::Blob);
+    assert!(matches!(
+        repo.read_begin(&head, None, &scope),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        repo.read_begin(&head, Some(&draft(8)), &scope),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        repo.read_begin(&head, Some(&draft(7)), &[]),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        repo.read_begin(
+            &head,
+            Some(&draft(7)),
+            &[scope[0].clone(), scope[0].clone()]
+        ),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        repo.read_begin(&head, Some(&draft(7)), &read_tables(ReadKeyPolicy::Int64)),
+        Err(Error::InvalidInput)
+    ));
+    let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+    assert!(matches!(
+        repo.read_begin(&head, Some(&draft(7)), &scope),
+        Err(Error::ReadBusy)
+    ));
+    assert!(matches!(repo.reload(), Err(Error::ReadBusy)));
+    assert!(matches!(repo.page(&head, None, 1), Err(Error::ReadBusy)));
+    assert!(matches!(repo.apply_chunk_json(b"{}"), Err(Error::ReadBusy)));
+    assert!(matches!(
+        repo.read_get(id + 1, "t2", "AA=="),
+        Err(Error::ReadClosed)
+    ));
+    assert!(matches!(
+        repo.read_get(id, "t9", "AA=="),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        repo.read_get(id, "t2", "AB=="),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(repo.read_end(id + 1), Err(Error::ReadClosed)));
+    assert_eq!(repo.status().unwrap()["cursor"], json!(head));
+    let external = rusqlite::Connection::open(s.path()).unwrap();
+    external.busy_timeout(std::time::Duration::ZERO).unwrap();
+    assert!(
+        external
+            .execute("UPDATE clock SET sequence=sequence", [])
+            .is_err()
+    );
+    assert_eq!(repo.read_count(id, "t2", None, None).unwrap()["count"], 2);
+    repo.read_end(id).unwrap();
+    assert!(matches!(repo.read_end(id), Err(Error::ReadClosed)));
+    assert!(matches!(
+        repo.read_get(id, "t2", "AA=="),
+        Err(Error::ReadClosed)
+    ));
+    // A real external write forces the full audit and derivable-index rebuild.
+    external
+        .execute("UPDATE clock SET sequence=sequence", [])
+        .unwrap();
+    let next = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+    assert!(next > id);
+    assert_eq!(repo.read_count(next, "t2", None, None).unwrap()["count"], 2);
+    repo.read_end(next).unwrap();
+    external
+        .execute("UPDATE records SET payload='AQ==' WHERE key_b64='AA=='", [])
+        .unwrap();
+    assert!(matches!(
+        repo.read_begin(&head, Some(&draft(7)), &scope),
+        Err(Error::InvalidDatabase)
+    ));
+    assert!(repo.requires_reload());
+}
+
+#[test]
+fn ordered_index_tracks_atomic_rekeys_tombstones_and_reopen_without_persistent_schema_changes() {
+    let s = Sandbox::new();
+    let mut repo = s.open(None).unwrap();
+    let head = seed_keys(&mut repo, &[vec![0], vec![127], vec![255]]);
+    let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+    assert_eq!(
+        all_keys(&mut repo, id, scan_query()),
+        vec!["AA==", "fw==", "/w=="]
+    );
+    repo.read_end(id).unwrap();
+    let changes = chunks(
+        Some(&head),
+        draft(7),
+        draft(8),
+        vec![
+            vec![change("t2", "fw==", Some("AP+AAg=="), None)],
+            vec![
+                change("t2", "gA==", None, Some("")),
+                change("t2", "AA==", Some("AP+AAg=="), Some("AQ==")),
+            ],
+        ],
+    );
+    apply(&mut repo, &changes[0]).unwrap();
+    let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+    assert_eq!(
+        all_keys(&mut repo, id, scan_query()),
+        vec!["AA==", "fw==", "/w=="]
+    );
+    repo.read_end(id).unwrap();
+    let next = cursor(&apply(&mut repo, &changes[1]).unwrap());
+    assert!(matches!(
+        repo.read_begin(&head, Some(&draft(7)), &read_tables(ReadKeyPolicy::Blob)),
+        Err(Error::Conflict)
+    ));
+    let id = begin_read(&mut repo, &next, draft(8), ReadKeyPolicy::Blob);
+    assert_eq!(
+        all_keys(&mut repo, id, scan_query()),
+        vec!["AA==", "gA==", "/w=="]
+    );
+    assert!(repo.read_get(id, "t2", "fw==").unwrap()["payloadBase64"].is_null());
+    assert_eq!(
+        repo.read_get(id, "t2", "gA==").unwrap()["payloadBase64"],
+        ""
+    );
+    assert_eq!(repo.read_exists(id, "t2", "gA==").unwrap()["exists"], true);
+    repo.read_end(id).unwrap();
+    drop(repo);
+    let sql = rusqlite::Connection::open(s.path()).unwrap();
+    assert_eq!(
+        sql.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sql.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name LIKE 'nexus_read_%'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    drop(sql);
+    let mut repo = s.open(Some(next.clone())).unwrap();
+    let id = begin_read(&mut repo, &next, draft(8), ReadKeyPolicy::Blob);
+    assert_eq!(
+        all_keys(&mut repo, id, scan_query()),
+        vec!["AA==", "gA==", "/w=="]
+    );
+    // Dropping an owner with an active pinned read releases the SQLite lock.
+    drop(repo);
+    let mut repo = s.open(Some(next.clone())).unwrap();
+    let id = begin_read(&mut repo, &next, draft(8), ReadKeyPolicy::Blob);
+    repo.read_end(id).unwrap();
+}
+
+#[test]
+fn pinned_reads_fail_on_replaced_storage_and_end_releases_the_original_lock() {
+    for fail_via_read in [false, true] {
+        let s = Sandbox::new();
+        let mut repo = s.open(None).unwrap();
+        let head = seed_keys(&mut repo, &[vec![0]]);
+        let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+        let saved = s.0.join("saved.sqlite");
+        fs::rename(s.path(), &saved).unwrap();
+        fs::write(s.path(), b"foreign replacement").unwrap();
+        if fail_via_read {
+            assert!(repo.read_get(id, "t2", "AA==").is_err());
+            assert!(repo.requires_reload());
+            assert_eq!(repo.read_end(id).unwrap()["ended"], true);
+        } else {
+            assert!(repo.read_end(id).is_err());
+        }
+        assert!(repo.requires_reload());
+        assert_eq!(fs::read(s.path()).unwrap(), b"foreign replacement");
+        let sql = rusqlite::Connection::open(&saved).unwrap();
+        sql.busy_timeout(std::time::Duration::ZERO).unwrap();
+        sql.execute("UPDATE clock SET sequence=sequence", [])
+            .unwrap();
+        drop(sql);
+        fs::remove_file(s.path()).unwrap();
+        fs::rename(saved, s.path()).unwrap();
+        repo.reload().unwrap();
+        let id = begin_read(&mut repo, &head, draft(7), ReadKeyPolicy::Blob);
+        assert_eq!(repo.read_exists(id, "t2", "AA==").unwrap()["exists"], true);
+        repo.read_end(id).unwrap();
     }
 }

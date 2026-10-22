@@ -1,4 +1,4 @@
-"""Materialize only the reviewed journal sources; no native checkout required."""
+"""Materialize current exact own journal sources; no native checkout required."""
 from pathlib import Path
 import hashlib
 import subprocess
@@ -9,20 +9,65 @@ JOURNAL = "submodules/Postbox/Sources/NexusDraftJournal.swift"
 TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveDraftTransport.swift"
 AUTHORITY = "submodules/Postbox/Sources/NexusDraftAuthority.swift"
 MIRROR = "submodules/TelegramUI/Sources/NexusLiveDraftMirror.swift"
+HISTORY_JOURNAL = "submodules/Postbox/Sources/NexusHistoryJournal.swift"
+HISTORY_TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift"
+HISTORY_MIRROR = "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift"
+HISTORY_SQLITE = "submodules/Postbox/Sources/SqliteValueBox.swift"
 PATCH = "telegram-integration/patches/0001-nexus-telegram-source-integration.patch"
 
 
 def materialize(root: Path, destination: Path, *, include_mirror: bool = False,
                 include_authority: bool = False) -> tuple[Path, ...]:
+    names = (JOURNAL, TRANSPORT) + ((MIRROR,) if include_mirror else ()) + ((AUTHORITY,) if include_authority else ())
+    return _materialize(root, destination, names)
+
+
+def materialize_history(root: Path, destination: Path, *, include_mirror: bool = False,
+                        include_sqlite: bool = False) -> tuple[Path, ...]:
+    # Existing native files cannot be reconstructed by applying an add-only
+    # patch to an empty tree. The optional method harness requires a real
+    # checkout and one hash-checked temporary snapshot, never a repository copy.
+    sqlite = _captured_native_source(root, HISTORY_SQLITE) if include_sqlite else None
+    names = (HISTORY_JOURNAL, HISTORY_TRANSPORT) + ((HISTORY_MIRROR,) if include_mirror else ())
+    result = _materialize(root, destination, names)
+    if sqlite is not None:
+        target = destination / HISTORY_SQLITE
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(sqlite[0])
+        target.chmod(0o755 if sqlite[1] == "100755" else 0o644)
+        result += (target,)
+    return result
+
+
+def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
+    native = root / "telegram-ios"
+    source = native / name
+    if not (native / ".git").exists() or source.is_symlink() or not source.is_file():
+        raise ValueError("Optional native method test requires an initialized reviewed checkout")
+    before = source.stat()
+    data = source.read_bytes()
+    after = source.stat()
+    mode = "100755" if before.st_mode & 0o111 else "100644"
+    expected = check_boundary.phase9_approval()["nativeReviewedFiles"][name]["approved"][-1]
+    if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_mode) != (
+            after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_mode):
+        raise ValueError("Native source changed during capture")
+    if {"mode": mode, "sha256": hashlib.sha256(data).hexdigest()} != expected:
+        raise ValueError("Optional native source differs from current exact approval")
+    return data, mode
+
+
+def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple[Path, ...]:
     if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
         raise ValueError("Source extraction requires a fresh temporary directory")
-    approval = check_boundary.phase8_approval()
-    records = check_boundary.phase7_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"]
-    patch = (root / PATCH).read_bytes()
-    digest = hashlib.sha256(patch).hexdigest()
-    if not any(s and s["sha256"] == digest for s in approval["reviewedFiles"][PATCH]["approved"]):
+    approval = check_boundary.phase9_approval()
+    records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
+               check_boundary.phase8_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
+    patch_path = root / PATCH
+    if (patch_path.is_symlink() or not patch_path.is_file() or
+            check_boundary.working_state(patch_path) != approval["reviewedFiles"][PATCH]["approved"][-1]):
         raise ValueError("Native patch is not reviewed")
-    names = (JOURNAL, TRANSPORT) + ((MIRROR,) if include_mirror else ()) + ((AUTHORITY,) if include_authority else ())
+    patch = patch_path.read_bytes()
     command = ["git", "apply", "--whitespace=nowarn", *("--include=" + name for name in names)]
     subprocess.run([*command, "--check"], input=patch, cwd=destination, check=True, capture_output=True)
     subprocess.run(command, input=patch, cwd=destination, check=True, capture_output=True)
@@ -31,9 +76,9 @@ def materialize(root: Path, destination: Path, *, include_mirror: bool = False,
         source = destination / name
         if not source.is_file() or source.is_symlink():
             raise ValueError("Missing reviewed journal source")
-        states = records[name]["approved"]
+        expected = records[name]["approved"][-1]
         state = check_boundary.working_state(source)
-        if state not in states:
+        if state != expected:
             raise ValueError("Extracted native source differs from exact approval")
         native = root / "telegram-ios"
         actual = native / name

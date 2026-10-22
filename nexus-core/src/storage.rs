@@ -26,6 +26,7 @@ pub use crate::limits::MAX_SNAPSHOT_BYTES;
 pub mod document;
 pub mod messaging;
 pub mod messaging_drafts;
+pub mod native_history;
 pub mod native_journal;
 
 fn snapshot_limit(namespace: &str) -> usize {

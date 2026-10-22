@@ -41,9 +41,9 @@ def require(ok, message):
 def load():
     ledger = json.loads((HERE / 'independence-status.json').read_text())
     require(ledger['schemaVersion'] == 1 and ledger['featureCount'] == 239, 'Unexpected ledger version/count')
-    require(ledger['checkpoint'] == '0608bcc40a53b832ed41e48017f3f7e04dee2f4e', 'Unexpected integration checkpoint')
+    require(ledger['checkpoint'] == '9b1b1ba3d57f2aff9d3bb0e65915c40317919246', 'Unexpected integration checkpoint')
     require(ledger['independentApplicationComplete'] is False and ledger['nativeSourceRetirementAllowed'] is False,
-            'P8 cannot claim full independence or authorize native source removal')
+            'P9 cannot claim full independence or authorize native source removal')
     catalogue = {}
     for name, digest in ledger['catalogueSHA256'].items():
         path = HERE / 'catalogue' / name
@@ -107,13 +107,13 @@ def render(ledger):
     counts = Counter(row['migrationStatus'] for row in ledger['features'])
     lines = [
         '# Полная карта независимого переноса Nexus', '',
-        'Срез P8, 22 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
+        'Срез P9: проверенный durable mirror, 22 октября 2026. Эталон интеграции: `' + ledger['checkpoint'] + '`.',
         '**Полный мессенджер ещё не независим; удаление действующего native-исходника не разрешено этим срезом.**', '',
         'Все 239 ID исходного каталога сохранены. Это 239 крупных сценариев, а не доказательство отсутствия',
         'других действий: вложенные меню, ошибки и обнаруженные ветви нужно дописывать в приёмку.',
         'Исходный статус функции отделён от готовности её независимой реализации. Серверные сценарии',
         'остаются отдельной работой; локальная запись не означает доставку, прочтение или работающий звонок.', '',
-        '[Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · '
+        '[Граница P9](PHASE9_BOUNDARY.md) · [Проверки P9](PHASE9_VERIFICATION.md) · [Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · '
         '[Native export](NATIVE_MESSAGING_EXPORT.md) · [Rich draft P5](MESSAGING_DRAFT_CONTRACT.md) · '
         '[Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)', '',
         '| Текущий статус переноса | ID |', '| --- | ---: |',
@@ -127,7 +127,14 @@ def render(ledger):
               'Runtime проверен на обычном текстовом черновике local preview и persistent-значениях;',
               'topic runtime равен нулю, reply/media/IME и все варианты кодеков ещё не квалифицированы.',
               'Проверены два сбоя, отсутствующая база и совместимость P8→P7→P8 на отдельном Simulator.',
-              'Это не sole Rust writer и не шесть полностью перенесённых функций.', '',
+              'Это не sole Rust writer и не шесть полностью перенесённых функций.',
+              'P9 durable mirror проверен на реальных enqueue/delete с перезапуском и сбоях до/после apply.',
+              'Согласованные native/Rust снимки: 488 исходных → 545 сырых записей в 48 таблицах;',
+              'исходные 15 строк t7 и 7 media-файлов сохранены. History reads и sender остаются native.',
+              'Проверенный экран группы P8/P9 сохранил геометрию, кроме часов; весь UI этим не квалифицирован.',
+              'Отсутствующая NXH1 отклонена без создания пустой базы; возврат исходного файла восстановил зеркало.',
+              'Финальная пересборка и повторная проверка черновика с Rust-read probe прошли.',
+              'Ни один feature-status или результат строки не повышен.', '',
               'Следующие обязательные шаги: захват несохранённого editor/IME; собственные codecs/media;',
               'связь реальных history/outbox, resend и draft-clear; оба sender-пути; crash-safe rollback.',
               'Messaging transport, подтверждения и синхронизация требуют отдельного сервера.', '',

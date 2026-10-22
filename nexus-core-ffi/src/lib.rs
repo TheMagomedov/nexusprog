@@ -10,6 +10,7 @@ mod document;
 mod engine;
 mod messaging;
 mod messaging_draft;
+mod native_history;
 mod native_journal;
 #[cfg(test)]
 mod tests;

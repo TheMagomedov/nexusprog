@@ -582049,10 +582049,10 @@ index 0000000000000000000000000000000000000000..041d79dc90fdbdcc8fb49292011fe77d
 +}
 diff --git a/submodules/Postbox/Sources/NexusDraftJournal.swift b/submodules/Postbox/Sources/NexusDraftJournal.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ecc99b8fb22222b327cc4a0ebc332d34b7af63a
+index 0000000000000000000000000000000000000000..f9ec035d42bacdf1cc5195faf023a63170cb18a1
 --- /dev/null
 +++ b/submodules/Postbox/Sources/NexusDraftJournal.swift
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,242 @@
 +import Foundation
 +import CryptoKit
 +
@@ -582227,6 +582227,22 @@ index 0000000000000000000000000000000000000000..1ecc99b8fb22222b327cc4a0ebc332d3
 +            acknowledgedFingerprint: value.acknowledgedFingerprint)
 +    }
 +
++    /// Exact current witness, including a latest event not yet acknowledged.
++    func historyCursor() throws -> (sourceID: String, lastSequence: Int64, lastEventID: String?, lastFingerprint: String?) {
++        let m = try metadata()
++        if m.lastSequence == m.acknowledgedSequence {
++            return (sourceID: m.sourceID, lastSequence: m.lastSequence,
++                lastEventID: m.acknowledgedEventID, lastFingerprint: m.acknowledgedFingerprint)
++        }
++        guard let data = valueBox.get(table, key: key(m.lastSequence))?.makeData(),
++              let event = try? JSONDecoder().decode(NexusDraftJournalEvent.self, from: data),
++              event.sequence == m.lastSequence, event.eventID == "\(m.sourceID):\(m.lastSequence)" else {
++            throw NexusDraftJournalError.invalidCursor
++        }
++        return (sourceID: m.sourceID, lastSequence: m.lastSequence,
++            lastEventID: event.eventID, lastFingerprint: event.fingerprint(sourceID: m.sourceID))
++    }
++
 +    func batch() throws -> NexusDraftJournalBatch {
 +        let metadata = try self.metadata()
 +        var events: [NexusDraftJournalEvent] = []
@@ -582277,6 +582293,452 @@ index 0000000000000000000000000000000000000000..1ecc99b8fb22222b327cc4a0ebc332d3
 +        metadata.acknowledgedEventID = eventID
 +        metadata.acknowledgedFingerprint = fingerprint
 +        try store(metadata)
++    }
++}
+diff --git a/submodules/Postbox/Sources/NexusHistoryJournal.swift b/submodules/Postbox/Sources/NexusHistoryJournal.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e9041a99d696686cf4504f78ed7d17e707d121b
+--- /dev/null
++++ b/submodules/Postbox/Sources/NexusHistoryJournal.swift
+@@ -0,0 +1,440 @@
++import Foundation
++import CryptoKit
++
++/// NXH1 records committed native history/unsent transactions. It never reads
++/// messages for the UI, acknowledges network sends, or replaces native rows.
++public enum NexusHistoryJournalError: Error {
++    case unavailable, invalidMetadata, invalidCursor, invalidAcknowledgement
++    case captureFailed, limitExceeded, invalidSource, sourceChanged
++}
++
++public struct NexusHistoryDraftCursor: Codable, Equatable {
++    public let sourceID: String
++    public let lastSequence: Int64
++    public let lastEventID: String?
++    public let lastFingerprint: String?
++
++    private enum CodingKeys: String, CodingKey { case sourceID, lastSequence, lastEventID, lastFingerprint }
++    public func encode(to encoder: Encoder) throws {
++        var values = encoder.container(keyedBy: CodingKeys.self)
++        try values.encode(sourceID, forKey: .sourceID)
++        try values.encode(lastSequence, forKey: .lastSequence)
++        try values.encode(lastEventID, forKey: .lastEventID)
++        try values.encode(lastFingerprint, forKey: .lastFingerprint)
++    }
++    init(sourceID: String, lastSequence: Int64, lastEventID: String?, lastFingerprint: String?) {
++        self.sourceID = sourceID
++        self.lastSequence = lastSequence
++        self.lastEventID = lastEventID
++        self.lastFingerprint = lastFingerprint
++    }
++    init(native: (sourceID: String, lastSequence: Int64, lastEventID: String?, lastFingerprint: String?)) {
++        self.init(sourceID: native.sourceID, lastSequence: native.lastSequence,
++                  lastEventID: native.lastEventID, lastFingerprint: native.lastFingerprint)
++    }
++    var fields: [String?] { [sourceID, String(lastSequence), lastEventID, lastFingerprint] }
++}
++
++public struct NexusHistoryJournalInfo: Codable {
++    public let sourceID: String
++    public let sourceEpoch: String
++    public let tables: [String]
++    public let lastSequence: Int64
++    public let lastTransactionID: String?
++    public let lastFingerprint: String?
++    public let acknowledgedSequence: Int64
++    public let acknowledgedTransactionID: String?
++    public let acknowledgedFingerprint: String?
++}
++
++public struct NexusHistorySourceSnapshot: Codable {
++    public let sourceID: String
++    public let sourceEpoch: String
++    public let lastSequence: Int64
++    public let lastTransactionID: String?
++    public let lastFingerprint: String?
++    public let tables: [String]
++    public let liveRowCount: Int64
++    public let snapshotFingerprint: String
++}
++
++struct NexusHistoryChange: Codable, Equatable {
++    let table: String
++    let keyBase64: String
++    let beforeBase64: String?
++    let afterBase64: String?
++    private enum CodingKeys: String, CodingKey { case table, keyBase64, beforeBase64, afterBase64 }
++    func encode(to encoder: Encoder) throws {
++        var values = encoder.container(keyedBy: CodingKeys.self)
++        try values.encode(table, forKey: .table)
++        try values.encode(keyBase64, forKey: .keyBase64)
++        try values.encode(beforeBase64, forKey: .beforeBase64)
++        try values.encode(afterBase64, forKey: .afterBase64)
++    }
++    var fields: [String?] { [table, keyBase64, beforeBase64, afterBase64] }
++}
++
++struct NexusHistoryManifest: Codable {
++    let sourceID: String
++    let sourceEpoch: String
++    let sequence: Int64
++    let transactionID: String
++    let kind: String
++    let previousSequence: Int64
++    let previousTransactionID: String?
++    let previousFingerprint: String?
++    let tables: [String]
++    let draftBefore: NexusHistoryDraftCursor
++    let draftAfter: NexusHistoryDraftCursor
++    let chunkFingerprints: [String]
++
++    var fingerprint: String {
++        var fields: [String?] = ["NXH1.transaction.v1", sourceID, sourceEpoch, String(sequence), transactionID,
++            kind, String(previousSequence), previousTransactionID, previousFingerprint, String(tables.count)]
++        fields += tables.map(Optional.some)
++        fields += draftBefore.fields + draftAfter.fields
++        fields += [String(chunkFingerprints.count)] + chunkFingerprints.map(Optional.some)
++        return NexusHistoryCodec.hash(fields)
++    }
++}
++
++struct NexusHistoryChunk: Encodable {
++    let manifest: NexusHistoryManifest
++    let index: Int
++    let changes: [NexusHistoryChange]
++    private enum CodingKeys: String, CodingKey {
++        case sourceID, sourceEpoch, sequence, transactionID, kind, previousSequence, previousTransactionID, previousFingerprint
++        case tables, draftBefore, draftAfter, chunkIndex, chunkCount, transactionFingerprint, chunkFingerprint, changes
++    }
++    func encode(to encoder: Encoder) throws {
++        var values = encoder.container(keyedBy: CodingKeys.self)
++        try values.encode(manifest.sourceID, forKey: .sourceID)
++        try values.encode(manifest.sourceEpoch, forKey: .sourceEpoch)
++        try values.encode(manifest.sequence, forKey: .sequence)
++        try values.encode(manifest.transactionID, forKey: .transactionID)
++        try values.encode(manifest.kind, forKey: .kind)
++        try values.encode(manifest.previousSequence, forKey: .previousSequence)
++        try values.encode(manifest.previousTransactionID, forKey: .previousTransactionID)
++        try values.encode(manifest.previousFingerprint, forKey: .previousFingerprint)
++        try values.encode(manifest.tables, forKey: .tables)
++        try values.encode(manifest.draftBefore, forKey: .draftBefore)
++        try values.encode(manifest.draftAfter, forKey: .draftAfter)
++        try values.encode(index, forKey: .chunkIndex)
++        try values.encode(manifest.chunkFingerprints.count, forKey: .chunkCount)
++        try values.encode(manifest.fingerprint, forKey: .transactionFingerprint)
++        try values.encode(manifest.chunkFingerprints[index], forKey: .chunkFingerprint)
++        try values.encode(changes, forKey: .changes)
++    }
++}
++
++enum NexusHistoryCodec {
++    static let tableIDs: Set<Int32> = [2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 18, 20,
++        28, 29, 30, 31, 32, 33, 34, 39, 44, 45, 46, 47, 49, 52, 55, 56, 58, 59, 62, 63, 64,
++        71, 72, 73, 75, 76, 77, 81, 82, 83, 84, 85]
++    static let tables: [String] = (tableIDs.map { "t\($0)" } + ["ft41"]).sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
++    static let maximumKey = 1 * 1024 * 1024
++    static let maximumValue = 8 * 1024 * 1024
++    static let maximumChunk = 32 * 1024 * 1024
++    static let maximumTransaction: Int64 = 4 * 1024 * 1024 * 1024
++    static let maximumChunks = 65536
++    static func encoder() -> JSONEncoder {
++        let encoder = JSONEncoder()
++        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
++        return encoder
++    }
++    static func hash(_ fields: [String?]) -> String {
++        var hash = SHA256()
++        for field in fields {
++            if let field {
++                let bytes = Data(field.utf8)
++                hash.update(data: Data("\(bytes.count):".utf8))
++                hash.update(data: bytes)
++            } else { hash.update(data: Data("-1:".utf8)) }
++        }
++        return hash.finalize().map { String(format: "%02x", $0) }.joined()
++    }
++    static func chunkFingerprint(sourceID: String, epoch: String, sequence: Int64, index: Int, changes: [NexusHistoryChange]) -> String {
++        var fields: [String?] = ["NXH1.chunk.v1", sourceID, epoch, String(sequence), "\(epoch):\(sequence)", String(index), String(changes.count)]
++        for change in changes { fields += change.fields }
++        return hash(fields)
++    }
++    static func change(table: String, key: Data, before: Data?, after: Data?) throws -> NexusHistoryChange {
++        guard tables.contains(table), !key.isEmpty else { throw NexusHistoryJournalError.invalidSource }
++        guard key.count <= maximumKey, (before?.count ?? 0) <= maximumValue, (after?.count ?? 0) <= maximumValue else {
++            throw NexusHistoryJournalError.limitExceeded
++        }
++        return NexusHistoryChange(table: table, keyBase64: key.base64EncodedString(), beforeBase64: before?.base64EncodedString(), afterBase64: after?.base64EncodedString())
++    }
++}
++
++/// A transaction-local spool lives in the native database, not an unbounded
++/// in-memory dictionary. Sealing, source mutations and the NXJ1 witness commit
++/// together. Chunks remain pending until a verified complete Rust ACK.
++final class NexusHistoryJournalTable: Table {
++    typealias Scan = (String, (Data, Data) throws -> Void) throws -> Void
++    typealias Read = (String, Data) throws -> Data?
++    private struct Metadata: Codable {
++        let version: Int
++        let sourceID: String
++        let sourceEpoch: String
++        let tables: [String]
++        var lastSequence: Int64
++        var lastTransactionID: String?
++        var lastFingerprint: String?
++        var acknowledgedSequence: Int64
++        var acknowledgedTransactionID: String?
++        var acknowledgedFingerprint: String?
++        var nativeVersion: Int64
++    }
++    private var draftBefore: NexusHistoryDraftCursor?
++    private(set) var capturing = false
++    private var touched = false
++
++    static func tableSpec() -> ValueBoxTable {
++        ValueBoxTable(id: 0x4e584831, keyType: .binary, compactValuesOnCreation: false)
++    }
++    private func key(_ prefix: UInt8, sequence: Int64? = nil, index: Int? = nil) -> ValueBoxKey {
++        let key = ValueBoxKey(length: 1 + (sequence == nil ? 0 : 8) + (index == nil ? 0 : 4))
++        key.setUInt8(0, value: prefix)
++        if let sequence { key.setInt64(1, value: sequence) }
++        if let index { key.setInt32(9, value: Int32(index)) }
++        return key
++    }
++    private func spoolKey(table: String, key: Data, prefix: UInt8 = 4) -> ValueBoxKey {
++        let data = Data([prefix]) + Data(table.utf8) + Data([0]) + Data(key.base64EncodedString().utf8)
++        let result = ValueBoxKey(length: data.count)
++        data.withUnsafeBytes { if let base = $0.baseAddress { memcpy(result.memory, base, data.count) } }
++        return result
++    }
++    var isEnabled: Bool { valueBox.exists(table, key: key(0)) }
++    var protectsSource: Bool { isEnabled || valueBox.exists(table, key: key(1)) }
++    func markCaptureFailure() {
++        capturing = false
++        valueBox.set(table, key: key(1), value: ReadBuffer(data: Data("capture_failed".utf8)))
++    }
++    private func metadata() throws -> Metadata {
++        guard !valueBox.exists(table, key: key(1)) else { throw NexusHistoryJournalError.captureFailed }
++        guard let data = valueBox.get(table, key: key(0))?.makeData(),
++              let result = try? JSONDecoder().decode(Metadata.self, from: data),
++              result.version == 1, UUID(uuidString: result.sourceID) != nil, UUID(uuidString: result.sourceEpoch) != nil,
++              result.tables == NexusHistoryCodec.tables, result.lastSequence >= 1,
++              result.lastTransactionID == "\(result.sourceEpoch):\(result.lastSequence)",
++              result.lastFingerprint?.count == 64, result.acknowledgedSequence >= 0,
++              result.acknowledgedSequence <= result.lastSequence,
++              (result.acknowledgedSequence == 0) == (result.acknowledgedTransactionID == nil),
++              (result.acknowledgedSequence == 0) == (result.acknowledgedFingerprint == nil) else {
++            throw NexusHistoryJournalError.invalidMetadata
++        }
++        return result
++    }
++    private func store<T: Encodable>(_ value: T, at key: ValueBoxKey) throws {
++        valueBox.set(table, key: key, value: ReadBuffer(data: try NexusHistoryCodec.encoder().encode(value)))
++    }
++    func info() throws -> NexusHistoryJournalInfo {
++        let m = try metadata()
++        return NexusHistoryJournalInfo(sourceID: m.sourceID, sourceEpoch: m.sourceEpoch, tables: m.tables,
++            lastSequence: m.lastSequence, lastTransactionID: m.lastTransactionID, lastFingerprint: m.lastFingerprint,
++            acknowledgedSequence: m.acknowledgedSequence, acknowledgedTransactionID: m.acknowledgedTransactionID,
++            acknowledgedFingerprint: m.acknowledgedFingerprint)
++    }
++    func beginCapture(draft: NexusHistoryDraftCursor, nativeVersion: Int64) throws {
++        guard isEnabled else { return }
++        let m = try metadata()
++        guard m.nativeVersion == nativeVersion else { throw NexusHistoryJournalError.sourceChanged }
++        guard valueBox.count(table, start: key(4), end: key(5)) == 0 else { throw NexusHistoryJournalError.captureFailed }
++        draftBefore = draft
++        touched = false
++        capturing = true
++    }
++    func capture(table source: String, key rawKey: Data, before: Data?) {
++        guard capturing else { return }
++        do {
++            let spoolKey = self.spoolKey(table: source, key: rawKey)
++            if !valueBox.exists(table, key: spoolKey) {
++                let change = try NexusHistoryCodec.change(table: source, key: rawKey, before: before, after: nil)
++                try store(change, at: spoolKey)
++                touched = true
++            }
++        } catch { markCaptureFailure() }
++    }
++    func start(draft: NexusHistoryDraftCursor, nativeVersion: Int64, scan: Scan) throws -> NexusHistoryJournalInfo {
++        if isEnabled { return try info() }
++        guard valueBox.count(table) == 0 else { throw NexusHistoryJournalError.invalidMetadata }
++        let source = UUID().uuidString.lowercased(), epoch = UUID().uuidString.lowercased()
++        var m = Metadata(version: 1, sourceID: source, sourceEpoch: epoch, tables: NexusHistoryCodec.tables,
++            lastSequence: 0, lastTransactionID: nil, lastFingerprint: nil, acknowledgedSequence: 0,
++            acknowledgedTransactionID: nil, acknowledgedFingerprint: nil, nativeVersion: nativeVersion)
++        do {
++            let manifest = try seal(metadata: m, kind: "baseline", before: draft, after: draft) { emit in
++                for source in NexusHistoryCodec.tables {
++                    try scan(source) { key, value in
++                        try emit(NexusHistoryCodec.change(table: source, key: key, before: nil, after: value))
++                    }
++                }
++            }
++            m.lastSequence = manifest.sequence
++            m.lastTransactionID = manifest.transactionID
++            m.lastFingerprint = manifest.fingerprint
++            try store(m, at: key(0))
++            // Capture any subsequent writes in this same transaction too.
++            draftBefore = draft
++            capturing = true
++            touched = false
++            return try info()
++        } catch { markCaptureFailure(); throw error }
++    }
++    func finishCapture(draft: NexusHistoryDraftCursor, nativeVersion: Int64, read: Read) throws {
++        guard isEnabled else { return }
++        capturing = false
++        var m = try metadata()
++        guard let before = draftBefore else { throw NexusHistoryJournalError.captureFailed }
++        defer { draftBefore = nil; touched = false }
++        // Read-only polling/UI transactions must not rewrite identical WAL data.
++        if !touched && before == draft && m.nativeVersion == nativeVersion { return }
++        if touched || before != draft {
++            let manifest = try seal(metadata: m, kind: "delta", before: before, after: draft) { emit in
++                var failure: Error?
++                valueBox.range(table, start: key(4), end: key(5), values: { _, value in
++                    do {
++                        let item = try JSONDecoder().decode(NexusHistoryChange.self, from: value.makeData())
++                        guard let rawKey = Data(base64Encoded: item.keyBase64), rawKey.base64EncodedString() == item.keyBase64 else {
++                            throw NexusHistoryJournalError.invalidMetadata
++                        }
++                        let original: Data?
++                        if let encoded = item.beforeBase64 {
++                            guard let decoded = Data(base64Encoded: encoded), decoded.base64EncodedString() == encoded else {
++                                throw NexusHistoryJournalError.invalidMetadata
++                            }
++                            original = decoded
++                        } else { original = nil }
++                        let after = try read(item.table, rawKey)
++                        let final = try NexusHistoryCodec.change(table: item.table, key: rawKey, before: original, after: after)
++                        if final.beforeBase64 != final.afterBase64 { try emit(final) }
++                        return true
++                    } catch { failure = error; return false }
++                }, limit: 0)
++                if let failure { throw failure }
++            }
++            m.lastSequence = manifest.sequence
++            m.lastTransactionID = manifest.transactionID
++            m.lastFingerprint = manifest.fingerprint
++            // No pending evidence is removed before the complete manifest exists.
++            valueBox.removeRange(table, start: key(4), end: key(5))
++        }
++        m.nativeVersion = nativeVersion
++        try store(m, at: key(0))
++    }
++    private func seal(metadata m: Metadata, kind: String, before: NexusHistoryDraftCursor, after: NexusHistoryDraftCursor,
++                      produce: (@escaping (NexusHistoryChange) throws -> Void) throws -> Void) throws -> NexusHistoryManifest {
++        guard m.lastSequence < Int64.max else { throw NexusHistoryJournalError.limitExceeded }
++        let sequence = m.lastSequence + 1
++        var changes: [NexusHistoryChange] = [], fingerprints: [String] = []
++        var bytes = 0, transactionBytes: Int64 = 0
++        func flush() throws {
++            guard fingerprints.count < NexusHistoryCodec.maximumChunks else { throw NexusHistoryJournalError.limitExceeded }
++            let data = try NexusHistoryCodec.encoder().encode(changes)
++            guard data.count + 8192 <= NexusHistoryCodec.maximumChunk else { throw NexusHistoryJournalError.limitExceeded }
++            transactionBytes += Int64(data.count + 8192)
++            guard transactionBytes <= NexusHistoryCodec.maximumTransaction else { throw NexusHistoryJournalError.limitExceeded }
++            let index = fingerprints.count
++            fingerprints.append(NexusHistoryCodec.chunkFingerprint(sourceID: m.sourceID, epoch: m.sourceEpoch, sequence: sequence, index: index, changes: changes))
++            valueBox.set(table, key: key(3, sequence: sequence, index: index), value: ReadBuffer(data: data))
++            changes.removeAll(keepingCapacity: true)
++            bytes = 0
++        }
++        try produce { change in
++            let size = try NexusHistoryCodec.encoder().encode(change).count
++            if !changes.isEmpty && (bytes + size > 1024 * 1024 || changes.count >= 256) { try flush() }
++            changes.append(change)
++            bytes += size + 1
++        }
++        if !changes.isEmpty || fingerprints.isEmpty { try flush() }
++        let manifest = NexusHistoryManifest(sourceID: m.sourceID, sourceEpoch: m.sourceEpoch, sequence: sequence,
++            transactionID: "\(m.sourceEpoch):\(sequence)", kind: kind, previousSequence: m.lastSequence,
++            previousTransactionID: m.lastTransactionID, previousFingerprint: m.lastFingerprint, tables: m.tables,
++            draftBefore: before, draftAfter: after, chunkFingerprints: fingerprints)
++        try store(manifest, at: key(2, sequence: sequence))
++        return manifest
++    }
++    func chunk(sequence: Int64, chunkIndex: Int) throws -> Data {
++        let m = try metadata()
++        guard sequence > m.acknowledgedSequence, sequence <= m.lastSequence,
++              let data = valueBox.get(table, key: key(2, sequence: sequence))?.makeData(),
++              let manifest = try? JSONDecoder().decode(NexusHistoryManifest.self, from: data),
++              chunkIndex >= 0, chunkIndex < manifest.chunkFingerprints.count,
++              let body = valueBox.get(table, key: key(3, sequence: sequence, index: chunkIndex))?.makeData() else {
++            throw NexusHistoryJournalError.invalidCursor
++        }
++        let changes = try JSONDecoder().decode([NexusHistoryChange].self, from: body)
++        guard manifest.sourceID == m.sourceID, manifest.sourceEpoch == m.sourceEpoch, manifest.sequence == sequence,
++              NexusHistoryCodec.chunkFingerprint(sourceID: m.sourceID, epoch: m.sourceEpoch, sequence: sequence,
++                  index: chunkIndex, changes: changes) == manifest.chunkFingerprints[chunkIndex] else { throw NexusHistoryJournalError.invalidMetadata }
++        let result = try NexusHistoryCodec.encoder().encode(NexusHistoryChunk(manifest: manifest, index: chunkIndex, changes: changes))
++        guard result.count <= NexusHistoryCodec.maximumChunk else { throw NexusHistoryJournalError.limitExceeded }
++        return result
++    }
++    /// Diagnostic only: call in a dedicated native read transaction. The
++    /// temporary ordering spool makes Rust's base64-key ordering independent of
++    /// SQLite INTEGER/BLOB key ordering without retaining the account in RAM.
++    func sourceSnapshot(scan: Scan) throws -> NexusHistorySourceSnapshot {
++        guard !touched else { throw NexusHistoryJournalError.invalidCursor }
++        let m = try metadata()
++        guard valueBox.count(table, start: key(6), end: key(7)) == 0 else { throw NexusHistoryJournalError.captureFailed }
++        defer { valueBox.removeRange(table, start: key(6), end: key(7)) }
++        var count: Int64 = 0, bytes: Int64 = 0
++        for source in m.tables {
++            try scan(source) { rawKey, value in
++                let item = try NexusHistoryCodec.change(table: source, key: rawKey, before: nil, after: value)
++                let data = try NexusHistoryCodec.encoder().encode(item)
++                bytes += Int64(data.count)
++                guard bytes <= NexusHistoryCodec.maximumTransaction else { throw NexusHistoryJournalError.limitExceeded }
++                valueBox.set(table, key: spoolKey(table: source, key: rawKey, prefix: 6), value: ReadBuffer(data: data))
++                count += 1
++            }
++        }
++        var hash = SHA256()
++        func append(_ field: String?) {
++            if let field {
++                let data = Data(field.utf8)
++                hash.update(data: Data("\(data.count):".utf8))
++                hash.update(data: data)
++            } else { hash.update(data: Data("-1:".utf8)) }
++        }
++        for field in ["NXH1.snapshot.v1", m.sourceID, m.sourceEpoch, String(m.lastSequence), m.lastTransactionID, m.lastFingerprint, String(m.tables.count)] { append(field) }
++        for source in m.tables { append(source) }
++        append(String(count))
++        var failure: Error?
++        valueBox.range(table, start: key(6), end: key(7), values: { _, value in
++            do {
++                let row = try JSONDecoder().decode(NexusHistoryChange.self, from: value.makeData())
++                guard row.beforeBase64 == nil, row.afterBase64 != nil else { throw NexusHistoryJournalError.invalidMetadata }
++                append(row.table); append(row.keyBase64); append(row.afterBase64)
++                return true
++            } catch { failure = error; return false }
++        }, limit: 0)
++        if let failure { throw failure }
++        let fingerprint = hash.finalize().map { String(format: "%02x", $0) }.joined()
++        return NexusHistorySourceSnapshot(sourceID: m.sourceID, sourceEpoch: m.sourceEpoch, lastSequence: m.lastSequence,
++            lastTransactionID: m.lastTransactionID, lastFingerprint: m.lastFingerprint, tables: m.tables,
++            liveRowCount: count, snapshotFingerprint: fingerprint)
++    }
++
++    func acknowledge(sourceID: String, sourceEpoch: String, sequence: Int64, transactionID: String, fingerprint: String) throws {
++        var m = try metadata()
++        guard sourceID == m.sourceID, sourceEpoch == m.sourceEpoch else { throw NexusHistoryJournalError.invalidAcknowledgement }
++        if sequence == m.acknowledgedSequence {
++            guard transactionID == m.acknowledgedTransactionID, fingerprint == m.acknowledgedFingerprint else { throw NexusHistoryJournalError.invalidAcknowledgement }
++            return
++        }
++        guard sequence == m.acknowledgedSequence + 1, sequence <= m.lastSequence,
++              let data = valueBox.get(table, key: key(2, sequence: sequence))?.makeData(),
++              let manifest = try? JSONDecoder().decode(NexusHistoryManifest.self, from: data),
++              manifest.transactionID == transactionID, manifest.fingerprint == fingerprint else { throw NexusHistoryJournalError.invalidAcknowledgement }
++        m.acknowledgedSequence = sequence
++        m.acknowledgedTransactionID = transactionID
++        m.acknowledgedFingerprint = fingerprint
++        try store(m, at: key(0))
++        for index in manifest.chunkFingerprints.indices { valueBox.remove(table, key: key(3, sequence: sequence, index: index), secure: false) }
++        valueBox.remove(table, key: key(2, sequence: sequence), secure: false)
 +    }
 +}
 diff --git a/submodules/Postbox/Sources/NexusMessagingSnapshot.swift b/submodules/Postbox/Sources/NexusMessagingSnapshot.swift
@@ -582424,10 +582886,10 @@ index 12f7818461be7ee78129e549dada25430186cddd..b8d57357df72a42e4ae07d9ef64d3326
          }
          return updated
 diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
-index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af3e65f228 100644
+index 88bce4189eff31f723e994bc3f216b39a9e19d45..cae7d8c12190deebbca8efc4e2dccbc74a67724a 100644
 --- a/submodules/Postbox/Sources/Postbox.swift
 +++ b/submodules/Postbox/Sources/Postbox.swift
-@@ -30,6 +30,90 @@ public final class Transaction {
+@@ -30,6 +30,120 @@ public final class Transaction {
          self.queue = queue
          self.postbox = postbox
      }
@@ -582437,6 +582899,36 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
 +    public func nexusStartDraftJournal(composerPreferencePrefix: Int32) throws -> NexusDraftJournalInfo {
 +        guard !self.disposed, let postbox = self.postbox else { throw NexusDraftJournalError.unavailable }
 +        return try postbox.nexusStartDraftJournal(prefix: composerPreferencePrefix)
++    }
++
++    public func nexusStartHistoryJournal() throws -> NexusHistoryJournalInfo {
++        guard !self.disposed, let postbox = self.postbox else { throw NexusHistoryJournalError.unavailable }
++        return try postbox.nexusStartHistoryJournal()
++    }
++
++    public func nexusHistoryJournalInfo() throws -> NexusHistoryJournalInfo {
++        guard !self.disposed, let postbox = self.postbox else { throw NexusHistoryJournalError.unavailable }
++        return try postbox.nexusHistoryJournal.info()
++    }
++
++    /// Use a dedicated transaction: exact raw committed source parity only.
++    public func nexusHistorySourceSnapshot() throws -> NexusHistorySourceSnapshot {
++        guard !self.disposed, let postbox = self.postbox, let sqlite = postbox.valueBox as? SqliteValueBox else {
++            throw NexusHistoryJournalError.unavailable
++        }
++        return try postbox.nexusHistoryJournal.sourceSnapshot(scan: sqlite.nexusHistoryScan)
++    }
++
++    public func nexusHistoryJournalChunk(sequence: Int64, chunkIndex: Int) throws -> Data {
++        guard !self.disposed, let postbox = self.postbox else { throw NexusHistoryJournalError.unavailable }
++        return try postbox.nexusHistoryJournal.chunk(sequence: sequence, chunkIndex: chunkIndex)
++    }
++
++    public func nexusAcknowledgeHistoryJournal(sourceID: String, sourceEpoch: String, sequence: Int64,
++                                               transactionID: String, fingerprint: String) throws {
++        guard !self.disposed, let postbox = self.postbox else { throw NexusHistoryJournalError.unavailable }
++        try postbox.nexusHistoryJournal.acknowledge(sourceID: sourceID, sourceEpoch: sourceEpoch,
++            sequence: sequence, transactionID: transactionID, fingerprint: fingerprint)
 +    }
 +
 +    public func nexusDraftJournalInfo() throws -> NexusDraftJournalInfo {
@@ -582518,11 +583010,28 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
      
      public func keychainEntryForKey(_ key: String) -> Data? {
          assert(self.queue.isCurrent())
-@@ -1592,6 +1676,14 @@ final class PostboxImpl {
+@@ -1504,6 +1618,15 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration,
+                 
+                 let userVersion: Int32? = metadataTable.userVersion()
+                 let currentUserVersion: Int32 = 25
++                // An unsupported schema must not destroy a pending NXH1
++                // source or loop reopening a database whose drop was refused.
++                let protectedHistory = NexusHistoryJournalTable(valueBox: valueBox,
++                    table: NexusHistoryJournalTable.tableSpec(), useCaches: false).protectsSource
++                if protectedHistory && userVersion != currentUserVersion {
++                    postboxLog("Nexus history source requires an explicitly qualified schema migration")
++                    subscriber.putNext(.error)
++                    return
++                }
+ 
+                 postboxLog("openPostbox, current userVersion: \(String(describing: userVersion ?? nil))")
+                 
+@@ -1592,6 +1715,15 @@ final class PostboxImpl {
      public let seedConfiguration: SeedConfiguration
      private let basePath: String
      let valueBox: SqliteValueBox
 +    let nexusDraftJournal: NexusDraftJournalTable
++    let nexusHistoryJournal: NexusHistoryJournalTable
 +    let nexusDraftJournalPipe = ValuePipe<Void>()
 +    private var nexusDraftBefore: [NexusDraftJournalKey: Data?] = [:]
 +    private var nexusDraftDidAppend = false
@@ -582533,15 +583042,33 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
      private let tempDir: TempBoxDirectory?
      
      private let ipcNotificationsDisposable = MetaDisposable()
-@@ -1875,6 +1967,7 @@ final class PostboxImpl {
+@@ -1875,6 +2007,8 @@ final class PostboxImpl {
          self.tempDir = tempDir
  
          self.valueBox = valueBox
 +        self.nexusDraftJournal = NexusDraftJournalTable(valueBox: valueBox, table: NexusDraftJournalTable.tableSpec(), useCaches: false)
++        self.nexusHistoryJournal = NexusHistoryJournalTable(valueBox: valueBox, table: NexusHistoryJournalTable.tableSpec(), useCaches: false)
          
          self.isInTransaction = isInTransaction
          
-@@ -2717,7 +2810,13 @@ final class PostboxImpl {
+@@ -2050,6 +2184,16 @@ final class PostboxImpl {
+             })
+         )
+         
++        // All processes reopening an enabled source capture subsequent writes.
++        // Weak references avoid valueBox -> journal -> valueBox ownership cycles.
++        if let sqlite = valueBox as? SqliteValueBox {
++            sqlite.nexusHistoryMutationObserver = { [weak journal = self.nexusHistoryJournal] source, key, before in
++                journal?.capture(table: source, key: key, before: before)
++            }
++            sqlite.nexusHistoryMutationFailure = { [weak journal = self.nexusHistoryJournal] in journal?.markCaptureFailure() }
++            sqlite.nexusHistoryProtectsSource = { [weak journal = self.nexusHistoryJournal] in journal?.protectsSource == true }
++        }
++
+         postboxLog("(Postbox initialization took \((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0) ms")
+         
+         let _ = self.transaction({ transaction -> Void in
+@@ -2717,7 +2861,13 @@ final class PostboxImpl {
          var updatedTransactionState: Int64?
          var updatedMasterClientId: Int64?
          if !transaction.isEmpty {
@@ -582556,7 +583083,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
              self.transactionStateVersion = self.metadataTable.incrementTransactionStateVersion()
              updatedTransactionState = self.transactionStateVersion
              
-@@ -2785,6 +2884,29 @@ final class PostboxImpl {
+@@ -2785,7 +2935,41 @@ final class PostboxImpl {
          for table in self.tables {
              table.beforeCommit()
          }
@@ -582584,9 +583111,21 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
 +            self.nexusDraftBefore.removeAll()
 +        }
          
++        if self.nexusHistoryJournal.isEnabled, let sqlite = self.valueBox as? SqliteValueBox {
++            sqlite.nexusHistoryCaptureActive = false
++            do {
++                try self.nexusHistoryJournal.finishCapture(draft: NexusHistoryDraftCursor(native: self.nexusDraftJournal.historyCursor()),
++                    nativeVersion: self.metadataTable.transactionStateVersion(), read: sqlite.nexusHistoryRead)
++            } catch {
++                self.nexusHistoryJournal.markCaptureFailure()
++                postboxLog("Nexus history capture fenced; native rows and pending evidence retained")
++            }
++        }
++
          return (updatedTransactionState, updatedMasterClientId)
      }
-@@ -2976,12 +3098,72 @@ final class PostboxImpl {
+     
+@@ -2976,12 +3160,72 @@ final class PostboxImpl {
          }
      }
      
@@ -582659,7 +583198,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
          let updatedState = state
          let (_, updatedEmbeddedState) = self.peerChatInterfaceStateTable.set(id, state: updatedState)
          if updatedEmbeddedState {
-@@ -2990,6 +3172,7 @@ final class PostboxImpl {
+@@ -2990,6 +3234,7 @@ final class PostboxImpl {
      }
      
      fileprivate func setPeerChatThreadInterfaceState(_ id: PeerId, threadId: Int64, state: StoredPeerChatInterfaceState?) {
@@ -582667,7 +583206,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
          let updatedState = state
          let _ = self.peerChatThreadInterfaceStateTable.set(PeerChatThreadId(peerId: id, threadId: threadId), state: updatedState)
          self.currentUpdatedPeerChatListEmbeddedStates.insert(id)
-@@ -3215,7 +3398,7 @@ final class PostboxImpl {
+@@ -3215,7 +3460,7 @@ final class PostboxImpl {
              if previous != value && value {
                  let fs = self.queuedInternalTransactions.swap([])
                  for f in fs {
@@ -582676,7 +583215,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
                  }
              }
              afterTransactionIfRunning()
-@@ -3226,6 +3409,14 @@ final class PostboxImpl {
+@@ -3226,6 +3471,14 @@ final class PostboxImpl {
      
      private func beginInternalTransaction(ignoreDisabled: Bool = false, _ f: @escaping () -> Void) {
          assert(self.queue.isCurrent())
@@ -582691,7 +583230,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
          if ignoreDisabled || self.canBeginTransactionsValue.with({ $0 }) {
              f()
          } else {
-@@ -3239,96 +3430,157 @@ final class PostboxImpl {
+@@ -3239,96 +3492,177 @@ final class PostboxImpl {
      
      let isInTransaction: Atomic<Bool>
      
@@ -582742,6 +583281,16 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
 +        }
 +    }
 +
++    fileprivate func nexusStartHistoryJournal() throws -> NexusHistoryJournalInfo {
++        guard let sqlite = self.valueBox as? SqliteValueBox, self.nexusDraftJournal.isEnabled else {
++            throw NexusHistoryJournalError.unavailable
++        }
++        let info = try self.nexusHistoryJournal.start(draft: NexusHistoryDraftCursor(native: self.nexusDraftJournal.historyCursor()),
++            nativeVersion: self.metadataTable.transactionStateVersion(), scan: sqlite.nexusHistoryScan)
++        sqlite.nexusHistoryCaptureActive = self.nexusHistoryJournal.capturing
++        return info
++    }
++
 +    private func internalTransaction<T>(_ f: @escaping (Transaction) -> T, file: String = #file, line: Int = #line,
 +                                       completion: @escaping (T, Int64?, Int64?) -> Void) {
          let _ = self.isInTransaction.swap(true)
@@ -582766,6 +583315,16 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
 +        }
          let transaction = Transaction(queue: self.queue, postbox: self)
          self.afterBegin(transaction: transaction)
++        if self.nexusHistoryJournal.isEnabled, let sqlite = self.valueBox as? SqliteValueBox {
++            do {
++                try self.nexusHistoryJournal.beginCapture(draft: NexusHistoryDraftCursor(native: self.nexusDraftJournal.historyCursor()),
++                    nativeVersion: self.metadataTable.transactionStateVersion())
++                sqlite.nexusHistoryCaptureActive = true
++            } catch {
++                self.nexusHistoryJournal.markCaptureFailure()
++                sqlite.nexusHistoryCaptureActive = false
++            }
++        }
          let result = f(transaction)
          let (updatedTransactionState, updatedMasterClientId) = self.beforeCommit(currentTransaction: transaction)
 -        transaction.disposed = true
@@ -582910,7 +583469,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
      func resolvedChatLocationInput(chatLocation: ChatLocationInput) -> Signal<(ResolvedChatLocationInput, Bool), NoError> {
          switch chatLocation {
          case let .peer(peerId, threadId):
-@@ -4236,6 +4488,16 @@ final class PostboxImpl {
+@@ -4236,6 +4570,16 @@ final class PostboxImpl {
      }
      
      fileprivate func setPreferencesEntry(key: ValueBoxKey, value: PreferencesEntry?) {
@@ -582927,7 +583486,7 @@ index 88bce4189eff31f723e994bc3f216b39a9e19d45..567ab2b045d8da25e5ea8d0c2b56c0af
          self.preferencesTable.set(key: key, value: value, operations: &self.currentPreferencesOperations)
      }
  
-@@ -4658,6 +4920,35 @@ public class Postbox {
+@@ -4658,6 +5002,35 @@ public class Postbox {
          })
      }
  
@@ -583107,6 +583666,244 @@ index 8cb9d078f44e7b3a6a572fe9a168837a4c94052c..a152453d725bdd8546f9e088f337b4bc
      func refreshDueToExternalTransaction(postbox: PostboxImpl) -> Bool {
          return false
      }
+diff --git a/submodules/Postbox/Sources/SqliteValueBox.swift b/submodules/Postbox/Sources/SqliteValueBox.swift
+index a89f8f21d5e25322e76a0e7e0dfa73908ba97180..aee5ebdc3eab66f07b033ab4c545f6ba806591f8 100644
+--- a/submodules/Postbox/Sources/SqliteValueBox.swift
++++ b/submodules/Postbox/Sources/SqliteValueBox.swift
+@@ -161,6 +161,129 @@ private struct TablePairKey: Hashable {
+ }
+ 
+ public final class SqliteValueBox: ValueBox {
++    // Optional NXH1 capture. No table interception/read authority is enabled.
++    var nexusHistoryCaptureActive = false
++    var nexusHistoryMutationObserver: ((String, Data, Data?) -> Void)?
++    var nexusHistoryMutationFailure: (() -> Void)?
++    var nexusHistoryProtectsSource: (() -> Bool)?
++
++    private func nexusHistoryWillMutate(_ table: ValueBoxTable, key: ValueBoxKey) {
++        guard nexusHistoryCaptureActive, NexusHistoryCodec.tableIDs.contains(table.id) else { return }
++        nexusHistoryMutationObserver?("t\(table.id)", Data(bytes: key.memory, count: key.length), get(table, key: key)?.makeData())
++    }
++
++    /// Dedicated uncached statements permit streaming source rows while the
++    /// callback spools into a different private table in the same transaction.
++    func nexusHistoryScan(_ source: String, emit: (Data, Data) throws -> Void) throws {
++        guard NexusHistoryCodec.tables.contains(source) else { throw NexusHistoryJournalError.invalidSource }
++        try nexusHistoryRawScan(source, emit: emit)
++    }
++
++    private func nexusHistoryRawScan(_ source: String, itemID: String? = nil,
++                                     range: (ValueBoxKey, ValueBoxKey)? = nil,
++                                     emit: (Data, Data) throws -> Void) throws {
++        let fullText = source == "ft41"
++        let descriptor: ValueBoxTable?
++        if fullText {
++            guard fullTextTables[41] != nil else { return }
++            descriptor = nil
++        } else {
++            guard source.first == "t", let id = Int32(source.dropFirst()), let existing = tables[id] else { return }
++            descriptor = existing.table
++        }
++        var sql = fullText ? "SELECT rowid,collectionId,itemId,contents,tags FROM ft41" : "SELECT key,value FROM \(source)"
++        if itemID != nil { sql += " WHERE itemId = ?" }
++        if range != nil { sql += " WHERE key >= ? AND key <= ?" }
++        sql += fullText ? " ORDER BY rowid" : " ORDER BY key"
++        var prepared: OpaquePointer?
++        guard sqlite3_prepare_v2(database.handle, sql, -1, &prepared, nil) == SQLITE_OK else { throw NexusHistoryJournalError.invalidSource }
++        let statement = SqlitePreparedStatement(statement: prepared)
++        defer { statement.destroy() }
++        if let itemID {
++            let data = Data(itemID.utf8)
++            data.withUnsafeBytes { if let base = $0.baseAddress { statement.bindText(1, data: base, length: data.count) } }
++        }
++        if let (start, end) = range, let descriptor {
++            switch descriptor.keyType {
++            case .binary:
++                statement.bind(1, data: start.memory, length: start.length)
++                statement.bind(2, data: end.memory, length: end.length)
++            case .int64:
++                statement.bind(1, number: start.getInt64(0))
++                statement.bind(2, number: end.getInt64(0))
++            }
++        }
++        while true {
++            let status = sqlite3_step(prepared)
++            if status == SQLITE_DONE { break }
++            guard status == SQLITE_ROW else { throw NexusHistoryJournalError.invalidSource }
++            if fullText {
++                let key = ValueBoxKey(length: 8)
++                key.setInt64(0, value: statement.int64At(0))
++                try emit(Data(bytes: key.memory, count: key.length), nexusHistoryFTSValue(statement))
++            } else if let descriptor {
++                let key = descriptor.keyType == .int64 ? statement.int64KeyAt(0) : statement.keyAt(0)
++                try emit(Data(bytes: key.memory, count: key.length), statement.valueAt(1).makeData())
++            }
++        }
++    }
++
++    private func nexusHistoryFTSValue(_ statement: SqlitePreparedStatement) -> Data {
++        var data = Data()
++        // Preserve raw original columns and SQL NULL, including duplicate
++        // item IDs. Internal FTS token/page tables are derived, not source rows.
++        for column in 1...4 {
++            if sqlite3_column_type(statement.statement, Int32(column)) == SQLITE_NULL {
++                data.append(Data("-1:".utf8))
++            } else {
++                let bytes = statement.valueAt(column).makeData()
++                data.append(Data("\(bytes.count):".utf8))
++                data.append(bytes)
++            }
++        }
++        return data
++    }
++
++    func nexusHistoryRead(_ source: String, key data: Data) throws -> Data? {
++        guard NexusHistoryCodec.tables.contains(source), !data.isEmpty else { throw NexusHistoryJournalError.invalidSource }
++        let key = ValueBoxKey(length: data.count)
++        data.withUnsafeBytes { if let base = $0.baseAddress { memcpy(key.memory, base, data.count) } }
++        if source == "ft41" {
++            guard data.count == 8 else { throw NexusHistoryJournalError.invalidSource }
++            guard fullTextTables[41] != nil else { return nil }
++            var prepared: OpaquePointer?
++            guard sqlite3_prepare_v2(database.handle, "SELECT rowid,collectionId,itemId,contents,tags FROM ft41 WHERE rowid = ?", -1, &prepared, nil) == SQLITE_OK else { throw NexusHistoryJournalError.invalidSource }
++            let statement = SqlitePreparedStatement(statement: prepared)
++            defer { statement.destroy() }
++            statement.bind(1, number: key.getInt64(0))
++            let status = sqlite3_step(prepared)
++            if status == SQLITE_DONE { return nil }
++            guard status == SQLITE_ROW else { throw NexusHistoryJournalError.invalidSource }
++            return nexusHistoryFTSValue(statement)
++        }
++        guard let id = Int32(source.dropFirst()) else { throw NexusHistoryJournalError.invalidSource }
++        guard let table = tables[id]?.table else { return nil }
++        guard table.keyType != .int64 || data.count == 8 else { throw NexusHistoryJournalError.invalidSource }
++        return get(table, key: key)?.makeData()
++    }
++
++    private func nexusHistoryWillMutateRows(_ table: ValueBoxTable, range: (ValueBoxKey, ValueBoxKey)? = nil, destination: ValueBoxTable? = nil) {
++        guard nexusHistoryCaptureActive,
++              NexusHistoryCodec.tableIDs.contains(table.id) || destination.map({ NexusHistoryCodec.tableIDs.contains($0.id) }) == true else { return }
++        do {
++            try nexusHistoryRawScan("t\(table.id)", range: range) { rawKey, before in
++                if NexusHistoryCodec.tableIDs.contains(table.id) {
++                    nexusHistoryMutationObserver?("t\(table.id)", rawKey, before)
++                }
++                if let destination, NexusHistoryCodec.tableIDs.contains(destination.id) {
++                    let key = ValueBoxKey(length: rawKey.count)
++                    rawKey.withUnsafeBytes { if let base = $0.baseAddress { memcpy(key.memory, base, rawKey.count) } }
++                    nexusHistoryWillMutate(destination, key: key)
++                }
++            }
++        } catch { nexusHistoryMutationFailure?() }
++    }
++
+     private let lock = NSRecursiveLock()
+     
+     fileprivate let basePath: String
+@@ -1595,6 +1718,7 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func readWrite(_ table: ValueBoxTable, key: ValueBoxKey, _ process: (Int, (UnsafeMutableRawPointer, Int, Int) -> Void, (UnsafeRawPointer, Int, Int) -> Void) -> Void) {
++        nexusHistoryWillMutate(table, key: key)
+         if let _ = self.tables[table.id] {
+             let statement = self.getRowIdStatement(table, key: key)
+             
+@@ -1900,6 +2024,7 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func set(_ table: ValueBoxTable, key: ValueBoxKey, value: MemoryBuffer) {
++        nexusHistoryWillMutate(table, key: key)
+         precondition(self.queue.isCurrent())
+         let sqliteTable = self.checkTable(table)
+         
+@@ -1924,6 +2049,7 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func setOrIgnore(_ table: ValueBoxTable, key: ValueBoxKey, value: MemoryBuffer) {
++        nexusHistoryWillMutate(table, key: key)
+         precondition(self.queue.isCurrent())
+         let sqliteTable = self.checkTable(table)
+         
+@@ -1948,6 +2074,7 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func remove(_ table: ValueBoxTable, key: ValueBoxKey, secure: Bool) {
++        nexusHistoryWillMutate(table, key: key)
+         precondition(self.queue.isCurrent())
+         if let _ = self.tables[table.id] {
+             if secure != self.secureDeleteEnabled {
+@@ -1964,6 +2091,7 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func removeRange(_ table: ValueBoxTable, start: ValueBoxKey, end: ValueBoxKey) {
++        nexusHistoryWillMutateRows(table, range: (min(start, end), max(start, end)))
+         precondition(self.queue.isCurrent())
+         if let _ = self.tables[table.id] {
+             let statement = self.rangeDeleteStatement(table, start: min(start, end), end: max(start, end))
+@@ -1974,6 +2102,7 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func copy(fromTable: ValueBoxTable, fromKey: ValueBoxKey, toTable: ValueBoxTable, toKey: ValueBoxKey) {
++        nexusHistoryWillMutate(toTable, key: toKey)
+         precondition(self.queue.isCurrent())
+         if let _ = self.tables[fromTable.id] {
+             let statement = self.copyStatement(fromTable: fromTable, fromKey: fromKey, toTable: toTable, toKey: toKey)
+@@ -1984,6 +2113,7 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func renameTable(_ table: ValueBoxTable, to toTable: ValueBoxTable) {
++        nexusHistoryWillMutateRows(table, destination: toTable)
+         let sqliteTable = self.checkTable(table)
+         let resultCode = database.execute("ALTER TABLE t\(table.id) RENAME TO t\(toTable.id)")
+         precondition(resultCode)
+@@ -2042,9 +2172,22 @@ public final class SqliteValueBox: ValueBox {
+         while statement.step(handle: self.database.handle, pathToRemoveOnError: self.removeDatabaseOnError ? self.databasePath : nil) {
+         }
+         statement.reset()
++        if nexusHistoryCaptureActive, table.id == 41 {
++            let key = ValueBoxKey(length: 8)
++            key.setInt64(0, value: sqlite3_last_insert_rowid(database.handle))
++            nexusHistoryMutationObserver?("ft41", Data(bytes: key.memory, count: key.length), nil)
++        }
+     }
+     
+     public func fullTextRemove(_ table: ValueBoxFullTextTable, itemId: String, secure: Bool) {
++        if nexusHistoryCaptureActive, table.id == 41 {
++            do {
++                try nexusHistoryRawScan("ft41", itemID: itemId) { key, value in
++                    nexusHistoryMutationObserver?("ft41", key, value)
++                }
++            } catch { nexusHistoryMutationFailure?() }
++        }
++
+         if let _ = self.fullTextTables[table.id] {
+             if secure != self.secureDeleteEnabled {
+                 self.secureDeleteEnabled = secure
+@@ -2250,15 +2393,24 @@ public final class SqliteValueBox: ValueBox {
+     }
+     
+     public func removeAllFromTable(_ table: ValueBoxTable) {
++        nexusHistoryWillMutateRows(table)
+         let _ = self.database.execute("DELETE FROM t\(table.id)")
+     }
+     
+     public func removeTable(_ table: ValueBoxTable) {
++        nexusHistoryWillMutateRows(table)
+         let _ = self.database.execute("DROP TABLE t\(table.id)")
+         self.tables.removeValue(forKey: table.id)
+     }
+     
+     public func drop() {
++        // Database-wide destruction cannot preserve its own pending journal.
++        // An enabled source must be explicitly retired before it can be dropped.
++        if nexusHistoryProtectsSource?() == true {
++            nexusHistoryMutationFailure?()
++            return
++        }
++
+         precondition(self.queue.isCurrent())
+         self.clearStatements()
+         
 diff --git a/submodules/Postbox/Sources/ViewTracker.swift b/submodules/Postbox/Sources/ViewTracker.swift
 index ff3f3252c8ff0f12e184e35ce53e910e81d07be5..71fbe610873c5ad751e1dd9eb520129370a70b5b 100644
 --- a/submodules/Postbox/Sources/ViewTracker.swift
@@ -593651,6 +594448,660 @@ index 0000000000000000000000000000000000000000..73b45c2b48ed64bfce81ac8308ecfb86
 +        return reply
 +    }
 +}
+diff --git a/submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift b/submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..4242dd265be68913c9556ea20ff5d5959024bd85
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift
+@@ -0,0 +1,296 @@
++import Foundation
++import Darwin
++import SwiftSignalKit
++import Postbox
++import TelegramCore
++
++private func nexusHistoryEligible(_ account: Account) -> Bool {
++    #if NEXUS_LOCAL_PREVIEW || (DEBUG && targetEnvironment(simulator))
++    guard account.testingEnvironment, !account.supplementary,
++          account.peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(90000001)) else { return false }
++    #if DEBUG && targetEnvironment(simulator)
++    guard ProcessInfo.processInfo.environment["NEXUS_MESSAGING_EXPORT_ID"] == nil else { return false }
++    #endif
++    return true
++    #else
++    return false
++    #endif
++}
++
++private func nexusHistoryDirectory(_ basePath: String) throws -> URL {
++    let root = URL(fileURLWithPath: basePath, isDirectory: true).resolvingSymlinksInPath()
++    let directory = root.appendingPathComponent("nexus-rust", isDirectory: true)
++    var metadata = stat()
++    if lstat(directory.path, &metadata) != 0 {
++        guard errno == ENOENT, Darwin.mkdir(directory.path, 0o700) == 0 || errno == EEXIST,
++              lstat(directory.path, &metadata) == 0 else { throw NexusLiveHistoryTransportError(code: "storage_unavailable") }
++    }
++    guard metadata.st_mode & S_IFMT == S_IFDIR,
++          directory.resolvingSymlinksInPath().path == directory.path else {
++        throw NexusLiveHistoryTransportError(code: "unsafe_path")
++    }
++    let parent = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
++    guard parent >= 0 else { throw NexusLiveHistoryTransportError(code: "storage_unavailable") }
++    defer { Darwin.close(parent) }
++    guard Darwin.fsync(parent) == 0 else { throw NexusLiveHistoryTransportError(code: "storage_unavailable") }
++    return directory
++}
++
++/// A separately owned, ordered mirror. It never clears a draft or dispatches a
++/// message. Cancellation leaves every unacknowledged native transaction intact.
++private final class NexusLiveHistoryMirror {
++    private struct ChunkHeader: Decodable {
++        let sourceID: String
++        let sourceEpoch: String
++        let sequence: Int64
++        let transactionID: String
++        let transactionFingerprint: String
++        let chunkIndex: Int
++        let chunkCount: Int
++        let kind: String
++    }
++    private weak var account: Account?
++    private let basePath: String
++    private let accountID: String
++    private let actorID: String
++    private let queue = DispatchQueue(label: "Nexus.LiveHistoryMirror", qos: .utility)
++    private let transaction = MetaDisposable()
++    private var transport: NexusLiveHistoryTransport?
++    private var stopped = false
++    private var initialized = false
++    private var retryCount = 0
++    private var sourceInfo: NexusHistoryJournalInfo?
++    private var rustStatus: NexusLiveHistoryStatus?
++    private var injectedFailure = false
++    #if DEBUG && targetEnvironment(simulator)
++    private var probed = false
++    #endif
++
++    init(account: Account) {
++        self.account = account
++        self.basePath = account.basePath
++        self.accountID = String(account.id.int64)
++        self.actorID = String(account.peerId.toInt64())
++    }
++    func start() {
++        queue.async { [self] in bootstrap() }
++    }
++    private func bootstrap() {
++        read({ try $0.nexusStartHistoryJournal() }) { [self] info in
++            sourceInfo = info
++            initialized = true
++            step()
++        }
++    }
++    func cancel() {
++        queue.async { [self] in
++            stopped = true
++            transaction.dispose()
++            transport?.close()
++            transport = nil
++        }
++    }
++    private func read<T>(_ body: @escaping (Transaction) throws -> T, then: @escaping (T) throws -> Void) {
++        guard !stopped, let account else { return }
++        transaction.set(account.postbox.transaction { value -> Result<T, Error> in
++            do { return .success(try body(value)) } catch { return .failure(error) }
++        }.start(next: { [weak self] result in
++            guard let self else { return }
++            self.queue.async {
++                guard !self.stopped else { return }
++                do { try then(result.get()) } catch { self.failed(error) }
++            }
++        }))
++    }
++    private func nativeCursor(_ info: NexusHistoryJournalInfo) -> NexusLiveHistoryCursor {
++        NexusLiveHistoryCursor(sourceID: info.sourceID, sourceEpoch: info.sourceEpoch,
++            lastSequence: info.acknowledgedSequence, lastTransactionID: info.acknowledgedTransactionID,
++            lastFingerprint: info.acknowledgedFingerprint)
++    }
++    private func step() {
++        guard !stopped else { return }
++        read({ try $0.nexusHistoryJournalInfo() }) { [self] info in
++            sourceInfo = info
++            if transport == nil {
++                let path = try nexusHistoryDirectory(basePath).appendingPathComponent("live-history.sqlite").path
++                transport = try NexusLiveHistoryTransport(path: path, accountID: accountID, actorID: actorID,
++                    sourceID: info.sourceID, sourceEpoch: info.sourceEpoch, tables: info.tables,
++                    acknowledged: nativeCursor(info))
++            }
++            guard let transport else { throw NexusLiveHistoryTransportError(code: "storage_unavailable") }
++            let status = try transport.status()
++            rustStatus = status
++            guard status.cursor.lastSequence >= info.acknowledgedSequence,
++                  status.cursor.lastSequence <= info.lastSequence else {
++                throw NexusLiveHistoryTransportError(code: "journal_cursor_mismatch")
++            }
++            if status.cursor.lastSequence > info.acknowledgedSequence {
++                // Rust may have committed before a process stopped at native ACK.
++                // Confirm its receipt against retained source bytes before pruning.
++                read({ try $0.nexusHistoryJournalChunk(sequence: status.cursor.lastSequence, chunkIndex: 0) }) { [self] data in
++                    let header = try checkedHeader(data, info: info, sequence: status.cursor.lastSequence, index: 0)
++                    guard header.transactionID == status.cursor.lastTransactionID,
++                          header.transactionFingerprint == status.cursor.lastFingerprint else {
++                        throw NexusLiveHistoryTransportError(code: "journal_cursor_mismatch")
++                    }
++                    acknowledge(status.cursor)
++                }
++            } else if status.cursor.lastSequence == info.lastSequence {
++                guard status.pending == nil, status.cursor.lastTransactionID == info.lastTransactionID,
++                      status.cursor.lastFingerprint == info.lastFingerprint else {
++                    throw NexusLiveHistoryTransportError(code: "journal_cursor_mismatch")
++                }
++                retryCount = 0
++                receipt(state: "caught_up", error: nil)
++                #if DEBUG && targetEnvironment(simulator)
++                if !probed, ProcessInfo.processInfo.environment["NEXUS_HISTORY_PROBE"] == "1" {
++                    probe(expected: status.cursor)
++                    return
++                }
++                #endif
++                schedule()
++            } else {
++                guard status.cursor.lastSequence < Int64.max else { throw NexusLiveHistoryTransportError(code: "journal_exhausted") }
++                let sequence = status.cursor.lastSequence + 1
++                let index = status.pending?.receivedChunks ?? 0
++                read({ try $0.nexusHistoryJournalChunk(sequence: sequence, chunkIndex: index) }) { [self] data in
++                    let header = try checkedHeader(data, info: info, sequence: sequence, index: index)
++                    if let pending = status.pending {
++                        guard pending.sequence == sequence, pending.transactionID == header.transactionID,
++                              pending.transactionFingerprint == header.transactionFingerprint,
++                              pending.chunkCount == header.chunkCount else {
++                            throw NexusLiveHistoryTransportError(code: "journal_cursor_mismatch")
++                        }
++                    }
++                    try inject("before_apply", header: header)
++                    let applied = try transport.apply(chunkJSON: data)
++                    rustStatus = applied
++                    if let ack = applied.ackCursor {
++                        guard applied.committed == true, ack.lastSequence == header.sequence,
++                              ack.lastTransactionID == header.transactionID,
++                              ack.lastFingerprint == header.transactionFingerprint else {
++                            throw NexusLiveHistoryTransportError(code: "invalid_acknowledgement")
++                        }
++                        try inject("after_apply", header: header)
++                        acknowledge(ack)
++                    } else {
++                        guard applied.committed == false, let pending = applied.pending,
++                              pending.sequence == sequence, pending.receivedChunks == index + 1,
++                              pending.transactionFingerprint == header.transactionFingerprint else {
++                            throw NexusLiveHistoryTransportError(code: "invalid_acknowledgement")
++                        }
++                        try inject("after_chunk", header: header)
++                        step()
++                    }
++                }
++            }
++        }
++    }
++    private func checkedHeader(_ data: Data, info: NexusHistoryJournalInfo, sequence: Int64, index: Int) throws -> ChunkHeader {
++        let header = try JSONDecoder().decode(ChunkHeader.self, from: data)
++        guard header.sourceID == info.sourceID, header.sourceEpoch == info.sourceEpoch,
++              header.sequence == sequence, header.transactionID == "\(info.sourceEpoch):\(sequence)",
++              header.chunkIndex == index, header.chunkCount > index, header.chunkCount <= 65536 else {
++            throw NexusLiveHistoryTransportError(code: "invalid_source_chunk")
++        }
++        return header
++    }
++    private func acknowledge(_ cursor: NexusLiveHistoryCursor) {
++        guard let transactionID = cursor.lastTransactionID, let fingerprint = cursor.lastFingerprint else {
++            failed(NexusLiveHistoryTransportError(code: "invalid_acknowledgement")); return
++        }
++        read({ transaction -> Void in
++            try transaction.nexusAcknowledgeHistoryJournal(sourceID: cursor.sourceID, sourceEpoch: cursor.sourceEpoch,
++                sequence: cursor.lastSequence, transactionID: transactionID, fingerprint: fingerprint)
++        }) { [self] _ in step() }
++    }
++    private func inject(_ point: String, header: ChunkHeader) throws {
++        #if DEBUG && targetEnvironment(simulator)
++        if !injectedFailure, header.kind == "delta", ProcessInfo.processInfo.environment["NEXUS_HISTORY_FAIL_ONCE"] == point {
++            injectedFailure = true
++            throw NexusLiveHistoryTransportError(code: "qa_" + point)
++        }
++        #endif
++    }
++    #if DEBUG && targetEnvironment(simulator)
++    /// A diagnostic source scan is requested explicitly on the isolated QA
++    /// device, once per process. Normal polling never scans the whole history.
++    private func probe(expected: NexusLiveHistoryCursor) {
++        read({ try $0.nexusHistorySourceSnapshot() }) { [self] snapshot in
++            let sourceCursor = NexusLiveHistoryCursor(sourceID: snapshot.sourceID, sourceEpoch: snapshot.sourceEpoch,
++                lastSequence: snapshot.lastSequence, lastTransactionID: snapshot.lastTransactionID,
++                lastFingerprint: snapshot.lastFingerprint)
++            guard sourceCursor == expected else { step(); return }
++            guard let transport else { throw NexusLiveHistoryTransportError(code: "storage_unavailable") }
++            let page = try transport.page(expected: expected, limit: 1)
++            guard page.rowCount == snapshot.liveRowCount,
++                  page.snapshotFingerprint == snapshot.snapshotFingerprint else {
++                throw NexusLiveHistoryTransportError(code: "source_snapshot_mismatch")
++            }
++            let directory = try nexusHistoryDirectory(basePath)
++            let destination = directory.appendingPathComponent("live-history-snapshot-proof.json")
++            let data = try JSONSerialization.data(withJSONObject: ["version": 1, "verified": true,
++                "sequence": expected.lastSequence, "rowCount": page.rowCount,
++                "snapshotFingerprint": page.snapshotFingerprint, "authority": "native",
++                "networkAuthorized": false], options: [.sortedKeys])
++            try data.write(to: destination, options: .atomic)
++            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
++            probed = true
++            schedule()
++        }
++    }
++    #endif
++    private func schedule() {
++        queue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
++            guard let self, !self.stopped else { return }
++            if self.initialized { self.step() } else { self.bootstrap() }
++        }
++    }
++    private func failed(_ error: Error) {
++        guard !stopped else { return }
++        retryCount += 1
++        let code = (error as? NexusLiveHistoryTransportError)?.code ?? "source_unavailable"
++        receipt(state: "retrying", error: code)
++        transport?.close()
++        transport = nil
++        schedule()
++    }
++    private func receipt(state: String, error: String?) {
++        do {
++            let directory = try nexusHistoryDirectory(basePath)
++            var value: [String: Any] = ["version": 1, "state": state, "authority": "native", "mirrorStorage": "rust",
++                "networkAuthorized": false, "retryCount": retryCount]
++            if let sourceInfo {
++                value["sourceID"] = sourceInfo.sourceID
++                value["sourceEpoch"] = sourceInfo.sourceEpoch
++                value["nativeLastSequence"] = sourceInfo.lastSequence
++                value["nativeAcknowledgedSequence"] = sourceInfo.acknowledgedSequence
++            }
++            if let rustStatus {
++                value["rustLastSequence"] = rustStatus.cursor.lastSequence
++                value["stagedChunks"] = rustStatus.pending?.receivedChunks ?? 0
++            }
++            if let error { value["error"] = error }
++            let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
++            let destination = directory.appendingPathComponent("live-history-status.json")
++            try data.write(to: destination, options: .atomic)
++            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
++            #if DEBUG
++            if error != nil {
++                let retained = directory.appendingPathComponent("live-history-last-failure.json")
++                try data.write(to: retained, options: .atomic)
++                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: retained.path)
++            }
++            #endif
++        } catch {
++            Logger.shared.log("NexusHistoryMirror", "Status receipt unavailable")
++        }
++    }
++}
++
++func nexusStartLiveHistoryMirror(account: Account) -> Disposable? {
++    guard nexusHistoryEligible(account) else { return nil }
++    let mirror = NexusLiveHistoryMirror(account: account)
++    mirror.start()
++    return ActionDisposable { mirror.cancel() }
++}
+diff --git a/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8fe0614792d2cea501d8ef2b927e700068f2d89
+--- /dev/null
++++ b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
+@@ -0,0 +1,346 @@
++import Foundation
++import NexusRustC
++
++struct NexusLiveHistoryTransportError: Error {
++    let code: String
++}
++
++struct NexusLiveHistoryCursor: Codable, Equatable {
++    let sourceID: String
++    let sourceEpoch: String
++    let lastSequence: Int64
++    let lastTransactionID: String?
++    let lastFingerprint: String?
++
++    private enum CodingKeys: String, CodingKey {
++        case sourceID, sourceEpoch, lastSequence, lastTransactionID, lastFingerprint
++    }
++    func encode(to encoder: Encoder) throws {
++        var values = encoder.container(keyedBy: CodingKeys.self)
++        try values.encode(sourceID, forKey: .sourceID)
++        try values.encode(sourceEpoch, forKey: .sourceEpoch)
++        try values.encode(lastSequence, forKey: .lastSequence)
++        try values.encode(lastTransactionID, forKey: .lastTransactionID)
++        try values.encode(lastFingerprint, forKey: .lastFingerprint)
++    }
++    func validate(sourceID: String, sourceEpoch: String) throws {
++        guard self.sourceID == sourceID, self.sourceEpoch == sourceEpoch, lastSequence >= 0,
++              lastSequence == 0
++                ? (lastTransactionID == nil && lastFingerprint == nil)
++                : (lastTransactionID == "\(sourceEpoch):\(lastSequence)" && nexusHistoryHash(lastFingerprint)) else {
++            throw NexusLiveHistoryTransportError(code: "invalid_response")
++        }
++    }
++}
++
++struct NexusLiveHistoryStatus: Decodable {
++    struct DraftCursor: Decodable {
++        let sourceID: String
++        let lastSequence: Int64
++        let lastEventID: String?
++        let lastFingerprint: String?
++    }
++    struct Pending: Decodable {
++        let sequence: Int64
++        let transactionID: String
++        let transactionFingerprint: String
++        let chunkCount: Int
++        let receivedChunks: Int
++    }
++    let cursor: NexusLiveHistoryCursor
++    let tables: [String]
++    let draftCursor: DraftCursor?
++    let pending: Pending?
++    let authority: String
++    let networkAuthorized: Bool
++    let committed: Bool?
++    let replayed: Bool?
++    let ackCursor: NexusLiveHistoryCursor?
++}
++
++struct NexusLiveHistoryPage: Decodable {
++    struct Key: Codable, Equatable { let table: String; let keyBase64: String }
++    struct Record: Decodable { let table: String; let keyBase64: String; let payloadBase64: String }
++    let cursor: NexusLiveHistoryCursor
++    let records: [Record]
++    let next: Key?
++    let rowCount: Int64
++    let snapshotFingerprint: String
++    let authority: String
++    let networkAuthorized: Bool
++}
++
++private func nexusHistoryHash(_ value: String?) -> Bool {
++    guard let value, value.utf8.count == 64 else { return false }
++    return value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
++}
++
++private func nexusHistoryFields(_ object: Any?, _ fields: [String], nullable: Bool = false) -> Bool {
++    if nullable, object is NSNull { return true }
++    guard let value = object as? [String: Any] else { return false }
++    return Set(value.keys) == Set(fields)
++}
++
++/// One serial owner for the NXH1 mirror. A staged chunk is never a source ACK.
++/// The source remains the owner of history and sending throughout this adapter.
++final class NexusLiveHistoryTransport {
++    private struct Envelope: Decodable {
++        struct Reply: Decodable { let session: UInt64?; let result_json: String? }
++        struct Failure: Decodable { let code: String; let reload_required: Bool; let message: String? }
++        let version: Int
++        let ok: Bool
++        let result: Reply?
++        let error: Failure?
++    }
++    private var session: UInt64?
++    private let sourceID: String
++    private let sourceEpoch: String
++    private let tables: [String]
++
++    init(path: String, accountID: String, actorID: String, sourceID: String,
++         sourceEpoch: String, tables: [String], acknowledged: NexusLiveHistoryCursor?) throws {
++        self.sourceID = sourceID
++        self.sourceEpoch = sourceEpoch
++        self.tables = tables
++        let acknowledgedObject: Any
++        if let acknowledged {
++            try acknowledged.validate(sourceID: sourceID, sourceEpoch: sourceEpoch)
++            acknowledgedObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(acknowledged))
++        } else {
++            acknowledgedObject = NSNull()
++        }
++        let reply = try Self.call(["op": "messaging_native_history_open", "path": path,
++            "context": ["accountID": accountID, "actorID": actorID],
++            "source_id": sourceID, "source_epoch": sourceEpoch, "tables": tables,
++            "acknowledged_cursor": acknowledgedObject])
++        guard let session = reply.session, session != 0 else {
++            throw NexusLiveHistoryTransportError(code: "invalid_response")
++        }
++        self.session = session
++        do { _ = try status() } catch { close(); throw error }
++    }
++
++    deinit { close() }
++    func close() {
++        guard let session else { return }
++        self.session = nil
++        _ = try? Self.call(["op": "messaging_native_history_close", "session": session])
++    }
++    func status() throws -> NexusLiveHistoryStatus {
++        try decode(perform("messaging_native_history_status"), applying: false)
++    }
++    func apply(chunkJSON: Data) throws -> NexusLiveHistoryStatus {
++        guard chunkJSON.count <= 32 * 1024 * 1024,
++              let json = String(data: chunkJSON, encoding: .utf8) else {
++            throw NexusLiveHistoryTransportError(code: "invalid_chunk")
++        }
++        return try decode(perform("messaging_native_history_apply_chunk", fields: ["chunk_json": json]), applying: true)
++    }
++    func page(expected: NexusLiveHistoryCursor, after: NexusLiveHistoryPage.Key? = nil, limit: Int = 128) throws -> NexusLiveHistoryPage {
++        try expected.validate(sourceID: sourceID, sourceEpoch: sourceEpoch)
++        guard (1...512).contains(limit) else { throw NexusLiveHistoryTransportError(code: "invalid_request") }
++        let fields: [String: Any] = [
++            "expected_cursor": try JSONSerialization.jsonObject(with: JSONEncoder().encode(expected)),
++            "after": try after.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? NSNull(),
++            "limit": limit
++        ]
++        let reply = try perform("messaging_native_history_page", fields: fields, maximumResponse: 64 * 1024 * 1024)
++        guard let raw = reply.result_json, raw.utf8.count <= 32 * 1024 * 1024 else { throw NexusLiveHistoryTransportError(code: "invalid_response") }
++        let data = Data(raw.utf8)
++        var keys = NexusHistoryUniqueJSONKeys(data: data)
++        try keys.validate()
++        let failure = NexusLiveHistoryTransportError(code: "invalid_response")
++        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
++              Set(object.keys) == Set(["cursor", "records", "next", "rowCount", "snapshotFingerprint", "authority", "networkAuthorized"]),
++              nexusHistoryFields(object["cursor"], ["sourceID", "sourceEpoch", "lastSequence", "lastTransactionID", "lastFingerprint"]),
++              nexusHistoryFields(object["next"], ["table", "keyBase64"], nullable: true),
++              let rows = object["records"] as? [Any],
++              rows.allSatisfy({ nexusHistoryFields($0, ["table", "keyBase64", "payloadBase64"]) }) else { throw failure }
++        let page = try JSONDecoder().decode(NexusLiveHistoryPage.self, from: data)
++        try page.cursor.validate(sourceID: sourceID, sourceEpoch: sourceEpoch)
++        guard page.cursor == expected, page.rowCount >= 0, page.records.count <= limit,
++              Int64(page.records.count) <= page.rowCount, nexusHistoryHash(page.snapshotFingerprint),
++              page.authority == "native", !page.networkAuthorized else { throw failure }
++        var previous = after
++        for row in page.records {
++            guard tables.contains(row.table), let key = Data(base64Encoded: row.keyBase64),
++                  key.count <= 1024 * 1024, key.base64EncodedString() == row.keyBase64,
++                  let payload = Data(base64Encoded: row.payloadBase64), payload.count <= 8 * 1024 * 1024,
++                  payload.base64EncodedString() == row.payloadBase64 else { throw failure }
++            if let previous {
++                guard previous.table.utf8.lexicographicallyPrecedes(row.table.utf8) ||
++                    (previous.table == row.table && previous.keyBase64.utf8.lexicographicallyPrecedes(row.keyBase64.utf8)) else { throw failure }
++            }
++            previous = .init(table: row.table, keyBase64: row.keyBase64)
++        }
++        if let next = page.next {
++            guard !page.records.isEmpty, next == previous else { throw failure }
++        }
++        if after == nil {
++            guard (page.next == nil) == (Int64(page.records.count) == page.rowCount) else { throw failure }
++        }
++        return page
++    }
++    private func decode(_ reply: Envelope.Reply, applying: Bool) throws -> NexusLiveHistoryStatus {
++        let failure = NexusLiveHistoryTransportError(code: "invalid_response")
++        guard let raw = reply.result_json, raw.utf8.count <= 1024 * 1024 else { throw failure }
++        let data = Data(raw.utf8)
++        var keys = NexusHistoryUniqueJSONKeys(data: data)
++        try keys.validate()
++        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw failure }
++        var expected = Set(["cursor", "tables", "draftCursor", "pending", "authority", "networkAuthorized"])
++        if applying { expected.formUnion(["committed", "replayed", "ackCursor"]) }
++        guard Set(object.keys) == expected,
++              nexusHistoryFields(object["cursor"], ["sourceID", "sourceEpoch", "lastSequence", "lastTransactionID", "lastFingerprint"]),
++              nexusHistoryFields(object["draftCursor"], ["sourceID", "lastSequence", "lastEventID", "lastFingerprint"], nullable: true),
++              nexusHistoryFields(object["pending"], ["sequence", "transactionID", "transactionFingerprint", "chunkCount", "receivedChunks"], nullable: true) else { throw failure }
++        if applying {
++            guard nexusHistoryFields(object["ackCursor"], ["sourceID", "sourceEpoch", "lastSequence", "lastTransactionID", "lastFingerprint"], nullable: true) else { throw failure }
++        }
++        let status = try JSONDecoder().decode(NexusLiveHistoryStatus.self, from: data)
++        try status.cursor.validate(sourceID: sourceID, sourceEpoch: sourceEpoch)
++        guard status.tables == tables, status.authority == "native", !status.networkAuthorized,
++              (status.cursor.lastSequence == 0) == (status.draftCursor == nil) else { throw failure }
++        if let pending = status.pending {
++            guard status.cursor.lastSequence < Int64.max, pending.sequence == status.cursor.lastSequence + 1,
++                  pending.transactionID == "\(sourceEpoch):\(pending.sequence)", nexusHistoryHash(pending.transactionFingerprint),
++                  pending.chunkCount > 0, pending.chunkCount <= 65536,
++                  pending.receivedChunks > 0, pending.receivedChunks < pending.chunkCount else { throw failure }
++        }
++        if let draft = status.draftCursor {
++            guard UUID(uuidString: draft.sourceID) != nil, draft.lastSequence >= 0,
++                  draft.lastSequence == 0
++                    ? (draft.lastEventID == nil && draft.lastFingerprint == nil)
++                    : (draft.lastEventID == "\(draft.sourceID):\(draft.lastSequence)" && nexusHistoryHash(draft.lastFingerprint)) else { throw failure }
++        }
++        if applying {
++            guard let committed = status.committed, status.replayed != nil else { throw failure }
++            if committed {
++                guard let ack = status.ackCursor, ack.lastSequence > 0,
++                      ack.lastSequence <= status.cursor.lastSequence else { throw failure }
++                try ack.validate(sourceID: sourceID, sourceEpoch: sourceEpoch)
++                if ack.lastSequence == status.cursor.lastSequence {
++                    guard ack == status.cursor else { throw failure }
++                } else if status.replayed != true { throw failure }
++            } else if status.ackCursor != nil || status.pending == nil { throw failure }
++        }
++        return status
++    }
++    private func perform(_ operation: String, fields: [String: Any] = [:], maximumResponse: Int = 2 * 1024 * 1024) throws -> Envelope.Reply {
++        guard let session else { throw NexusLiveHistoryTransportError(code: "session_closed") }
++        var command = fields
++        command["op"] = operation
++        command["session"] = session
++        return try Self.call(command, maximumResponse: maximumResponse)
++    }
++    private static func call(_ command: [String: Any], maximumResponse: Int = 2 * 1024 * 1024) throws -> Envelope.Reply {
++        let request = try JSONSerialization.data(withJSONObject: ["version": 1, "command": command], options: [.sortedKeys])
++        guard request.count <= 128 * 1024 * 1024 else { throw NexusLiveHistoryTransportError(code: "invalid_request") }
++        let handle = request.withUnsafeBytes { nexus_bridge_call($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
++        guard handle != 0 else { throw NexusLiveHistoryTransportError(code: "unknown_outcome") }
++        defer { _ = nexus_bridge_response_release(handle) }
++        let count = nexus_bridge_response_size(handle)
++        guard count > 0, count <= maximumResponse else { throw NexusLiveHistoryTransportError(code: "invalid_response") }
++        var data = Data(count: count)
++        let result = data.withUnsafeMutableBytes { nexus_bridge_response_copy(handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
++        guard result == 0 else { throw NexusLiveHistoryTransportError(code: "invalid_response") }
++        var keys = NexusHistoryUniqueJSONKeys(data: data)
++        try keys.validate()
++        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
++              let response = try? JSONDecoder().decode(Envelope.self, from: data), response.version == 1 else {
++            throw NexusLiveHistoryTransportError(code: "invalid_response")
++        }
++        if !response.ok {
++            guard Set(object.keys) == Set(["version", "ok", "error"]), let error = response.error,
++                  let errorObject = object["error"] as? [String: Any],
++                  Set(errorObject.keys) == Set(error.message == nil ? ["code", "reload_required"] : ["code", "reload_required", "message"]),
++                  !error.code.isEmpty, error.code.utf8.count <= 128,
++                  error.code.utf8.allSatisfy({ (97...122).contains($0) || $0 == 95 }) else {
++                throw NexusLiveHistoryTransportError(code: "invalid_response")
++            }
++            throw NexusLiveHistoryTransportError(code: error.code)
++        }
++        guard Set(object.keys) == Set(["version", "ok", "result"]), let reply = response.result else {
++            throw NexusLiveHistoryTransportError(code: "invalid_response")
++        }
++        let operation = command["op"] as? String
++        let expected = operation == "messaging_native_history_open" ? ["session", "result_json"] :
++            operation == "messaging_native_history_close" ? ["closed"] : ["result_json"]
++        guard nexusHistoryFields(object["result"], expected) else { throw NexusLiveHistoryTransportError(code: "invalid_response") }
++        return reply
++    }
++}
++
++// Reject duplicate JSON keys before Foundation decoding can collapse them.
++private struct NexusHistoryUniqueJSONKeys {
++    let data: Data
++    var index = 0
++    mutating func validate() throws {
++        try value(depth: 0)
++        whitespace()
++        guard index == data.count else { throw invalid() }
++    }
++    private func invalid() -> NexusLiveHistoryTransportError { .init(code: "invalid_response") }
++    private mutating func whitespace() {
++        while index < data.count && [9, 10, 13, 32].contains(data[index]) { index += 1 }
++    }
++    private mutating func consume(_ byte: UInt8) throws {
++        whitespace()
++        guard index < data.count, data[index] == byte else { throw invalid() }
++        index += 1
++    }
++    private mutating func string() throws -> Range<Int> {
++        whitespace()
++        let start = index
++        try consume(34)
++        while index < data.count {
++            let byte = data[index]
++            index += 1
++            if byte == 34 { return start..<index }
++            if byte == 92 {
++                guard index < data.count else { throw invalid() }
++                index += 1
++            }
++        }
++        throw invalid()
++    }
++    private mutating func value(depth: Int) throws {
++        whitespace()
++        guard depth <= 16, index < data.count else { throw invalid() }
++        switch data[index] {
++        case 123:
++            index += 1
++            whitespace()
++            if index < data.count && data[index] == 125 { index += 1; return }
++            var seen = Set<Data>()
++            while true {
++                let keyRange = try string()
++                let key = try JSONDecoder().decode(String.self, from: data.subdata(in: keyRange))
++                guard seen.insert(Data(key.utf8)).inserted else { throw invalid() }
++                try consume(58)
++                try value(depth: depth + 1)
++                whitespace()
++                guard index < data.count else { throw invalid() }
++                if data[index] == 125 { index += 1; return }
++                try consume(44)
++            }
++        case 91:
++            index += 1
++            whitespace()
++            if index < data.count && data[index] == 93 { index += 1; return }
++            while true {
++                try value(depth: depth + 1)
++                whitespace()
++                guard index < data.count else { throw invalid() }
++                if data[index] == 93 { index += 1; return }
++                try consume(44)
++            }
++        case 34:
++            _ = try string()
++        default:
++            let start = index
++            while index < data.count && ![9, 10, 13, 32, 44, 93, 125].contains(data[index]) { index += 1 }
++            guard index > start else { throw invalid() }
++        }
++    }
++}
 diff --git a/submodules/TelegramUI/Sources/NexusMessagingExporter.swift b/submodules/TelegramUI/Sources/NexusMessagingExporter.swift
 new file mode 100644
 index 0000000000000000000000000000000000000000..fc5b6ad06d133062dbf3e92c0fd14894642ca834
@@ -594250,7 +595701,7 @@ index 0000000000000000000000000000000000000000..fc5b6ad06d133062dbf3e92c0fd14894
 +    #endif
 +}
 diff --git a/submodules/TelegramUI/Sources/SharedAccountContext.swift b/submodules/TelegramUI/Sources/SharedAccountContext.swift
-index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..b81c8265d099748bf5293ab3a9869783c7c19c7a 100644
+index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..f0f8fc51ed6682add40a9ca2c202ddb2e60a4710 100644
 --- a/submodules/TelegramUI/Sources/SharedAccountContext.swift
 +++ b/submodules/TelegramUI/Sources/SharedAccountContext.swift
 @@ -111,6 +111,126 @@ import TextProcessingScreen
@@ -594380,17 +595831,18 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..b81c8265d099748bf5293ab3a9869783
  
  private final class AccountUserInterfaceInUseContext {
      let subscribers = Bag<(Bool) -> Void>()
-@@ -178,6 +298,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -178,6 +298,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
          return self.activeAccountsPromise.get()
      }
      private let managedAccountDisposables = DisposableDict<AccountRecordId>()
++    private let nexusHistoryMirrorDisposables = DisposableDict<AccountRecordId>()
 +    #if NEXUS_LOCAL_PREVIEW || (DEBUG && targetEnvironment(simulator))
 +    private var nexusDraftRecoveryAlerts: [AccountRecordId: ViewController] = [:]
 +    #endif
      private let activeAccountsWithInfoPromise = Promise<(primary: AccountRecordId?, accounts: [AccountWithInfo])>()
      public var activeAccountsWithInfo: Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> {
          return self.activeAccountsWithInfoPromise.get()
-@@ -643,13 +766,110 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -643,13 +767,110 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                          switch result {
                              case let .authorized(account):
                                  setupAccount(account, fetchCachedResourceRepresentation: fetchCachedResourceRepresentation, transformOutgoingMessageMedia: transformOutgoingMessageMedia)
@@ -594508,7 +595960,7 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..b81c8265d099748bf5293ab3a9869783
                                  |> map { limitsConfiguration, contentSettings, appConfiguration, availableReplyColors, availableProfileColors -> AddedAccountResult in
                                      return .ready(id, account, attributes.sortIndex, (limitsConfiguration._asLimits(), contentSettings, appConfiguration, availableReplyColors, availableProfileColors))
                                  }
-@@ -666,6 +886,56 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -666,6 +887,56 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                  |> mapToSignal { result -> Signal<UnauthorizedAccount?, NoError> in
                      switch result {
                          case let .unauthorized(account):
@@ -594565,7 +596017,31 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..b81c8265d099748bf5293ab3a9869783
                              return .single(account)
                          case .upgrading:
                              return .complete()
-@@ -1099,6 +1369,25 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+@@ -737,6 +1008,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                             if let index = self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == account.id }) {
+                                 self.activeAccountsValue?.accounts.remove(at: index)
+                                 self.managedAccountDisposables.set(nil, forKey: account.id)
++                                self.nexusHistoryMirrorDisposables.set(nil, forKey: account.id)
+                                 assertionFailure()
+                             }
+ 
+@@ -745,6 +1017,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                             self.activeAccountsValue!.accounts.append((account.id, context, accountRecord.2))
+                             
+                             self.managedAccountDisposables.set(self.updateAccountBackupData(account: account).start(), forKey: account.id)
++                            self.nexusHistoryMirrorDisposables.set(nexusStartLiveHistoryMirror(account: account), forKey: account.id)
+                             account.resetStateManagement()
+                             hadUpdates = true
+                         }
+@@ -767,6 +1040,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
+                     if let index = self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == id }) {
+                         self.activeAccountsValue?.accounts.remove(at: index)
+                         self.managedAccountDisposables.set(nil, forKey: id)
++                        self.nexusHistoryMirrorDisposables.set(nil, forKey: id)
+                     }
+                 }
+                 var primary: AccountContext?
+@@ -1099,8 +1373,28 @@ public final class SharedAccountContextImpl: SharedAccountContext {
          }*/
      }
      
@@ -594590,7 +596066,10 @@ index 5637c9e3aa5b6de0c3965abcdb138289322b83c7..b81c8265d099748bf5293ab3a9869783
 +
      deinit {
          assertionFailure("SharedAccountContextImpl is not supposed to be deallocated")
++        self.nexusHistoryMirrorDisposables.dispose()
          self.registeredNotificationTokensDisposable.dispose()
+         self.presentationDataDisposable.dispose()
+         self.automaticMediaDownloadSettingsDisposable.dispose()
 diff --git a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift b/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift
 index b1220948a099e626130db934b885b638c156bbec..24064c4d884a93c9aea944a3ec80d6c9f2db281f 100644
 --- a/submodules/TelegramUI/Sources/StoreDownloadedMedia.swift

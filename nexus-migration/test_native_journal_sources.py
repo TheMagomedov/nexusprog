@@ -16,10 +16,12 @@ class NativeJournalSourceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.repository = Path(__file__).resolve().parents[1]
         cls.patch_bytes = (cls.repository / sources.PATCH).read_bytes()
-        cls.approval = check_boundary.phase8_approval()
-        cls.records = check_boundary.phase7_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"]
+        cls.approval = check_boundary.phase9_approval()
+        cls.records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
+                       check_boundary.phase8_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"])
         cls.expected = {}
-        for name in (sources.JOURNAL, sources.TRANSPORT, sources.MIRROR, sources.AUTHORITY):
+        for name in (sources.JOURNAL, sources.TRANSPORT, sources.MIRROR, sources.AUTHORITY,
+                     sources.HISTORY_JOURNAL, sources.HISTORY_TRANSPORT, sources.HISTORY_MIRROR):
             # Hashes come from the pinned approval; extraction is independent of
             # whether this developer's native checkout is initialized.
             cls.expected[name] = cls.records[name]["approved"][-1]
@@ -55,6 +57,27 @@ class NativeJournalSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Native checkout differs"):
             sources.materialize(self.root, self.output)
         self.assertEqual(path.read_bytes(), b"local unreviewed source\n")
+
+    def test_history_sources_extract_without_native_checkout_or_retained_tables(self):
+        self.assertFalse((self.root / "telegram-ios").exists())
+        paths = sources.materialize_history(self.root, self.output, include_mirror=True)
+        names = (sources.HISTORY_JOURNAL, sources.HISTORY_TRANSPORT, sources.HISTORY_MIRROR)
+        self.assertEqual(paths, tuple(self.output / name for name in names))
+        actual = {str(p.relative_to(self.output)) for p in self.output.rglob("*") if p.is_file()}
+        self.assertEqual(actual, set(names))
+        for name in names:
+            self.assertEqual(check_boundary.working_state(self.output / name), self.expected[name])
+        self.assertFalse((self.output / sources.HISTORY_SQLITE).exists())
+
+    def test_history_transport_mismatch_rejected_without_altering_checkout(self):
+        journal, transport = sources.materialize_history(self.root, self.output)
+        self.native_file(sources.HISTORY_JOURNAL, journal.read_bytes())
+        wrong = self.native_file(sources.HISTORY_TRANSPORT, transport.read_bytes() + b"\n// unreviewed\n")
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        with self.assertRaisesRegex(ValueError, "Native checkout differs"):
+            sources.materialize_history(self.root, self.output)
+        self.assertTrue(wrong.read_bytes().endswith(b"// unreviewed\n"))
 
     def test_directory_helper_source_extracts_without_checkout_and_rejects_mismatching_mirror(self):
         self.assertFalse((self.root / "telegram-ios").exists())
@@ -94,6 +117,56 @@ class NativeJournalSourceTests(unittest.TestCase):
             sources.materialize(self.root, self.output)
         self.assertEqual(list(self.output.iterdir()), [])
 
+    def test_previous_approved_patch_cannot_stand_in_for_current_host_source(self):
+        altered = copy.deepcopy(self.approval)
+        original = check_boundary.working_state(self.patch_path)
+        altered["reviewedFiles"][sources.PATCH]["approved"] = [
+            original, {"mode": "100644", "sha256": "0" * 64}]
+        with patch.object(check_boundary, "phase9_approval", return_value=altered):
+            with self.assertRaisesRegex(ValueError, "Native patch is not reviewed"):
+                sources.materialize(self.root, self.output)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_previous_approved_source_or_patch_mode_cannot_be_used_as_current(self):
+        altered = copy.deepcopy(self.approval)
+        original = self.records[sources.TRANSPORT]["approved"][-1]
+        altered["nativeReviewedFiles"][sources.TRANSPORT] = {
+            "origin": original, "approved": [original, {"mode": "100644", "sha256": "0" * 64}]}
+        with patch.object(check_boundary, "phase9_approval", return_value=altered):
+            with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
+                sources.materialize(self.root, self.output)
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        self.patch_path.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "Native patch is not reviewed"):
+            sources.materialize(self.root, self.output)
+
+    def test_optional_native_capture_rejects_missing_mode_hash_and_symlink(self):
+        with self.assertRaisesRegex(ValueError, "initialized reviewed checkout"):
+            sources._captured_native_source(self.root, sources.HISTORY_SQLITE)
+        body = b"// exact synthetic own helper carrier\n"
+        path = self.native_file(sources.HISTORY_SQLITE, body)
+        (self.root / "telegram-ios/.git").write_text("gitdir: synthetic-test-only\n")
+        approved = copy.deepcopy(self.approval)
+        approved["nativeReviewedFiles"][sources.HISTORY_SQLITE] = {
+            "origin": None,
+            "approved": [None, {"mode": "100644", "sha256": hashlib.sha256(body).hexdigest()}]}
+        with patch.object(check_boundary, "phase9_approval", return_value=approved):
+            self.assertEqual(sources._captured_native_source(self.root, sources.HISTORY_SQLITE), (body, "100644"))
+            path.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "current exact approval"):
+                sources._captured_native_source(self.root, sources.HISTORY_SQLITE)
+            path.chmod(0o644)
+            path.write_bytes(body + b"changed\n")
+            with self.assertRaisesRegex(ValueError, "current exact approval"):
+                sources._captured_native_source(self.root, sources.HISTORY_SQLITE)
+            path.unlink()
+            target = self.directory / "outside.swift"
+            target.write_bytes(body)
+            path.symlink_to(target)
+            with self.assertRaisesRegex(ValueError, "initialized reviewed checkout"):
+                sources._captured_native_source(self.root, sources.HISTORY_SQLITE)
+
     def test_nonempty_or_symlink_destination_rejected_without_erasure(self):
         marker = self.output / "keep.txt"
         marker.write_text("keep existing content")
@@ -121,7 +194,7 @@ class NativeJournalSourceTests(unittest.TestCase):
             sources.materialize(self.root, self.output)
 
     def test_extracted_hash_and_native_file_mode_are_checked_separately(self):
-        altered = copy.deepcopy(self.approval)
+        altered = copy.deepcopy(check_boundary.phase8_approval())
         altered["nativeReviewedFiles"][sources.TRANSPORT]["approved"] = [
             {"mode": "100644", "sha256": hashlib.sha256(b"different").hexdigest()}
         ]

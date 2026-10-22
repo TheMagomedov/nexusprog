@@ -15,6 +15,17 @@ Rust. Native-транзакция остаётся входом изменени
 базы и переход P8→P7→P8 без сброса данных. Runtime-проверка тем, reply/media/IME
 и всех остальных вариантов ещё впереди. Результаты и ограничения — в
 [отчёте P8](PHASE8_VERIFICATION.md).
+P9 подключает и проверяет durable mirror действующих history/unsent изменений
+в отдельной Rust NXH1. Пройдены native-сборка, реальные enqueue/delete с
+перезапуском и ошибки до/после Rust apply. Согласованные снимки native/Rust
+совпали: 488 исходных → 545 сырых записей в 48 таблицах; исходные 15 строк t7
+и 7 media-файлов сохранены. Проверенный экран группы P8/P9 сохранил геометрию,
+кроме часов; это не проверка всего интерфейса. History reads и sender остаются
+native. Отсутствующая acknowledged NXH1 отклоняется без создания пустой базы;
+возврат исходного файла восстанавливает зеркало. Финальная пересборка и повторная
+проверка сохранённого черновика с Rust-read probe прошли.
+Статусы 239 функций не повышены.
+[Граница P9](PHASE9_BOUNDARY.md) · [Текущие проверки P9](PHASE9_VERIFICATION.md).
 Полная карта всех 239 сценариев:
 [FULL_MIGRATION_STATUS.md](FULL_MIGRATION_STATUS.md). Фактические проверки:
 [P4 — лента](PHASE4_VERIFICATION.md), [P5 — черновики](PHASE5_VERIFICATION.md)
@@ -44,13 +55,14 @@ Rust. Native-транзакция остаётся входом изменени
 | Независимость каждого из 239 сценариев | [FULL_MIGRATION_STATUS.md](FULL_MIGRATION_STATUS.md) |
 | Все 54 FEED-сценария и текущая граница | [FEED_PORT_STATUS.md](FEED_PORT_STATUS.md) |
 | Сборка, проверки и Simulator | [DEVELOPMENT.md](DEVELOPMENT.md) |
-| Фактические результаты текущего среза | [PHASE4_VERIFICATION.md](PHASE4_VERIFICATION.md) |
+| Проверки переноса ленты P4 | [PHASE4_VERIFICATION.md](PHASE4_VERIFICATION.md) |
 | Проверки хранения сложных черновиков | [PHASE5_VERIFICATION.md](PHASE5_VERIFICATION.md) |
 | Проверки истории, очереди и native-импорта | [PHASE6_VERIFICATION.md](PHASE6_VERIFICATION.md) |
 | Формат согласованного native-экспорта | [NATIVE_MESSAGING_EXPORT.md](NATIVE_MESSAGING_EXPORT.md) |
 | Журнал действующих сохранённых черновиков | [PHASE7_VERIFICATION.md](PHASE7_VERIFICATION.md) |
 | Чтение сохранённых черновиков из Rust | [PHASE8_VERIFICATION.md](PHASE8_VERIFICATION.md) |
-| Текущие разрешённые изменения и guard | [PHASE8_BOUNDARY.md](PHASE8_BOUNDARY.md) |
+| Текущие разрешённые изменения и guard | [PHASE9_BOUNDARY.md](PHASE9_BOUNDARY.md) |
+| Проверенный durable mirror истории и очереди P9 | [PHASE9_VERIFICATION.md](PHASE9_VERIFICATION.md) |
 | Сохранённые экраны и анимация | [visual baseline](visual-baseline/2026-10-20/README.md) |
 | Что должно совпадать в интерфейсе | [VISUAL_CONTRACT.md](VISUAL_CONTRACT.md) |
 | Происхождение нового кода | [INDEPENDENCE.md](INDEPENDENCE.md) |
@@ -59,9 +71,11 @@ Rust. Native-транзакция остаётся входом изменени
 | Отдельный read-only экспортёр | [legacy-feed/README.md](legacy-feed/README.md) |
 | Архивирование Dart | [DART_RETIREMENT_2026-10-21.md](DART_RETIREMENT_2026-10-21.md) |
 
-Документы P0–P7 и их approvals остаются историческими доказательствами.
-P8 добавляет ровно десять native-путей поверх сохранённого среза `0608bcc`.
-Таблицы peer/topic/composer читают проверенный Rust snapshot; native ingress,
+Документы P0–P8 и их approvals остаются историческими доказательствами.
+P9 разрешает ровно семь native-путей поверх сохранённого среза `9b1b1ba`;
+durable mirror истории проверен в описанном локальном сценарии; это не
+переключение history reads или sender и не завершение независимого клиента.
+Подключённые в P8 таблицы peer/topic/composer читают проверенный Rust snapshot; native ingress,
 кодеки, история и sender остаются. Это не самостоятельная реализация всего UI.
 
 ## Что сейчас меняется
@@ -98,7 +112,7 @@ Read-only native-экспортёр сохраняет согласованны�
 остаются материалом для восстановления. Активное состояние открытого редактора
 ещё не захватывается. P8 отдельно подключает committed-чтения черновиков NXJ1;
 изолированный импорт NXM1 не становится владельцем истории или sender. Следующие
-привязки и проверки для history/outbox перечислены в [границе P8](PHASE8_BOUNDARY.md).
+привязки и проверки для history/outbox перечислены в [плане следующего среза](PHASE10_READINESS.md).
 
 ## Как читать карту
 

@@ -27,6 +27,8 @@ public final class ValueBoxKey: Equatable, Comparable {
     }
     func getInt64(_ offset: Int) -> Int64 { Int64(bitPattern: bytes[offset..<(offset + 8)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }) }
     func getInt32(_ offset: Int) -> Int32 { Int32(bitPattern: bytes[offset..<(offset + 4)].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }) }
+    func setInt32(_ offset: Int, value: Int32) { var value = value.bigEndian; withUnsafeBytes(of: &value) { _ = memcpy(memory + offset, $0.baseAddress!, 4) } }
+    func setInt64(_ offset: Int, value: Int64) { var value = value.bigEndian; withUnsafeBytes(of: &value) { _ = memcpy(memory + offset, $0.baseAddress!, 8) } }
     public static func == (a: ValueBoxKey, b: ValueBoxKey) -> Bool { a.bytes == b.bytes }
     public static func < (a: ValueBoxKey, b: ValueBoxKey) -> Bool { a.bytes.lexicographicallyPrecedes(b.bytes) }
 }
@@ -139,9 +141,10 @@ private func expect(_ test: @autoclosure () throws -> Bool, _ message: String) t
 private func reject(_ message: String, _ action: () throws -> Void) throws { do { try action() } catch { return }; throw CheckFailure(message: message) }
 
 // Coordinator doubles retain the shape of the queue/native-journal boundary.
-struct PeerId: Equatable { let raw: Int64; init(_ raw: Int64) { self.raw = raw } }
+struct PeerId: Equatable { let raw: Int64; init(_ raw: Int64) { self.raw = raw }; func toInt64() -> Int64 { raw } }
 struct MessageId: Equatable { let peerId: PeerId; let namespace: Int32; let id: Int32 }
 struct MessageIndex { let id: MessageId }
+public struct Message { let id: MessageId; let timestamp: Int32 }
 final class FakeHistoryTable {
     let table: ValueBoxTable
     var messageAvailable = true
@@ -253,6 +256,7 @@ private enum NativeHistoryAuthorityChecks {
         try reject("complete decoded-byte cap rejects account, never truncates") { _ = try NexusHistoryAuthorityCache(rows: [4: oversized, 7: [:], 11: [:]]) }
         print("PASS explicit complete-snapshot limits")
         try coordinatorChecks()
+        try dispatchChecks()
         try publicationChecks()
         #if DEBUG
         try projectionProbeChecks()
@@ -374,11 +378,50 @@ private enum NativeHistoryAuthorityChecks {
         }
         print("PASS query IO, truncation, cursor, scope and lease-end failures never install partial reads")
     }
+
+    private static func dispatchChecks() throws {
+        let message = Message(id: MessageId(peerId: PeerId(17), namespace: 0, id: 23), timestamp: 99)
+        let q = ValueBoxKey(length: 16); q.setInt32(0, value: 0); q.setInt32(4, value: 23); q.setInt64(8, value: 17)
+        let i = ValueBoxKey(length: 16); i.setInt64(0, value: 17); i.setInt32(8, value: 0); i.setInt32(12, value: 23)
+        let h = ValueBoxKey(length: 20); h.setInt64(0, value: 17); h.setInt32(8, value: 0); h.setInt32(12, value: 99); h.setInt32(16, value: 23)
+        let source = PostboxImpl()
+        source.valueBox.rows = [4: [i.bytes: Data([0, 99, 0, 0, 0])], 7: [h.bytes: Data([1, 9, 4, 7])], 11: [q.bytes: Data()]]
+        let backend = FixtureBackend(source)
+        let coordinator = NexusHistoryAuthorityCoordinator(postbox: source, factory: { _ in backend }, report: { _ in })
+        try reject("startup cannot dispatch before authority installation") { _ = try coordinator.admitDispatch(message) }
+        try coordinator.synchronize()
+        source.valueBox.rows = [:]; source.valueBox.readForbidden = true
+        let grant = try coordinator.admitDispatch(message)
+        try expect(grant?.generation == 1 && grant?.ownerGeneration == 1 && grant?.isValid == true, "fresh grant preserves original attempt")
+        let proof = backend.dispatchNative!
+        try expect(proof["queueKeyBase64"] == q.bytes.base64EncodedString() && proof["queuePayloadBase64"] == "", "exact queue proof from verified cache")
+        try expect(proof["indexKeyBase64"] == i.bytes.base64EncodedString() && proof["indexPayloadBase64"] == Data([0, 99, 0, 0, 0]).base64EncodedString(), "exact index proof")
+        try expect(proof["historyKeyBase64"] == h.bytes.base64EncodedString() && proof["historyPayloadBase64"] == Data([1, 9, 4, 7]).base64EncodedString(), "exact history proof without physical reread")
+        try expect(try coordinator.admitDispatch(Message(id: message.id, timestamp: 100)) == nil, "changed decoded message cannot inherit old source proof")
+        // This models a committed admission whose caller result is still
+        // withheld by the later native/Rust publication barrier.
+        coordinator.failure(CheckFailure(message: "publication failed after durable admission"))
+        try expect(grant?.isValid == false, "withheld grant survived backend owner loss")
+        source.valueBox.readForbidden = false
+        source.valueBox.rows = [4: [i.bytes: Data([0, 99, 0, 0, 0])], 7: [h.bytes: Data([1, 9, 4, 7])], 11: [q.bytes: Data()]]
+        try coordinator.synchronize()
+        let recovered = try coordinator.admitDispatch(message)
+        try expect(recovered?.isValid == true && grant?.isValid == false && recovered != grant,
+            "new backend lifetime revived a grant captured before publication failure")
+        for fault in ["dispatch_network", "dispatch_replay", "dispatch_attempt", "dispatch_owner", "dispatch_token", "dispatch_authority"] {
+            backend.fault = fault
+            try reject("malformed dispatch must fail closed: \(fault)") { _ = try coordinator.admitDispatch(message) }
+        }
+        backend.fault = "dispatch_denied"
+        try expect(try coordinator.admitDispatch(message) == nil, "unknown/replayed authorization never yields payload")
+        print("PASS initial dispatch startup fence, exact cache proof, post-admission publication-failure revocation and malformed/replayed grant rejection")
+    }
 }
 
 private final class FixtureBackend: NexusHistoryAuthorityBackend {
     let source: PostboxImpl
     var fault: String?, queries = 0, ends = 0
+    var dispatchNative: [String: String]?
     init(_ source: PostboxImpl) { self.source = source }
     private func object<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
     func statusJSON() throws -> Data {
@@ -413,6 +456,24 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
             candidateCount: source.valueBox.rows[11]?.count ?? 0)
         let keys = fault == "outbox_keys" ? ["bad"] : (source.valueBox.rows[11] ?? [:]).keys.map { $0.base64EncodedString() }
         return try JSONSerialization.data(withJSONObject: ["receipt": object(receipt), "queueKeys": keys, "networkAuthorized": false])
+    }
+    func admitOutboxDispatchJSON(expectedReceiptJSON: Data, nativeJSON: Data) throws -> Data {
+        dispatchNative = try JSONDecoder().decode([String: String].self, from: nativeJSON)
+        var reply: [String: Any] = ["authority": "rust-initial-dispatch", "executor": "retained-native-pending",
+            "dispatchAuthorized": true, "networkAuthorized": false, "candidateID": String(repeating: "c", count: 64),
+            "ownerGeneration": 1, "attempt": ["ownerGeneration": 1, "generation": 1, "token": String(repeating: "d", count: 64)],
+            "replayed": false, "reason": "admitted"]
+        switch fault {
+        case "dispatch_network": reply["networkAuthorized"] = true
+        case "dispatch_replay": reply["replayed"] = true
+        case "dispatch_attempt": reply["attempt"] = NSNull()
+        case "dispatch_owner": reply["ownerGeneration"] = 2
+        case "dispatch_token": reply["attempt"] = ["ownerGeneration": 1, "generation": 1, "token": "bad"]
+        case "dispatch_authority": reply["authority"] = "native"
+        case "dispatch_denied": reply["dispatchAuthorized"] = false; reply["reason"] = "not_queued"; reply["attempt"] = NSNull()
+        default: break
+        }
+        return try JSONSerialization.data(withJSONObject: reply)
     }
     func close() {}
 }

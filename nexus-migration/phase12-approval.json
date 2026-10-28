@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "6be731031c329239e2e420a1b40bb7d6c4597a04",
+  "parentTree": "18f6267be3de8e5931c2c77a8383ecfcda3fb548",
+  "previousApprovalSHA256": "3ccc59472a2501caae054d6a31ecd0a0661774307341451096bc7c000fd90dcd",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "98f2a1e6d908d898334cdd9767756332ec46b5d7e8fb54740368db4308c293db"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "98f2a1e6d908d898334cdd9767756332ec46b5d7e8fb54740368db4308c293db"
+        },
+        {
+          "mode": "100644",
+          "sha256": "2b3ed7d0da225286aeb68857f6aa80892b2eab25d29de74f90bebf7829c423a1"
+        }
+      ]
+    },
+    "README.md": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "8306a77fafe5f1fcacc2368036ad7490bf370c0862f17ffe476486d8583c61a6"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "8306a77fafe5f1fcacc2368036ad7490bf370c0862f17ffe476486d8583c61a6"
+        },
+        {
+          "mode": "100644",
+          "sha256": "3bbd4e2cda3525def192393121f273e4e5339e7fd695901824c6972bfe2015b6"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "81f0f3482f49944e4632407b1234970bb965af2e70e2277dcd7d301533c3e445"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "81f0f3482f49944e4632407b1234970bb965af2e70e2277dcd7d301533c3e445"
+        },
+        {
+          "mode": "100644",
+          "sha256": "cbbc11d684ad54c4b0158a1f492ea6e10258a39ac8b7a49a8007df583aaa50a8"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "81f0f3482f49944e4632407b1234970bb965af2e70e2277dcd7d301533c3e445",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "ac48d1b720c620c299f1244ee2c0339fe3f05e9ffd44c0170fc9a6ecdc89eb09"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "ac48d1b720c620c299f1244ee2c0339fe3f05e9ffd44c0170fc9a6ecdc89eb09"
+        },
+        {
+          "mode": "100644",
+          "sha256": "07705c960cfd29accff814eaf109f4462e5b4f5f712df62576ba97d53d56fcbb"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/Postbox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "f10a76226e8e18a02296eade1cc11a609160ae7d266d3966081c27f7aa7c28aa"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "f10a76226e8e18a02296eade1cc11a609160ae7d266d3966081c27f7aa7c28aa"
+        },
+        {
+          "mode": "100644",
+          "sha256": "e97d69b9e16fba7895d903d5fe1feeddd78a0a4700399cbc52646ad6bc977143"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/Account/Account.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a75cdab2d84597770009d357cf4c21c1b613051368d5fc6580ed796f6aec230b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a75cdab2d84597770009d357cf4c21c1b613051368d5fc6580ed796f6aec230b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "96871240d9a7588e131bad9db5d921565f90e0dcc86e477a68cfafb89428be0f"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/State/PendingMessageManager.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "729c09ea7b1dab12ab1ceb7f1e05a7bac1656fe82b31195eaa14e99b54692fd8"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "729c09ea7b1dab12ab1ceb7f1e05a7bac1656fe82b31195eaa14e99b54692fd8"
+        },
+        {
+          "mode": "100644",
+          "sha256": "2213e8710fd95cd03814bdd90c6bd63564ffb4566bfba8d0cf321db783d5e045"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "0dfb3c88266836d8aaf9ab3088a26033adfa1a4ca4ef76391b69cad52b358ec7"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "0dfb3c88266836d8aaf9ab3088a26033adfa1a4ca4ef76391b69cad52b358ec7"
+        },
+        {
+          "mode": "100644",
+          "sha256": "fd9b629f483d1411e4057bc4688968aeea130c27e819b35890684d0e6bc5761a"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveOutboxTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c16afdc45e220ed783664f7b3de7c90d13d2c513bd23ea1a419a67b651ef7bc2"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c16afdc45e220ed783664f7b3de7c90d13d2c513bd23ea1a419a67b651ef7bc2"
+        },
+        {
+          "mode": "100644",
+          "sha256": "4b1561f3c43c3304627f01efd54a5ee7ede6b39935666cfaab3fd7b68624dd3f"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "rust-initial-dispatch-grants-with-native-executor-for-preview-account",
+  "serverActivation": false,
+  "scope": "P12 transfers initial pending-message dispatch admission to a durable Rust operation for the established isolated preview account. Account construction fences initial native dispatch before the history adapter is ready. Postbox captures the exact decoded Message and t11/t4/t7 rows under one verified transaction; NXO validates account/source/acknowledged receipt/candidate/payload/owner/revision before issuing a single initial handoff. Replays, restarted unknown work and later versions of a previously admitted native queue identity do not authorize another initial executor. Full pending membership and cancellation presentation remain separate from admission. Retained sender continuations, uploads, codecs, native producer/resend/composer operations and wire transport remain active behind the same live execution; no server delivery or complete sender independence is claimed. Six exact native files change with no UI/resource or dependency changes. Existing P11 stores remain readable by P12; old binaries fail closed on new dispatch operations. P0-P11 approvals, all 239 feature statuses, native gitlink and visual baseline stay unchanged. No server activation, source retirement, destructive data migration or networking authorization is granted. Qualification covers strict protocol/state tests, actual copied-account UI enqueue/cancel/restart, preservation, exact source replay and native build; individual completed results and remaining limits are recorded in PHASE12_VERIFICATION.md."
+}

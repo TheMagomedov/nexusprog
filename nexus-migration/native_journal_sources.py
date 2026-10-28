@@ -57,7 +57,8 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     mode = "100755" if before.st_mode & 0o111 else "100644"
     records = (check_boundary.phase9_approval()["nativeReviewedFiles"] |
                check_boundary.phase10_approval()["nativeReviewedFiles"] |
-               check_boundary.phase11_approval()["nativeReviewedFiles"])
+               check_boundary.phase11_approval()["nativeReviewedFiles"] |
+               check_boundary.phase12_approval()["nativeReviewedFiles"])
     expected = records[name]["approved"][-1]
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_mode) != (
             after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_mode):
@@ -70,11 +71,12 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
 def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple[Path, ...]:
     if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
         raise ValueError("Source extraction requires a fresh temporary directory")
-    approval = check_boundary.phase11_approval()
+    approval = check_boundary.phase12_approval()
     records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
                check_boundary.phase8_approval()["nativeReviewedFiles"] |
                check_boundary.phase9_approval()["nativeReviewedFiles"] |
-               check_boundary.phase10_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
+               check_boundary.phase10_approval()["nativeReviewedFiles"] |
+               check_boundary.phase11_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
     patch_path = root / PATCH
     if (patch_path.is_symlink() or not patch_path.is_file() or
             check_boundary.working_state(patch_path) != approval["reviewedFiles"][PATCH]["approved"][-1]):

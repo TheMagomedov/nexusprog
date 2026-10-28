@@ -148,7 +148,7 @@ impl Receipt {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SourceCandidate {
+pub struct SourceCandidate {
     pub queue_key_base64: String,
     pub queue_payload_base64: String,
     pub index_key_base64: String,
@@ -261,8 +261,19 @@ impl CandidateState {
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Control {
     Claim,
-    Unknown { attempt: Attempt },
-    Fail { attempt: Attempt, reason: String },
+    /// Only the dedicated dispatch admission method may execute this action.
+    /// The receipt proves exact committed input, not remote acceptance.
+    DispatchAdmit {
+        expected_cursor: Box<Receipt>,
+        native_fingerprint: String,
+    },
+    Unknown {
+        attempt: Attempt,
+    },
+    Fail {
+        attempt: Attempt,
+        reason: String,
+    },
     Retry,
     Cancel,
 }
@@ -276,6 +287,22 @@ pub struct ControlRequest {
     pub owner_generation: i64,
     pub expected_revision: i64,
     pub control: Control,
+}
+
+/// The native adapter must capture these exact rows and decode its Message in
+/// the same owning Postbox transaction. The bytes authorize only one initial
+/// retained-executor handoff, never a later mutable reread or network delivery.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DispatchAdmissionRequest {
+    #[serde(rename = "operationID")]
+    pub operation_id: String,
+    #[serde(rename = "candidateID")]
+    pub candidate_id: String,
+    pub owner_generation: i64,
+    pub expected_revision: i64,
+    pub expected_cursor: Receipt,
+    pub native: SourceCandidate,
 }
 
 pub struct NativeOutboxRepository {
@@ -774,7 +801,60 @@ impl NativeOutboxRepository {
         })();
         self.finish(r)
     }
+    /// A generic ledger claim is bookkeeping and cannot become an executor
+    /// authorization. Dispatch has a distinct durable operation kind.
     pub fn control(&mut self, request: &ControlRequest) -> Result<Value> {
+        if matches!(request.control, Control::DispatchAdmit { .. }) {
+            return Err(Error::InvalidInput);
+        }
+        self.control_inner(request, None)
+    }
+
+    pub fn dispatch_admit(&mut self, request: &DispatchAdmissionRequest) -> Result<Value> {
+        let native = encode(&request.native)?;
+        if native.len() > MAX_PAYLOAD_BYTES {
+            return Err(Error::SnapshotTooLarge);
+        }
+        request.expected_cursor.validate()?;
+        let control = ControlRequest {
+            operation_id: request.operation_id.clone(),
+            candidate_id: request.candidate_id.clone(),
+            owner_generation: request.owner_generation,
+            expected_revision: request.expected_revision,
+            control: Control::DispatchAdmit {
+                expected_cursor: Box::new(request.expected_cursor.clone()),
+                native_fingerprint: hash(&native),
+            },
+        };
+        let result = self.control_inner(&control, Some(&request.native))?;
+        let replayed = result["replayed"].as_bool().ok_or(Error::InvalidDatabase)?;
+        let denied = result["dispatchDenied"].as_str();
+        let admitted = !replayed && denied.is_none();
+        let reason = if let Some(reason) = denied {
+            reason
+        } else if replayed {
+            "already_admitted"
+        } else {
+            "admitted"
+        };
+        let attempt = if denied.is_none() {
+            result["receipt"]["control"]["attempt"].clone()
+        } else {
+            Value::Null
+        };
+        Ok(json!({
+            "authority":"rust-initial-dispatch", "executor":"retained-native-pending",
+            "dispatchAuthorized":admitted, "networkAuthorized":false,
+            "candidateID":request.candidate_id, "ownerGeneration":request.owner_generation,
+            "attempt":attempt, "replayed":replayed, "reason":reason
+        }))
+    }
+
+    fn control_inner(
+        &mut self,
+        request: &ControlRequest,
+        native: Option<&SourceCandidate>,
+    ) -> Result<Value> {
         let r = (|| {
             self.audit()?;
             if request.operation_id.is_empty()
@@ -819,13 +899,50 @@ impl NativeOutboxRepository {
             if pending(&tx)?.is_some() {
                 return Err(Error::ProjectionPending);
             }
+            if let Control::DispatchAdmit {
+                expected_cursor,
+                native_fingerprint,
+            } = &request.control
+            {
+                let expected_native = native.ok_or(Error::InvalidInput)?;
+                if current(&tx)?.as_ref() != Some(expected_cursor.as_ref()) {
+                    return Err(Error::Conflict);
+                }
+                let p = payload(&tx, &request.candidate_id)?;
+                let active: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM active WHERE candidate_id=?1 AND queue_key=?2)",
+                    params![request.candidate_id, expected_native.queue_key_base64],
+                    |row| row.get(0),
+                )?;
+                if !active
+                    || p.native != *expected_native
+                    || hash(&encode(&p.native)?) != *native_fingerprint
+                {
+                    return Err(Error::Conflict);
+                }
+                // A generic fail/retry control is not verified transport proof.
+                // Even if it rewrites state, it cannot authorize another initial
+                // handoff of the same native queue identity or a later version.
+                let previously_admitted: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM operations o JOIN candidates c ON c.candidate_id=json_extract(CAST(o.request AS TEXT),'$.candidateID') WHERE c.queue_key=?1 AND json_extract(CAST(o.request AS TEXT),'$.control.action')='dispatchAdmit')",
+                    [&expected_native.queue_key_base64], |row| row.get(0)
+                )?;
+                if previously_admitted {
+                    tx.commit()?;
+                    return Ok(json!({"dispatchDenied":"previously_admitted","replayed":false}));
+                }
+            }
             let mut s = state(&tx, &request.candidate_id)?;
             if s.revision != request.expected_revision {
                 return Err(Error::Conflict);
             }
             match &request.control {
-                Control::Claim => {
+                Control::Claim | Control::DispatchAdmit { .. } => {
                     if !s.source_present || s.state != "queued" {
+                        if native.is_some() {
+                            tx.commit()?;
+                            return Ok(json!({"dispatchDenied":"not_queued","replayed":false}));
+                        }
                         return Err(Error::InvalidTransition);
                     }
                     let g = s
@@ -1186,6 +1303,50 @@ fn validate_database(
             if result["operationID"] != id || result["candidateID"] != command.candidate_id {
                 return Err(Error::InvalidDatabase);
             }
+            if let Control::DispatchAdmit {
+                expected_cursor,
+                native_fingerprint,
+            } = &command.control
+            {
+                let original = payload(c, &command.candidate_id)?;
+                let admitted: CandidateState = serde_json::from_value(result["control"].clone())
+                    .map_err(|_| Error::InvalidDatabase)?;
+                admitted.validate()?;
+                let member: bool = c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM members WHERE sequence=?1 AND queue_key=?2 AND candidate_id=?3)",
+                    params![expected_cursor.sequence, original.native.queue_key_base64, command.candidate_id],
+                    |row| row.get(0)
+                )?;
+                let a = admitted.attempt.as_ref().ok_or(Error::InvalidDatabase)?;
+                let token = hash(&encode(&json!([
+                    "NXO1.attempt.v1",
+                    source,
+                    epoch,
+                    command.candidate_id,
+                    command.owner_generation,
+                    a.generation,
+                    command.operation_id
+                ]))?);
+                if !member
+                    || receipt(c, expected_cursor.sequence)?
+                        != Some((expected_cursor.as_ref().clone(), true))
+                    || !is_hash(native_fingerprint)
+                    || hash(&encode(&original.native)?) != *native_fingerprint
+                    || admitted.state != "inFlight"
+                    || !admitted.source_present
+                    || admitted.revision
+                        != command
+                            .expected_revision
+                            .checked_add(1)
+                            .ok_or(Error::InvalidDatabase)?
+                    || admitted.accepted_receipt.is_some()
+                    || a.owner_generation != command.owner_generation
+                    || a.token != token
+                    || result["ownerGeneration"] != command.owner_generation
+                {
+                    return Err(Error::InvalidDatabase);
+                }
+            }
         }
     }
     let mismatched: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM members m JOIN candidates c USING(candidate_id) WHERE m.queue_key!=c.queue_key) OR EXISTS(SELECT 1 FROM active a JOIN candidates c USING(candidate_id) WHERE a.queue_key!=c.queue_key)", [], |r| r.get(0))?;
@@ -1481,6 +1642,321 @@ mod tests {
     }
     fn attempt(o: &mut NativeOutboxRepository, id: &str) -> Attempt {
         serde_json::from_value(o.candidate(id).unwrap()["control"]["attempt"].clone()).unwrap()
+    }
+    fn admission(
+        o: &mut NativeOutboxRepository,
+        ack: &Receipt,
+        id: &str,
+        op: &str,
+        native: &SourceCandidate,
+    ) -> DispatchAdmissionRequest {
+        let r = request(o, id, op, Control::Claim);
+        DispatchAdmissionRequest {
+            operation_id: r.operation_id,
+            candidate_id: r.candidate_id,
+            owner_generation: r.owner_generation,
+            expected_revision: r.expected_revision,
+            expected_cursor: ack.clone(),
+            native: native.clone(),
+        }
+    }
+    #[test]
+    fn dispatch_admission_is_durable_exact_and_never_replayed_as_authorization() {
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let native = candidate(1, b"rich message\0attributes\xffand media");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let id = id(&mut o, &ack);
+        let req = admission(&mut o, &ack, &id, "one-start", &native);
+        let first = o.dispatch_admit(&req).unwrap();
+        assert_eq!(first["dispatchAuthorized"], true);
+        assert_eq!(first["networkAuthorized"], false);
+        assert_eq!(first["authority"], "rust-initial-dispatch");
+        assert_eq!(first["executor"], "retained-native-pending");
+        assert_eq!(first["reason"], "admitted");
+        assert_eq!(first["attempt"], json!(attempt(&mut o, &id)));
+        let replay = o.dispatch_admit(&req).unwrap();
+        assert_eq!(replay["dispatchAuthorized"], false);
+        assert_eq!(replay["reason"], "already_admitted");
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(replay["attempt"], first["attempt"]);
+        // A separately named call is not a new user send or safe transport retry.
+        let again = admission(&mut o, &ack, &id, "other-start", &native);
+        assert_eq!(
+            o.dispatch_admit(&again).unwrap()["reason"],
+            "previously_admitted"
+        );
+        assert_eq!(
+            o.candidate(&id).unwrap()["payload"]["native"],
+            json!(native)
+        );
+        // Covers durable commit followed by crash before native handoff. There
+        // is deliberately no auto-start based on absence of a native callback.
+        drop(o);
+        let mut o = s.outbox(Some(ack.clone())).unwrap();
+        assert!(matches!(o.dispatch_admit(&req), Err(Error::StaleAttempt)));
+        assert_eq!(
+            o.candidate(&id).unwrap()["control"]["state"],
+            "awaitingReconciliation"
+        );
+        let new = admission(&mut o, &ack, &id, "restart-start", &native);
+        let denied = o.dispatch_admit(&new).unwrap();
+        assert_eq!(denied["dispatchAuthorized"], false);
+        assert_eq!(denied["reason"], "previously_admitted");
+        assert_eq!(denied["attempt"], Value::Null);
+        assert_eq!(
+            o.candidate(&id).unwrap()["control"]["acceptedReceipt"],
+            Value::Null
+        );
+    }
+    #[test]
+    fn dispatch_admission_checks_all_six_rows_cursor_owner_and_revision() {
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let native = candidate(1, b"original");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let id = id(&mut o, &ack);
+        let req = admission(&mut o, &ack, &id, "valid", &native);
+        for field in [
+            "queueKeyBase64",
+            "queuePayloadBase64",
+            "indexKeyBase64",
+            "indexPayloadBase64",
+            "historyKeyBase64",
+            "historyPayloadBase64",
+        ] {
+            let mut invalid = json!(req);
+            invalid["native"][field] = json!("Y2hhbmdlZA==");
+            let invalid = serde_json::from_value(invalid).unwrap();
+            assert!(
+                matches!(o.dispatch_admit(&invalid), Err(Error::Conflict)),
+                "{field}"
+            );
+        }
+        let mut invalid = req.clone();
+        invalid.expected_cursor.fingerprint = "e".repeat(64);
+        assert!(matches!(o.dispatch_admit(&invalid), Err(Error::Conflict)));
+        let mut invalid = req.clone();
+        invalid.expected_revision += 1;
+        assert!(matches!(o.dispatch_admit(&invalid), Err(Error::Conflict)));
+        let mut invalid = req.clone();
+        invalid.owner_generation += 1;
+        assert!(matches!(
+            o.dispatch_admit(&invalid),
+            Err(Error::StaleAttempt)
+        ));
+        assert_eq!(o.candidate(&id).unwrap()["control"]["state"], "queued");
+        assert_eq!(o.dispatch_admit(&req).unwrap()["dispatchAuthorized"], true);
+    }
+    #[test]
+    fn dispatch_admission_modes_cannot_be_forged_or_rearmed_by_ledger_controls() {
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let native = candidate(1, b"same identity");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let id = id(&mut o, &ack);
+        let forged = request(
+            &mut o,
+            &id,
+            "generic-dispatch",
+            Control::DispatchAdmit {
+                expected_cursor: Box::new(ack.clone()),
+                native_fingerprint: hash(&encode(&native).unwrap()),
+            },
+        );
+        assert!(matches!(o.control(&forged), Err(Error::InvalidInput)));
+        let claim = request(&mut o, &id, "ledger-claim", Control::Claim);
+        assert_eq!(o.control(&claim).unwrap()["networkAuthorized"], false);
+        let denied = admission(&mut o, &ack, &id, "claim-is-not-dispatch", &native);
+        assert_eq!(o.dispatch_admit(&denied).unwrap()["reason"], "not_queued");
+        // Bookkeeping claim can be reconciled/retried before the *first* real
+        // admission. A previously granted native identity cannot be rearmed.
+        for round in 0..2 {
+            let a = attempt(&mut o, &id);
+            let fail = request(
+                &mut o,
+                &id,
+                &format!("fail-{round}"),
+                Control::Fail {
+                    attempt: a,
+                    reason: "local bookkeeping".into(),
+                },
+            );
+            o.control(&fail).unwrap();
+            let retry = request(&mut o, &id, &format!("retry-{round}"), Control::Retry);
+            o.control(&retry).unwrap();
+            let req = admission(&mut o, &ack, &id, &format!("dispatch-{round}"), &native);
+            let result = o.dispatch_admit(&req).unwrap();
+            assert_eq!(result["dispatchAuthorized"], round == 0);
+            assert_eq!(
+                result["reason"],
+                if round == 0 {
+                    "admitted"
+                } else {
+                    "previously_admitted"
+                }
+            );
+        }
+    }
+    #[test]
+    fn dispatch_cancel_change_and_removal_preserve_unknown_without_new_authorization() {
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let mut native = candidate(1, b"immutable first version");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let first = id(&mut o, &ack);
+        let start = admission(&mut o, &ack, &first, "start", &native);
+        o.dispatch_admit(&start).unwrap();
+        let original = o.candidate(&first).unwrap()["payload"].clone();
+        let a = attempt(&mut o, &first);
+        let cancel = request(&mut o, &first, "cancel", Control::Cancel);
+        o.control(&cancel).unwrap();
+        let retry = request(&mut o, &first, "retry", Control::Retry);
+        assert!(matches!(o.control(&retry), Err(Error::InvalidTransition)));
+        let old = native.history_payload_base64.clone();
+        native.history_payload_base64 = encode_base64(b"native Sending flag projection");
+        let cursor = apply(
+            &mut h,
+            vec![change(
+                "t7",
+                native.history_key_base64.clone(),
+                Some(old),
+                Some(native.history_payload_base64.clone()),
+            )],
+        );
+        let changed = prepare(&mut o, &mut h, &cursor);
+        o.commit(&changed).unwrap();
+        let second = id(&mut o, &changed);
+        assert_ne!(first, second);
+        let start = admission(&mut o, &changed, &second, "mutated-projection", &native);
+        let denied = o.dispatch_admit(&start).unwrap();
+        assert_eq!(denied["reason"], "previously_admitted");
+        assert_eq!(denied["dispatchAuthorized"], false);
+        let late = request(
+            &mut o,
+            &first,
+            "late",
+            Control::Fail {
+                attempt: a,
+                reason: "late callback".into(),
+            },
+        );
+        assert!(matches!(o.control(&late), Err(Error::StaleAttempt)));
+        let cursor = apply(
+            &mut h,
+            vec![change(
+                "t11",
+                native.queue_key_base64.clone(),
+                Some(String::new()),
+                None,
+            )],
+        );
+        let removed = prepare(&mut o, &mut h, &cursor);
+        o.commit(&removed).unwrap();
+        let mut stale = start;
+        stale.expected_cursor = removed;
+        assert!(matches!(o.dispatch_admit(&stale), Err(Error::Conflict)));
+        assert_eq!(o.candidate(&first).unwrap()["payload"], original);
+        assert_eq!(
+            o.candidate(&first).unwrap()["control"]["acceptedReceipt"],
+            Value::Null
+        );
+    }
+    #[test]
+    fn dispatch_cancel_before_admission_and_pending_projection_cannot_start() {
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let native = candidate(1, b"not started");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let id = id(&mut o, &ack);
+        let start = admission(&mut o, &ack, &id, "start", &native);
+        let cursor = apply(&mut h, Vec::new());
+        let next = prepare(&mut o, &mut h, &cursor);
+        assert!(matches!(
+            o.dispatch_admit(&start),
+            Err(Error::ProjectionPending)
+        ));
+        o.commit(&next).unwrap();
+        assert!(matches!(o.dispatch_admit(&start), Err(Error::Conflict)));
+        let cancel = request(&mut o, &id, "cancel-before-send", Control::Cancel);
+        o.control(&cancel).unwrap();
+        let start = admission(&mut o, &next, &id, "cancelled", &native);
+        let result = o.dispatch_admit(&start).unwrap();
+        assert_eq!(result["reason"], "not_queued");
+        assert_eq!(result["dispatchAuthorized"], false);
+    }
+    #[test]
+    fn dispatch_receipt_provenance_is_validated_beyond_generic_checksums() {
+        for field in ["cursor", "fingerprint", "attempt", "revision"] {
+            let s = Sandbox::new();
+            let mut h = s.history();
+            let mut o = s.outbox(None).unwrap();
+            let native = candidate(1, b"dispatch provenance");
+            let cursor = apply(&mut h, additions(&native));
+            let ack = prepare(&mut o, &mut h, &cursor);
+            o.commit(&ack).unwrap();
+            let id = id(&mut o, &ack);
+            let req = admission(&mut o, &ack, &id, "grant", &native);
+            o.dispatch_admit(&req).unwrap();
+            drop(o);
+            let db = Connection::open(s.0.join("queue")).unwrap();
+            let (request, result): (Vec<u8>, Vec<u8>) = db
+                .query_row(
+                    "SELECT request,result FROM operations WHERE operation_id='grant'",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            let mut command: ControlRequest = decode(&request).unwrap();
+            let mut result: Value = decode(&result).unwrap();
+            match field {
+                "cursor" => {
+                    if let Control::DispatchAdmit {
+                        expected_cursor, ..
+                    } = &mut command.control
+                    {
+                        expected_cursor.fingerprint = "e".repeat(64);
+                    }
+                }
+                "fingerprint" => {
+                    if let Control::DispatchAdmit {
+                        native_fingerprint, ..
+                    } = &mut command.control
+                    {
+                        *native_fingerprint = "e".repeat(64);
+                    }
+                }
+                "attempt" => result["control"]["attempt"]["token"] = json!("e".repeat(64)),
+                "revision" => result["control"]["revision"] = json!(999),
+                _ => unreachable!(),
+            }
+            let request = encode(&command).unwrap();
+            let result = encode(&result).unwrap();
+            db.execute("UPDATE operations SET request=?1,fingerprint=?2,result=?3,result_hash=?4 WHERE operation_id='grant'",
+                params![request, hash(&request), result, hash(&result)]).unwrap();
+            drop(db);
+            let before = std::fs::read(s.0.join("queue")).unwrap();
+            assert!(
+                matches!(s.outbox(Some(ack)), Err(Error::InvalidDatabase)),
+                "{field}"
+            );
+            assert_eq!(before, std::fs::read(s.0.join("queue")).unwrap(), "{field}");
+        }
     }
     #[test]
     fn baseline_zero_prepare_commit_reopen_and_missing_acknowledged_store() {

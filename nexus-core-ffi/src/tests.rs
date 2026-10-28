@@ -736,6 +736,15 @@ fn full_document_api_preserves_identity_and_rejects_cross_protocol_handles() {
 
 #[test]
 fn native_outbox_abi_links_real_history_and_rejects_unverified_delivery() {
+    native_outbox_abi_fixture(false);
+}
+
+#[test]
+fn native_outbox_dispatch_admission_abi_is_exact_strict_and_single_use() {
+    native_outbox_abi_fixture(true);
+}
+
+fn native_outbox_abi_fixture(dispatch: bool) {
     use nexus_core::storage::native_history::{Change, Chunk, DraftCursor, Manifest};
     let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
@@ -845,11 +854,92 @@ fn native_outbox_abi_links_real_history_and_rejects_unverified_delivery() {
         "b3BhcXVlIG1lZGlh"
     );
     let request = json!({"operationID":"claim","candidateID":candidate,"ownerGeneration":commit["ownerGeneration"],"expectedRevision":page["records"][0]["revision"],"control":{"action":"claim"}});
-    let claim = store_result(
-        json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":request.to_string()}),
-    );
-    assert_eq!(claim["current"]["state"], "inFlight");
-    assert_eq!(claim["networkAuthorized"], false);
+    let admission = json!({"operationID":"native-initial-start","candidateID":candidate,
+        "ownerGeneration":commit["ownerGeneration"], "expectedRevision":page["records"][0]["revision"],
+        "expectedCursor":receipt, "native":payload["payload"]["native"]});
+    if dispatch {
+        let dispatch_call = |command: &Value| json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":command.to_string()});
+        for missing in [
+            "operationID",
+            "candidateID",
+            "ownerGeneration",
+            "expectedRevision",
+            "expectedCursor",
+            "native",
+        ] {
+            let mut invalid = admission.clone();
+            invalid.as_object_mut().unwrap().remove(missing);
+            assert_eq!(invoke(dispatch_call(&invalid))["ok"], false, "{missing}");
+        }
+        for field in [
+            "queueKeyBase64",
+            "queuePayloadBase64",
+            "indexKeyBase64",
+            "indexPayloadBase64",
+            "historyKeyBase64",
+            "historyPayloadBase64",
+        ] {
+            let mut invalid = admission.clone();
+            invalid["native"][field] = json!("Y2hhbmdlZA==");
+            assert_eq!(
+                invoke(dispatch_call(&invalid))["error"]["code"],
+                "conflict",
+                "{field}"
+            );
+        }
+        for field in ["dispatchAuthorized", "networkAuthorized", "verified"] {
+            let mut forged = admission.clone();
+            forged[field] = json!(true);
+            assert_eq!(
+                invoke(dispatch_call(&forged))["error"]["code"],
+                "invalid_input"
+            );
+        }
+        let mut invalid = admission.clone();
+        invalid["native"]["unverifiedExtra"] = json!(true);
+        assert_eq!(
+            invoke(dispatch_call(&invalid))["error"]["code"],
+            "invalid_input"
+        );
+        let duplicate = admission.to_string().replacen(
+            "\"native\":{",
+            "\"native\":{\"queueKeyBase64\":\"duplicate\",",
+            1,
+        );
+        assert_eq!(
+            invoke(
+                json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":duplicate})
+            )["error"]["code"],
+            "invalid_input"
+        );
+        let first = store_result(dispatch_call(&admission));
+        assert_eq!(first["dispatchAuthorized"], true);
+        assert_eq!(first["networkAuthorized"], false);
+        assert_eq!(first["reason"], "admitted");
+        assert_eq!(
+            first["attempt"]["ownerGeneration"],
+            commit["ownerGeneration"]
+        );
+        let replay = store_result(dispatch_call(&admission));
+        assert_eq!(replay["dispatchAuthorized"], false);
+        assert_eq!(replay["reason"], "already_admitted");
+        assert_eq!(replay["attempt"], first["attempt"]);
+        // The generic bookkeeping endpoint must not mint dispatch grants.
+        let mut forged = request.clone();
+        forged["control"] = json!({"action":"dispatchAdmit", "expected_cursor":receipt, "native_fingerprint":"f".repeat(64)});
+        assert_eq!(
+            invoke(
+                json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":forged.to_string()})
+            )["error"]["code"],
+            "invalid_input"
+        );
+    } else {
+        let claim = store_result(
+            json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":request.to_string()}),
+        );
+        assert_eq!(claim["current"]["state"], "inFlight");
+        assert_eq!(claim["networkAuthorized"], false);
+    }
     let mut fake = request.clone();
     fake["control"] = json!({"action":"accepted","verified":true,"serverID":"invented"});
     assert_eq!(
@@ -878,6 +968,27 @@ fn native_outbox_abi_links_real_history_and_rejects_unverified_delivery() {
         json!({"op":"messaging_native_outbox_candidate","session":outbox,"candidate_id":candidate}),
     );
     assert_eq!(recovered["control"]["state"], "awaitingReconciliation");
+    if dispatch {
+        assert_eq!(
+            invoke(
+                json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":admission.to_string()})
+            )["error"]["code"],
+            "stale_attempt"
+        );
+        let mut after_restart = admission;
+        after_restart["operationID"] = json!("restart-must-not-replay");
+        after_restart["ownerGeneration"] = recovered["control"]["attempt"]["ownerGeneration"]
+            .as_i64()
+            .map(|n| json!(n + 1))
+            .unwrap();
+        after_restart["expectedRevision"] = recovered["control"]["revision"].clone();
+        let denied = store_result(
+            json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":after_restart.to_string()}),
+        );
+        assert_eq!(denied["dispatchAuthorized"], false);
+        assert_eq!(denied["reason"], "previously_admitted");
+        assert_eq!(denied["attempt"], Value::Null);
+    }
     invoke(json!({"op":"messaging_native_outbox_close","session":outbox}));
     fs::remove_file(fixture.0.join("queue.sqlite")).unwrap();
     assert_eq!(invoke(reopen)["error"]["code"], "conflict");

@@ -41,9 +41,9 @@ def require(ok, message):
 def load():
     ledger = json.loads((HERE / 'independence-status.json').read_text())
     require(ledger['schemaVersion'] == 1 and ledger['featureCount'] == 239, 'Unexpected ledger version/count')
-    require(ledger['checkpoint'] == '7859da4ca08b72a46af5907a623e0928d3b955f3', 'Unexpected integration checkpoint')
+    require(ledger['checkpoint'] == '6be731031c329239e2e420a1b40bb7d6c4597a04', 'Unexpected integration checkpoint')
     require(ledger['independentApplicationComplete'] is False and ledger['nativeSourceRetirementAllowed'] is False,
-            'P11 cannot claim full independence or authorize native source removal')
+            'P12 cannot claim full independence or authorize native source removal')
     catalogue = {}
     for name, digest in ledger['catalogueSHA256'].items():
         path = HERE / 'catalogue' / name
@@ -107,13 +107,13 @@ def render(ledger):
     counts = Counter(row['migrationStatus'] for row in ledger['features'])
     lines = [
         '# Полная карта независимого переноса Nexus', '',
-        'Срез P11: чтение t4/t7/t11 и журнал очереди Rust, 22 октября 2026. Родительский checkpoint: `' + ledger['checkpoint'] + '`.',
+        'Срез P12: допуск первого запуска отправки через Rust, 22 октября 2026. Родительский checkpoint: `' + ledger['checkpoint'] + '`.',
         '**Полный мессенджер ещё не независим; удаление действующего native-исходника не разрешено этим срезом.**', '',
         'Все 239 ID исходного каталога сохранены. Это 239 крупных сценариев, а не доказательство отсутствия',
         'других действий: вложенные меню, ошибки и обнаруженные ветви нужно дописывать в приёмку.',
         'Исходный статус функции отделён от готовности её независимой реализации. Серверные сценарии',
         'остаются отдельной работой; локальная запись не означает доставку, прочтение или работающий звонок.', '',
-        '[Граница P11](PHASE11_BOUNDARY.md) · [Проверки P11](PHASE11_VERIFICATION.md) · [Граница P10](PHASE10_BOUNDARY.md) · [Проверки P10](PHASE10_VERIFICATION.md) · [Серверное задание](NEXUS_BACKEND_HANDOFF_RU.md) · [Граница P9](PHASE9_BOUNDARY.md) · [Проверки P9](PHASE9_VERIFICATION.md) · [Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · '
+        '[Граница P12](PHASE12_BOUNDARY.md) · [Проверки P12](PHASE12_VERIFICATION.md) · [Граница P11](PHASE11_BOUNDARY.md) · [Проверки P11](PHASE11_VERIFICATION.md) · [Граница P10](PHASE10_BOUNDARY.md) · [Проверки P10](PHASE10_VERIFICATION.md) · [Серверное задание](NEXUS_BACKEND_HANDOFF_RU.md) · [Граница P9](PHASE9_BOUNDARY.md) · [Проверки P9](PHASE9_VERIFICATION.md) · [Граница P8](PHASE8_BOUNDARY.md) · [Проверки P8](PHASE8_VERIFICATION.md) · [Проверки P7](PHASE7_VERIFICATION.md) · '
         '[Native export](NATIVE_MESSAGING_EXPORT.md) · [Rich draft P5](MESSAGING_DRAFT_CONTRACT.md) · '
         '[Исходная карта](FEATURE_MAP.md) · [Проверки ленты](PHASE4_VERIFICATION.md) · [Происхождение](INDEPENDENCE.md)', '',
         '| Текущий статус переноса | ID |', '| --- | ---: |',
@@ -142,6 +142,8 @@ def render(ledger):
               'P11 добавляет committed-чтение t11 и долговечный NXO1 command journal с receipt-barrier.',
               'Версии payload и неопределённые попытки сохраняются; удаление source row не означает доставку.',
               'Native ingress, media ownership и sender остаются; live composer consumption пока не атомарно.',
+              'P12 передаёт initial-dispatch admission в Rust с точным payload/ACK и запретом повторного запуска.',
+              'Native executor, внутренние повторы, media и producer сохраняются; неизвестный исход требует сверки.',
               'Ни один feature-status или результат строки не повышен.', '',
               'Следующие обязательные шаги: захват несохранённого editor/IME; собственные codecs/media;',
               'связь реальных history/outbox, resend и draft-clear; оба sender-пути; crash-safe rollback.',

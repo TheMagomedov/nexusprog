@@ -42,7 +42,7 @@ draft/history/outbox и передача отправки ещё не реали
 [Граница P10](PHASE10_BOUNDARY.md) · [Проверки P10](PHASE10_VERIFICATION.md) ·
 [Полное задание backend-разработчику](NEXUS_BACKEND_HANDOFF_RU.md).
 
-Текущий P11 добавляет committed-чтение **t11** из Rust и отдельный журнал **NXO1**.
+P11 добавляет committed-чтение **t11** из Rust и отдельный журнал **NXO1**.
 Он сохраняет неизменяемую исходную команду, точные t4/t7/t11 bytes, версии и
 подтверждение публикации, связанное с курсорами истории и черновиков. Изменение
 или удаление исходной строки не подменяет старый payload и не считается доставкой.
@@ -50,6 +50,14 @@ draft/history/outbox и передача отправки ещё не реали
 изменить новую попытку. Реальный native sender пока остаётся владельцем отправки;
 сетевой Rust-транспорт и атомарная очистка живого composer ещё не подключены.
 [Граница P11](PHASE11_BOUNDARY.md) · [Проверки P11](PHASE11_VERIFICATION.md).
+
+Текущий P12 передаёт Rust управление первым запуском существующего отправщика
+в ограниченном preview-аккаунте. Native account блокирует обход до установки
+Rust-адаптера; полный состав очереди и разрешение запуска разделены. Rust сохраняет
+попытку до передачи точного сообщения исполнителю. Повтор и перезапуск не выдают
+новое разрешение автоматически. Внутренние продолжения отправки, media и producer
+пока native, сервер не подключён. Неизвестный результат требует сверки.
+[Граница P12](PHASE12_BOUNDARY.md) · [Проверки P12](PHASE12_VERIFICATION.md).
 
 Полная карта всех 239 сценариев:
 [FULL_MIGRATION_STATUS.md](FULL_MIGRATION_STATUS.md). Фактические проверки:
@@ -86,7 +94,8 @@ draft/history/outbox и передача отправки ещё не реали
 | Формат согласованного native-экспорта | [NATIVE_MESSAGING_EXPORT.md](NATIVE_MESSAGING_EXPORT.md) |
 | Журнал действующих сохранённых черновиков | [PHASE7_VERIFICATION.md](PHASE7_VERIFICATION.md) |
 | Чтение сохранённых черновиков из Rust | [PHASE8_VERIFICATION.md](PHASE8_VERIFICATION.md) |
-| Текущие разрешённые изменения и guard P11 | [PHASE11_BOUNDARY.md](PHASE11_BOUNDARY.md) |
+| Текущие разрешённые изменения и guard P12 | [PHASE12_BOUNDARY.md](PHASE12_BOUNDARY.md) |
+| Проверки допуска отправки P12 | [PHASE12_VERIFICATION.md](PHASE12_VERIFICATION.md) |
 | Проверки очереди и долговечных команд P11 | [PHASE11_VERIFICATION.md](PHASE11_VERIFICATION.md) |
 | Проверенный durable mirror истории и очереди P9 | [PHASE9_VERIFICATION.md](PHASE9_VERIFICATION.md) |
 | Сервер: все 239 сценариев, push, звонки и подключение | [NEXUS_BACKEND_HANDOFF_RU.md](NEXUS_BACKEND_HANDOFF_RU.md) |
@@ -99,8 +108,8 @@ draft/history/outbox и передача отправки ещё не реали
 | Отдельный read-only экспортёр | [legacy-feed/README.md](legacy-feed/README.md) |
 | Архивирование Dart | [DART_RETIREMENT_2026-10-21.md](DART_RETIREMENT_2026-10-21.md) |
 
-Документы P0–P10 и их approvals остаются историческими доказательствами.
-P11 задаёт отдельную точную дельту поверх сохранённого среза `7859da4`;
+Документы P0–P11 и их approvals остаются историческими доказательствами.
+P12 задаёт отдельную точную дельту поверх сохранённого среза `6be7310`;
 актуальный список native-путей закреплён в approval и проверяется replay guard.
 P9 подтвердил durable mirror, P10 добавляет read provider с ограниченной
 runtime-квалификацией: все 16 исходных строк истории и семь media-файлов сохранены. Подключённые в P8 таблицы peer/topic/composer сохраняют свой Rust

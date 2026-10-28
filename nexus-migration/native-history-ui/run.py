@@ -48,8 +48,12 @@ def main() -> int:
     parser.add_argument("--probe-history", action="store_true")
     parser.add_argument("--hold-native-dispatch", action="store_true",
                         help="Keep synthetic messages pending in the DEBUG local-preview fixture")
+    parser.add_argument("--hold-after-admission", action="store_true",
+                        help="Persist a Rust admission but hold the copied fixture executor before handoff")
     parser.add_argument("--fail-outbox", choices=("before_commit", "after_commit"))
     args = parser.parse_args()
+    if args.hold_after_admission and args.hold_native_dispatch:
+        parser.error("Choose one dispatch hold point")
     if args.fail_outbox and not args.hold_native_dispatch:
         parser.error("--fail-outbox requires the isolated --hold-native-dispatch fixture")
     identifier, name = validate_fixture(args.receipt)
@@ -85,6 +89,7 @@ def main() -> int:
         "NEXUS_QA_HISTORY_PROBE": "1" if args.probe_history else "",
         "NEXUS_QA_HOLD_NATIVE_DISPATCH": "1" if args.hold_native_dispatch else "",
         "NEXUS_QA_OUTBOX_FAIL": args.fail_outbox or "",
+        "NEXUS_QA_HOLD_AFTER_ADMISSION": "1" if args.hold_after_admission else "",
     }.items():
         ET.SubElement(variables, "EnvironmentVariable", key=key, value=value, isEnabled="YES")
     document.write(scheme, encoding="utf-8", xml_declaration=True)

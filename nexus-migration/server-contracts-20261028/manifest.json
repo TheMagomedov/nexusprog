@@ -1,0 +1,200 @@
+{
+  "format_version": 1,
+  "received_on": "2026-10-29",
+  "source_archive_name": "Nexus_iOS_backend_contracts_2026-10-28.zip",
+  "source_archive_bytes": 250442,
+  "source_archive_sha256": "6b22b0ae04453fdba784335f1cf9f881e551e4ef89a3de2ed4280c4cfd50266e",
+  "source_has_signed_manifest": false,
+  "contract_snapshot_generated_at": "2026-10-23T07:29:23.745887+00:00",
+  "source_status": "contracts_and_attached_test_reports_only_deployment_unverified",
+  "archive_files": [
+    {
+      "archive_path": "docs/IOS_TZ_V2_IMPLEMENTATION_STATUS.md",
+      "bytes": 13455,
+      "sha256": "5b6fd3c2aef191f05cd59f999cd36023c14f8b5637831339e69ace191558a62e",
+      "retained": true,
+      "local_path": "source/docs/IOS_TZ_V2_IMPLEMENTATION_STATUS.md"
+    },
+    {
+      "archive_path": "docs/IOS_BACKEND_HANDOFF.md",
+      "bytes": 17141,
+      "sha256": "10165c2d0e3db8e298af90151945b934a6a64ae937638c7c32e659dca05d2e85",
+      "retained": true,
+      "local_path": "source/docs/IOS_BACKEND_HANDOFF.md"
+    },
+    {
+      "archive_path": "docs/IOS_BACKEND_ACCEPTANCE_STATUS.md",
+      "bytes": 10984,
+      "sha256": "a20d0bbd05dae762f39457afb490a2062461a102cf64c42fcb6a2cc403ec4c98",
+      "retained": true,
+      "local_path": "source/docs/IOS_BACKEND_ACCEPTANCE_STATUS.md"
+    },
+    {
+      "archive_path": "docs/IOS_BACKEND_ROUTE_CATALOG.md",
+      "bytes": 17603,
+      "sha256": "17d2eb52d54490b984b6bfef8208d2ff07bb8e3df4593070977edbe4190d58b6",
+      "retained": true,
+      "local_path": "source/docs/IOS_BACKEND_ROUTE_CATALOG.md"
+    },
+    {
+      "archive_path": "docs/IOS_ACCOUNT_SETTINGS_V2.md",
+      "bytes": 6649,
+      "sha256": "1eab81b972b9943cf47f722f77fc3afef58b86e33d463b68fe1c1ad06ae297e2",
+      "retained": true,
+      "local_path": "source/docs/IOS_ACCOUNT_SETTINGS_V2.md"
+    },
+    {
+      "archive_path": "docs/IOS_AUTH_DELETION_RECOVERY_GAPS.md",
+      "bytes": 5087,
+      "sha256": "d657e3e931b88e7be81b223984bbb5bfddbb415a825d2eb4f4d1bda810c01efd",
+      "retained": true,
+      "local_path": "source/docs/IOS_AUTH_DELETION_RECOVERY_GAPS.md"
+    },
+    {
+      "archive_path": "docs/IOS_CALLS_V2_DELTA.md",
+      "bytes": 6034,
+      "sha256": "4b7fa94aeb48d53a271b32c519c7128ad1f2816b6d0b4743bcd652bf9b9cff75",
+      "retained": true,
+      "local_path": "source/docs/IOS_CALLS_V2_DELTA.md"
+    },
+    {
+      "archive_path": "docs/IOS_CORE_SYNC_SNAPSHOTS_V1.md",
+      "bytes": 7529,
+      "sha256": "ad21dc1b341bedef73c0d1e7ed299b72c23e99a7d6efbafcaeb75154be09fa2f",
+      "retained": true,
+      "local_path": "source/docs/IOS_CORE_SYNC_SNAPSHOTS_V1.md"
+    },
+    {
+      "archive_path": "docs/IOS_ERROR_CONTRACT_V2.md",
+      "bytes": 4119,
+      "sha256": "50c93aafe31d2ceb283998f978b766693da794c07d2f8d6f423ff4905b53b76f",
+      "retained": true,
+      "local_path": "source/docs/IOS_ERROR_CONTRACT_V2.md"
+    },
+    {
+      "archive_path": "docs/IOS_FEED_IMPLEMENTATION_20261023.md",
+      "bytes": 8119,
+      "sha256": "e8e5cfcff1d37d0af2f9db5d8fe3cdb8c911dfd80cf6a348f5198f8ad6fa5f03",
+      "retained": true,
+      "local_path": "source/docs/IOS_FEED_IMPLEMENTATION_20261023.md"
+    },
+    {
+      "archive_path": "docs/IOS_FEED_MEDIA_FORWARD_V2.md",
+      "bytes": 7254,
+      "sha256": "f536f92695628c4318e4dab308334d6128b5ef3e571c889ea8cafc081c4641d3",
+      "retained": true,
+      "local_path": "source/docs/IOS_FEED_MEDIA_FORWARD_V2.md"
+    },
+    {
+      "archive_path": "docs/IOS_FREE_CAPABILITIES_V2.md",
+      "bytes": 1212,
+      "sha256": "673fc94bcb88c554cc5ba0815f59c10b0734d982a864d10d701eda2735dac62c",
+      "retained": true,
+      "local_path": "source/docs/IOS_FREE_CAPABILITIES_V2.md"
+    },
+    {
+      "archive_path": "docs/IOS_JOURNAL_LOCK_ORDER_SCOPE.md",
+      "bytes": 3287,
+      "sha256": "5b637f06c02706f79fa2a584bd39be9498509ae18a96d0a05c4e29b9cb8aad53",
+      "retained": true,
+      "local_path": "source/docs/IOS_JOURNAL_LOCK_ORDER_SCOPE.md"
+    },
+    {
+      "archive_path": "docs/IOS_MESSAGE_REVISION_V2.md",
+      "bytes": 6387,
+      "sha256": "7d3919903fc1a9d6ed65dab2c1fecba2a47e1964a9173365e10d1edf0b1b34f7",
+      "retained": true,
+      "local_path": "source/docs/IOS_MESSAGE_REVISION_V2.md"
+    },
+    {
+      "archive_path": "docs/IOS_OPERATION_LOOKUP_V2.md",
+      "bytes": 1986,
+      "sha256": "762baf122956bc01b29fee26289492a3de466c36c343a2795c51bfa00ebe2ba6",
+      "retained": true,
+      "local_path": "source/docs/IOS_OPERATION_LOOKUP_V2.md"
+    },
+    {
+      "archive_path": "docs/IOS_STORY_AUDIENCE_V2.md",
+      "bytes": 5733,
+      "sha256": "a5e2d1590e7a87d78cc49e6c1e2ecda91c0116d6990edaeae2460e655074b3bb",
+      "retained": true,
+      "local_path": "source/docs/IOS_STORY_AUDIENCE_V2.md"
+    },
+    {
+      "archive_path": "contracts/openapi.json",
+      "bytes": 777888,
+      "sha256": "70af203815e7e1f1bb54a6d45fa34bc3b318ea2569d6f1863b1b3ff4794f0a31",
+      "retained": true,
+      "local_path": "source/contracts/openapi.json"
+    },
+    {
+      "archive_path": "contracts/compatibility.json",
+      "bytes": 254087,
+      "sha256": "4a9659592e4141997443c6a73603946d674d9e1037496a4ea13ac9466930cac1",
+      "retained": true,
+      "local_path": "source/contracts/compatibility.json"
+    },
+    {
+      "archive_path": "contracts/compatibility.csv",
+      "bytes": 101929,
+      "sha256": "d26cce4a78ef98832392054563c8f9f8812abd9b69af0cb0aeeb8876a36c38a2",
+      "retained": false
+    },
+    {
+      "archive_path": "contracts/feature-inventory.json",
+      "bytes": 244240,
+      "sha256": "ca8bc534cff03325b4264894244e1b9ce913dae2fd28efc08e021a0e025da8c1",
+      "retained": true,
+      "local_path": "source/contracts/feature-inventory.json"
+    },
+    {
+      "archive_path": "contracts/feature-inventory.csv",
+      "bytes": 166387,
+      "sha256": "77a6143ab40bbcca99f5f203cc1fafd1a77254a9051b21c56241bc2f537cf5cf",
+      "retained": false
+    },
+    {
+      "archive_path": "ops/IOS_BACKEND_RELEASE_RUNBOOK.md",
+      "bytes": 5018,
+      "sha256": "2cd141d2c5d476698e007d80bb8878a95abfa38fe0e27b1e02604e757dda7608",
+      "retained": false
+    },
+    {
+      "archive_path": "evidence/api-reviewed.xml",
+      "bytes": 264687,
+      "sha256": "2c7fb902be30c091ab560fb15cf1bcb5409b6b42bbbfaac7014ae65e3aba1702",
+      "retained": false
+    },
+    {
+      "archive_path": "evidence/admin-unit.xml",
+      "bytes": 11920,
+      "sha256": "5f1aed8e152c5fd672d5aa5054521f15f97835bdbdc6b61f73f6322091605c3c",
+      "retained": false
+    },
+    {
+      "archive_path": "evidence/postgres-combined/result.json",
+      "bytes": 242,
+      "sha256": "f0f9d7d9e600e8499a43f2b48ec06866c389fbcc637642771019c4b8ce55afbd",
+      "retained": false
+    },
+    {
+      "archive_path": "evidence/postgres-combined/test-results.xml",
+      "bytes": 17324,
+      "sha256": "1c5a35cbd1252ba5dc469cd2e52641a12c382449e7d3b307055b7aaa57bc4394",
+      "retained": false
+    },
+    {
+      "archive_path": "evidence/postgres-snapshots/result.json",
+      "bytes": 242,
+      "sha256": "b312cedc4cb21352a93a6bd14c4536da8905dddbff8159787db3126e90f3c917",
+      "retained": false
+    },
+    {
+      "archive_path": "evidence/postgres-snapshots/test-results.xml",
+      "bytes": 2658,
+      "sha256": "e662c3e1efb57268e39d81f9f7a7381eb746e8484a2e05b484239be4af3e5c85",
+      "retained": false
+    }
+  ],
+  "source_archive_original_path": "/Users/amirmagomedov/Downloads/Nexus_iOS_backend_contracts_2026-10-28.zip"
+}

@@ -1,0 +1,500 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "ec675e3bbf9f4b5936c9f88d83fb894c5b5c0974",
+  "parentTree": "2e469cef65ebf6edf8d10cd34cd7bc51e755acc8",
+  "previousApprovalSHA256": "21ad0913cbfd5f68afb3284fb71072174b31609c740891055035384f637522e8",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "2b3ed7d0da225286aeb68857f6aa80892b2eab25d29de74f90bebf7829c423a1"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "2b3ed7d0da225286aeb68857f6aa80892b2eab25d29de74f90bebf7829c423a1"
+        },
+        {
+          "mode": "100644",
+          "sha256": "fbb5ead1a47ca9de0673ee71023b616a52bb0098243e927447583287866d6a93"
+        }
+      ]
+    },
+    "README.md": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "3bbd4e2cda3525def192393121f273e4e5339e7fd695901824c6972bfe2015b6"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "3bbd4e2cda3525def192393121f273e4e5339e7fd695901824c6972bfe2015b6"
+        },
+        {
+          "mode": "100644",
+          "sha256": "840b3ea09963470dcc1c9374302fde6e3f2cd06cb401ef779a35c10e81153a56"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "cbbc11d684ad54c4b0158a1f492ea6e10258a39ac8b7a49a8007df583aaa50a8"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "cbbc11d684ad54c4b0158a1f492ea6e10258a39ac8b7a49a8007df583aaa50a8"
+        },
+        {
+          "mode": "100644",
+          "sha256": "2d6e2c41b6704de8b5c2fc97d82d9a54306aa5d4fcf90126ba1b58b0a10f60e7"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "cbbc11d684ad54c4b0158a1f492ea6e10258a39ac8b7a49a8007df583aaa50a8",
+  "nativeReviewedFiles": {
+    "submodules/LocalMediaResources/Sources/MediaResources.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "9ed9521ffdcd721d21da20db65d345e4078157fb9fa5374137987c54d6fcf78a"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "9ed9521ffdcd721d21da20db65d345e4078157fb9fa5374137987c54d6fcf78a"
+        },
+        {
+          "mode": "100644",
+          "sha256": "dfe7212b353c25f0fdf8d29b7761d96380abff7b9610dbaed0781b1ed118693d"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/MediaBox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c265f1ea4f1925731276f7c13ba9afa6878d623b7bbf3d45815619ee3614fe85"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c265f1ea4f1925731276f7c13ba9afa6878d623b7bbf3d45815619ee3614fe85"
+        },
+        {
+          "mode": "100644",
+          "sha256": "11f929d6d32ff227b6682ce3c4d16265b439317bd48a31d28a0f36bd89282d69"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/MediaResource.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c09ed95729794f599168c978f3ffb0febd4eb9574e3ab8f67bb67334155bab64"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c09ed95729794f599168c978f3ffb0febd4eb9574e3ab8f67bb67334155bab64"
+        },
+        {
+          "mode": "100644",
+          "sha256": "d88d6340701f7454d76a9d70fea82b2cc77af88d9cdb8527df4a37f62b4b70e7"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "07705c960cfd29accff814eaf109f4462e5b4f5f712df62576ba97d53d56fcbb"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "07705c960cfd29accff814eaf109f4462e5b4f5f712df62576ba97d53d56fcbb"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7f59f58274832802259c5e94f1af4437626518f63fa5452c3c6c79f97ff433a8"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusProducerCommand.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "67fe17b5a2e0e8410901f65dec6850887f7798180f1d0532be891c86a166ab3d"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/Postbox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "e97d69b9e16fba7895d903d5fe1feeddd78a0a4700399cbc52646ad6bc977143"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "e97d69b9e16fba7895d903d5fe1feeddd78a0a4700399cbc52646ad6bc977143"
+        },
+        {
+          "mode": "100644",
+          "sha256": "8ae2cb4f964dd909dbb590a92732d497916d034ea3faa592a7203881270a2c77"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/Account/Account.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "96871240d9a7588e131bad9db5d921565f90e0dcc86e477a68cfafb89428be0f"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "96871240d9a7588e131bad9db5d921565f90e0dcc86e477a68cfafb89428be0f"
+        },
+        {
+          "mode": "100644",
+          "sha256": "238dd45f069a8328a6bb23c425ebc47d6929d250587af5588731e2752f0ccd69"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "75fa194d9671b33d87ee34e6fe2d888b5e87096b6c4831c5466ef2272f13bc62"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "75fa194d9671b33d87ee34e6fe2d888b5e87096b6c4831c5466ef2272f13bc62"
+        },
+        {
+          "mode": "100644",
+          "sha256": "b55dd6f9eda556317cf650ba8375825ffa4624eefc338dee4ae86bdd9c3c7ad7"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/PendingMessages/NexusProducerCommand.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "814f1daa41e13f47adb00f5f00a41468ad217ee42f9b027374aa61bf7fc8ff79"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/PendingMessages/NexusProducerPreparation.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "6c5f67c76698324d0a6f0ea6ae4cae2a08a9d676698ce11021d29c246c69368e"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/SyncCore/SyncCore_CloudFileMediaResource.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "eb9cad1e024f0250331174c1d38aeab06dae252b0116baf37f2c29eaf688d2f1"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "eb9cad1e024f0250331174c1d38aeab06dae252b0116baf37f2c29eaf688d2f1"
+        },
+        {
+          "mode": "100644",
+          "sha256": "847107681ca508fba56eb88c72874466fad1db32562cc944c4b1bb68037fa8b5"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/TelegramEngine/Messages/DeleteMessagesInteractively.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "20690cee57ae1615d69938ff1370cbb9ea0d97da03fb6b84c7cddc4d27250e1a"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "20690cee57ae1615d69938ff1370cbb9ea0d97da03fb6b84c7cddc4d27250e1a"
+        },
+        {
+          "mode": "100644",
+          "sha256": "8e4dd29a153e9a0917995647e86b2f358afd305e4df1a78faab5f9c2c39d4830"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/TelegramEngine/Messages/OutgoingMessageWithChatContextResult.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a01412bd719db9b154047cd89a3b2f3ad7ea1ab7afaa8ad440cf5bfc4c78cc96"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a01412bd719db9b154047cd89a3b2f3ad7ea1ab7afaa8ad440cf5bfc4c78cc96"
+        },
+        {
+          "mode": "100644",
+          "sha256": "aadb10a8328b5c81305ecc6fe7454e31649f5431b17c6ebfd7d3b8a876b63c27"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "2788cf5055dbdd9d73ae94e28342299a5232f7fe904c365a28b471673a02f204"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "2788cf5055dbdd9d73ae94e28342299a5232f7fe904c365a28b471673a02f204"
+        },
+        {
+          "mode": "100644",
+          "sha256": "f8de7a864f200e9c44dbd7eadead4b98427384c10329bfa2a3291b32c1f3530b"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/TelegramEngine/Peers/TelegramEnginePeers.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "44b08f9543cfc92c4c8655ad8c50edd8dcf4c2a921116851b1dee215e47c2019"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "44b08f9543cfc92c4c8655ad8c50edd8dcf4c2a921116851b1dee215e47c2019"
+        },
+        {
+          "mode": "100644",
+          "sha256": "c28c6e870306abfa1e8386e6d1c1987cf00532fa71da706634a38f9f2af7d30e"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Components/VideoMessageCameraScreen/Sources/VideoMessageCameraScreen.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a66155a4e223fc0bd07d5d053dbf17784ae6e807a49d2179845ea31fe1af11bb"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a66155a4e223fc0bd07d5d053dbf17784ae6e807a49d2179845ea31fe1af11bb"
+        },
+        {
+          "mode": "100644",
+          "sha256": "2cc166017df89b3e4f1aec90786cf2815ba367ea6a7c7fcb8df262b4b22c892c"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "ca0fdef83c7f19c733154de7e384a741becab14a1e9bbe304ae3d7120970c492"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "ca0fdef83c7f19c733154de7e384a741becab14a1e9bbe304ae3d7120970c492"
+        },
+        {
+          "mode": "100644",
+          "sha256": "16a405fcf6ec353f573e07a603603faf3c97718a60f19a2cf0525eb060594550"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "91495ace00d98bfc66a2a25127beef9ec511c41b6e1d7dc26a65c9e4d4766cb0"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "91495ace00d98bfc66a2a25127beef9ec511c41b6e1d7dc26a65c9e4d4766cb0"
+        },
+        {
+          "mode": "100644",
+          "sha256": "d820b354e4ad965dd416ae34797d262ab2eb95b228815bda7ea0611e6292d333"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/Chat/ChatControllerPaste.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "11d775514080b1d7c0439feb90ea92d627c053a02e6603452371bf0b74b7d6a0"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "11d775514080b1d7c0439feb90ea92d627c053a02e6603452371bf0b74b7d6a0"
+        },
+        {
+          "mode": "100644",
+          "sha256": "99840c79eba1300528d930015167311f9195336561e41b96ea03d75b2c3da1fe"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/Chat/UpdateChatPresentationInterfaceState.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "0232496fd5a8f04bb00439a94dcbd6dbcd24f09e909e2061395de718071c5c74"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "0232496fd5a8f04bb00439a94dcbd6dbcd24f09e909e2061395de718071c5c74"
+        },
+        {
+          "mode": "100644",
+          "sha256": "ababcb85dc7fedb946e18e7c4857db42d11b7da3b4b714d8afd7d9f93fff6b7d"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/ChatController.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "e8228d18ca9246736123d4f3ac0f14a2ae7edbc8aa21c9686db61f2e4163fe2c"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "e8228d18ca9246736123d4f3ac0f14a2ae7edbc8aa21c9686db61f2e4163fe2c"
+        },
+        {
+          "mode": "100644",
+          "sha256": "c4f6fbbab81777272b5a5947de0d7067858e35611de5418888c82312fa824f73"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/ChatControllerContentData.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c3bd062aedf53de132b0435e84e64465e1df9565f54f96c53049cdc2e0c21757"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c3bd062aedf53de132b0435e84e64465e1df9565f54f96c53049cdc2e0c21757"
+        },
+        {
+          "mode": "100644",
+          "sha256": "dc4f13b2209d8bd2cd785c3d932d55b654f01b1f335eb931f49b480806f1395a"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/ChatControllerNode.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "52fbacf08394c9a51a005f43197896e2ece9d647f82220c773a28f1cf52437cb"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "52fbacf08394c9a51a005f43197896e2ece9d647f82220c773a28f1cf52437cb"
+        },
+        {
+          "mode": "100644",
+          "sha256": "1f788a35ad52fc04bc3084af7506666962641f9b4e704522ceae1e8ea489295a"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "7207f6b312d009420f5812e19f355262ee01ce846dd3cac9741fe250ca6759f3"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "7207f6b312d009420f5812e19f355262ee01ce846dd3cac9741fe250ca6759f3"
+        },
+        {
+          "mode": "100644",
+          "sha256": "9e4ad33571d87f33d08f38791880367e56c6969ed64678558f536f0b5848e10c"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusComposerDraft.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "9ce8e5c0ec52aa506002b68b340b869d2cdb6602c1c7313e9dd2b316dd53f2cb"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "fd9b629f483d1411e4057bc4688968aeea130c27e819b35890684d0e6bc5761a"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "fd9b629f483d1411e4057bc4688968aeea130c27e819b35890684d0e6bc5761a"
+        },
+        {
+          "mode": "100644",
+          "sha256": "d0da0355e337a08083e4e87ce1eab6f2df7c726bec511b7744cac2e55b45fd93"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "7f838e8a9e52fe75a2c5e1adc7ceda5f7ada80126f2764e330ecb4f1b913f8bd"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "7f838e8a9e52fe75a2c5e1adc7ceda5f7ada80126f2764e330ecb4f1b913f8bd"
+        },
+        {
+          "mode": "100644",
+          "sha256": "617cc1aaa0054a84ff002e40af273edde24f891954f14aa3743a509217a43762"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveOutboxTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "4b1561f3c43c3304627f01efd54a5ee7ede6b39935666cfaab3fd7b68624dd3f"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "4b1561f3c43c3304627f01efd54a5ee7ede6b39935666cfaab3fd7b68624dd3f"
+        },
+        {
+          "mode": "100644",
+          "sha256": "75ec556e0547c443ded3749357e3165701175a54a562f702f2a00fada46930a6"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift": {
+      "origin": null,
+      "approved": [
+        null,
+        {
+          "mode": "100644",
+          "sha256": "a00a89a11d6a9b78801406a1894c3f7a208e1c39ba7f32a2ff59f1bf0a7764a3"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [
+    "src/live_commands.rs"
+  ],
+  "runtimeAuthority": "rust-producer-commands-and-composer-consumption-with-native-projection-executor-for-preview-account",
+  "serverActivation": false,
+  "scope": "NXC1 live producer commands, exact editor-generation consumption, durable prepared input and media leases, native same-transaction projection receipts, restart replay, conditional draft projections, cancellation and replacement provenance for the isolated preview account. Current UI is preserved and native codecs/renderers/upload/execution remain; ephemeral bot and secret-chat execution retain separately generation-fenced native lifecycles. No server activation, no full-client independence or source-retirement claim. Source approval is distinct from pending native/runtime qualification."
+}

@@ -28,6 +28,8 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
+    ServerAuth(crate::server_auth::Command),
+    LiveCommands(crate::live_commands::Command),
     NativeOutbox(crate::native_outbox::Command),
     NativeHistory(crate::native_history::Command),
     NativeJournal(crate::native_journal::Command),
@@ -97,6 +99,9 @@ struct Registry {
     native_journals: BTreeMap<u64, nexus_core::storage::native_journal::NativeJournalRepository>,
     native_histories: BTreeMap<u64, nexus_core::storage::native_history::NativeHistoryRepository>,
     native_outboxes: BTreeMap<u64, nexus_core::storage::native_outbox::NativeOutboxRepository>,
+    live_commands: BTreeMap<u64, nexus_core::storage::live_commands::LiveCommandRepository>,
+    auth_flows: BTreeMap<u64, nexus_core::server::auth::AuthFlow>,
+    auth_sessions: BTreeMap<u64, nexus_core::server::auth::DurableAuthSession>,
     responses: BTreeMap<u64, Vec<u8>>,
     response_bytes: usize,
 }
@@ -110,6 +115,9 @@ impl Registry {
             + self.native_journals.len()
             + self.native_histories.len()
             + self.native_outboxes.len()
+            + self.live_commands.len()
+            + self.auth_flows.len()
+            + self.auth_sessions.len()
     }
 
     fn id(&mut self) -> Option<u64> {
@@ -122,6 +130,34 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::ServerAuth(command) => {
+                if command.is_open() && self.session_count() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::server_auth::execute(
+                        command,
+                        &mut self.auth_flows,
+                        &mut self.auth_sessions,
+                        id,
+                    )
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
+            RequestCommand::LiveCommands(command) => {
+                if command.is_open() && self.session_count() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::live_commands::execute(
+                        command,
+                        &mut self.live_commands,
+                        &mut self.native_outboxes,
+                        id,
+                    )
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
             RequestCommand::NativeOutbox(command) => {
                 if command.is_open() && self.session_count() >= MAX_SESSIONS {
                     Err(ApiError::new("session_limit"))

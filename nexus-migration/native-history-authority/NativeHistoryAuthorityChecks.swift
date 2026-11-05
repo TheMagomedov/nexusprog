@@ -175,9 +175,14 @@ final class FakeUnsentTable {
     init(_ valueBox: NexusHistoryAuthorityValueBox) { self.valueBox = valueBox }
     func get() -> [Int] { Array(0..<valueBox.count(table)) }
 }
+final class FakeProducerReceipts {
+    var isInitialized = true
+    func anchor() throws -> [String: Any] { ["revision": 7, "sequence": 3, "preparationCount": 5] }
+}
 final class PostboxImpl {
     let queue = FakeQueue(), metadataTable = FakeMetadata(), nexusDraftJournal = FakeDraftJournal(), nexusHistoryJournal = FakeHistoryJournal()
     let valueBox = SqliteValueBox()
+    let nexusProducerReceipts = FakeProducerReceipts()
     lazy var nexusHistoryValueBox = NexusHistoryAuthorityValueBox(base: valueBox)
     lazy var messageHistoryUnsentTable = FakeUnsentTable(nexusHistoryValueBox)
     let messageHistoryIndexTable = FakeHistoryTable(4), messageHistoryTable = FakeHistoryTable(7)
@@ -393,6 +398,9 @@ private enum NativeHistoryAuthorityChecks {
         source.valueBox.rows = [:]; source.valueBox.readForbidden = true
         let grant = try coordinator.admitDispatch(message)
         try expect(grant?.generation == 1 && grant?.ownerGeneration == 1 && grant?.isValid == true, "fresh grant preserves original attempt")
+        try expect(backend.producerNativeID == "17:0:23" && backend.producerRequireExisting == true
+            && backend.producerAnchorRevision == 7 && backend.producerAnchorSequence == 3 && backend.producerAnchorPreparationCount == 5,
+            "producer dispatch check binds exact native identity and durable owner anchor")
         let proof = backend.dispatchNative!
         try expect(proof["queueKeyBase64"] == q.bytes.base64EncodedString() && proof["queuePayloadBase64"] == "", "exact queue proof from verified cache")
         try expect(proof["indexKeyBase64"] == i.bytes.base64EncodedString() && proof["indexPayloadBase64"] == Data([0, 99, 0, 0, 0]).base64EncodedString(), "exact index proof")
@@ -408,13 +416,32 @@ private enum NativeHistoryAuthorityChecks {
         let recovered = try coordinator.admitDispatch(message)
         try expect(recovered?.isValid == true && grant?.isValid == false && recovered != grant,
             "new backend lifetime revived a grant captured before publication failure")
+        let admittedBeforeCancel = backend.dispatchAdmissions
+        backend.fault = "producer_cancelled"
+        try expect(try coordinator.admitDispatch(message) == nil && backend.dispatchAdmissions == admittedBeforeCancel,
+            "cancelled producer member must not reach initial dispatch admission")
+        for fault in ["producer_io", "producer_malformed", "producer_projection_pending"] {
+            backend.fault = fault
+            try reject("producer check must fail closed: \(fault)") { _ = try coordinator.admitDispatch(message) }
+            try expect(backend.dispatchAdmissions == admittedBeforeCancel, "failed producer check reached dispatch: \(fault)")
+        }
+        backend.fault = nil
+        try expect(try coordinator.admitDispatch(message)?.isValid == true && backend.dispatchAdmissions == admittedBeforeCancel + 1,
+            "projection-pending denial must permit retry after the producer acknowledgement")
+        let cancellation = try JSONSerialization.data(withJSONObject: ["request_json": "{\"kind\":\"cancel\"}"])
+        _ = try coordinator.producerRequest(operation: "admit", fieldsJSON: cancellation)
+        try expect(recovered?.isValid == false, "committed producer cancellation must revoke captured dispatch grants")
+        let resendGrant = try coordinator.admitDispatch(message)
+        let resend = try JSONSerialization.data(withJSONObject: ["request_json": "{\"kind\":\"resend\"}"])
+        _ = try coordinator.producerRequest(operation: "admit", fieldsJSON: resend)
+        try expect(resendGrant?.isValid == false, "committed producer resend must revoke captured dispatch grants")
         for fault in ["dispatch_network", "dispatch_replay", "dispatch_attempt", "dispatch_owner", "dispatch_token", "dispatch_authority"] {
             backend.fault = fault
             try reject("malformed dispatch must fail closed: \(fault)") { _ = try coordinator.admitDispatch(message) }
         }
         backend.fault = "dispatch_denied"
         try expect(try coordinator.admitDispatch(message) == nil, "unknown/replayed authorization never yields payload")
-        print("PASS initial dispatch startup fence, exact cache proof, post-admission publication-failure revocation and malformed/replayed grant rejection")
+        print("PASS initial dispatch startup fence, exact cache proof, producer cancellation and owner anchor, grant revocation and malformed/replayed grant rejection")
     }
 }
 
@@ -422,6 +449,9 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
     let source: PostboxImpl
     var fault: String?, queries = 0, ends = 0
     var dispatchNative: [String: String]?
+    var dispatchAdmissions = 0
+    var producerNativeID: String?, producerRequireExisting: Bool?
+    var producerAnchorRevision: Int?, producerAnchorSequence: Int?, producerAnchorPreparationCount: Int?
     init(_ source: PostboxImpl) { self.source = source }
     private func object<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
     func statusJSON() throws -> Data {
@@ -458,6 +488,7 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
         return try JSONSerialization.data(withJSONObject: ["receipt": object(receipt), "queueKeys": keys, "networkAuthorized": false])
     }
     func admitOutboxDispatchJSON(expectedReceiptJSON: Data, nativeJSON: Data) throws -> Data {
+        dispatchAdmissions += 1
         dispatchNative = try JSONDecoder().decode([String: String].self, from: nativeJSON)
         var reply: [String: Any] = ["authority": "rust-initial-dispatch", "executor": "retained-native-pending",
             "dispatchAuthorized": true, "networkAuthorized": false, "candidateID": String(repeating: "c", count: 64),
@@ -474,6 +505,25 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
         default: break
         }
         return try JSONSerialization.data(withJSONObject: reply)
+    }
+    func producerRequest(operation: String, fieldsJSON: Data) throws -> Data {
+        if fault == "producer_io" { throw CheckFailure(message: "injected producer IO") }
+        if operation == "admit" { return Data("{}".utf8) }
+        guard operation == "dispatch_check", let fields = try JSONSerialization.jsonObject(with: fieldsJSON) as? [String: Any],
+              let anchor = fields["anchor"] as? [String: Any] else { throw CheckFailure(message: "unexpected producer operation") }
+        producerNativeID = fields["native_id"] as? String
+        producerRequireExisting = fields["require_existing"] as? Bool
+        producerAnchorRevision = anchor["revision"] as? Int
+        producerAnchorSequence = anchor["sequence"] as? Int
+        producerAnchorPreparationCount = anchor["preparationCount"] as? Int
+        if fault == "producer_malformed" { return Data("{\"owned\":true}".utf8) }
+        if fault == "producer_cancelled" || fault == "producer_projection_pending" {
+            return try JSONSerialization.data(withJSONObject: ["owned": true, "eligible": false,
+                "operationID": "cancelled-operation", "clientID": String(repeating: "c", count: 64),
+                "reason": fault == "producer_cancelled" ? "cancelled" : "projection_pending"])
+        }
+        return try JSONSerialization.data(withJSONObject: ["owned": false, "eligible": true,
+            "operationID": NSNull(), "clientID": NSNull(), "reason": "legacy"])
     }
     func close() {}
 }

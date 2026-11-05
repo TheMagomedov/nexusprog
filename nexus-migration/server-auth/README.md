@@ -1,0 +1,240 @@
+# Isolated own Swift auth bridge
+
+`NexusServerAuth.swift` adapts the own Rust auth state machine through the existing
+`NexusRustC` caller-buffer ABI. It is independent of the app/native source tree.
+This directory does **not** connect the current application to a live server.
+The ABI probe uses synthetic credentials, account IDs, HTTP replies and secure
+vault readback bytes. It performs no HTTP and writes no Keychain credentials.
+
+Typecheck both the reusable adapter and probe:
+
+```sh
+python3 nexus-migration/server-auth/run.py
+```
+
+Compile and execute the actual Swift → C → Rust probe using an explicitly supplied
+fresh host archive:
+
+```sh
+python3 nexus-migration/server-auth/run.py \
+  --library /absolute/path/to/host/libnexus_core_ffi.a
+```
+
+The runner never invokes Cargo or an app build script. It links the supplied
+archive, verifies its hash stayed unchanged while linking, runs a temporary
+executable and prints the archive SHA-256. Swift 6 complete concurrency checking
+and warnings-as-errors are mandatory. The host target is macOS 14 or later.
+This does not qualify an iOS device/simulator build, a live HTTP executor, or
+actual Keychain persistence.
+
+An additional **synthetic** ABI exercises failures that the real Rust library
+must not be deliberately corrupted to produce:
+
+```sh
+python3 nexus-migration/server-auth/run.py --transport-faults
+```
+
+It verifies missing handles, copy failure, invalid JSON, unsupported envelopes,
+empty/oversized responses, release on every allocated-response error path,
+request bounds, the persistent uncertainty latch after observational reads, and
+automatic handle cleanup on actor destruction. This C fixture never links into
+the real ABI probe or the application; it is not evidence of Rust auth behavior.
+
+Run the separate own vault executor checks with an in-memory synthetic backing:
+
+```sh
+python3 nexus-migration/server-auth/run.py --vault-checks
+```
+
+These compile `NexusAuthVault.swift` and `VaultChecks.swift` as a separate program;
+they do not construct the production Keychain backing or file exclusion. Their
+scope and the remaining device-level work are detailed in `VAULT_EXECUTOR_RU.md`.
+
+The separate host lock qualification uses real `flock` and child processes, but
+only inside a newly created temporary directory:
+
+```sh
+python3 nexus-migration/server-auth/run.py --vault-locks
+```
+
+It does not access Keychain, an app group container or application data.
+
+## Auth HTTP executor
+
+`NexusAuthHTTP.swift` is a separate own platform executor for the five Rust auth
+request effects. It is not wired to the UI. Production callers cannot change the
+origin or inject a URL protocol. Request effects are decoded with strict field,
+ticket, method and path checks; duplicate JSON keys (including escaped aliases)
+are rejected without converting UInt64 values through `NSNumber`.
+
+Every request requires the owning bridge's immutable `ownerContext`; obtain it
+from `NexusServerAuth.ownerContext`, never from the request's kind or URL. Both a
+login flow and a durable session can issue `refresh`. A flow's response must use
+`receive`; a durable session's response uses `receive_refresh`. The context is
+retained through request → HTTP result → callback. Session context currently
+permits only refresh effects. The shared type is `NexusAuthOwnerContext.swift`.
+
+The only routes are `POST /send-code`, `POST /verify-code`, `POST /set-profile`,
+`GET /users/me`, and `POST /refresh-token`, under the fixed origin
+`https://api.nexus-corp.ru/api`. Paths must match the exact ticket kind. The `/api`
+prefix is added exactly once. Queries, fragments, credentials in a URL, absolute
+input URLs and alternate hosts are impossible through the route allowlist.
+Only `/users/me` accepts a bearer header; POST credentials remain in JSON bodies.
+The executor also requires validated `NexusAuthHTTPClient` metadata: a positive
+build number and a bounded version string. It sends the required fixed platform
+`ios` and contract `nexus-native-backend-delta/1`, together with that actual build
+and version, in the four `X-Nexus-*` headers. Production values are never guessed;
+the checks explicitly use a synthetic build/version. CRLF and oversized version
+values are rejected before execution.
+
+Every call uses a fresh ephemeral URLSession with no cookie storage, automatic
+cookie handling, URL cache or credential storage. Both task- and session-level
+authentication challenges allow only the OS server-trust evaluation for the
+fixed host; password/client-certificate challenges are cancelled. Redirects and
+cache proposals are rejected. There are no application-level automatic retries.
+
+The response arrives through the streaming data delegate. Declared lengths above
+128 KiB are rejected early; each chunk is checked **before** appending, and the
+owned response buffer never exceeds 128 KiB. Cancellation, timeout, network loss,
+redirects, non-HTTP responses, unexpected response URLs, oversized bodies and
+unknown statuses become an explicit `transport_unknown` action carrying the
+unchanged ticket. They never become proof that an OTP or refresh token can be
+reused. This matters because the Rust flow retains some form credentials after
+known validation failures; unknown 2xx/3xx/4xx must not enter that path.
+
+Accepted statuses are 200, 429 and 500–599, plus the route's explicit validation
+or authentication failures: send-code 400/409/422, verify-code 400/422,
+set-profile 400/401/403/409/422, users/me and refresh 401/403. Other statuses are
+unknown outcomes. Successful bodies still require validation by Rust; the HTTP
+executor does not declare an account authenticated.
+
+An exact HTTP 426 from the verified fixed response URL additionally produces
+`NexusAuthHTTPResult.control == .upgradeRequired`. This is a typed operational
+gate, independent of mutation acceptance. The executor completes at those headers
+and cancels body loading, so an oversized body or a later stream failure cannot
+erase the control. A body flag, redirect or response from another URL cannot
+produce it. Ticket, generation and owner context remain unchanged.
+
+The future runtime driver must latch the mandatory-update relay before resuming
+UI/network actions. `rustAction()` remains `transport_unknown`: 426 does not prove
+that an OTP/refresh was unconsumed, authorize a replay or request credential
+revocation. The application update relay is **not wired by this isolated slice**.
+
+`NexusAuthHTTPResult.rustAction()` preserves UInt64 ticket/generation values and
+returns `receive` or `receive_refresh` only for accepted HTTP responses. The
+caller provides a clock sample closure; wall time is captured at response headers
+for HTTP-date Retry-After, and monotonic time at completion. Raw bounded
+Retry-After strings go to Rust's parser. An invalid/excessive value is preserved
+as an unusable-header signal rather than silently treated as absent. Neither
+request/result descriptions nor errors expose bodies or credentials.
+
+Run the HTTP checks:
+
+```sh
+python3 nexus-migration/server-auth/run.py --http-checks
+```
+
+These use a test-only URLProtocol that intercepts **every** request, including an
+accidental redirect destination. They cover method/path enforcement, UInt64
+callbacks, Retry-After and clock metadata, unknown statuses, redirect rejection,
+streaming/header length limits, cancellation, timeout/network failure, cookie
+isolation, header injection, duplicate keys, required client metadata, owner
+context and redacted descriptions. A silent fixture also exercises URLSession's
+configured one-second deadline without injecting a timeout error. They
+perform no live HTTP or real credential operations. Real TLS, actual server
+responses and URLSession behavior on an iOS device remain separate release
+checks. The platform driver must additionally retain owner/generation checks and
+secure-vault write-ahead prerequisites before dispatching an effect.
+
+426 fixtures cover both owner contexts, untrusted origins, false body flags,
+redirects and oversized bodies. A separate test-only delegate sequence proves
+that a trusted header result survives later oversized chunks, stream errors and
+cancellation; its task is never resumed. This avoids claiming URLProtocol headers
+were observed when Foundation can coalesce an immediate error before delivery.
+The actual Rust ABI probe also verifies that 426 cannot reuse an OTP, replay a refresh, or manufacture a vault revocation write.
+
+The real `--library` ABI probe additionally covers the login-only bounded refresh
+branch: Rust `/users/me` 401 → Rust refresh request → intercepted URLProtocol 200
+→ the owning flow's HTTP callback → Rust `/users/me` with new credentials →
+identity binding and a vault candidate. This catches callback action mismatches
+that a pure HTTP fixture cannot detect. It still makes no live network requests.
+
+## Adapter contract
+
+- Each `openFlow` / `restoreSession` generates a fresh 16-byte nonce using
+  `SecRandomCopyBytes`. A restored account never reuses a prior instance nonce.
+  The nonce is not supplied by a view or stored in a vault record.
+- Each actor owns one handle for its lifetime. Calls, opening and closing run on
+  a dedicated serial Dispatch queue; synchronous Rust work does not run on the
+  main actor. An instance cannot be reopened or rebound to a different account.
+- `call(action:)` accepts a JSON object containing the action. It validates the
+  action discriminator, then appends the original bytes to a fixed ABI frame.
+  No `JSONSerialization` / `NSNumber` round-trip occurs. Handles, generations,
+  revisions and ticket sequences use `UInt64` throughout.
+- A `NexusAuthReply` retains the complete response, including state, effect and
+  domain failure. For example, a rate-limit or consumed-code failure may change
+  state and must not be reduced to a thrown error. Protocol failures remain
+  visible separately. Transport failure has an unknown execution outcome; a
+  mutation must be reconciled instead of automatically replayed. An unknown
+  mutation outcome latches the worker closed to further mutations. Observational
+  reads and explicit close remain available, but a read never clears this latch.
+  Reconcile the secure store/sign-out journal, close the instance and open/restore
+  a fresh one; there is intentionally no blind “clear uncertainty” method. A lost
+  refresh request effect cannot become a second HTTP attempt through a read.
+- Requests and responses are bounded to 2 MiB. Restored vault records are bounded
+  to 128 KiB, matching the Rust decoder. Every nonzero response handle is released
+  exactly once with `defer`, including copy, size and decode failures.
+- Cancellation before the serial worker starts prevents execution. Once execution
+  starts, cancellation does not discard the result of a potentially committed
+  operation. Closing is serialized and not cancelled by a UI task. Explicit close
+  is idempotent; worker destruction also schedules best-effort close. Account/UI
+  code must still fence application of already-started results by their owner.
+- Raw replies and vault/request payloads can contain secrets. `NexusAuthReply`
+  diagnostics are redacted; the adapter never logs bodies, replies or credentials.
+  Only the HTTP/secure-vault executor should decode secret fields. Swift `Data`
+  copying does not provide a guarantee of memory zeroization.
+
+`NexusAuthOpening.bridge == nil` preserves a rejected restore response for the
+caller to inspect; it does not fabricate an authenticated session. The secure
+executor supplies the trusted account, expected vault revision and bytes to
+`restoreSession`. Reading a revision from untrusted JSON does not establish a
+trusted expected revision.
+
+## What the actual ABI probe proves
+
+The probe checks a leading-zero OTP; `/users/me` identity binding; a candidate
+response without credential values; an account-bound prepared vault write;
+rejection of another instance's secure readback; exact write acknowledgement;
+and UInt64 generations/revisions beyond JavaScript's exact numeric range.
+
+It also checks concurrent actor reads, independently generated instance owners,
+distinct write identities for two same-account CAS intents, no refresh HTTP
+effect before the intent's exact readback acknowledgement, no old-token replay
+after restoring a pending rotation, rejection of another account's late callback
+before it can advance the clock, publication of rotated tokens only after their
+commit, durable local revocation followed by restart, and explicit close.
+
+Passing this probe proves the supplied Rust archive and these Swift sources agree
+on the isolated ABI. It does not prove that an HTTP request reached a service,
+that a token is valid, or that the platform's secure storage committed anything.
+
+## Platform integration still required
+
+Use a serialized account/server-scoped secure-vault executor with atomic revision
+comparison. A retry receipt must certify the exact write identity and actual
+stored bytes; equal credentials/revision alone are insufficient. Pass actual
+secure readback as `committed_bytes` for both login and session acknowledgements.
+Never acknowledge an enqueued or failed write.
+
+`detach` preserves the account vault and is not logout. Local revocation completes
+only after the `Revoked` tombstone commits. If a user's sign-out command must
+survive interruption before that commit, the executor must durably record the
+sign-out intent before asking Rust to revoke, and replay it safely on startup.
+Remote logout has a separate server-side contract. None of these operations may
+delete the account's drafts, history, attachments or outbox.
+
+Before application wiring, qualify secure storage on device, interrupted writes,
+account switching and extension access, real HTTP cancellation/429 handling,
+monotonic and wall-clock sourcing, lifecycle cleanup, and existing UI/data
+preservation. The current application's appearance and native implementation are
+unchanged by this isolated directory.

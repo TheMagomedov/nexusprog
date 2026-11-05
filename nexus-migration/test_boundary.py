@@ -74,6 +74,11 @@ class BoundaryTests(unittest.TestCase):
         mock = patch.object(boundary, "phase12_approval", return_value=self.phase12)
         mock.start()
         self.addCleanup(mock.stop)
+        self.phase13 = {"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []}
+        self.real_phase13_approval = boundary.phase13_approval
+        mock = patch.object(boundary, "phase13_approval", return_value=self.phase13)
+        mock.start()
+        self.addCleanup(mock.stop)
 
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
@@ -479,6 +484,21 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
             path.write_text(source)
             with self.subTest(source=source), self.assertRaises(ValueError):
                 boundary.check_ffi_sources(ffi, approval)
+
+    def test_server_auth_ffi_addition_keeps_the_existing_effect_barrier(self):
+        ffi, approval = self.ffi_fixture()
+        path = ffi / "src/server_auth.rs"
+        path.write_text("use nexus_core::server::auth::AuthFlow; pub fn decode() {}")
+        boundary.check_ffi_sources(ffi, approval)
+        for source in ("unsafe fn decode() {}", "use std::fs;", "use std::net;",
+                       "use std::process;", "use std::env;", "use rusqlite::Connection;"):
+            path.write_text(source)
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                boundary.check_ffi_sources(ffi, approval)
+        path.unlink()
+        (ffi / "src/server_network.rs").write_text("pub fn decode() {}")
+        with self.assertRaisesRegex(ValueError, "Unreviewed FFI source module"):
+            boundary.check_ffi_sources(ffi, approval)
 
     def test_phase5_approval_cannot_expand_ui_dependencies_or_runtime_authority(self):
         approved = self.real_phase5_approval()
@@ -1579,6 +1599,121 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         self.git("add", "LICENSE")
         after = boundary.tree(self.root, self.git("write-tree").strip())
         with self.assertRaisesRegex(ValueError, "Unreviewed P12 native changes"):
+            native.compare(before, after, records, self.root, self.root)
+
+
+    def test_phase13_approval_rejects_scope_expansion_dependencies_and_deletions(self):
+        approved = self.real_phase13_approval()
+        changes = [("previousApprovalSHA256", "0" * 64), ("dependencyApprovalSHA256", "0" * 64),
+                   ("parentCommit", None), ("parentTree", "0" * 40),
+                   ("runtimeAuthority", "rust-authoritative"), ("serverActivation", True),
+                   ("ffiSourceModules", ["src/everything.rs"]), ("nativeReviewedFiles", {}),
+                   ("reviewedFiles", {}), ("scope", ""), ("extra", True)]
+        for key, value in changes:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                boundary.validate_phase13_approval({**approved, key: value})
+        for change in ("neighbour", "delete", "wildcard", "symlink", "wrong_mode"):
+            altered = copy.deepcopy(approved)
+            if change == "neighbour":
+                altered["nativeReviewedFiles"]["submodules/TelegramUI/Sources/UnreviewedNeighbor.swift"] = {"origin": None, "approved": [None]}
+            elif change == "delete":
+                altered["nativeReviewedFiles"]["submodules/Postbox/Sources/Postbox.swift"]["approved"].append(None)
+            elif change == "wildcard":
+                altered["reviewedFiles"]["telegram-integration/**"] = {"origin": None, "approved": [None]}
+            else:
+                record = altered["nativeReviewedFiles"]["submodules/Postbox/Sources/Postbox.swift"]
+                record["approved"].append({"mode": "120000" if change == "symlink" else "160000", "sha256": "0" * 64})
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                boundary.validate_phase13_approval(altered)
+
+    def test_phase13_overlay_freezes_p12_even_when_previous_state_was_reviewed(self):
+        name = "app/source.swift"
+        path = self.root / name
+        first = path.read_bytes()
+        first_state = boundary.working_state(path)
+        p12_bytes = b"let exported = true\n"
+        p12_state = {"mode": "100644", "sha256": hashlib.sha256(p12_bytes).hexdigest()}
+        p13_bytes = b"let journaled = true\n"
+        p13_state = {"mode": "100644", "sha256": hashlib.sha256(p13_bytes).hexdigest()}
+        self.phase12.update(parentCommit=self.checkpoint, parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": first_state, "approved": [first_state, p12_state]}})
+        path.write_bytes(p12_bytes)
+        self.git("add", name)
+        self.git("commit", "-qm", "P12 export fixture")
+        self.phase13.update(parentCommit=self.git("rev-parse", "HEAD").strip(),
+                           parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": p12_state, "approved": [p12_state, p13_state]}})
+        self.check()
+        path.write_bytes(p13_bytes)
+        self.check()
+        self.git("add", name)
+        self.check()
+        self.git("commit", "-qm", "P13 journal fixture")
+        self.check()
+        path.write_bytes(first)
+        with self.assertRaisesRegex(ValueError, "Unreviewed P13 path state"):
+            self.check()
+        path.write_bytes(p13_bytes)
+        self.phase13["reviewedFiles"][name]["origin"] = p13_state
+        with self.assertRaisesRegex(ValueError, "P13 origin differs"):
+            self.check()
+        self.phase13["reviewedFiles"][name]["origin"] = p12_state
+        (self.root / "LICENSE").write_text("unapproved deletion of attribution")
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_phase13_new_reviewed_path_cannot_authorize_neighbour_or_mode_change(self):
+        name = "app/journal.swift"
+        body = b"let ownJournal = true\n"
+        state = {"mode": "100644", "sha256": hashlib.sha256(body).hexdigest()}
+        self.phase13.update(parentCommit=self.checkpoint, parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": None, "approved": [None, state]}})
+        path = self.root / name
+        path.write_bytes(body)
+        self.check()
+        path.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "Unreviewed P13 path state"):
+            self.check()
+        path.chmod(0o644)
+        (self.root / "app/neighbour.swift").write_bytes(body)
+        with self.assertRaisesRegex(ValueError, "outside migration"):
+            self.check()
+
+    def test_phase13_does_not_relax_existing_ffi_effect_barrier(self):
+        ffi, approval = self.ffi_fixture()
+        path = ffi / "src/unapproved_producer.rs"
+        path.write_text("pub fn replay() {}")
+        with self.assertRaisesRegex(ValueError, "Unreviewed FFI source module"):
+            boundary.check_ffi_sources(ffi, approval)
+        self.phase13["ffiSourceModules"] = ["src/unapproved_producer.rs"]
+        boundary.check_ffi_sources(ffi, approval)
+        for source in ("use std::fs;", "use std::net;", "use std::thread;", "use rusqlite::Connection;",
+                       'include!("../../native.rs");', "unsafe fn replay() {}"):
+            path.write_text(source)
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                boundary.check_ffi_sources(ffi, approval)
+
+    def test_phase13_native_replay_rejects_unreviewed_bytes_and_neighbours(self):
+        import check_native_phase13 as native
+        before = boundary.tree(self.root, "HEAD")
+        path = self.root / "app/source.swift"
+        origin = boundary.working_state(path)
+        path.write_text("let nativeJournal = true\n")
+        approved = boundary.working_state(path)
+        self.git("add", "app/source.swift")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        records = {"app/source.swift": {"origin": origin, "approved": [origin, approved]}}
+        self.assertEqual(native.compare(before, after, records, self.root, self.root), ["app/source.swift"])
+        records["app/source.swift"]["approved"] = [origin]
+        with self.assertRaisesRegex(ValueError, "Unreviewed native P13 content"):
+            native.compare(before, after, records, self.root, self.root)
+        records["app/source.swift"]["approved"] = [origin, approved]
+        with self.assertRaisesRegex(ValueError, "Unreviewed native P13 content"):
+            native.compare(before, before, records, self.root, self.root)
+        (self.root / "LICENSE").write_text("unexpected neighbour\n")
+        self.git("add", "LICENSE")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        with self.assertRaisesRegex(ValueError, "Unreviewed P13 native changes"):
             native.compare(before, after, records, self.root, self.root)
 
 

@@ -1,5 +1,6 @@
 //! NXO1 is a durable queue candidate and control ledger linked to exact NXH1
-//! commits. The native producer and MediaBox still own ingress and media bytes.
+//! commits. NXC1 owns promoted producer commands and durable media leases; this
+//! ledger retains native queue provenance for those and unported producers.
 //! Preparing NXO and committing the native acknowledgement are separate durable
 //! steps, not a cross-database transaction. No API here authorizes networking.
 use super::messaging_drafts::private_file;
@@ -155,6 +156,84 @@ pub struct SourceCandidate {
     pub index_payload_base64: String,
     pub history_key_base64: String,
     pub history_payload_base64: String,
+}
+
+/// Evidence is constructed only by this repository after auditing its durable
+/// history. The FFI never accepts a caller-authored instance as send authority.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResendProvenance {
+    pub(crate) context: DraftContext,
+    #[serde(rename = "sourceID")]
+    pub(crate) source_id: String,
+    pub(crate) source_epoch: String,
+    pub(crate) cursor: Receipt,
+    pub(crate) owner_generation: i64,
+    pub(crate) revision: i64,
+    pub(crate) targets: Vec<ResendTargetProvenance>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResendTargetProvenance {
+    #[serde(rename = "nativeID")]
+    pub(crate) native_id: String,
+    pub(crate) queue_key_base64: String,
+    #[serde(rename = "candidateIDs")]
+    pub(crate) candidate_ids: Vec<String>,
+    pub(crate) never_dispatched: bool,
+    pub(crate) reason: String,
+}
+impl ResendProvenance {
+    pub(crate) fn validate(&self) -> Result<()> {
+        self.context.validate().map_err(|_| Error::InvalidInput)?;
+        self.cursor.validate()?;
+        if self.source_id != self.cursor.source_id
+            || self.source_epoch != self.cursor.source_epoch
+            || self.owner_generation < 1
+            || self.revision < 0
+            || self.targets.is_empty()
+            || self.targets.len() > 200
+        {
+            return Err(Error::InvalidInput);
+        }
+        for t in &self.targets {
+            if native_queue_key(&t.native_id)? != t.queue_key_base64
+                || t.candidate_ids.iter().any(|id| !is_hash(id))
+                || t.never_dispatched != (t.reason == "never_dispatched")
+                || (t.never_dispatched && t.candidate_ids.is_empty())
+                || !matches!(
+                    t.reason.as_str(),
+                    "never_dispatched" | "requires_reconciliation" | "history_unavailable"
+                )
+            {
+                return Err(Error::InvalidInput);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn native_queue_key(native_id: &str) -> Result<String> {
+    let components = native_id.split(':').collect::<Vec<_>>();
+    if components.len() != 3 {
+        return Err(Error::InvalidInput);
+    }
+    let peer = components[0]
+        .parse::<i64>()
+        .map_err(|_| Error::InvalidInput)?;
+    let namespace = components[1]
+        .parse::<i32>()
+        .map_err(|_| Error::InvalidInput)?;
+    let id = components[2]
+        .parse::<i32>()
+        .map_err(|_| Error::InvalidInput)?;
+    if format!("{peer}:{namespace}:{id}") != native_id {
+        return Err(Error::InvalidInput);
+    }
+    let mut key = namespace.to_be_bytes().to_vec();
+    key.extend_from_slice(&id.to_be_bytes());
+    key.extend_from_slice(&peer.to_be_bytes());
+    Ok(encode_base64(&key))
 }
 pub(crate) struct SourceSnapshot {
     pub context: DraftContext,
@@ -800,6 +879,68 @@ impl NativeOutboxRepository {
             Ok(json!({"candidateID":id,"payload":p,"control":s,"networkAuthorized":false}))
         })();
         self.finish(r)
+    }
+    pub fn resend_provenance(&mut self, native_ids: &[String]) -> Result<ResendProvenance> {
+        let result = (|| {
+            self.audit()?;
+            if native_ids.is_empty() || native_ids.len() > 200 {
+                return Err(Error::InvalidInput);
+            }
+            if pending(&self.connection)?.is_some() {
+                return Err(Error::ProjectionPending);
+            }
+            let cursor = current(&self.connection)?.ok_or(Error::Conflict)?;
+            let (owner_generation, revision): (i64, i64) =
+                self.connection
+                    .query_row("SELECT generation,revision FROM clock", [], |r| {
+                        Ok((r.get(0)?, r.get(1)?))
+                    })?;
+            let mut targets = Vec::new();
+            for native_id in native_ids {
+                let key = native_queue_key(native_id)?;
+                let mut stmt = self.connection.prepare(
+                    "SELECT candidate_id FROM candidates WHERE queue_key=?1 ORDER BY candidate_id",
+                )?;
+                let ids = stmt
+                    .query_map([&key], |r| r.get::<_, String>(0))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let admitted:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM operations o JOIN candidates c ON c.candidate_id=json_extract(CAST(o.request AS TEXT),'$.candidateID') WHERE c.queue_key=?1 AND json_extract(CAST(o.request AS TEXT),'$.control.action')='dispatchAdmit')",[&key],|r|r.get(0))?;
+                let mut attempted = admitted;
+                for id in &ids {
+                    let s = state(&self.connection, id)?;
+                    attempted |= s.attempt_generation > 0
+                        || s.attempt.is_some()
+                        || s.accepted_receipt.is_some();
+                }
+                let never_dispatched = !ids.is_empty() && !attempted;
+                let reason = if ids.is_empty() {
+                    "history_unavailable"
+                } else if never_dispatched {
+                    "never_dispatched"
+                } else {
+                    "requires_reconciliation"
+                };
+                targets.push(ResendTargetProvenance {
+                    native_id: native_id.clone(),
+                    queue_key_base64: key,
+                    candidate_ids: ids,
+                    never_dispatched,
+                    reason: reason.into(),
+                });
+            }
+            let proof = ResendProvenance {
+                context: self.context.clone(),
+                source_id: self.source.clone(),
+                source_epoch: self.epoch.clone(),
+                cursor,
+                owner_generation,
+                revision,
+                targets,
+            };
+            proof.validate()?;
+            Ok(proof)
+        })();
+        self.finish(result)
     }
     /// A generic ledger claim is bookkeeping and cannot become an executor
     /// authorization. Dispatch has a distinct durable operation kind.
@@ -1466,6 +1607,238 @@ mod tests {
             account_id: "local:99".into(),
             actor_id: "Nexus".into(),
         }
+    }
+    fn live_resend(operation: &str, native_id: &str) -> crate::storage::live_commands::Admit {
+        crate::storage::live_commands::parse(&serde_json::to_vec(&json!({
+            "operationID":operation,"kind":"resend","scope":{"peerID":"-99","threadID":null},"draft":null,"consumptionProjectionBase64":null,"preparationFingerprint":null,
+            "payload":{"codec":"nexus.native.projection.v1","bytesBase64":encode_base64(b"full frozen original"),"messages":[{"kind":"message","destinationPeerID":"-99","destinationThreadID":null,"text":"retry","forwardSource":null,"groupKey":null,"entities":[],"reply":null,"storyReply":null,"options":{"silent":false,"scheduleTime":null,"sendAsPeerID":null,"effectID":null,"forwardHideNames":false,"forwardHideCaptions":false},"mediaReferences":[],"extensions":[]}]},
+            "targets":[{"operationID":null,"clientID":null,"nativeID":native_id}],"media":[]
+        })).unwrap()).unwrap()
+    }
+    #[test]
+    fn live_resend_proof_allows_only_audited_never_dispatched_original() {
+        use crate::storage::live_commands::{
+            LiveCommandRepository, ProjectionDisposition, ProjectionReceipt,
+        };
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let native = candidate(1, b"original");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let mut commands = LiveCommandRepository::open(
+            s.0.join("commands"),
+            context(),
+            SOURCE.into(),
+            EPOCH.into(),
+        )
+        .unwrap();
+        let request = live_resend("replace", "-99:-3:1");
+        assert!(commands.admit(&request).is_err());
+        let command = commands.admit_resend(&request, &mut o).unwrap();
+        assert_eq!(
+            command["resendProvenance"]["targets"][0]["neverDispatched"],
+            true
+        );
+        commands
+            .projected(&ProjectionReceipt {
+                operation_id: "replace".into(),
+                fingerprint: command["fingerprint"].as_str().unwrap().into(),
+                native_ids: vec!["-99:-3:2".into()],
+                disposition: ProjectionDisposition::Applied,
+            })
+            .unwrap();
+        assert_eq!(
+            commands.dispatch_check("-99:-3:2").unwrap()["eligible"],
+            true
+        );
+        assert_eq!(
+            commands.dispatch_check("-99:-3:1").unwrap()["reason"],
+            "superseded"
+        );
+        drop(commands);
+        let mut commands = LiveCommandRepository::open(
+            s.0.join("commands"),
+            context(),
+            SOURCE.into(),
+            EPOCH.into(),
+        )
+        .unwrap();
+        assert_eq!(
+            commands.admit_resend(&request, &mut o).unwrap()["replayed"],
+            true
+        );
+        assert_eq!(
+            commands.dispatch_check("-99:-3:2").unwrap()["eligible"],
+            true
+        );
+    }
+    #[test]
+    fn live_resend_unknown_survives_fail_source_removal_and_reopen_without_permission() {
+        use crate::storage::live_commands::{
+            LiveCommandRepository, ProjectionDisposition, ProjectionReceipt,
+        };
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let native = candidate(1, b"original");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let candidate_id = id(&mut o, &ack);
+        let start = admission(&mut o, &ack, &candidate_id, "initial", &native);
+        o.dispatch_admit(&start).unwrap();
+        let old_attempt = attempt(&mut o, &candidate_id);
+        let failed = request(
+            &mut o,
+            &candidate_id,
+            "failed",
+            Control::Fail {
+                attempt: old_attempt,
+                reason: "native failed flag".into(),
+            },
+        );
+        o.control(&failed).unwrap();
+        let cursor = apply(
+            &mut h,
+            vec![change(
+                "t11",
+                native.queue_key_base64.clone(),
+                Some(String::new()),
+                None,
+            )],
+        );
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let mut commands = LiveCommandRepository::open(
+            s.0.join("commands"),
+            context(),
+            SOURCE.into(),
+            EPOCH.into(),
+        )
+        .unwrap();
+        let request = live_resend("replace", "-99:-3:1");
+        let command = commands.admit_resend(&request, &mut o).unwrap();
+        assert_eq!(
+            command["resendProvenance"]["targets"][0]["neverDispatched"],
+            false
+        );
+        commands
+            .projected(&ProjectionReceipt {
+                operation_id: "replace".into(),
+                fingerprint: command["fingerprint"].as_str().unwrap().into(),
+                native_ids: vec!["-99:-3:2".into()],
+                disposition: ProjectionDisposition::Applied,
+            })
+            .unwrap();
+        assert_eq!(
+            commands.dispatch_check("-99:-3:2").unwrap()["reason"],
+            "requires_reconciliation"
+        );
+        drop(commands);
+        drop(o);
+        let mut o = s.outbox(Some(ack)).unwrap();
+        let mut commands = LiveCommandRepository::open(
+            s.0.join("commands"),
+            context(),
+            SOURCE.into(),
+            EPOCH.into(),
+        )
+        .unwrap();
+        assert_eq!(
+            commands.admit_resend(&request, &mut o).unwrap()["replayed"],
+            true
+        );
+        assert_eq!(
+            commands.dispatch_check("-99:-3:2").unwrap()["eligible"],
+            false
+        );
+    }
+    #[test]
+    fn resend_missing_candidate_history_is_not_proof_of_no_dispatch() {
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let cursor = apply(&mut h, additions(&candidate(1, b"unrelated")));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let proof = o.resend_provenance(&["-99:-3:999".into()]).unwrap();
+        assert!(!proof.targets[0].never_dispatched);
+        assert_eq!(proof.targets[0].reason, "history_unavailable");
+        assert!(o.resend_provenance(&["-99:-3:0999".into()]).is_err());
+    }
+    #[test]
+    fn resending_an_unstarted_replacement_preserves_unknown_ancestor_fence() {
+        use crate::storage::live_commands::{
+            LiveCommandRepository, ProjectionDisposition, ProjectionReceipt,
+        };
+        let s = Sandbox::new();
+        let mut h = s.history();
+        let mut o = s.outbox(None).unwrap();
+        let native = candidate(1, b"original");
+        let cursor = apply(&mut h, additions(&native));
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let cid = id(&mut o, &ack);
+        let start = admission(&mut o, &ack, &cid, "initial", &native);
+        o.dispatch_admit(&start).unwrap();
+        let mut commands = LiveCommandRepository::open(
+            s.0.join("commands"),
+            context(),
+            SOURCE.into(),
+            EPOCH.into(),
+        )
+        .unwrap();
+        let first = commands
+            .admit_resend(&live_resend("replace", "-99:-3:1"), &mut o)
+            .unwrap();
+        commands
+            .projected(&ProjectionReceipt {
+                operation_id: "replace".into(),
+                fingerprint: first["fingerprint"].as_str().unwrap().into(),
+                native_ids: vec!["-99:-3:2".into()],
+                disposition: ProjectionDisposition::Applied,
+            })
+            .unwrap();
+        let cursor = apply(
+            &mut h,
+            additions(&candidate(2, b"never dispatched replacement")),
+        );
+        let ack = prepare(&mut o, &mut h, &cursor);
+        o.commit(&ack).unwrap();
+        let mut again = live_resend("replace-again", "-99:-3:2");
+        again.targets[0].operation_id = Some("replace".into());
+        again.targets[0].client_id = Some(first["clientIDs"][0].as_str().unwrap().into());
+        let second = commands.admit_resend(&again, &mut o).unwrap();
+        assert_eq!(
+            second["resendProvenance"]["targets"][0]["neverDispatched"],
+            true
+        );
+        commands
+            .projected(&ProjectionReceipt {
+                operation_id: "replace-again".into(),
+                fingerprint: second["fingerprint"].as_str().unwrap().into(),
+                native_ids: vec!["-99:-3:3".into()],
+                disposition: ProjectionDisposition::Applied,
+            })
+            .unwrap();
+        assert_eq!(
+            commands.dispatch_check("-99:-3:3").unwrap()["reason"],
+            "requires_reconciliation"
+        );
+        drop(commands);
+        let mut commands = LiveCommandRepository::open(
+            s.0.join("commands"),
+            context(),
+            SOURCE.into(),
+            EPOCH.into(),
+        )
+        .unwrap();
+        assert_eq!(
+            commands.dispatch_check("-99:-3:3").unwrap()["eligible"],
+            false
+        );
     }
     fn draft() -> DraftCursor {
         DraftCursor {

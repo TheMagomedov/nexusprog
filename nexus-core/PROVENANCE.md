@@ -45,3 +45,14 @@ The eleven added packages are third-party implementations with notices recorded 
 `THIRD_PARTY.md`. Their inclusion does not make third-party code Nexus-authored.
 The only new build script is the pinned compiler-version cfg probe in
 generic-array 0.14.7. No messaging-client package is added.
+
+## Server authentication domain — 2026-11-05
+
+`src/server` is independently authored from the user-supplied backend OpenAPI
+and handoff documents retained in `../nexus-migration/server-contracts-20261028/`.
+It models request intent, authentication/session transitions, stale callback
+rejection and credential-vault acknowledgement. It does not copy the earlier
+Swift authentication implementation and adds no dependency or network effect.
+The archive has untyped authentication success schemas; the accepted response
+subset and remaining live-fixture verification are explicit. Unit tests do not
+establish a working deployed login, completed iOS integration or server parity.

@@ -29,6 +29,9 @@ def cargo(manifest: str, action: str, *args: str) -> None:
 def check() -> None:
     run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration", "-p", "test_*.py")
     run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration/legacy-feed", "-p", "test_*.py")
+    run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration/native-producer-ui", "-p", "test_*.py")
+    run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration/server-contracts-20261028", "-p", "test_*.py")
+    run(PYTHON, "nexus-migration/server-contracts-20261028/verify_bundle.py")
     run(PYTHON, "nexus-migration/check_boundary.py", "--pre-fetch")
     run(PYTHON, "nexus-migration/check_boundary.py")
     run(PYTHON, "nexus-migration/render_catalogue.py", "--check")

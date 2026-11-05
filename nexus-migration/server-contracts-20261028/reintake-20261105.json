@@ -1,0 +1,40 @@
+{
+  "format_version": 1,
+  "accepted_on": "2026-11-05",
+  "source_archive_name": "Nexus_iOS_backend_contracts_2026-10-28(1).zip",
+  "source_archive_bytes": 250442,
+  "source_archive_sha256": "6b22b0ae04453fdba784335f1cf9f881e551e4ef89a3de2ed4280c4cfd50266e",
+  "identical_to_original_archive": true,
+  "original_manifest": "manifest.json",
+  "verification": {
+    "archive_entries": 28,
+    "retained_files": 19,
+    "paths": 282,
+    "operations": 340,
+    "features": 239,
+    "resolved_local_schema_refs": 671,
+    "status": "PASS"
+  },
+  "authorization_scope": "Integrate all application sections with the user server alongside own Rust migration, preserving current design and existing data. Keep local QA namespaces isolated; do not automatically upload demo history.",
+  "public_network_check": {
+    "checked_at": "2026-11-05T14:26:36Z",
+    "base_url": "https://api.nexus-corp.ru/api",
+    "methods": [
+      "GET"
+    ],
+    "paths": [
+      "/health",
+      "/health/live",
+      "/health/ready",
+      "/public/native-integration"
+    ],
+    "authentication_sent": false,
+    "redirects_followed": false,
+    "tls_verification_disabled": false,
+    "result": "TLS handshake timeout; no HTTP response; deployed contract and capabilities unverified",
+    "independent_curl_result": "exit 28 SSL connection timeout, TCP connected in approximately 3 ms, TLS timeout 10 s"
+  },
+  "new_backend_version_proven": false,
+  "app_connected": false,
+  "original_sources_modified": false
+}

@@ -8,11 +8,13 @@
 
 mod document;
 mod engine;
+mod live_commands;
 mod messaging;
 mod messaging_draft;
 mod native_history;
 mod native_journal;
 mod native_outbox;
+mod server_auth;
 #[cfg(test)]
 mod tests;
 

@@ -1,0 +1,33 @@
+# Расхождения и ограничения перед подключением
+
+Это результаты сопоставления полученного архива с ТЗ и текущим клиентским кодом.
+Статусы относятся к полученному снимку, не к неизвестному текущему серверу.
+
+| ID | Факт и влияние | Что требуется для закрытия |
+| --- | --- | --- |
+| SC-01 | Handoff и существующие Swift adapters отправляют `event_ack`; OpenAPI `x-nexus-websocket-events.*.ack` требует `client_ack`. Неправильное имя может остановить durable replay. | Backend должен подтвердить каноническое имя/совместимый alias для protocol 2 и дать WebSocket fixture. Проверить durable ACK, duplicate, reconnect и gap; клиент не отправляет оба имени вслепую. |
+| SC-02 | Архив не подтверждает deploy. Отчёт сообщает старый image `release-20260922-voice2`; новые миграции `0069/0070` не применены в описанном запуске. | Получить deployment identity, OpenAPI hash и результат discovery/readiness; новая schema должна быть развёрнута backend-командой после восстановления резервной копии в staging. Не запускать миграции из клиента. |
+| SC-03 | `FEED_ENABLED`, `SYNC_SNAPSHOTS_ENABLED`, `ACCOUNT_SETTINGS_V2_ENABLED` по умолчанию false. | Клиент различает disabled/unsupported/unavailable. Включение после соответствующего server/device acceptance; наличие DTO не включает runtime автоматически. |
+| SC-04 | `/operations/status` возвращает `unknown` и `authoritative_nonacceptance=false`; receipt retention ограничен. Это не доказательство отсутствия commit. | Rust хранит неопределённый исход, прежний operation ID и payload. Автоматический resend с новым ID запрещён. Для полного B28 нужен versioned negative-proof/expiry контракт backend. |
+| SC-05 | `/messages/by-client-temp-id` не содержит sequence/revision/as_of_cursor. | Не подставлять придуманные поля; отдельные receipt/history reconciliation. Уточнить message commit+tail reconciliation для полного синхронизированного клиента. |
+| SC-06 | Потерянный verify/set-profile response нельзя replay тем же OTP/temp credential. | Сохранить локальные данные и выполнить новый email OTP login по существующему контракту. Для бесшовного восстановления backend требуется purpose-bound attempt proof и atomic receipt. |
+| SC-07 | Потерянный confirm deletion response после revoke не имеет доступного durable receipt. `401` не подтверждает удаление. | Не показывать подтверждённое удаление по 401. Backend должен реализовать narrow deletion proof/receipt/job и restore ledger до полной приёмки удаления. |
+| SC-08 | Core snapshots покрывают только два core scope, максимум 2 000 items / 120s. Reactions/read/unread/media/profile/forward и ряд legacy writers не покрыты. | Реализовать covered/excluded fields, повтор страницы/снимка без очистки drafts/outbox; для полной истории backend должен согласовать масштабируемый snapshot+tail всех writers. |
+| SC-09 | Legacy HTTP ошибки смешаны; error v2 применяется только к request-validation 422. | Endpoint-specific mapping статуса/машинного кода, неизвестный 4xx не retryable; не показывать сырой detail и не логировать private payload. |
+| SC-10 | 85 из 297 старых операций имеют полностью структурированные success DTO по structural report. | Для используемого маршрута дать typed fixture success/error/empty/tombstone и строгий bounded decoder. Не генерировать доменную модель напрямую из нетипизированного `{}`. |
+| SC-11 | Feed rich text использует Unicode code points, текущий iOS editor — UTF-16; counts/revisions — строки. | Rust conversion+validation с emoji/ZWJ/combining fixtures и exact integer parsing. Не применять offsets напрямую и не читать revision через Double. |
+| SC-12 | Feed нет public realtime subscriptions; watermark страницы не WS cursor; actor avatars null и waveform не подтверждён. | Refresh/reconciliation без ложного realtime ACK; сохранить UI placeholders. Backend отдельно предоставляет realtime/authorized avatar/waveform контракт. |
+| SC-13 | Feed forward только обычный основной чат, include_author=true, без topic/TTL override, secret/closed отклоняются; нет parent batch и отдельного offline push. | Одна durable команда и receipt на получателя. Не терять частичный успех. Topic/TTL/скрытие автора/E2EE не обходить text fallback. Запросить backend расширение для полной функциональной совместимости. |
+| SC-14 | Multipart upload не имеет durable idempotency. Resumable есть, но неизвестный create/complete требует lookup. | Предпочесть resumable для durable outbox; фиксировать upload key/offset/hash/source lease; не повторять новый multipart после неизвестного успеха как безопасный replay. |
+| SC-15 | Push может содержать plaintext preview, VoIP — legacy delivery_secret; physical APNs/FCM/CallKit evidence отсутствует. | Согласовать privacy payload всех клиентов, проверить provider/device path. Существующие production enrollment gates не снимать по архиву. |
+| SC-16 | Call v2 capability не отменяет legacy; нет monotonic installation generation и общей revoke/action транзакции. ICE state не durable, setup revision не cursor. | Своя Rust call state machine и versioned grants; exact account/session fence, reconciliation, two-device races; backend дорабатывает generation и revoke scope. Forced TURN проверяется отдельно от STUN success. |
+| SC-17 | Settings-v2 invalidation ломает старый Android replay; Web его игнорирует. Quiet hours/profile revision не включены. | Все поддерживаемые версии должны понимать typed event или negotiated filtering. Не обходить проблему ACK неизвестного события. Профиль/quiet-hours имеют отдельный контракт и приёмку. |
+| SC-18 | Story selected без audience v2 раньше расширял получателей. Новый backend отклоняет неявную форму. | Всегда version=2 + mode=selected + exact include/exclude; на unsupported не retry через contacts и не расширять аудиторию. Global только разрешённому официальному каналу. |
+| SC-19 | Четыре личные возможности бесплатны; это не полное доказательство бесплатности всех функций из пользовательского требования. | Сверить все capability/UI purchase gates по каталогу. Не имитировать покупки, баланс, роли или E2EE enablement. Неиспользуемые денежные функции остаются отдельным закрытым доменом. |
+| SC-20 | E2EE транспорт/prekeys не доказывают корректность криптопротокола и interop. | Нужны независимый review, versioned device/key lifecycle, Android↔iOS vectors и physical tests; не включать по наличию route. |
+
+Источники: [основной handoff](source/docs/IOS_BACKEND_HANDOFF.md),
+[статус v2](source/docs/IOS_TZ_V2_IMPLEMENTATION_STATUS.md),
+[приёмка](source/docs/IOS_BACKEND_ACCEPTANCE_STATUS.md) и конкретные
+документы `source/docs/IOS_*`. Все пункты открыты до появления соответствующих
+проверок; создание этого перечня их не закрывает.

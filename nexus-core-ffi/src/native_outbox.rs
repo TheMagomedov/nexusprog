@@ -2,7 +2,9 @@
 use crate::engine::{ApiError, storage_error};
 use nexus_core::messaging::draft::{DraftContext, parse_command_json};
 use nexus_core::storage::native_history::{CommittedCursor, DraftCursor, NativeHistoryRepository};
-use nexus_core::storage::native_outbox::{ControlRequest, Error, NativeOutboxRepository, Receipt};
+use nexus_core::storage::native_outbox::{
+    ControlRequest, DispatchAdmissionRequest, Error, NativeOutboxRepository, Receipt,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -51,6 +53,8 @@ pub(super) enum Command {
     Candidate { session: u64, candidate_id: String },
     #[serde(rename = "messaging_native_outbox_control")]
     Control { session: u64, command_json: String },
+    #[serde(rename = "messaging_native_outbox_dispatch_admit")]
+    DispatchAdmit { session: u64, command_json: String },
 }
 impl Command {
     pub(super) fn is_open(&self) -> bool {
@@ -95,7 +99,8 @@ pub(super) fn execute(
         | Command::Reload { session }
         | Command::Page { session, .. }
         | Command::Candidate { session, .. }
-        | Command::Control { session, .. } => *session,
+        | Command::Control { session, .. }
+        | Command::DispatchAdmit { session, .. } => *session,
     };
     let repository = sessions
         .get_mut(&session)
@@ -140,6 +145,19 @@ pub(super) fn execute(
                     .and_then(|v| serde_json::from_value(v).map_err(|_| Error::InvalidInput))
             };
             parsed.and_then(|r| repository.control(&r))
+        }
+        Command::DispatchAdmit { command_json, .. } => {
+            let parsed: Result<DispatchAdmissionRequest, Error> =
+                if command_json.len() > 32 * 1024 * 1024 {
+                    Err(Error::InvalidInput)
+                } else {
+                    parse_command_json(command_json.as_bytes())
+                        .map_err(|_| Error::InvalidInput)
+                        .and_then(|value| {
+                            serde_json::from_value(value).map_err(|_| Error::InvalidInput)
+                        })
+                };
+            parsed.and_then(|request| repository.dispatch_admit(&request))
         }
         Command::Open { .. } | Command::Close { .. } => unreachable!(),
     };

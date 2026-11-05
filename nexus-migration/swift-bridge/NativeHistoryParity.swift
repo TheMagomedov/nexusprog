@@ -153,7 +153,29 @@ struct NativeHistoryParity {
             do { try operation() } catch { return }
             throw HistoryCheckFailure(message: label)
         }
-        var status = try history.apply(chunkJSON: Data(contentsOf: fixture.appendingPathComponent("baseline.json")))
+        var sourceRows: [String: [String: String]] = [:]
+        func advanceProof(_ data: Data) throws {
+            for change in try JSONDecoder().decode(Chunk.self, from: data).changes {
+                if let after = change.afterBase64 { sourceRows[change.table, default: [:]][change.keyBase64] = after }
+                else { sourceRows[change.table]?.removeValue(forKey: change.keyBase64) }
+            }
+        }
+        func nativeProof() throws -> Data {
+            var result: [String: String] = [:]
+            for (table, name) in [("t11", "queue"), ("t4", "index"), ("t7", "history")] {
+                guard let rows = sourceRows[table], rows.count == 1, let row = rows.first else {
+                    throw HistoryCheckFailure(message: "Native outbox fixture requires one exact source row per table")
+                }
+                result[name + "KeyBase64"] = row.key; result[name + "PayloadBase64"] = row.value
+            }
+            return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        }
+        func dispatch(_ transport: NexusLiveOutboxTransport, marker: Data) throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: transport.admitDispatch(expectedReceiptJSON: marker, nativeJSON: nativeProof())) as! [String: Any]
+        }
+        let baselineData = try Data(contentsOf: fixture.appendingPathComponent("baseline.json"))
+        try advanceProof(baselineData)
+        var status = try history.apply(chunkJSON: baselineData)
         var outbox = open()
         try reject({ _ = try snapshot(outbox, status: status, marker: nil, fail: true) }, "Prepared intake escaped the publication fence")
         outbox.close()
@@ -161,13 +183,28 @@ struct NativeHistoryParity {
         let first = try snapshot(outbox, status: status, marker: nil)
         try check(count(first) == 1, "Committed native enqueue did not reach Rust queue")
         let firstMarker = try marker(first)
+        var changedProof = try JSONSerialization.jsonObject(with: nativeProof()) as! [String: String]
+        changedProof["historyPayloadBase64"] = Data("wrong immutable message".utf8).base64EncodedString()
+        try reject({ _ = try outbox.admitDispatch(expectedReceiptJSON: firstMarker, nativeJSON: JSONSerialization.data(withJSONObject: changedProof)) },
+            "Mismatched immutable native bytes obtained initial dispatch")
+        let admitted = try dispatch(outbox, marker: firstMarker)
+        try check(admitted["dispatchAuthorized"] as? Bool == true && admitted["networkAuthorized"] as? Bool == false,
+            "Exact source did not receive fresh local initial-dispatch grant")
+        try check(try dispatch(outbox, marker: firstMarker)["dispatchAuthorized"] as? Bool == false,
+            "Second operation duplicated initial executor authorization")
         outbox.close(); outbox = open()
         try check(try marker(snapshot(outbox, status: status, marker: firstMarker)) == firstMarker,
                   "Reopened exact intake created a duplicate command")
-        status = try history.apply(chunkJSON: Data(contentsOf: fixture.appendingPathComponent("edit.json")))
+        try check(try dispatch(outbox, marker: firstMarker)["dispatchAuthorized"] as? Bool == false,
+            "Restart reauthorized a grant whose native handoff outcome was unknown")
+        let editData = try Data(contentsOf: fixture.appendingPathComponent("edit.json"))
+        try advanceProof(editData)
+        status = try history.apply(chunkJSON: editData)
         let edited = try snapshot(outbox, status: status, marker: firstMarker)
         let editedMarker = try marker(edited)
         try check(count(edited) == 1 && editedMarker != firstMarker, "Changed opaque payload was not a new immutable candidate version")
+        try check(try dispatch(outbox, marker: editedMarker)["dispatchAuthorized"] as? Bool == false,
+            "Mutable source projection bypassed previous initial-dispatch evidence")
         // Simulates process death after Rust commit and before the native marker
         // transaction commits: restart presents the previous durable marker.
         outbox.close(); outbox = open()
@@ -182,7 +219,7 @@ struct NativeHistoryParity {
         try reject({ _ = try snapshot(missing, status: status, marker: finalMarker) }, "Acknowledged queue store was silently recreated")
         let wrong = open(account: "foreign"); defer { wrong.close() }
         try reject({ _ = try snapshot(wrong, status: status, marker: finalMarker) }, "Foreign account reused the queue ledger")
-        print("PASS: exact native capture -> NXH -> NXO -> Swift committed queue; pending restart, immutable edit, unknown commit, source removal, missing ACK store and account fencing")
+        print("PASS: exact native capture -> NXH -> NXO -> Swift committed queue and initial dispatch; exact payload grant, second-operation/restart/version denial, pending recovery, source removal and account fencing")
     }
 
     private struct ReadFixture: Decodable { let baselineChunks: Int; let deltaChunks: Int }

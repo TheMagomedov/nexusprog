@@ -64,6 +64,12 @@ private enum Fixture {
         try JSONSerialization.data(withJSONObject: ["version": 1, "ok": true, "result": ["result_json": raw]])
     }
     static func reply(_ object: Any) throws -> Data { try envelope(json(object)) }
+    static func dispatchReply() -> [String: Any] {
+        ["authority": "rust-initial-dispatch", "executor": "retained-native-pending", "dispatchAuthorized": true,
+         "networkAuthorized": false, "candidateID": hash, "ownerGeneration": 1,
+         "attempt": ["ownerGeneration": 1, "generation": 1, "token": String(repeating: "b", count: 64)],
+         "replayed": false, "reason": "admitted"]
+    }
 }
 
 private final class MockHistoryABI: @unchecked Sendable {
@@ -137,6 +143,8 @@ private final class MockHistoryABI: @unchecked Sendable {
                 else { result = ["result_json": try! Fixture.json(status)] }
             case "messaging_native_outbox_prepare":
                 result = ["result_json": try! Fixture.json(["receipt": outboxReceipt(), "committed": false, "replayed": false, "networkAuthorized": false])]
+            case "messaging_native_outbox_dispatch_admit":
+                result = ["result_json": try! Fixture.json(Fixture.dispatchReply())]
             case "messaging_native_outbox_page":
                 let keys = [Data(repeating: 255, count: 16).base64EncodedString(), Data(repeating: 0, count: 16).base64EncodedString()]
                 var rows: [[String: Any]] = keys.map { ["queueKeyBase64": $0, "candidateID": Fixture.hash, "state": "queued", "revision": 1] }
@@ -620,6 +628,75 @@ private enum NativeHistoryTransportChecks {
             var rejected = false
             do { _ = try outboxRun(failBeforeCommit: true) } catch { rejected = true }
             try check(rejected, "Before-commit failure published queue")
+        }
+        func dispatchRun(_ reply: [String: Any]? = nil, raw: String? = nil) throws -> (Data, [String: Any]) {
+            let transport = NexusLiveOutboxTransport(path: "/unused/outbox.sqlite", accountID: "mock-account", actorID: "mock-actor",
+                sourceID: Fixture.source, sourceEpoch: Fixture.epoch)
+            defer { transport.close() }
+            let snapshot = try transport.synchronize(historySession: Fixture.session,
+                expectedCursorJSON: Data(Fixture.json(Fixture.cursor()).utf8), expectedDraftJSON: Data(Fixture.json(Fixture.draft).utf8),
+                acknowledgedJSON: nil, failBeforeCommit: false)
+            let object = try JSONSerialization.jsonObject(with: snapshot) as! [String: Any]
+            let receipt = try JSONSerialization.data(withJSONObject: object["receipt"]!)
+            let native: [String: String] = ["queueKeyBase64": Data(repeating: 255, count: 16).base64EncodedString(), "queuePayloadBase64": "",
+                "indexKeyBase64": "AQ==", "indexPayloadBase64": "Ag==", "historyKeyBase64": "Aw==", "historyPayloadBase64": "BA=="]
+            if let raw { abi.queue("messaging_native_outbox_dispatch_admit", .init(bytes: try Fixture.envelope(raw))) }
+            else if let reply { abi.queue("messaging_native_outbox_dispatch_admit", .init(bytes: try Fixture.reply(reply))) }
+            let data = try transport.admitDispatch(expectedReceiptJSON: receipt, nativeJSON: JSONSerialization.data(withJSONObject: native))
+            return (data, abi.lastCommand())
+        }
+        test("NXO initial dispatch binds exact receipt, native bytes and one-use attempt") {
+            let (data, command) = try dispatchRun()
+            let reply = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            try check(reply["dispatchAuthorized"] as? Bool == true && reply["networkAuthorized"] as? Bool == false, "Dispatch fabricated network permission")
+            try check(command["op"] as? String == "messaging_native_outbox_dispatch_admit", "Wrong production operation")
+            let body = try JSONSerialization.jsonObject(with: Data((command["command_json"] as! String).utf8)) as! [String: Any]
+            try check(Set(body.keys) == Set(["operationID", "candidateID", "ownerGeneration", "expectedRevision", "expectedCursor", "native"]), "Grant request fields changed")
+            try check(body["ownerGeneration"] as? Int == 1 && body["expectedRevision"] as? Int == 1 && body["candidateID"] as? String == Fixture.hash, "Grant request lost owner/revision/candidate fence")
+            try check(UUID(uuidString: body["operationID"] as! String) != nil, "Missing immutable operation identifier")
+            let native = body["native"] as! [String: String]
+            try check(native["historyPayloadBase64"] == "BA==" && native["queuePayloadBase64"] == "" && native.count == 6, "Exact source proof lost bytes")
+        }
+        for fault in ["network", "authority", "executor", "candidate", "owner", "replay", "attempt", "attempt_owner", "generation", "token", "reason", "extra", "missing"] {
+            test("NXO initial dispatch rejects \(fault)") {
+                var reply = Fixture.dispatchReply()
+                switch fault {
+                case "network": reply["networkAuthorized"] = true
+                case "authority": reply["authority"] = "native"
+                case "executor": reply["executor"] = "network"
+                case "candidate": reply["candidateID"] = String(repeating: "e", count: 64)
+                case "owner": reply["ownerGeneration"] = 2
+                case "replay": reply["replayed"] = true
+                case "attempt": reply["attempt"] = NSNull()
+                case "attempt_owner": reply["attempt"] = ["ownerGeneration": 2, "generation": 1, "token": String(repeating: "b", count: 64)]
+                case "generation": reply["attempt"] = ["ownerGeneration": 1, "generation": 0, "token": String(repeating: "b", count: 64)]
+                case "token": reply["attempt"] = ["ownerGeneration": 1, "generation": 1, "token": "bad"]
+                case "reason": reply["reason"] = "not_queued"
+                case "extra": reply["accepted"] = true
+                case "missing": reply.removeValue(forKey: "attempt")
+                default: break
+                }
+                var rejected = false
+                do { _ = try dispatchRun(reply) } catch { rejected = true }
+                try check(rejected, "Unsafe initial dispatch reply accepted: \(fault)")
+            }
+        }
+        for reason in ["already_admitted", "previously_admitted", "not_queued"] {
+            test("NXO \(reason) does not authorize executor") {
+                var reply = Fixture.dispatchReply(); reply["dispatchAuthorized"] = false; reply["reason"] = reason
+                reply["replayed"] = reason == "already_admitted"
+                reply["attempt"] = NSNull()
+                let (data, _) = try dispatchRun(reply)
+                let result = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+                try check(result["dispatchAuthorized"] as? Bool == false, "Denied dispatch became authorized")
+            }
+        }
+        test("NXO duplicate dispatch keys cannot collapse") {
+            let raw = try Fixture.json(Fixture.dispatchReply())
+            let duplicate = "{\"dispatchAuthorized\":false," + raw.dropFirst()
+            var rejected = false
+            do { _ = try dispatchRun(raw: duplicate) } catch { rejected = true }
+            try check(rejected, "Duplicate dispatch response collapsed")
         }
         try abi.verify()
         if !failures.isEmpty {

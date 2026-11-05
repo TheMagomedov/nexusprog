@@ -37,6 +37,358 @@ fn invoke_draft(session: u64, scope: Value, command: Value) -> Value {
         json!({"op":"messaging_draft_execute","session":session,"scope":scope,"command_json":command.to_string()}),
     )
 }
+
+const AUTH_FIXTURE_ACCOUNT: &str = "7ffb69b0-5f36-4a13-b71f-3ab1247890ef";
+
+fn auth_action(session: u64, durable: bool, action: Value) -> Value {
+    let op = if durable {
+        "server_auth_session_call"
+    } else {
+        "server_auth_flow_call"
+    };
+    let response = invoke(json!({"op":op,"session":session,"action":action}));
+    assert_eq!(response["ok"], true, "{response}");
+    response["result"].clone()
+}
+
+fn auth_response(ticket: Value, now: u64, body: Value) -> Value {
+    json!({"action":"receive","ticket":ticket,"status":200,
+        "body":serde_json::to_vec(&body).unwrap(),"retry_after":[],"received_unix_ms":null,"now_ms":now})
+}
+
+fn auth_fixture_candidate(nonce: u8) -> (u64, Value) {
+    let response =
+        invoke(json!({"op":"server_auth_flow_open","generation":7,"nonce":vec![nonce;16]}));
+    assert_eq!(response["ok"], true);
+    let session = response["result"]["session"].as_u64().unwrap();
+    let sent = auth_action(
+        session,
+        false,
+        json!({"action":"send_code","email":"fixture@example.invalid","mode":"sign_in","now_ms":100}),
+    );
+    assert_eq!(sent["failure"], Value::Null);
+    let ready = auth_action(
+        session,
+        false,
+        auth_response(sent["effect"]["ticket"].clone(), 101, json!({"ttl":300})),
+    );
+    assert_eq!(ready["state"]["stage"], "awaiting_code");
+    let verified = auth_action(
+        session,
+        false,
+        json!({"action":"verify_code","code":"001234","device_name":"Synthetic QA","device_type":"ios","now_ms":102}),
+    );
+    let body: Vec<u8> = serde_json::from_value(verified["effect"]["body"].clone()).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "001234"
+    );
+    let profile = auth_action(
+        session,
+        false,
+        auth_response(
+            verified["effect"]["ticket"].clone(),
+            103,
+            json!({"is_new":false,"user_id":AUTH_FIXTURE_ACCOUNT,"access_token":"synthetic-access","refresh_token":"synthetic-refresh"}),
+        ),
+    );
+    assert_eq!(profile["effect"]["path"], "/users/me");
+    let candidate = auth_action(
+        session,
+        false,
+        auth_response(
+            profile["effect"]["ticket"].clone(),
+            104,
+            json!({"id":AUTH_FIXTURE_ACCOUNT}),
+        ),
+    );
+    assert_eq!(candidate["state"]["stage"], "awaiting_vault_commit");
+    assert_eq!(candidate["state"]["account_id"], Value::Null);
+    assert_eq!(candidate["effect"]["kind"], "credentials_ready");
+    assert!(!candidate.to_string().contains("synthetic-access"));
+    assert!(!candidate.to_string().contains("synthetic-refresh"));
+    (session, candidate["effect"].clone())
+}
+
+fn auth_fixture_record(nonce: u8) -> Value {
+    let (flow, candidate) = auth_fixture_candidate(nonce);
+    let write = auth_action(
+        flow,
+        false,
+        json!({"action":"prepare_credentials_write","expected_revision":8}),
+    );
+    assert_eq!(write["failure"], Value::Null);
+    let ready = auth_action(
+        flow,
+        false,
+        json!({"action":"credentials_committed","ticket":candidate["ticket"],"revision":9,"committed_bytes":write["effect"]["bytes"]}),
+    );
+    assert_eq!(ready["state"]["stage"], "authenticated");
+    assert_eq!(
+        invoke(json!({"op":"server_auth_flow_close","session":flow}))["ok"],
+        true
+    );
+    write["effect"].clone()
+}
+
+fn auth_restore(record: &Value, nonce: u8) -> u64 {
+    let response = invoke(
+        json!({"op":"server_auth_session_restore","account_id":AUTH_FIXTURE_ACCOUNT,
+        "expected_revision":record["revision"],"generation":7,"nonce":vec![nonce;16],
+        "vault_bytes":record["bytes"],"now_ms":200}),
+    );
+    assert_eq!(response["ok"], true, "{response}");
+    assert_eq!(response["result"]["failure"], Value::Null);
+    response["result"]["session"].as_u64().unwrap()
+}
+
+#[test]
+fn server_auth_abi_requires_bound_revision_before_login_and_retries_only_vault_write() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let (flow, candidate) = auth_fixture_candidate(21);
+    let premature = auth_action(
+        flow,
+        false,
+        json!({"action":"credentials_committed","ticket":candidate["ticket"],"revision":9,"committed_bytes":[]}),
+    );
+    assert_eq!(premature["failure"]["code"], "invalid_transition");
+    assert_eq!(premature["state"]["stage"], "awaiting_vault_commit");
+    let write = auth_action(
+        flow,
+        false,
+        json!({"action":"prepare_credentials_write","expected_revision":8}),
+    );
+    assert_eq!(write["effect"]["expected_revision"], 8);
+    assert_eq!(write["effect"]["revision"], 9);
+    assert_eq!(write["effect"]["account_id"], AUTH_FIXTURE_ACCOUNT);
+    let retry = auth_action(
+        flow,
+        false,
+        json!({"action":"credentials_write_failed","ticket":candidate["ticket"]}),
+    );
+    assert_eq!(retry["effect"]["kind"], "credentials_ready");
+    let repeated = auth_action(
+        flow,
+        false,
+        json!({"action":"prepare_credentials_write","expected_revision":8}),
+    );
+    assert_eq!(write, repeated);
+    let changed = auth_action(
+        flow,
+        false,
+        json!({"action":"prepare_credentials_write","expected_revision":9}),
+    );
+    assert_eq!(changed["failure"]["code"], "vault_binding_mismatch");
+    let wrong = auth_action(
+        flow,
+        false,
+        json!({"action":"credentials_committed","ticket":candidate["ticket"],"revision":10,"committed_bytes":write["effect"]["bytes"]}),
+    );
+    assert_eq!(wrong["failure"]["code"], "stale_response");
+    let committed = auth_action(
+        flow,
+        false,
+        json!({"action":"credentials_committed","ticket":candidate["ticket"],"revision":9,"committed_bytes":write["effect"]["bytes"]}),
+    );
+    assert_eq!(committed["state"]["stage"], "authenticated");
+    assert_eq!(committed["state"]["account_id"], AUTH_FIXTURE_ACCOUNT);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_flow_close","session":flow}))["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_flow_call","session":flow,"action":{"action":"read"}}))["error"]
+            ["code"],
+        "session_closed"
+    );
+}
+
+#[test]
+fn server_auth_abi_refresh_requires_intent_commit_and_preserves_uncertain_rotation_on_restore() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let record = auth_fixture_record(22);
+    let session = auth_restore(&record, 23);
+    let intent = auth_action(
+        session,
+        true,
+        json!({"action":"begin_refresh","now_ms":201}),
+    );
+    assert_eq!(intent["effect"]["kind"], "persist_vault");
+    assert_eq!(intent["effect"]["state"], "rotation_pending");
+    assert_eq!(intent["state"]["stage"], "awaiting_intent_commit");
+    let retry = auth_action(
+        session,
+        true,
+        json!({"action":"vault_write_failed","ticket":intent["effect"]["ticket"]}),
+    );
+    assert_eq!(retry["effect"], intent["effect"]);
+    let request = auth_action(
+        session,
+        true,
+        json!({"action":"vault_committed","ticket":intent["effect"]["ticket"],"committed_bytes":intent["effect"]["bytes"]}),
+    );
+    assert_eq!(request["effect"]["kind"], "request");
+    assert_eq!(request["effect"]["path"], "/refresh-token");
+    let duplicate = auth_action(
+        session,
+        true,
+        json!({"action":"begin_refresh","now_ms":202}),
+    );
+    assert_eq!(duplicate["effect"]["kind"], "in_flight");
+    assert_eq!(duplicate["effect"]["ticket"], request["effect"]["ticket"]);
+    let unknown = auth_action(
+        session,
+        true,
+        json!({"action":"transport_unknown","ticket":request["effect"]["ticket"]}),
+    );
+    assert_eq!(unknown["state"]["needs_authentication"], true);
+    let token = auth_action(session, true, json!({"action":"access_token"}));
+    assert_eq!(token["effect"]["bearer"], Value::Null);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_session_close","session":session}))["ok"],
+        true
+    );
+    let restored = auth_restore(&intent["effect"], 24);
+    let restart = auth_action(
+        restored,
+        true,
+        json!({"action":"begin_refresh","now_ms":203}),
+    );
+    assert_eq!(restart["failure"]["code"], "reauthentication_required");
+    assert_eq!(restart["state"]["needs_authentication"], true);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_session_close","session":restored}))["ok"],
+        true
+    );
+}
+
+#[test]
+fn server_auth_abi_refresh_tokens_publish_only_after_matching_vault_commit() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let record = auth_fixture_record(25);
+    let session = auth_restore(&record, 26);
+    let other = auth_restore(&record, 27);
+    let intent = auth_action(
+        session,
+        true,
+        json!({"action":"begin_refresh","now_ms":201}),
+    );
+    let cross = auth_action(
+        other,
+        true,
+        json!({"action":"vault_committed","ticket":intent["effect"]["ticket"],"committed_bytes":intent["effect"]["bytes"]}),
+    );
+    assert_ne!(cross["failure"], Value::Null);
+    let request = auth_action(
+        session,
+        true,
+        json!({"action":"vault_committed","ticket":intent["effect"]["ticket"],"committed_bytes":intent["effect"]["bytes"]}),
+    );
+    let staged = auth_action(
+        session,
+        true,
+        json!({"action":"receive_refresh","ticket":request["effect"]["ticket"],
+        "status":200,"body":serde_json::to_vec(&json!({"access_token":"new-synthetic-access","refresh_token":"new-synthetic-refresh","user_id":AUTH_FIXTURE_ACCOUNT})).unwrap(),
+        "retry_after":[],"received_unix_ms":null,"now_ms":202}),
+    );
+    assert_eq!(staged["state"]["stage"], "awaiting_credentials_commit");
+    assert_eq!(
+        auth_action(session, true, json!({"action":"access_token"}))["effect"]["bearer"],
+        "synthetic-access"
+    );
+    assert_eq!(
+        auth_action(session, true, json!({"action":"pending_vault_write"}))["effect"],
+        staged["effect"]
+    );
+    let committed = auth_action(
+        session,
+        true,
+        json!({"action":"vault_committed","ticket":staged["effect"]["ticket"],"committed_bytes":staged["effect"]["bytes"]}),
+    );
+    assert_eq!(committed["state"]["stage"], "ready");
+    assert_eq!(
+        auth_action(session, true, json!({"action":"access_token"}))["effect"]["bearer"],
+        "new-synthetic-access"
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_session_close","session":session}))["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_session_close","session":other}))["ok"],
+        true
+    );
+    let wrong_account = invoke(
+        json!({"op":"server_auth_session_restore","account_id":"ae08ab27-f4be-4c98-8cc8-37be6238dbaa",
+        "expected_revision":record["revision"],"generation":7,"nonce":vec![28;16],"vault_bytes":record["bytes"],"now_ms":200}),
+    );
+    assert_eq!(wrong_account["result"]["session"], Value::Null);
+    assert_eq!(
+        wrong_account["result"]["failure"]["code"],
+        "vault_binding_mismatch"
+    );
+}
+
+#[test]
+fn server_auth_abi_local_revocation_settles_pending_cas_without_releasing_refresh() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let record = auth_fixture_record(29);
+    let session = auth_restore(&record, 30);
+    let intent = auth_action(
+        session,
+        true,
+        json!({"action":"begin_refresh","now_ms":201}),
+    );
+    let revoke = auth_action(
+        session,
+        true,
+        json!({"action":"begin_local_revocation","now_ms":202}),
+    );
+    assert_eq!(revoke["effect"]["kind"], "in_flight");
+    assert_eq!(revoke["effect"]["ticket"], intent["effect"]["ticket"]);
+    assert_eq!(
+        auth_action(session, true, json!({"action":"access_token"}))["effect"]["bearer"],
+        Value::Null
+    );
+    // The exact earlier CAS may have committed. Its receipt now releases a
+    // successor tombstone, never the queued refresh HTTP request.
+    let tombstone = auth_action(
+        session,
+        true,
+        json!({"action":"vault_committed","ticket":intent["effect"]["ticket"],"committed_bytes":intent["effect"]["bytes"]}),
+    );
+    assert_eq!(tombstone["effect"]["kind"], "persist_vault");
+    assert_eq!(tombstone["effect"]["state"], "revoked");
+    assert_eq!(
+        tombstone["effect"]["expected_revision"],
+        intent["effect"]["revision"]
+    );
+    let encoded: Vec<u8> = serde_json::from_value(tombstone["effect"]["bytes"].clone()).unwrap();
+    assert!(
+        !String::from_utf8(encoded)
+            .unwrap()
+            .contains("synthetic-refresh")
+    );
+    let ready = auth_action(
+        session,
+        true,
+        json!({"action":"vault_committed","ticket":tombstone["effect"]["ticket"],"committed_bytes":tombstone["effect"]["bytes"]}),
+    );
+    assert_eq!(ready["effect"]["kind"], "reauthentication_required");
+    assert_eq!(
+        invoke(json!({"op":"server_auth_session_close","session":session}))["ok"],
+        true
+    );
+    let restored = auth_restore(&tombstone["effect"], 31);
+    assert_eq!(
+        auth_action(restored, true, json!({"action":"access_token"}))["effect"]["bearer"],
+        Value::Null
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_session_close","session":restored}))["ok"],
+        true
+    );
+}
 fn store_result(command: Value) -> Value {
     let response = invoke(command);
     assert_eq!(response["ok"], true, "{response}");
@@ -64,6 +416,113 @@ impl Fixture {
         assert_eq!(result["ok"], true, "{result}");
         result["result"]["session"].as_u64().unwrap()
     }
+}
+
+fn live_payload() -> Value {
+    json!({"codec":"nexus.native.projection.v1","bytesBase64":"AP9E","messages":[{"kind":"message","destinationPeerID":"-99","destinationThreadID":null,"text":"Привет 🐳\nworld","forwardSource":null,"groupKey":null,"entities":[{"offset":7,"length":2,"kind":"customEmoji","data":"9223372036854775807"}],"reply":null,"storyReply":null,"options":{"silent":true,"scheduleTime":null,"sendAsPeerID":null,"effectID":"9007199254740993","forwardHideNames":false,"forwardHideCaptions":false},"mediaReferences":[],"extensions":[{"typeName":"FutureAttribute","codec":"postbox.attribute.v1","bytesBase64":"AP8="}]}]})
+}
+
+#[test]
+fn live_command_abi_consumes_exact_snapshot_and_recovers_projection_receipt() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let open = json!({"op":"messaging_live_command_open","path":fixture.database(),"context":{"accountID":"account","actorID":"actor"},"source_id":"source","source_epoch":"epoch","require_existing":false});
+    let opened = invoke(open.clone());
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let scope = json!({"peerID":"-99","threadID":null});
+    let save = json!({"scope":scope,"editorID":"editor","generation":0,"draftID":"draft","expectedRevision":0,"snapshotBase64":"QQ=="});
+    let saved = store_result(
+        json!({"op":"messaging_live_command_draft_save","session":session,"request_json":save.to_string()}),
+    );
+    let source = fixture.0.join("recording");
+    fs::write(&source, b"raw").unwrap();
+    let preparation = json!({"operationID":"operation","scope":scope,"draft":saved["witness"],"consumptionProjectionBase64":"cmV0YWluIHVuc2VudCB0ZXh0","inputFingerprint":"a".repeat(64),"codec":"nexus.native.enqueue.prepare.v1","payloadBase64":"AP9E","media":[{"resourceID":"original-recording","sourcePath":source,"size":3}]});
+    let prepared = store_result(
+        json!({"op":"messaging_live_command_prepare","session":session,"request_json":preparation.to_string()}),
+    );
+    fs::remove_file(source).unwrap();
+    let preparations =
+        store_result(json!({"op":"messaging_live_command_preparations","session":session}));
+    assert_eq!(
+        preparations["preparations"][0]["fingerprint"],
+        prepared["fingerprint"]
+    );
+    let request = json!({"operationID":"operation","kind":"send","scope":scope,"draft":saved["witness"],"consumptionProjectionBase64":"cmV0YWluIHVuc2VudCB0ZXh0","preparationFingerprint":prepared["fingerprint"],"payload":live_payload(),"targets":[],"media":[]});
+    let command = store_result(
+        json!({"op":"messaging_live_command_admit","session":session,"request_json":request.to_string()}),
+    );
+    assert_eq!(command["networkAuthorized"], false);
+    assert_eq!(command["payload"], live_payload());
+    let current = store_result(
+        json!({"op":"messaging_live_command_draft_current","session":session,"scope":scope}),
+    );
+    assert_eq!(current["consumed"], true);
+    assert_eq!(
+        current["consumptionProjectionBase64"],
+        "cmV0YWluIHVuc2VudCB0ZXh0"
+    );
+    invoke(json!({"op":"messaging_live_command_close","session":session}));
+    let mut reopen = open;
+    reopen["require_existing"] = json!(true);
+    let opened = invoke(reopen);
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let pending = store_result(json!({"op":"messaging_live_command_pending","session":session}));
+    assert_eq!(pending["commands"][0]["clientIDs"], command["clientIDs"]);
+    assert_eq!(pending["nextSequence"], Value::Null);
+    let receipt = json!({"operationID":"operation","fingerprint":command["fingerprint"],"nativeIDs":["-99:-3:1"],"disposition":"applied"});
+    let projected = store_result(
+        json!({"op":"messaging_live_command_projected","session":session,"receipt_json":receipt.to_string()}),
+    );
+    assert_eq!(projected["projectionState"], "projected");
+    let replay = store_result(
+        json!({"op":"messaging_live_command_admit","session":session,"request_json":request.to_string()}),
+    );
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["receipt"], receipt);
+    let check = store_result(
+        json!({"op":"messaging_live_command_dispatch_check","session":session,"native_id":"-99:-3:1"}),
+    );
+    assert_eq!(check["eligible"], true);
+    invoke(json!({"op":"messaging_live_command_close","session":session}));
+}
+
+#[test]
+fn live_command_abi_rejects_malformed_requests_forged_resend_evidence_and_missing_store() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let mut open = json!({"op":"messaging_live_command_open","path":fixture.database(),"context":{"accountID":"account","actorID":"actor"},"source_id":"source","source_epoch":"epoch","require_existing":true});
+    assert_eq!(invoke(open.clone())["error"]["code"], "conflict");
+    assert!(!fixture.database().exists());
+    open["require_existing"] = json!(false);
+    let opened = invoke(open);
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let malformed = r#"{"operationID":"one","operationID":"two"}"#;
+    assert_eq!(
+        invoke(
+            json!({"op":"messaging_live_command_admit","session":session,"request_json":malformed})
+        )["error"]["code"],
+        "invalid_input"
+    );
+    let resend = json!({"operationID":"resend","kind":"resend","scope":{"peerID":"-99","threadID":null},"draft":null,"consumptionProjectionBase64":null,"preparationFingerprint":null,"payload":live_payload(),"targets":[{"operationID":null,"clientID":null,"nativeID":"-99:-3:1"}],"media":[]});
+    assert_eq!(
+        invoke(
+            json!({"op":"messaging_live_command_admit","session":session,"request_json":resend.to_string()})
+        )["error"]["code"],
+        "invalid_transition"
+    );
+    let mut forged = resend;
+    forged["resendProvenance"] = json!({"neverDispatched":true});
+    assert_eq!(
+        invoke(
+            json!({"op":"messaging_live_command_admit","session":session,"request_json":forged.to_string()})
+        )["error"]["code"],
+        "invalid_input"
+    );
+    let pending = store_result(json!({"op":"messaging_live_command_pending","session":session}));
+    assert_eq!(pending["commands"], json!([]));
+    invoke(json!({"op":"messaging_live_command_close","session":session}));
 }
 
 #[test]
@@ -736,6 +1195,15 @@ fn full_document_api_preserves_identity_and_rejects_cross_protocol_handles() {
 
 #[test]
 fn native_outbox_abi_links_real_history_and_rejects_unverified_delivery() {
+    native_outbox_abi_fixture(false);
+}
+
+#[test]
+fn native_outbox_dispatch_admission_abi_is_exact_strict_and_single_use() {
+    native_outbox_abi_fixture(true);
+}
+
+fn native_outbox_abi_fixture(dispatch: bool) {
     use nexus_core::storage::native_history::{Change, Chunk, DraftCursor, Manifest};
     let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();
@@ -845,11 +1313,92 @@ fn native_outbox_abi_links_real_history_and_rejects_unverified_delivery() {
         "b3BhcXVlIG1lZGlh"
     );
     let request = json!({"operationID":"claim","candidateID":candidate,"ownerGeneration":commit["ownerGeneration"],"expectedRevision":page["records"][0]["revision"],"control":{"action":"claim"}});
-    let claim = store_result(
-        json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":request.to_string()}),
-    );
-    assert_eq!(claim["current"]["state"], "inFlight");
-    assert_eq!(claim["networkAuthorized"], false);
+    let admission = json!({"operationID":"native-initial-start","candidateID":candidate,
+        "ownerGeneration":commit["ownerGeneration"], "expectedRevision":page["records"][0]["revision"],
+        "expectedCursor":receipt, "native":payload["payload"]["native"]});
+    if dispatch {
+        let dispatch_call = |command: &Value| json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":command.to_string()});
+        for missing in [
+            "operationID",
+            "candidateID",
+            "ownerGeneration",
+            "expectedRevision",
+            "expectedCursor",
+            "native",
+        ] {
+            let mut invalid = admission.clone();
+            invalid.as_object_mut().unwrap().remove(missing);
+            assert_eq!(invoke(dispatch_call(&invalid))["ok"], false, "{missing}");
+        }
+        for field in [
+            "queueKeyBase64",
+            "queuePayloadBase64",
+            "indexKeyBase64",
+            "indexPayloadBase64",
+            "historyKeyBase64",
+            "historyPayloadBase64",
+        ] {
+            let mut invalid = admission.clone();
+            invalid["native"][field] = json!("Y2hhbmdlZA==");
+            assert_eq!(
+                invoke(dispatch_call(&invalid))["error"]["code"],
+                "conflict",
+                "{field}"
+            );
+        }
+        for field in ["dispatchAuthorized", "networkAuthorized", "verified"] {
+            let mut forged = admission.clone();
+            forged[field] = json!(true);
+            assert_eq!(
+                invoke(dispatch_call(&forged))["error"]["code"],
+                "invalid_input"
+            );
+        }
+        let mut invalid = admission.clone();
+        invalid["native"]["unverifiedExtra"] = json!(true);
+        assert_eq!(
+            invoke(dispatch_call(&invalid))["error"]["code"],
+            "invalid_input"
+        );
+        let duplicate = admission.to_string().replacen(
+            "\"native\":{",
+            "\"native\":{\"queueKeyBase64\":\"duplicate\",",
+            1,
+        );
+        assert_eq!(
+            invoke(
+                json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":duplicate})
+            )["error"]["code"],
+            "invalid_input"
+        );
+        let first = store_result(dispatch_call(&admission));
+        assert_eq!(first["dispatchAuthorized"], true);
+        assert_eq!(first["networkAuthorized"], false);
+        assert_eq!(first["reason"], "admitted");
+        assert_eq!(
+            first["attempt"]["ownerGeneration"],
+            commit["ownerGeneration"]
+        );
+        let replay = store_result(dispatch_call(&admission));
+        assert_eq!(replay["dispatchAuthorized"], false);
+        assert_eq!(replay["reason"], "already_admitted");
+        assert_eq!(replay["attempt"], first["attempt"]);
+        // The generic bookkeeping endpoint must not mint dispatch grants.
+        let mut forged = request.clone();
+        forged["control"] = json!({"action":"dispatchAdmit", "expected_cursor":receipt, "native_fingerprint":"f".repeat(64)});
+        assert_eq!(
+            invoke(
+                json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":forged.to_string()})
+            )["error"]["code"],
+            "invalid_input"
+        );
+    } else {
+        let claim = store_result(
+            json!({"op":"messaging_native_outbox_control","session":outbox,"command_json":request.to_string()}),
+        );
+        assert_eq!(claim["current"]["state"], "inFlight");
+        assert_eq!(claim["networkAuthorized"], false);
+    }
     let mut fake = request.clone();
     fake["control"] = json!({"action":"accepted","verified":true,"serverID":"invented"});
     assert_eq!(
@@ -878,6 +1427,27 @@ fn native_outbox_abi_links_real_history_and_rejects_unverified_delivery() {
         json!({"op":"messaging_native_outbox_candidate","session":outbox,"candidate_id":candidate}),
     );
     assert_eq!(recovered["control"]["state"], "awaitingReconciliation");
+    if dispatch {
+        assert_eq!(
+            invoke(
+                json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":admission.to_string()})
+            )["error"]["code"],
+            "stale_attempt"
+        );
+        let mut after_restart = admission;
+        after_restart["operationID"] = json!("restart-must-not-replay");
+        after_restart["ownerGeneration"] = recovered["control"]["attempt"]["ownerGeneration"]
+            .as_i64()
+            .map(|n| json!(n + 1))
+            .unwrap();
+        after_restart["expectedRevision"] = recovered["control"]["revision"].clone();
+        let denied = store_result(
+            json!({"op":"messaging_native_outbox_dispatch_admit","session":outbox,"command_json":after_restart.to_string()}),
+        );
+        assert_eq!(denied["dispatchAuthorized"], false);
+        assert_eq!(denied["reason"], "previously_admitted");
+        assert_eq!(denied["attempt"], Value::Null);
+    }
     invoke(json!({"op":"messaging_native_outbox_close","session":outbox}));
     fs::remove_file(fixture.0.join("queue.sqlite")).unwrap();
     assert_eq!(invoke(reopen)["error"]["code"], "conflict");

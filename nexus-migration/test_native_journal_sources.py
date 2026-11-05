@@ -16,13 +16,14 @@ class NativeJournalSourceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.repository = Path(__file__).resolve().parents[1]
         cls.patch_bytes = (cls.repository / sources.PATCH).read_bytes()
-        cls.approval = check_boundary.phase11_approval()
+        cls.approval = check_boundary.phase13_approval()
         cls.records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
-                       check_boundary.phase8_approval()["nativeReviewedFiles"] | check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"])
+                       check_boundary.phase8_approval()["nativeReviewedFiles"] | check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"] | check_boundary.phase11_approval()["nativeReviewedFiles"] | check_boundary.phase12_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"])
         cls.expected = {}
         for name in (sources.JOURNAL, sources.TRANSPORT, sources.MIRROR, sources.AUTHORITY,
                      sources.HISTORY_JOURNAL, sources.HISTORY_TRANSPORT, sources.HISTORY_MIRROR,
-                     sources.OUTBOX_TRANSPORT):
+                     sources.OUTBOX_TRANSPORT, sources.PRODUCER_TRANSPORT, sources.PRODUCER_RECEIPTS,
+                     sources.PRODUCER_MODELS, sources.PRODUCER_PREPARATION):
             # Hashes come from the pinned approval; extraction is independent of
             # whether this developer's native checkout is initialized.
             cls.expected[name] = cls.records[name]["approved"][-1]
@@ -93,9 +94,106 @@ class NativeJournalSourceTests(unittest.TestCase):
         original = self.records[sources.OUTBOX_TRANSPORT]["approved"][-1]
         altered["nativeReviewedFiles"][sources.OUTBOX_TRANSPORT]["approved"] = [
             original, {"mode": "100644", "sha256": "0" * 64}]
-        with patch.object(check_boundary, "phase11_approval", return_value=altered):
+        with patch.object(check_boundary, "phase13_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
                 sources.materialize_outbox(self.root, self.output)
+
+    def test_producer_transport_extracts_without_native_checkout_or_native_sender(self):
+        self.assertFalse((self.root / "telegram-ios").exists())
+        paths = sources.materialize_producer(self.root, self.output)
+        self.assertEqual(paths, (self.output / sources.PRODUCER_TRANSPORT,))
+        actual = {str(p.relative_to(self.output)) for p in self.output.rglob("*") if p.is_file()}
+        self.assertEqual(actual, {sources.PRODUCER_TRANSPORT})
+        self.assertEqual(check_boundary.working_state(paths[0]), self.expected[sources.PRODUCER_TRANSPORT])
+
+    def test_producer_transport_rejects_checkout_mismatch_and_predecessor_state(self):
+        (transport,) = sources.materialize_producer(self.root, self.output)
+        wrong = self.native_file(sources.PRODUCER_TRANSPORT, transport.read_bytes() + b"\n// unreviewed\n")
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        with self.assertRaisesRegex(ValueError, "Native checkout differs"):
+            sources.materialize_producer(self.root, self.output)
+        self.assertTrue(wrong.read_bytes().endswith(b"// unreviewed\n"))
+        wrong.unlink()
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        altered = copy.deepcopy(self.approval)
+        original = self.records[sources.PRODUCER_TRANSPORT]["approved"][-1]
+        altered["nativeReviewedFiles"][sources.PRODUCER_TRANSPORT]["approved"] = [
+            original, {"mode": "100644", "sha256": "0" * 64}]
+        with patch.object(check_boundary, "phase13_approval", return_value=altered):
+            with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
+                sources.materialize_producer(self.root, self.output)
+
+    def test_producer_receipts_extracts_without_native_checkout_or_native_sender(self):
+        self.assertFalse((self.root / "telegram-ios").exists())
+        paths = sources.materialize_producer_receipts(self.root, self.output)
+        self.assertEqual(paths, (self.output / sources.PRODUCER_RECEIPTS,))
+        actual = {str(p.relative_to(self.output)) for p in self.output.rglob("*") if p.is_file()}
+        self.assertEqual(actual, {sources.PRODUCER_RECEIPTS})
+        self.assertEqual(check_boundary.working_state(paths[0]), self.expected[sources.PRODUCER_RECEIPTS])
+
+    def test_producer_receipts_rejects_checkout_mismatch_and_predecessor_state(self):
+        (transport,) = sources.materialize_producer_receipts(self.root, self.output)
+        wrong = self.native_file(sources.PRODUCER_RECEIPTS, transport.read_bytes() + b"\n// unreviewed\n")
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        with self.assertRaisesRegex(ValueError, "Native checkout differs"):
+            sources.materialize_producer_receipts(self.root, self.output)
+        self.assertTrue(wrong.read_bytes().endswith(b"// unreviewed\n"))
+        wrong.unlink()
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        altered = copy.deepcopy(self.approval)
+        original = self.records[sources.PRODUCER_RECEIPTS]["approved"][-1]
+        altered["nativeReviewedFiles"][sources.PRODUCER_RECEIPTS]["approved"] = [
+            original, {"mode": "100644", "sha256": "0" * 64}]
+        with patch.object(check_boundary, "phase13_approval", return_value=altered):
+            with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
+                sources.materialize_producer_receipts(self.root, self.output)
+
+    def test_producer_dtos_extract_actual_scope_and_witness_without_native_checkout(self):
+        self.assertFalse((self.root / "telegram-ios").exists())
+        dto = sources.materialize_producer_dtos(self.root, self.output)
+        actual = {str(p.relative_to(self.output)) for p in self.output.rglob("*") if p.is_file()}
+        self.assertEqual(actual, {sources.PRODUCER_MODELS, sources.PRODUCER_PREPARATION, "NativeProducerDTO.swift"})
+        for name in (sources.PRODUCER_MODELS, sources.PRODUCER_PREPARATION):
+            self.assertEqual(check_boundary.working_state(self.output / name), self.expected[name])
+        source = dto.read_text()
+        self.assertIn("struct NexusProducerScope: Codable", source)
+        self.assertIn("struct NexusProducerDraftWitness: Codable", source)
+        self.assertIn("func nexusObject<", source)
+        self.assertNotIn("import Postbox", source)
+        self.assertNotIn("func nexusExecutePreparation", source)
+
+    def test_producer_dtos_reject_checkout_mismatch_without_altering_it(self):
+        sources.materialize_producer_dtos(self.root, self.output)
+        wrong = self.native_file(sources.PRODUCER_PREPARATION,
+            (self.output / sources.PRODUCER_PREPARATION).read_bytes() + b"\n// unreviewed\n")
+        shutil.rmtree(self.output)
+        self.output.mkdir()
+        with self.assertRaisesRegex(ValueError, "Native checkout differs"):
+            sources.materialize_producer_dtos(self.root, self.output)
+        self.assertTrue(wrong.read_bytes().endswith(b"// unreviewed\n"))
+
+    def test_producer_dtos_reject_missing_duplicate_or_reordered_section_boundary(self):
+        sources.materialize_producer_dtos(self.root, self.output)
+        models = self.output / sources.PRODUCER_MODELS
+        preparation = self.output / sources.PRODUCER_PREPARATION
+        original = models.read_text()
+        start = "struct NexusProducerScope: Codable {"
+        end = "\nstruct NexusProducerPayload: Codable {"
+        variants = (
+            original.replace(start, "struct ChangedScope: Codable {"),
+            original + "\n" + start,
+            end + original.replace(end, "\nstruct ChangedPayload: Codable {"),
+        )
+        for source in variants:
+            with self.subTest(source=source[:50]):
+                models.write_text(source)
+                with patch.object(sources, "_materialize", return_value=(models, preparation)):
+                    with self.assertRaisesRegex(ValueError, "Producer DTO boundary changed"):
+                        sources.materialize_producer_dtos(self.root, self.output)
 
     def test_history_transport_mismatch_rejected_without_altering_checkout(self):
         journal, transport = sources.materialize_history(self.root, self.output)
@@ -150,7 +248,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         original = check_boundary.working_state(self.patch_path)
         altered["reviewedFiles"][sources.PATCH]["approved"] = [
             original, {"mode": "100644", "sha256": "0" * 64}]
-        with patch.object(check_boundary, "phase11_approval", return_value=altered):
+        with patch.object(check_boundary, "phase13_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Native patch is not reviewed"):
                 sources.materialize(self.root, self.output)
         self.assertEqual(list(self.output.iterdir()), [])
@@ -160,7 +258,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         original = self.records[sources.TRANSPORT]["approved"][-1]
         altered["nativeReviewedFiles"][sources.TRANSPORT] = {
             "origin": original, "approved": [original, {"mode": "100644", "sha256": "0" * 64}]}
-        with patch.object(check_boundary, "phase11_approval", return_value=altered):
+        with patch.object(check_boundary, "phase13_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
                 sources.materialize(self.root, self.output)
         shutil.rmtree(self.output)
@@ -179,7 +277,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         approved["nativeReviewedFiles"][sources.HISTORY_SQLITE] = {
             "origin": None,
             "approved": [None, {"mode": "100644", "sha256": hashlib.sha256(body).hexdigest()}]}
-        with patch.object(check_boundary, "phase11_approval", return_value=approved):
+        with patch.object(check_boundary, "phase13_approval", return_value=approved):
             self.assertEqual(sources._captured_native_source(self.root, sources.HISTORY_SQLITE), (body, "100644"))
             path.chmod(0o755)
             with self.assertRaisesRegex(ValueError, "current exact approval"):

@@ -12,4 +12,5 @@ pub mod feed_repository;
 pub mod limits;
 pub mod messaging;
 pub mod outbox;
+pub mod server;
 pub mod storage;

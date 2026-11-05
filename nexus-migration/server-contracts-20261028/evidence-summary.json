@@ -1,0 +1,63 @@
+{
+  "source_only": true,
+  "not_rerun_here": true,
+  "not_deployment_or_device_evidence": true,
+  "reports": {
+    "evidence/api-reviewed.xml": [
+      {
+        "name": "pytest",
+        "tests": "1551",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "173"
+      }
+    ],
+    "evidence/admin-unit.xml": [
+      {
+        "name": "pytest",
+        "tests": "81",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "1"
+      }
+    ],
+    "evidence/postgres-combined/result.json": {
+      "test_exit_code": 0,
+      "stopped": true,
+      "synthetic_only": true,
+      "port": 64728,
+      "databases": [
+        "nexus_fix_tests_c06f8e2ccba24f13853314aedd0141f3_cases",
+        "nexus_fix_tests_c06f8e2ccba24f13853314aedd0141f3_schema"
+      ]
+    },
+    "evidence/postgres-combined/test-results.xml": [
+      {
+        "name": "pytest",
+        "tests": "115",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      }
+    ],
+    "evidence/postgres-snapshots/result.json": {
+      "test_exit_code": 0,
+      "stopped": true,
+      "synthetic_only": true,
+      "port": 49859,
+      "databases": [
+        "nexus_fix_tests_849182a4935b4485bca51e4e6b0b0468_cases",
+        "nexus_fix_tests_849182a4935b4485bca51e4e6b0b0468_schema"
+      ]
+    },
+    "evidence/postgres-snapshots/test-results.xml": [
+      {
+        "name": "pytest",
+        "tests": "17",
+        "failures": "0",
+        "errors": "0",
+        "skipped": "0"
+      }
+    ]
+  }
+}

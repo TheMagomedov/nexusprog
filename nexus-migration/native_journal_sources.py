@@ -14,6 +14,10 @@ HISTORY_TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swi
 HISTORY_MIRROR = "submodules/TelegramUI/Sources/NexusLiveHistoryMirror.swift"
 HISTORY_AUTHORITY = "submodules/Postbox/Sources/NexusHistoryAuthority.swift"
 OUTBOX_TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveOutboxTransport.swift"
+PRODUCER_TRANSPORT = "submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift"
+PRODUCER_RECEIPTS = "submodules/Postbox/Sources/NexusProducerCommand.swift"
+PRODUCER_MODELS = "submodules/TelegramCore/Sources/PendingMessages/NexusProducerCommand.swift"
+PRODUCER_PREPARATION = "submodules/TelegramCore/Sources/PendingMessages/NexusProducerPreparation.swift"
 HISTORY_SQLITE = "submodules/Postbox/Sources/SqliteValueBox.swift"
 PATCH = "telegram-integration/patches/0001-nexus-telegram-source-integration.patch"
 
@@ -46,6 +50,37 @@ def materialize_outbox(root: Path, destination: Path) -> tuple[Path, ...]:
     return _materialize(root, destination, (OUTBOX_TRANSPORT,))
 
 
+def materialize_producer(root: Path, destination: Path) -> tuple[Path, ...]:
+    """Extract the exact own producer transport, without native codecs or UI."""
+    return _materialize(root, destination, (PRODUCER_TRANSPORT,))
+
+
+def materialize_producer_receipts(root: Path, destination: Path) -> tuple[Path, ...]:
+    """Extract the exact native producer receipt/context boundary for its harness."""
+    return _materialize(root, destination, (PRODUCER_RECEIPTS,))
+
+
+def materialize_producer_dtos(root: Path, destination: Path) -> Path:
+    """Compile the production recovered-draft JSON boundary, not a fixture codec."""
+    models, preparation = _materialize(root, destination, (PRODUCER_MODELS, PRODUCER_PREPARATION))
+
+    def section(source: str, start: str, end: str) -> str:
+        if source.count(start) != 1 or source.count(end) != 1:
+            raise ValueError("Producer DTO boundary changed; review the serialization probe")
+        first, last = source.index(start), source.index(end)
+        if last <= first:
+            raise ValueError("Producer DTO boundary changed; review the serialization probe")
+        return source[first:last]
+
+    model_source = models.read_text()
+    result = destination / "NativeProducerDTO.swift"
+    result.write_text("import Foundation\n\n" +
+        section(model_source, "func nexusObject<", "\nfunc nexusNativeID(") + "\n\n" +
+        section(model_source, "struct NexusProducerScope: Codable {", "\nstruct NexusProducerPayload: Codable {") + "\n\n" +
+        section(preparation.read_text(), "struct NexusProducerDraftWitness: Codable {", "\nfunc nexusSameProducerDraft(") + "\n")
+    return result
+
+
 def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     native = root / "telegram-ios"
     source = native / name
@@ -57,7 +92,9 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     mode = "100755" if before.st_mode & 0o111 else "100644"
     records = (check_boundary.phase9_approval()["nativeReviewedFiles"] |
                check_boundary.phase10_approval()["nativeReviewedFiles"] |
-               check_boundary.phase11_approval()["nativeReviewedFiles"])
+               check_boundary.phase11_approval()["nativeReviewedFiles"] |
+               check_boundary.phase12_approval()["nativeReviewedFiles"] |
+               check_boundary.phase13_approval()["nativeReviewedFiles"])
     expected = records[name]["approved"][-1]
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_mode) != (
             after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_mode):
@@ -70,11 +107,13 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
 def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple[Path, ...]:
     if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
         raise ValueError("Source extraction requires a fresh temporary directory")
-    approval = check_boundary.phase11_approval()
+    approval = check_boundary.phase13_approval()
     records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
                check_boundary.phase8_approval()["nativeReviewedFiles"] |
                check_boundary.phase9_approval()["nativeReviewedFiles"] |
-               check_boundary.phase10_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
+               check_boundary.phase10_approval()["nativeReviewedFiles"] |
+               check_boundary.phase11_approval()["nativeReviewedFiles"] |
+               check_boundary.phase12_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
     patch_path = root / PATCH
     if (patch_path.is_symlink() or not patch_path.is_file() or
             check_boundary.working_state(patch_path) != approval["reviewedFiles"][PATCH]["approved"][-1]):

@@ -29,6 +29,9 @@ def cargo(manifest: str, action: str, *args: str) -> None:
 def check() -> None:
     run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration", "-p", "test_*.py")
     run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration/legacy-feed", "-p", "test_*.py")
+    run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration/native-producer-ui", "-p", "test_*.py")
+    run(PYTHON, "-m", "unittest", "discover", "-s", "nexus-migration/server-contracts-20261028", "-p", "test_*.py")
+    run(PYTHON, "nexus-migration/server-contracts-20261028/verify_bundle.py")
     run(PYTHON, "nexus-migration/check_boundary.py", "--pre-fetch")
     run(PYTHON, "nexus-migration/check_boundary.py")
     run(PYTHON, "nexus-migration/render_catalogue.py", "--check")
@@ -46,8 +49,8 @@ def status() -> None:
     for path in ["nexus-core/Cargo.toml", "nexus-core-ffi/Cargo.toml",
                  "telegram-integration/.local/Nexus.app"]:
         print(f"{'present' if (ROOT / path).exists() else 'not built/present'}: {path}")
-    print("Plan: nexus-migration/PLAN.md\nP11: Rust draft authority, committed t4/t7/t11 reads and durable NXO1 intake; "
-          "native producers, codecs and sender remain active. Server activation: disabled.")
+    print("Plan: nexus-migration/PLAN.md\nP12: Rust draft/history/queue reads and durable initial dispatch admission; "
+          "native producers, codecs, media and sender continuations remain active. Server activation: disabled.")
 
 
 def audit() -> None:

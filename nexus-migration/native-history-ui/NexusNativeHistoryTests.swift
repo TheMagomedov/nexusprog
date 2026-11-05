@@ -25,6 +25,9 @@ final class NexusNativeHistoryTests: XCTestCase {
         if env["NEXUS_QA_HOLD_NATIVE_DISPATCH"] == "1" {
             app.launchEnvironment["NEXUS_OUTBOX_QA_HOLD_NATIVE_DISPATCH"] = "1"
         }
+        if env["NEXUS_QA_HOLD_AFTER_ADMISSION"] == "1" {
+            app.launchEnvironment["NEXUS_OUTBOX_DISPATCH_QA_HOLD_AFTER_ADMISSION"] = "1"
+        }
         if let point = env["NEXUS_QA_OUTBOX_FAIL"], !point.isEmpty {
             app.launchEnvironment["NEXUS_OUTBOX_AUTHORITY_FAIL_ONCE"] = point
         }
@@ -123,7 +126,8 @@ final class NexusNativeHistoryTests: XCTestCase {
         tree.name = "Synthetic message context accessibility"; tree.lifetime = .keepAlways; add(tree)
         // A pending bubble exposes Cancel Sending; failed/offline history
         // exposes Delete. Follow the real action for the explicit QA mode.
-        if ProcessInfo.processInfo.environment["NEXUS_QA_HOLD_NATIVE_DISPATCH"] == "1" {
+        if ProcessInfo.processInfo.environment["NEXUS_QA_HOLD_NATIVE_DISPATCH"] == "1"
+            || ProcessInfo.processInfo.environment["NEXUS_QA_HOLD_AFTER_ADMISSION"] == "1" {
             try tapSyntheticContextDelete(app, labels: ["Cancel Sending", "Отменить отправку"])
         } else {
             try tapSyntheticContextDelete(app)

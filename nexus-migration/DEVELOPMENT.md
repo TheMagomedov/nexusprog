@@ -5,8 +5,8 @@
 командами не подключается. Визуальный эталон и исходные пользовательские данные
 не очищаются.
 
-P11 подключает committed-чтение t4/t7/t11 и долговечный журнал очереди NXO1 через Rust;
-результаты и границы описаны в [отчёте P11](PHASE11_VERIFICATION.md). Сохранённые черновики используют P8-путь; native
+P12 подключает Rust-допуск первого запуска существующего отправщика после
+проверки committed-очереди NXO1; границы и результаты — в [отчёте P12](PHASE12_VERIFICATION.md). Сохранённые черновики используют P8-путь; native
 mutation ingress, кодеки, остальные таблицы и sender пока остаются.
 
 ## Подготовка
@@ -46,13 +46,13 @@ python3 telegram-integration/scripts/prepare_rust_feed.py --platform all --swift
 | `python3 nexus-migration/dev.py bridge` | Реальные host-вызовы Swift → C → Rust, сравнительные Feed-сценарии и тест коллизии SQLite |
 | `python3 nexus-migration/swift-bridge/run.py --apple-targets` | Те же host-сценарии и связывание production-адаптера для iOS device/simulator |
 | `python3 telegram-integration/scripts/verify_source_snapshot.py` | Чистое применение/обратное применение native-патча и соответствие зеркала |
-| `python3 nexus-migration/check_native_phase11.py --working-tree` | Исторические P5→P10 и точная P10→P11 дельта очереди; совпадение рабочего native checkout с финальным патчем |
+| `python3 nexus-migration/check_native_phase12.py --working-tree` | Исторические P5→P11 и точная P11→P12 дельта допуска отправки; совпадение рабочего native checkout с финальным патчем |
 | `python3 nexus-migration/native-draft-authority/run.py` | Точные собственные DTO/cache/gate: проверка snapshot, очередь публикации и ошибки; реальные table routes проверяются в app |
 | `python3 nexus-migration/native-history-authority/run.py --debug` | Точный собственный адаптер t4/t7/t11, cache/overlay и coordinator; DEBUG-ветвь probe проверяется с doubles, реальный decoder — отдельно в app |
 | `python3 nexus-migration/render_independence_status.py --check` | Полнота 239 ID и соответствие сгенерированного статуса реестру; не runtime-квалификация |
 | `python3 nexus-migration/dev.py audit` | Размеры отслеживаемых файлов; команда ничего не удаляет |
 
-Bridge и protocol harness P7/P8/P9/P10/P11 используют точные новые native-исходники из
+Bridge и protocol harness P7/P8/P9/P10/P11/P12 используют точные новые native-исходники из
 канонического патча. Если native checkout отсутствует (как в независимом core CI),
 они извлекают только эти файлы во временную папку после проверки hash approvals.
 При наличии checkout его байты должны совпадать. Это не заменяет полную сборку
@@ -106,7 +106,8 @@ python3 nexus-migration/dev.py simulator --device UUID
 
 ## Граница изменения
 
-Актуальные правила: [P11: очередь и durable команды](PHASE11_BOUNDARY.md),
+Актуальные правила: [P12: допуск отправки](PHASE12_BOUNDARY.md),
+[P11: очередь и durable команды](PHASE11_BOUNDARY.md),
 [P10: committed-чтение t4/t7](PHASE10_BOUNDARY.md),
 [P9: live-history mirror](PHASE9_BOUNDARY.md),
 [проверки P9](PHASE9_VERIFICATION.md), [P8: чтение сохранённых черновиков из Rust](PHASE8_BOUNDARY.md),
@@ -129,11 +130,14 @@ P10 реализует чтение committed t4/t7 из полного пров
 P11 сохраняет t11-кандидаты в NXO1 с receipt-barrier перед публикацией.
 Общий предел cache теперь относится к t4/t7/t11. Отправщик и media ownership
 остаются native; NXO1 не объявляет local enqueue серверной доставкой.
-P0–P10 — исторические срезы;
+P12 добавляет отдельный durable initial-dispatch admission. Повторная выдача
+запрещена; начальная передача использует проверенное сообщение, а не последующее
+чтение по mutable ID. Внутренние sender continuations и transport остаются native.
+P0–P11 — исторические срезы;
 их approvals, визуальный эталон, зависимости, ресурсы и gitlinks не меняются.
 Лента сохраняет [границу P4](PHASE4_BOUNDARY.md). Новый checker сначала
-проверяет сохранённые P6–P10 патчи, затем точную P11-дельту. Старые
-`check_native_phase6.py`…`check_native_phase10.py` проверяют свои исторические checkout.
+проверяет сохранённые P6–P11 патчи, затем точную P12-дельту. Старые
+`check_native_phase6.py`…`check_native_phase11.py` проверяют свои исторические checkout.
 
 Сервер реализуется по [заданию backend-разработчику](NEXUS_BACKEND_HANDOFF_RU.md)
 и [карте всех 239 ID](NEXUS_BACKEND_HANDOFF_COVERAGE.json). Документ отделяет

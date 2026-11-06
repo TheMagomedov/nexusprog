@@ -44,7 +44,7 @@ public enum AuthAcceptedSessionFailure: Equatable, Sendable {
     case credentialRejected
 }
 
-public actor AuthRepository {
+public actor AuthRepository: AuthRepositoryProtocol {
     public static let defaultBootstrapProfileDeadline: Duration =
         .milliseconds(1_200)
     public static let defaultPostVerificationHydrationDeadline: Duration =

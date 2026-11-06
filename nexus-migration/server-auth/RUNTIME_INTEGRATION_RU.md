@@ -37,11 +37,17 @@
 [AuthRoute](../../nexus-chat-swift/Sources/NexusAuth/AuthStore.swift#L12),
 [NexusAuthView](../../nexus-chat-swift/Sources/NexusAuth/NexusAuthView.swift).
 
-Минимальный контракт: `AuthRepositoryProtocol: Sendable` с async bootstrap,
+В P15 реализован минимальный контракт: `AuthRepositoryProtocol: Sendable` с async bootstrap,
 sendCode, verifyCode, completeProfile, cancelPendingChallenge,
 cancelPendingProfileSetup и logout. Существующий repository и новый Rust driver
 реализуют один интерфейс; `AuthStore` получает `any AuthRepositoryProtocol`.
 View layout, controls, шрифты, размеры, отступы и навигационные оболочки не меняются.
+Существующий actor уже соответствует протоколу, а `AuthStore` принимает
+`any AuthRepositoryProtocol`. Все 82 auth tests, включая два теста с отдельным
+actor driver, прошли. Exact source boundary и native manifest 96→97 проверены;
+результаты native сборки/UI фиксируются отдельно в [P15](../P15_BOUNDARY.md).
+Production composition root по-прежнему передаёт существующий repository;
+новый Rust driver этим изменением не включается.
 
 Driver владеет flow/session handles, уникальными nonce, generation, monotonic
 clock, исполнением HTTP/vault effects и восстановлением. Он не получает право
@@ -91,8 +97,12 @@ simulator. Это ещё не domain/cache/UI приёмка. Выданный i
 [accepted-session persistence](../../nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift#L352),
 [sessionRecovery route](../../nexus-chat-swift/Sources/NexusAuth/AuthStore.swift#L263).
 
-Сейчас Rust `AuthFlow` существует только в памяти. Нужен собственный versioned
-pending-flow record с различением:
+Сейчас Rust `AuthFlow` существует только в памяти. Собственный versioned
+pending-flow codec подготовлен в изолированном test-only модуле и прошёл 14
+сценариев, Clippy и независимый review; формат и границы описаны в
+[PENDING_FLOW_CONTRACT_RU.md](PENDING_FLOW_CONTRACT_RU.md). Он пока не выполняет
+OS writes и не восстанавливает AuthFlow. Следующий срез — собственная durable
+authority/executor с различением:
 
 - challenge email/mode/expiry без сохранения введённого OTP;
 - выданного temporary enrollment credential в secret vault;

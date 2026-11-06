@@ -1279,17 +1279,18 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..84587d0b
+index 00000000..9bb04775
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,113 @@
 +{
 +  "files": {
 +    "NexusAuth/AuthOnboardingPresentation.swift": "c9c95a761767c17169d871402fcef1937676e6f7672ae1ee370637fb9483a136",
 +    "NexusAuth/AuthOnboardingViews.swift": "1fe904cc3dd9e10eef827a9ad47fe674516872a039b93943301232fd448208cf",
 +    "NexusAuth/AuthRemoteAPI.swift": "0ca9ce24fbf9aa0a76f0ad6a0ff5ccc976970f19dee50edc96cb15fc56ecabc8",
-+    "NexusAuth/AuthRepository.swift": "3a6091f7752f72c0770d4d481ef71cbcaae11b0e917e038f1cd3de4b34b48c99",
-+    "NexusAuth/AuthStore.swift": "a7704b15773757b7cbbc4023e84a746f13312e3496a7b89a1c0a001796b69674",
++    "NexusAuth/AuthRepository.swift": "bc7bb9e1152c53d70ea102e134658878cbc8343abf1c3e87dcd422539d5b5f6c",
++    "NexusAuth/AuthRepositoryProtocol.swift": "06188ab0eee505b72c12b33209c48410999c27f37ec7c141242e2807c22158ba",
++    "NexusAuth/AuthStore.swift": "b3bde83ba85ba45614c0fda4a3d99f0a6daad61013940ade4a940080dd0d59f6",
 +    "NexusAuth/AuthUserMessage.swift": "a0342d6ed3a496e0bcdbf4ec14866e037e688d9235ef9699a9d92a05f4c52877",
 +    "NexusAuth/AuthValidation.swift": "cdcf151934ef5686fe571fd8c9de78ad5add31d7b8cd4720142dd18cf9b3aaca",
 +    "NexusAuth/DeviceIdentity.swift": "b0440ad2c5b4ac3809ab0800a3d256505beff3c401b9e3836cf15a4894c05040",
@@ -1393,7 +1394,7 @@ index 00000000..84587d0b
 +    "NexusFeed"
 +  ],
 +  "source": "../nexus-chat-swift/Sources",
-+  "sourceRevision": "c6572f1e7c7c1b9d0b851f6a6236dfac2a83ce76"
++  "sourceRevision": "b5d6d6c3035380a5b24ed9fb398eeb7f18e04e60"
 +}
 diff --git a/NexusBridge/sync_modules.py b/NexusBridge/sync_modules.py
 new file mode 100644

@@ -57,7 +57,7 @@ def main() -> None:
         if args.native_worker:
             # Validate the complete currently reviewed native overlay before
             # compiling the pre-existing runtime from its pinned checkout.
-            subprocess.run([sys.executable, str(HERE.parent / "check_native_phase14.py"), "--working-tree"], check=True, cwd=ROOT)
+            subprocess.run([sys.executable, str(HERE.parent / "check_native_phase15.py"), "--working-tree"], check=True, cwd=ROOT)
             signal_source = ROOT / "telegram-ios/submodules/SSignalKit/SwiftSignalKit/Source"
             files = sorted(signal_source.glob("*.swift"))
             if not files or any(path.is_symlink() for path in files):

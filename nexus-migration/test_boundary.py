@@ -86,6 +86,12 @@ class BoundaryTests(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+        self.phase15 = {"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []}
+        self.real_phase15_approval = boundary.phase15_approval
+        mock = patch.object(boundary, "phase15_approval", return_value=self.phase15)
+        mock.start()
+        self.addCleanup(mock.stop)
+
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
 
@@ -1836,6 +1842,225 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         after = boundary.tree(self.root, self.git("write-tree").strip())
         with self.assertRaisesRegex(ValueError, "Unreviewed P14 native changes"):
             native.compare(before, after, records, self.root, self.root)
+
+
+    def test_phase15_approval_rejects_scope_expansion_dependencies_and_deletions(self):
+        approved = self.real_phase15_approval()
+        changes = [("previousApprovalSHA256", "0" * 64), ("dependencyApprovalSHA256", "0" * 64),
+                   ("parentCommit", None), ("parentTree", "0" * 40),
+                   ("runtimeAuthority", "rust-authoritative"), ("serverActivation", True),
+                   ("ffiSourceModules", ["src/everything.rs"]), ("nativeReviewedFiles", {}),
+                   ("reviewedFiles", {}), ("scope", ""), ("extra", True)]
+        for key, value in changes:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                boundary.validate_phase15_approval({**approved, key: value})
+        for change in ("neighbour", "delete", "wildcard", "symlink", "wrong_mode"):
+            altered = copy.deepcopy(approved)
+            if change == "neighbour":
+                altered["nativeReviewedFiles"]["submodules/TelegramUI/Sources/UnreviewedNeighbor.swift"] = {"origin": None, "approved": [None]}
+            elif change == "delete":
+                altered["nativeReviewedFiles"]["NexusBridge/source-manifest.json"]["approved"].append(None)
+            elif change == "wildcard":
+                altered["reviewedFiles"]["telegram-integration/**"] = {"origin": None, "approved": [None]}
+            else:
+                record = altered["nativeReviewedFiles"]["NexusBridge/source-manifest.json"]
+                record["approved"].append({"mode": "120000" if change == "symlink" else "160000", "sha256": "0" * 64})
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                boundary.validate_phase15_approval(altered)
+
+    def test_phase15_overlay_freezes_p13_even_when_previous_state_was_reviewed(self):
+        name = "app/source.swift"
+        path = self.root / name
+        first = path.read_bytes()
+        first_state = boundary.working_state(path)
+        p13_bytes = b"let exported = true\n"
+        p13_state = {"mode": "100644", "sha256": hashlib.sha256(p13_bytes).hexdigest()}
+        p14_bytes = b"let journaled = true\n"
+        p14_state = {"mode": "100644", "sha256": hashlib.sha256(p14_bytes).hexdigest()}
+        self.phase14.update(parentCommit=self.checkpoint, parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": first_state, "approved": [first_state, p13_state]}})
+        path.write_bytes(p13_bytes)
+        self.git("add", name)
+        self.git("commit", "-qm", "P14 export fixture")
+        self.phase15.update(parentCommit=self.git("rev-parse", "HEAD").strip(),
+                           parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": p13_state, "approved": [p13_state, p14_state]}})
+        self.check()
+        path.write_bytes(p14_bytes)
+        self.check()
+        self.git("add", name)
+        self.check()
+        self.git("commit", "-qm", "P15 journal fixture")
+        self.check()
+        path.write_bytes(first)
+        with self.assertRaisesRegex(ValueError, "Unreviewed P15 path state"):
+            self.check()
+        path.write_bytes(p14_bytes)
+        self.phase15["reviewedFiles"][name]["origin"] = p14_state
+        with self.assertRaisesRegex(ValueError, "P15 origin differs"):
+            self.check()
+        self.phase15["reviewedFiles"][name]["origin"] = p13_state
+        (self.root / "LICENSE").write_text("unapproved deletion of attribution")
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_phase15_new_reviewed_path_cannot_authorize_neighbour_or_mode_change(self):
+        name = "app/journal.swift"
+        body = b"let ownJournal = true\n"
+        state = {"mode": "100644", "sha256": hashlib.sha256(body).hexdigest()}
+        self.phase15.update(parentCommit=self.checkpoint, parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": None, "approved": [None, state]}})
+        path = self.root / name
+        path.write_bytes(body)
+        self.check()
+        path.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "Unreviewed P15 path state"):
+            self.check()
+        path.chmod(0o644)
+        (self.root / "app/neighbour.swift").write_bytes(body)
+        with self.assertRaisesRegex(ValueError, "outside migration"):
+            self.check()
+
+    def test_phase15_native_replay_rejects_unreviewed_bytes_and_neighbours(self):
+        import check_native_phase15 as native
+        before = boundary.tree(self.root, "HEAD")
+        path = self.root / "app/source.swift"
+        origin = boundary.working_state(path)
+        path.write_text("let nativeJournal = true\n")
+        approved = boundary.working_state(path)
+        self.git("add", "app/source.swift")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        records = {"app/source.swift": {"origin": origin, "approved": [origin, approved]}}
+        self.assertEqual(native.compare(before, after, records, self.root, self.root), ["app/source.swift"])
+        records["app/source.swift"]["approved"] = [origin]
+        with self.assertRaisesRegex(ValueError, "Unreviewed native P15 content"):
+            native.compare(before, after, records, self.root, self.root)
+        records["app/source.swift"]["approved"] = [origin, approved]
+        with self.assertRaisesRegex(ValueError, "Unreviewed native P15 content"):
+            native.compare(before, before, records, self.root, self.root)
+        (self.root / "LICENSE").write_text("unexpected neighbour\n")
+        self.git("add", "LICENSE")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        with self.assertRaisesRegex(ValueError, "Unreviewed P15 native changes"):
+            native.compare(before, after, records, self.root, self.root)
+
+
+    def test_phase15_exact_auth_origins_modes_and_new_file_set(self):
+        approved = self.real_phase15_approval()
+        name = "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift"
+        for change in ("missing_origin", "executable", "unchanged", "new_origin", "deletion"):
+            altered = copy.deepcopy(approved)
+            record = altered["reviewedFiles"][name]
+            if change == "missing_origin":
+                record["origin"] = None
+                record["approved"][0] = None
+            elif change == "executable":
+                record["approved"][-1]["mode"] = "100755"
+            elif change == "unchanged":
+                record["approved"][-1] = copy.deepcopy(record["origin"])
+            elif change == "new_origin":
+                added = altered["reviewedFiles"][next(iter(boundary.PHASE15_NEW_FILES))]
+                added["origin"] = added["approved"][-1]
+                added["approved"][0] = added["origin"]
+            else:
+                record["approved"][-1] = None
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                boundary.validate_phase15_approval(altered)
+
+    def test_phase15_rejects_bad_staged_bytes_even_with_exact_working_copy(self):
+        name = "app/source.swift"
+        path = self.root / name
+        original = boundary.working_state(path)
+        body = b"let protocolInjected = true\n"
+        final = {"mode": "100644", "sha256": hashlib.sha256(body).hexdigest()}
+        self.phase15.update(parentCommit=self.checkpoint,
+                            parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                            reviewedFiles={name: {"origin": original, "approved": [original, final]}})
+        path.write_bytes(b"unreviewed staged bytes\n")
+        self.git("add", name)
+        path.write_bytes(body)
+        with self.assertRaisesRegex(ValueError, "Unreviewed P15 path state"):
+            self.check()
+        self.git("add", name)
+        self.check()
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "Unreviewed P15 path state"):
+            self.check()
+
+    def test_phase15_baseline_auth_branch_is_exact_and_preserves_parent_and_neighbours(self):
+        import json
+        names = sorted(boundary.PHASE15_BASELINE_FILES)
+        originals = {}
+        for name in names:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(("original " + name + "\n").encode())
+            originals[name] = boundary.working_state(path)
+        self.git("add", ".")
+        self.git("update-index", "--add", "--cacheinfo", "160000", boundary.NATIVE_PIN, "telegram-ios")
+        self.git("commit", "-qm", "immutable Auth baseline")
+        checkpoint = self.git("rev-parse", "HEAD").strip()
+        checkpoint_tree = self.git("rev-parse", "HEAD^{tree}").strip()
+        baseline = {
+            "schemaVersion": 1,
+            "checkpoint": {"commit": checkpoint, "tree": checkpoint_tree},
+            "allowedNewPrefixes": list(boundary.BASELINE_ALLOWED_PREFIXES),
+            "allowedNewFiles": list(boundary.BASELINE_ALLOWED_FILES),
+            "native": {"gitlinkPath": "telegram-ios", "upstreamCommit": boundary.NATIVE_PIN,
+                       "patches": {}, "sourceManifest": {"files": {
+                           **{name: original["sha256"] for name, original in originals.items()},
+                           "app/source.swift": boundary.sha256(self.root / "app/source.swift")}}},
+            "historicalBuildEvidence": {"receiptSHA256": {}},
+        }
+        baseline_path = self.root / "nexus-migration/baseline.json"
+        baseline_path.parent.mkdir()
+        baseline_path.write_text(json.dumps(baseline))
+        records = {}
+        for name in names:
+            path = self.root / name
+            path.write_bytes(("reviewed injection " + name + "\n").encode())
+            records[name] = {"origin": originals[name], "approved": [originals[name], boundary.working_state(path)]}
+        self.phase15.update(parentCommit=checkpoint, parentTree=checkpoint_tree, reviewedFiles=records)
+        with patch.multiple(boundary, CHECKPOINT=checkpoint, CHECKPOINT_TREE=checkpoint_tree,
+                            BASELINE_SHA256=boundary.sha256(baseline_path), REVIEWED_DOCUMENTS=[]), \
+                patch.object(boundary, "phase3_approval", return_value={"reviewedDocuments": {}}):
+            self.assertEqual(boundary.check_baseline(self.root), baseline)
+            for name in names:
+                path = self.root / name
+                accepted = path.read_bytes()
+                for mutation in ("bytes", "mode", "missing", "symlink"):
+                    if mutation == "bytes":
+                        path.write_bytes(b"unreviewed Auth implementation\n")
+                    elif mutation == "mode":
+                        path.chmod(0o755)
+                    elif mutation == "missing":
+                        path.unlink()
+                    else:
+                        path.unlink()
+                        path.symlink_to(self.root / "app/source.swift")
+                    with self.subTest(name=name, mutation=mutation), self.assertRaisesRegex(ValueError, "Unreviewed P15 baseline Auth"):
+                        boundary.check_baseline(self.root)
+                    if path.is_symlink():
+                        path.unlink()
+                    path.write_bytes(accepted)
+                    path.chmod(0o644)
+                record = records[name]
+                record["origin"] = record["approved"][-1]
+                with self.assertRaisesRegex(ValueError, "immutable source"):
+                    boundary.check_baseline(self.root)
+                record["origin"] = originals[name]
+            self.phase15["parentCommit"] = self.checkpoint
+            with self.assertRaisesRegex(ValueError, "parent origin differs"):
+                boundary.check_baseline(self.root)
+            self.phase15["parentCommit"] = checkpoint
+            neighbour = self.root / "app/source.swift"
+            original = boundary.working_state(neighbour)
+            neighbour.write_bytes(b"adjacent source must stay frozen\n")
+            records["app/source.swift"] = {"origin": original, "approved": [original, boundary.working_state(neighbour)]}
+            # Even a synthetic neighbouring approval cannot expand the literal
+            # two-file baseline exception into a shared-source wildcard.
+            with self.assertRaisesRegex(ValueError, "Protected source/patch SHA256 differs"):
+                boundary.check_baseline(self.root)
 
 
 if __name__ == "__main__":

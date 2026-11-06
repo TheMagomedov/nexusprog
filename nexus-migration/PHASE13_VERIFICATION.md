@@ -138,6 +138,29 @@ listed `native-producer-ui/` run directories. The application is stopped before
 the separate store-fault probes; successful Send is still a local projection,
 not proof of server delivery.
 
+## Separate missing-store failure after the complete chain
+
+The subsequent missing-command-store probe FAILS and remains distinct from the
+ten-mode PASS. A full stopped backup was taken before the probe (336 files,
+including SQLite DB/WAL families). Removing the copied command-store family
+correctly withheld producer readiness, created no empty replacement and caused
+no new initial dispatch admission. However, unrelated startup housekeeping in
+the retained native store converted all six aged QA messages from `Unsent` to
+`Failed` and removed their six pending-index entries before producer readiness.
+
+The exact diff is confined to each QA message's stable version (0 → 1) and flags
+(1 → 2); its other bytes, all 16 original messages, all draft rows and the native
+producer anchor remain unchanged. The messages were 1187–1494 seconds old, so
+they matched the retained ten-minute startup timeout. This is a real queue
+ownership defect, not a verifier relaxation. Native/Rust dispatch logs and the
+durable admission set confirm that no new send was started.
+
+The failure snapshot and classification are preserved privately. Exact held
+NXC DB/WAL bytes were restored, but the restore qualification still FAILS because
+the native flags had already changed. The corrupt-store case was not started on
+that fixture. [P14](P14_BOUNDARY.md) adds a separately reviewed startup guard;
+its fresh build and runtime probes must pass before claiming this defect fixed.
+
 ## Other remaining qualification
 
 Image qualification remains open. Paste automation encountered the system

@@ -51,7 +51,7 @@ def main():
             subprocess.run(command + [str(object_file), "-framework", "Security", "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
         return
-    command = common + context + [str(HERE / "NexusServerAuth.swift"), str(HERE / "NexusAuthHTTP.swift"),
+    command = common + context + [str(HERE / "NexusServerAuth.swift"), str(HERE / "NexusAuthHTTP.swift"), str(HERE / "NexusAuthProfile.swift"),
                                   str(HERE / "ServerAuthProbe.swift"), "-D", "NEXUS_HTTP_TESTING"]
     if args.library is None:
         subprocess.run(command + ["-typecheck"], check=True)

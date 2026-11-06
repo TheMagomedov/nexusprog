@@ -584176,7 +584176,7 @@ index 12f78184..b8d57357 100644
          }
          return updated
 diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
-index 88bce418..2a4df0aa 100644
+index 88bce418..e6a202f1 100644
 --- a/submodules/Postbox/Sources/Postbox.swift
 +++ b/submodules/Postbox/Sources/Postbox.swift
 @@ -30,6 +30,172 @@ public final class Transaction {
@@ -584442,7 +584442,21 @@ index 88bce418..2a4df0aa 100644
          postboxLog("(Postbox initialization took \((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0) ms")
          
          let _ = self.transaction({ transaction -> Void in
-@@ -2717,7 +2918,13 @@ final class PostboxImpl {
+@@ -2080,7 +2281,12 @@ final class PostboxImpl {
+                 self.messageHistoryMetadataTable.setShouldReindexUnreadCounts(value: false)
+             }
+             
+-            if !isTemporary {
++            // Once the durable producer has claimed this account, elapsed wall
++            // time is not evidence of send failure. Preserve its whole queue,
++            // including imported entries, until the owning recovery/dispatch
++            // path decides their outcome. Use the native marker's existence:
++            // unavailable or corrupt Rust storage must not re-enable fallback.
++            if !isTemporary && !self.nexusProducerReceipts.isInitialized {
+                 for id in self.messageHistoryUnsentTable.get() {
+                     transaction.updateMessage(id, update: { message in
+                         if !message.flags.contains(.Failed) {
+@@ -2717,7 +2923,13 @@ final class PostboxImpl {
          var updatedTransactionState: Int64?
          var updatedMasterClientId: Int64?
          if !transaction.isEmpty {
@@ -584457,7 +584471,7 @@ index 88bce418..2a4df0aa 100644
              self.transactionStateVersion = self.metadataTable.incrementTransactionStateVersion()
              updatedTransactionState = self.transactionStateVersion
              
-@@ -2785,7 +2992,41 @@ final class PostboxImpl {
+@@ -2785,7 +2997,41 @@ final class PostboxImpl {
          for table in self.tables {
              table.beforeCommit()
          }
@@ -584499,7 +584513,7 @@ index 88bce418..2a4df0aa 100644
          return (updatedTransactionState, updatedMasterClientId)
      }
      
-@@ -2976,12 +3217,72 @@ final class PostboxImpl {
+@@ -2976,12 +3222,72 @@ final class PostboxImpl {
          }
      }
      
@@ -584572,7 +584586,7 @@ index 88bce418..2a4df0aa 100644
          let updatedState = state
          let (_, updatedEmbeddedState) = self.peerChatInterfaceStateTable.set(id, state: updatedState)
          if updatedEmbeddedState {
-@@ -2990,6 +3291,7 @@ final class PostboxImpl {
+@@ -2990,6 +3296,7 @@ final class PostboxImpl {
      }
      
      fileprivate func setPeerChatThreadInterfaceState(_ id: PeerId, threadId: Int64, state: StoredPeerChatInterfaceState?) {
@@ -584580,7 +584594,7 @@ index 88bce418..2a4df0aa 100644
          let updatedState = state
          let _ = self.peerChatThreadInterfaceStateTable.set(PeerChatThreadId(peerId: id, threadId: threadId), state: updatedState)
          self.currentUpdatedPeerChatListEmbeddedStates.insert(id)
-@@ -3215,7 +3517,7 @@ final class PostboxImpl {
+@@ -3215,7 +3522,7 @@ final class PostboxImpl {
              if previous != value && value {
                  let fs = self.queuedInternalTransactions.swap([])
                  for f in fs {
@@ -584589,7 +584603,7 @@ index 88bce418..2a4df0aa 100644
                  }
              }
              afterTransactionIfRunning()
-@@ -3226,6 +3528,14 @@ final class PostboxImpl {
+@@ -3226,6 +3533,14 @@ final class PostboxImpl {
      
      private func beginInternalTransaction(ignoreDisabled: Bool = false, _ f: @escaping () -> Void) {
          assert(self.queue.isCurrent())
@@ -584604,7 +584618,7 @@ index 88bce418..2a4df0aa 100644
          if ignoreDisabled || self.canBeginTransactionsValue.with({ $0 }) {
              f()
          } else {
-@@ -3239,96 +3549,232 @@ final class PostboxImpl {
+@@ -3239,96 +3554,232 @@ final class PostboxImpl {
      
      let isInTransaction: Atomic<Bool>
      
@@ -584898,7 +584912,7 @@ index 88bce418..2a4df0aa 100644
      func resolvedChatLocationInput(chatLocation: ChatLocationInput) -> Signal<(ResolvedChatLocationInput, Bool), NoError> {
          switch chatLocation {
          case let .peer(peerId, threadId):
-@@ -3735,6 +4181,34 @@ final class PostboxImpl {
+@@ -3735,6 +4186,34 @@ final class PostboxImpl {
          }
          |> switchToLatest
      }
@@ -584933,7 +584947,7 @@ index 88bce418..2a4df0aa 100644
      
      public func tailChatListView(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?, count: Int, summaryComponents: ChatListEntrySummaryComponents, extractCachedData: ((CachedPeerData) -> AnyHashable?)?, accountPeerId: PeerId?) -> Signal<(ChatListView, ViewUpdateType), NoError> {
          return self.aroundChatListView(groupId: groupId, filterPredicate: filterPredicate, index: ChatListIndex.absoluteUpperBound, count: count, summaryComponents: summaryComponents, userInteractive: true, extractCachedData: extractCachedData, accountPeerId: accountPeerId)
-@@ -4236,6 +4710,16 @@ final class PostboxImpl {
+@@ -4236,6 +4715,16 @@ final class PostboxImpl {
      }
      
      fileprivate func setPreferencesEntry(key: ValueBoxKey, value: PreferencesEntry?) {
@@ -584950,7 +584964,7 @@ index 88bce418..2a4df0aa 100644
          self.preferencesTable.set(key: key, value: value, operations: &self.currentPreferencesOperations)
      }
  
-@@ -4658,6 +5142,50 @@ public class Postbox {
+@@ -4658,6 +5147,50 @@ public class Postbox {
          })
      }
  
@@ -585001,7 +585015,7 @@ index 88bce418..2a4df0aa 100644
      public func keychainEntryForKey(_ key: String) -> Data? {
          return self.impl.syncWith { impl -> Data? in
              return impl.keychainEntryForKey(key)
-@@ -4878,6 +5406,19 @@ public class Postbox {
+@@ -4878,6 +5411,19 @@ public class Postbox {
          }
      }
  

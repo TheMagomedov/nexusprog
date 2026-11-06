@@ -161,6 +161,39 @@ that a pure HTTP fixture cannot detect. It still makes no live network requests.
 
 ## Adapter contract
 
+`NexusAuthProfile.swift` decodes the **explicit** observational
+`profile_capture { credentials_ticket }` result from the own Rust flow. Construct
+`NexusAuthBoundProfile` with the reply bytes, the caller's expected account ID,
+the exact existing `persist_login` ticket, and `bridge.ownerContext`. An arbitrary
+UUID or a profile-shaped server response is not sufficient. The decoder checks
+both ticket owners/generations/sequences, the current-user/persist-login kinds,
+the bound account and the permitted `awaiting_vault_commit` or `authenticated`
+state. A pre-commit capture is staging data, not permission to publish a session.
+
+Every known optional field retains `.missing`, `.null` or `.value`; strings are
+not normalized or filled with defaults. All declared fields and the separately
+marked compatibility fields are preserved. Avatar strings remain strings, and
+the Rust-validated `created_at` remains its original text; Swift does not repeat
+the Rust date validator, convert it into `Date`, fetch URLs or write a cache.
+An unavailable profile carries only static field/reason codes and does not
+erase valid credentials. Diagnostics redact profile values and account IDs.
+
+This profile decoder accepts only the own version-1 sanitized wire schema. It
+bounds the envelope to 256 KiB, limits structural depth and collections, rejects
+duplicate/escaped-equivalent keys and unexpected fields, and decodes UInt64
+tickets directly rather than via NSNumber. Snapshot/issue Decodable types alone
+are not ownership proof; the caller must use the complete bound result. Future
+cache/UI consumers still need current owner/generation checks when applying it.
+
+The actual `--library` probe now includes every profile field, null/missing/empty
+distinction, precise date/URL strings, ignored unknown server secrets, redacted
+diagnostics, invalid profile codes, wrong account/owner/tickets, malformed own
+wire input, failed secure readback, and the same capture after successful commit.
+It passed against host archive SHA-256
+`4c32ab84e093497bd3a1f0027393e04c2cbaa65856859fedae398e23b4a6714c` on 2026-11-05.
+This is an isolated ABI result, not native UI/cache integration. The detailed
+contract is [PROFILE_CONTRACT_RU.md](PROFILE_CONTRACT_RU.md).
+
 - Each `openFlow` / `restoreSession` generates a fresh 16-byte nonce using
   `SecRandomCopyBytes`. A restored account never reuses a prior instance nonce.
   The nonce is not supplied by a view or stored in a vault record.

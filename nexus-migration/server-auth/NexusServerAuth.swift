@@ -101,7 +101,7 @@ private enum AuthHandleKind: Sendable {
     var actions: Set<String> {
         switch self {
         case .flow:
-            return ["read", "invalidate", "send_code", "verify_code", "complete_profile",
+            return ["read", "profile_capture", "invalidate", "send_code", "verify_code", "complete_profile",
                     "receive", "transport_unknown", "retry_current_user", "pending_credentials",
                     "prepare_credentials_write", "credentials_write_failed", "credentials_committed"]
         case .session:
@@ -145,7 +145,7 @@ private final class AuthWorker: @unchecked Sendable {
             struct ActionHeader: Decodable { let action: String }
             guard let header = try? JSONDecoder().decode(ActionHeader.self, from: action),
                   kind.actions.contains(header.action) else { throw NexusAuthBridgeError.invalidAction }
-            let observational = ["read", "access_token", "pending_credentials", "pending_vault_write",
+            let observational = ["read", "profile_capture", "access_token", "pending_credentials", "pending_vault_write",
                                  "credentials_write_failed", "vault_write_failed"].contains(header.action)
             guard !outcomeUnknown || observational else { throw NexusAuthBridgeError.reconciliationRequired }
             // Retain the original JSON bytes, including UInt64 values. Never

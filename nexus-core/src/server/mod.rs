@@ -7,6 +7,7 @@
 //! branches only. Live fixture and client integration work is still required.
 
 pub mod auth;
+pub mod profile;
 
 pub const CONTRACT_ID: &str = "nexus-native-backend-delta/1";
 pub const REST_BASE_URL: &str = "https://api.nexus-corp.ru/api";
@@ -15,3 +16,6 @@ pub const CALL_SIGNALING_URL: &str = "wss://api.nexus-corp.ru/api/calls/signal";
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod profile_tests;

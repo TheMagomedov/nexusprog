@@ -11,6 +11,7 @@ private struct Action: Encodable {
     var mode: String? = nil
     var code: String? = nil
     var ticket: NexusAuthTicket? = nil
+    var credentials_ticket: NexusAuthTicket? = nil
     var status: UInt16? = nil
     var body: [UInt8]? = nil
     var retry_after: [String]? = nil
@@ -100,7 +101,7 @@ private func tokenBody(_ account: String, _ suffix: String = "fixture") -> Data 
 }
 
 /// Synthetic login requests only. No HTTP executor is installed in this probe.
-private func loginCandidate(_ account: String) async throws -> (NexusServerAuth, Effect) {
+private func loginCandidate(_ account: String, profileBody: Data? = nil) async throws -> (NexusServerAuth, Effect) {
     let opening = try await NexusServerAuth.openFlow(generation: generation)
     guard let bridge = opening.bridge else { throw ProbeError.failed("flow did not open") }
     try require(opening.reply.state?.stage == "idle", "initial flow state")
@@ -116,7 +117,7 @@ private func loginCandidate(_ account: String) async throws -> (NexusServerAuth,
     try require(verifyBody.code == "001234", "leading-zero OTP changed")
     let read = try expected(await receive(bridge, ticket(verify), body: tokenBody(account), now: 120), "request")
     try require(read.path == "/users/me" && read.method == "GET" && read.bearer == "access-fixture", "identity read missing")
-    let bound = try await receive(bridge, ticket(read), body: Data("{\"id\":\"\(account)\"}".utf8), now: 121)
+    let bound = try await receive(bridge, ticket(read), body: profileBody ?? Data("{\"id\":\"\(account)\"}".utf8), now: 121)
     let candidate = try expected(bound, "credentials_ready")
     try require(candidate.account_id == account, "candidate bound to wrong account")
     try require(bound.reply.state?.stage == "awaiting_vault_commit", "published login before vault commit")
@@ -249,6 +250,133 @@ private func verifyFlowRefreshHTTPBridge() async throws {
     try await bridge.close()
 }
 
+private func fetchProfile(_ bridge: NexusServerAuth, _ write: Effect) async throws -> (NexusAuthBoundProfile, Data) {
+    let credentials = try ticket(write)
+    let observed = try await call(bridge, "profile_capture") { $0.credentials_ticket = credentials }
+    try require(observed.reply.failure == nil, "profile getter failed")
+    let profile = try NexusAuthBoundProfile(replyJSON: observed.reply.raw, expectedAccountID: alice,
+                                           expectedCredentialsTicket: credentials, ownerContext: bridge.ownerContext)
+    return (profile, observed.reply.raw)
+}
+
+private func rejectsProfile(_ raw: Data, _ expected: NexusAuthTicket, account: String = alice,
+                            owner: NexusAuthOwnerContext = .flow) throws {
+    do {
+        _ = try NexusAuthBoundProfile(replyJSON: raw, expectedAccountID: account,
+                                     expectedCredentialsTicket: expected, ownerContext: owner)
+        throw ProbeError.failed("unsafe profile reply was accepted")
+    } catch is NexusAuthProfileError { }
+}
+
+/// Real ABI all-field and presence round trips, plus malformed *adapter input*
+/// negatives. No JSONSerialization/NSNumber pass can narrow the UInt64 tickets.
+private func verifyProfileBridge() async throws {
+    let full = Data("""
+        {"id":"\(alice)","display_name":"Имя 👨‍💻","email":"profile@example.invalid",
+        "username":"fixture_name","avatar_url":"../avatar?q=1","bio":"Profile bio",
+        "created_at":"2024-02-29t12:34:56.123456789123-00:00","is_online":false,"status":"",
+        "local_name":"Local name","last_seen":"legacy opaque timestamp","is_blocked":true,"blocked_me":false,
+        "access_token":"UNKNOWN_PROFILE_SECRET_MUST_NOT_ESCAPE","unknown":{"private":"ignored"}}
+        """.utf8)
+    let (bridge, write) = try await loginCandidate(alice, profileBody: full)
+    let credentials = try ticket(write)
+    let (capture, raw) = try await fetchProfile(bridge, write)
+    try require(capture.stage == .awaitingVaultCommit && capture.credentialsTicket == credentials, "profile staging binding")
+    try require(capture.currentUserTicket.kind == "current_user" && capture.currentUserTicket.generation == generation &&
+                capture.currentUserTicket.sequence == credentials.sequence, "profile CurrentUser binding")
+    guard case let .available(profile) = capture.result else { throw ProbeError.failed("full profile unavailable") }
+    try require(profile.accountID == alice && profile.displayName == "Имя 👨‍💻", "profile identity/name lost")
+    try require(profile.email == .value("profile@example.invalid") && profile.username == .value("fixture_name"), "profile account fields lost")
+    try require(profile.avatarURL == .value("../avatar?q=1") && profile.bio == .value("Profile bio"), "profile strings normalized")
+    try require(profile.createdAt == .value("2024-02-29t12:34:56.123456789123-00:00") && profile.isOnline == .value(false) && profile.status == .value(""), "profile date/default loss")
+    try require(profile.compatibility.localName == .value("Local name") && profile.compatibility.lastSeen == .value("legacy opaque timestamp") &&
+                profile.compatibility.isBlocked == .value(true) && profile.compatibility.blockedMe == .value(false), "profile compatibility loss")
+    try require(!raw.contains(Data("UNKNOWN_PROFILE_SECRET_MUST_NOT_ESCAPE".utf8)) && !raw.contains(Data("ignored".utf8)), "unknown profile field exported")
+    let diagnostics = String(describing: capture) + String(reflecting: capture) + String(describing: profile) +
+        String(reflecting: profile.compatibility) + String(reflecting: profile.email) + String(reflecting: capture.result)
+    try require(!diagnostics.contains("Имя") && !diagnostics.contains("profile@example.invalid") && !diagnostics.contains(alice), "profile debug leaked PII")
+
+    try rejectsProfile(raw, credentials, account: bob)
+    try rejectsProfile(raw, credentials, owner: .session)
+    for wrong in [NexusAuthTicket(owner: Array(repeating: 0, count: 32), generation: credentials.generation, sequence: credentials.sequence, kind: credentials.kind),
+                  NexusAuthTicket(owner: credentials.owner, generation: credentials.generation - 1, sequence: credentials.sequence, kind: credentials.kind),
+                  NexusAuthTicket(owner: credentials.owner, generation: credentials.generation, sequence: credentials.sequence + 1, kind: credentials.kind),
+                  capture.currentUserTicket] {
+        try rejectsProfile(raw, wrong)
+    }
+    let text = String(decoding: raw, as: UTF8.self)
+    let mutations: [(String, String)] = [
+        ("\"version\":1", "\"version\":1,\"version\":1"),
+        ("\"version\":1", "\"version\":1,\"ver\\u0073ion\":1"),
+        ("\"presence\":\"value\"", "\"presence\":\"missing\""),
+        ("\"presence\":\"value\"", "\"presence\":\"other\""),
+        ("\"value\":false", "\"value\":0"),
+        ("\"kind\":\"current_user\"", "\"kind\":\"refresh\""),
+        ("\"stage\":\"awaiting_vault_commit\"", "\"stage\":\"loading_current_user\""),
+        ("\"failure\":null", "\"failure\":{\"code\":\"stale_response\"}"),
+        ("\"issue\":null", "\"issue\":{\"field\":\"display_name\",\"reason\":\"missing_required\"}"),
+        ("\"display_name\":", "\"access_token\":\"hidden\",\"display_name\":")
+    ]
+    for (from, to) in mutations {
+        try require(text.contains(from), "profile negative fixture missed target")
+        try rejectsProfile(Data(text.replacingOccurrences(of: from, with: to).utf8), credentials)
+    }
+    try rejectsProfile(Data(raw.dropLast()), credentials)
+    try rejectsProfile(Data(repeating: 32, count: NexusAuthBoundProfile.maximumReplyBytes + 1), credentials)
+
+    let (sibling, siblingWrite) = try await loginCandidate(alice, profileBody: full)
+    let stale = try await call(bridge, "profile_capture") { $0.credentials_ticket = siblingWrite.ticket }
+    try require(stale.reply.failure?.code == "stale_response", "foreign profile ticket accepted by Rust")
+    try rejectsProfile(stale.reply.raw, credentials)
+    let failedCommit = try await call(bridge, "credentials_committed") {
+        $0.ticket = credentials; $0.revision = write.revision; $0.committed_bytes = siblingWrite.bytes
+    }
+    try require(failedCommit.reply.failure?.code == "vault_binding_mismatch", "profile fixture accepted wrong vault")
+    let (retained, _) = try await fetchProfile(bridge, write)
+    try require(retained == capture, "failed vault ack changed profile")
+    _ = try await acknowledge(bridge, write, session: false)
+    let (authenticated, authenticatedRaw) = try await fetchProfile(bridge, write)
+    try require(authenticated.stage == .authenticated && authenticated.result == capture.result &&
+                authenticated.credentialsTicket == capture.credentialsTicket, "committed profile changed")
+    let authText = String(decoding: authenticatedRaw, as: UTF8.self)
+    try rejectsProfile(Data(authText.replacingOccurrences(of: "\"account_id\":\"\(alice)\"", with: "\"account_id\":\"\(bob)\"").utf8), credentials)
+    for actor in [bridge, sibling] { try await actor.close() }
+
+    let nullable = Data("""
+        {"id":"\(alice)","display_name":"","email":null,"username":null,"avatar_url":null,
+        "bio":null,"created_at":null,"is_online":null,"local_name":null,"last_seen":null,"is_blocked":null,"blocked_me":null}
+        """.utf8)
+    let minimal = Data("{\"id\":\"\(alice)\",\"display_name\":\"Minimal\"}".utf8)
+    for (body, expectNull) in [(nullable, true), (minimal, false)] {
+        let (flow, write) = try await loginCandidate(alice, profileBody: body)
+        let (bound, _) = try await fetchProfile(flow, write)
+        guard case let .available(p) = bound.result else { throw ProbeError.failed("nullable/missing profile unavailable") }
+        let string: NexusProfileField<String> = expectNull ? .null : .missing
+        let boolean: NexusProfileField<Bool> = expectNull ? .null : .missing
+        try require(p.email == string && p.username == string && p.avatarURL == string && p.bio == string &&
+                    p.createdAt == string && p.compatibility.localName == string && p.compatibility.lastSeen == string,
+                    "missing/null string fields collapsed")
+        try require(p.isOnline == boolean && p.compatibility.isBlocked == boolean && p.compatibility.blockedMe == boolean &&
+                    p.status == .missing, "missing/null bool or nonnullable status collapsed")
+        try await flow.close()
+    }
+    let cases: [(Data, NexusAuthProfileIssue.Field, NexusAuthProfileIssue.Reason)] = [
+        (Data("{\"id\":\"\(alice)\"}".utf8), .displayName, .missingRequired),
+        (Data("{\"id\":\"\(alice)\",\"display_name\":null}".utf8), .displayName, .nullNotAllowed),
+        (Data("{\"id\":\"\(alice)\",\"display_name\":\"x\",\"created_at\":\"yesterday\"}".utf8), .createdAt, .invalidDateTime)
+    ]
+    for (body, field, reason) in cases {
+        let (flow, write) = try await loginCandidate(alice, profileBody: body)
+        let (capture, _) = try await fetchProfile(flow, write)
+        guard case let .unavailable(issue) = capture.result else { throw ProbeError.failed("invalid profile fabricated values") }
+        try require(issue.field == field && issue.reason == reason, "profile issue codes changed")
+        _ = try await acknowledge(flow, write, session: false)
+        let (after, _) = try await fetchProfile(flow, write)
+        try require(after.stage == .authenticated && after.result == capture.result, "profile issue destroyed valid credentials")
+        try await flow.close()
+    }
+}
+
 @main private struct ServerAuthProbe {
     static func main() async {
         do {
@@ -263,6 +391,7 @@ private func verifyFlowRefreshHTTPBridge() async throws {
     }
 
     static func verify() async throws {
+        try await verifyProfileBridge()
         try await verifyFlowRefreshHTTPBridge()
         try await verifyFlowUpgradeRequiredHTTPBridge()
         let (login, ready) = try await loginCandidate(alice)

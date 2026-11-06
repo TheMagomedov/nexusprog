@@ -57,6 +57,10 @@ fn auth_response(ticket: Value, now: u64, body: Value) -> Value {
 }
 
 fn auth_fixture_candidate(nonce: u8) -> (u64, Value) {
+    auth_fixture_candidate_with_profile(nonce, json!({"id":AUTH_FIXTURE_ACCOUNT}))
+}
+
+fn auth_fixture_candidate_with_profile(nonce: u8, profile_body: Value) -> (u64, Value) {
     let response =
         invoke(json!({"op":"server_auth_flow_open","generation":7,"nonce":vec![nonce;16]}));
     assert_eq!(response["ok"], true);
@@ -96,11 +100,7 @@ fn auth_fixture_candidate(nonce: u8) -> (u64, Value) {
     let candidate = auth_action(
         session,
         false,
-        auth_response(
-            profile["effect"]["ticket"].clone(),
-            104,
-            json!({"id":AUTH_FIXTURE_ACCOUNT}),
-        ),
+        auth_response(profile["effect"]["ticket"].clone(), 104, profile_body),
     );
     assert_eq!(candidate["state"]["stage"], "awaiting_vault_commit");
     assert_eq!(candidate["state"]["account_id"], Value::Null);
@@ -140,6 +140,162 @@ fn auth_restore(record: &Value, nonce: u8) -> u64 {
     assert_eq!(response["ok"], true, "{response}");
     assert_eq!(response["result"]["failure"], Value::Null);
     response["result"]["session"].as_u64().unwrap()
+}
+
+#[test]
+fn server_auth_abi_profile_preserves_presence_and_exact_owner_through_vault_commit() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let (flow, candidate) = auth_fixture_candidate_with_profile(
+        31,
+        json!({
+            "id":AUTH_FIXTURE_ACCOUNT,"display_name":"Имя 🌿","email":null,
+            "username":"nexus_fixture","avatar_url":"/avatars/fixture.png","bio":"line one\nline two",
+            "created_at":"2024-02-29t14:00:00.123456+03:00","is_online":false,"status":"",
+            "local_name":"Локальное имя","last_seen":"opaque fixture time","is_blocked":true,
+            "blocked_me":null,"unknown_secret":"PROFILE_UNKNOWN_SECRET_MUST_NOT_LEAK"
+        }),
+    );
+    let query = json!({"action":"profile_capture","credentials_ticket":candidate["ticket"]});
+    let captured = auth_action(flow, false, query.clone());
+    assert_eq!(captured["failure"], Value::Null);
+    let value = &captured["effect"];
+    assert_eq!(value["kind"], "profile_capture");
+    assert_eq!(value["availability"], "available");
+    assert_eq!(value["account_id"], AUTH_FIXTURE_ACCOUNT);
+    assert_eq!(value["credentials_ticket"], candidate["ticket"]);
+    let mut identity_ticket = candidate["ticket"].clone();
+    identity_ticket["kind"] = json!("current_user");
+    assert_eq!(value["current_user_ticket"], identity_ticket);
+    assert_eq!(
+        value["profile"],
+        json!({
+            "id":AUTH_FIXTURE_ACCOUNT,"display_name":"Имя 🌿",
+            "email":{"presence":"null"},
+            "username":{"presence":"value","value":"nexus_fixture"},
+            "avatar_url":{"presence":"value","value":"/avatars/fixture.png"},
+            "bio":{"presence":"value","value":"line one\nline two"},
+            "created_at":{"presence":"value","value":"2024-02-29t14:00:00.123456+03:00"},
+            "is_online":{"presence":"value","value":false},
+            "status":{"presence":"value","value":""},
+            "compatibility":{
+                "local_name":{"presence":"value","value":"Локальное имя"},
+                "last_seen":{"presence":"value","value":"opaque fixture time"},
+                "is_blocked":{"presence":"value","value":true},
+                "blocked_me":{"presence":"null"}
+            }
+        })
+    );
+    assert!(value["issue"].is_null());
+    let serialized = value.to_string();
+    for secret in [
+        "PROFILE_UNKNOWN_SECRET_MUST_NOT_LEAK",
+        "synthetic-access",
+        "synthetic-refresh",
+    ] {
+        assert!(!serialized.contains(secret));
+    }
+    for key in ["owner", "generation", "sequence", "kind"] {
+        let mut bad = query.clone();
+        bad["credentials_ticket"][key] = match key {
+            "owner" => json!(vec![0; 32]),
+            "generation" => json!(8),
+            "sequence" => json!(999),
+            _ => json!("current_user"),
+        };
+        let rejected = auth_action(flow, false, bad);
+        assert!(!rejected["failure"].is_null());
+        assert!(rejected["effect"].is_null());
+        assert_eq!(auth_action(flow, false, query.clone())["effect"], *value);
+    }
+    let write = auth_action(
+        flow,
+        false,
+        json!({"action":"prepare_credentials_write","expected_revision":0}),
+    );
+    let committed = auth_action(
+        flow,
+        false,
+        json!({"action":"credentials_committed",
+        "ticket":candidate["ticket"],"revision":1,"committed_bytes":write["effect"]["bytes"]}),
+    );
+    assert_eq!(committed["state"]["stage"], "authenticated");
+    assert_eq!(auth_action(flow, false, query.clone())["effect"], *value);
+    assert!(
+        auth_action(flow, false, json!({"action":"invalidate","generation":8}))["failure"]
+            .is_null()
+    );
+    let stale = auth_action(flow, false, query);
+    assert!(!stale["failure"].is_null());
+    assert!(stale["effect"].is_null());
+    assert_eq!(
+        invoke(json!({"op":"server_auth_flow_close","session":flow}))["ok"],
+        true
+    );
+}
+
+#[test]
+fn server_auth_abi_sparse_or_invalid_profile_never_fabricates_values_or_replays_credentials() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    for (nonce, body, issue) in [
+        (
+            32,
+            json!({"id":AUTH_FIXTURE_ACCOUNT}),
+            Some(("display_name", "missing_required")),
+        ),
+        (
+            33,
+            json!({"id":AUTH_FIXTURE_ACCOUNT,"display_name":"Fixture","email":{"private":"DO_NOT_LEAK"}}),
+            Some(("email", "wrong_type")),
+        ),
+        (
+            34,
+            json!({"id":AUTH_FIXTURE_ACCOUNT,"display_name":"Fixture"}),
+            None,
+        ),
+    ] {
+        let (flow, candidate) = auth_fixture_candidate_with_profile(nonce, body);
+        let result = auth_action(
+            flow,
+            false,
+            json!({"action":"profile_capture","credentials_ticket":candidate["ticket"]}),
+        );
+        assert!(result["failure"].is_null());
+        assert_eq!(result["state"]["stage"], "awaiting_vault_commit");
+        let capture = &result["effect"];
+        if let Some((field, reason)) = issue {
+            assert_eq!(capture["availability"], "unavailable");
+            assert_eq!(capture["issue"], json!({"field":field,"reason":reason}));
+            assert!(capture["profile"].is_null());
+        } else {
+            assert_eq!(capture["availability"], "available");
+            for name in [
+                "email",
+                "username",
+                "avatar_url",
+                "bio",
+                "created_at",
+                "is_online",
+                "status",
+            ] {
+                assert_eq!(capture["profile"][name], json!({"presence":"missing"}));
+            }
+            for name in ["local_name", "last_seen", "is_blocked", "blocked_me"] {
+                assert_eq!(
+                    capture["profile"]["compatibility"][name],
+                    json!({"presence":"missing"})
+                );
+            }
+        }
+        assert!(!result.to_string().contains("DO_NOT_LEAK"));
+        assert_eq!(
+            auth_action(flow, false, json!({"action":"pending_credentials"}))["effect"],
+            candidate
+        );
+        assert_eq!(
+            invoke(json!({"op":"server_auth_flow_close","session":flow}))["ok"],
+            true
+        );
+    }
 }
 
 #[test]

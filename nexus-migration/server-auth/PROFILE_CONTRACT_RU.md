@@ -1,9 +1,10 @@
 # R2: контракт собственного typed профиля `/users/me`
 
-Дата согласования: **2026-11-05**. Это согласованный дизайн следующего среза,
-а не отчёт о завершённой реализации. До отдельного checkpoint меняется только
-этот документ. В текущем auth flow профиль ещё не передаётся в presentation
-модель целиком; успешный вход сам по себе не доказывает готовность интеграции.
+Дата согласования: **2026-11-05**. После checkpoint `dfe5176` реализован собственный
+typed profile срез в [server::profile](../../nexus-core/src/server/profile.rs),
+с getter в AuthFlow и отдельными [profile tests](../../nexus-core/src/server/profile_tests.rs).
+Native presentation/cache пока не подключены; успешный вход сам по себе не
+доказывает готовность интеграции. Проверки ядра перечислены ниже отдельно.
 
 ## Источники и границы
 
@@ -21,7 +22,8 @@
 Срез добавляет typed decode и привязанный к владельцу результат в собственный
 Rust. Он не меняет auth transition semantics, формат credential vault,
 `SessionCandidate`, существующие экраны, учётные записи или пользовательские
-данные. FFI и platform driver подключаются отдельным проверяемым изменением.
+данные. Sanitized FFI getter и отдельный Swift decoder подключены и проверены;
+действующий platform driver/cache/UI подключаются следующим изменением.
 
 ## Поля и отсутствие значения
 
@@ -78,7 +80,9 @@ redirect и signed URL policy остаются обязанностью отде
 Это проверка строкового представления, а не вычисление Unix timestamp.
 Допустимая RFC3339 leap-second форма `:60` должна оставаться явно различимой,
 без округления или переноса в следующую минуту; наличие реального исторического
-leap-second события не утверждается без соответствующей таблицы. `-00:00`
+leap-second события не утверждается без соответствующей таблицы. Положение
+`:60` проверяется на конец месяца в UTC с учётом указанного offset, согласно
+[RFC3339 §5.7](https://www.rfc-editor.org/rfc/rfc3339#section-5.7). `-00:00`
 не переобозначается как доказанный UTC offset. Ограничения конкретного Swift
 date formatter не должны приводить к потере исходной принятой строки.
 
@@ -86,9 +90,9 @@ date formatter не должны приводить к потере исходн
 wire format в принятой схеме отсутствует. Будущий presentation adapter должен
 различать исходную строку и возможность показать её как дату.
 
-## Предлагаемый public API
+## Public API собственного ядра
 
-Новый модуль `server::profile` добавляется после checkpoint. Планируемый API:
+Модуль `server::profile` содержит:
 
 ```rust
 ProfileField<T> { Missing, Null, Value(T) }
@@ -99,7 +103,7 @@ ProfileSnapshot::decode(
 ) -> Result<ProfileSnapshot, ProfileIssue>
 
 ProfileCapture {
-    Available(ProfileSnapshot),
+    Available(Box<ProfileSnapshot>),
     Unavailable(ProfileIssue),
 }
 
@@ -115,9 +119,12 @@ AuthFlow::profile_capture(
 ) -> Result<&BoundProfileCapture, AuthError>
 ```
 
-Это схема интерфейса, не компилируемый блок объявления Rust типов. Имена и
-назначение согласованы; доступ к полям определяется реализацией так, чтобы
-внешний caller не мог незаметно подменить owner/account binding.
+Это схема интерфейса, не компилируемый блок объявления Rust типов. Snapshot и
+CompatibilityProfile имеют public поля; BoundProfileCapture имеет только
+read accessors `current_user_ticket()`, `credentials_ticket()`, `account_id()`
+и `result()`. Его constructor не доступен внешнему caller. Issue field/reason
+предоставляют статические `.code()` без серверных значений. Box у Available
+ограничивает размер enum без изменения данных или семантики результата.
 
 `ProfileIssue` содержит только typed field/reason, без исходных значений
 сервера. `Debug` для snapshot, capture, compatibility и `ProfileField<T>` не
@@ -128,7 +135,7 @@ compatibility; сырой JSON, произвольные вложенные об
 ## Привязка к auth flow и публикация
 
 В текущем
-[CurrentUser transition](../../nexus-core/src/server/auth.rs#L848)
+[CurrentUser transition](../../nexus-core/src/server/auth.rs#L882)
 сначала принимается exact response ticket, проверяется UUID и ожидаемый account.
 Новый capture создаётся только на этом существующем подтверждённом переходе,
 а не по произвольному JSON, предоставленному UI. Он содержит исходный
@@ -140,12 +147,12 @@ ticket вместе с owner/generation/sequence/kind и соответству�
 того же account. До credential commit capture пригоден только для staging;
 он не является разрешением показать authenticated session.
 
-[Credential readback commit](../../nexus-core/src/server/auth.rs#L603)
+[Credential readback commit](../../nexus-core/src/server/auth.rs#L637)
 остаётся существующей границей публикации auth. После него matching capture
 сохраняется для того же account. `invalidate` и новый flow очищают capture;
 stale response не может записать либо очистить профиль нового владельца.
 Сам capture не попадает в credential vault, и
-[SessionCandidate](../../nexus-core/src/server/auth.rs#L187) остаётся без новых полей.
+[SessionCandidate](../../nexus-core/src/server/auth.rs#L188) остаётся без новых полей.
 
 Минимальные UUID-only auth fixtures остаются допустимыми для существующей
 identity/credential проверки, однако получают
@@ -192,6 +199,56 @@ identity/credential проверки, однако получают
    подтверждают именно передачу данных; они не заменяют FFI, driver, native
    runtime и визуальную приёмку.
 
-После реализации ядра остаются отдельные задачи: sanitized FFI DTO, cache
+## Проверки выполненного ядра
+
+На 2026-11-05 выполнены:
+
+- `cargo test --offline --manifest-path nexus-core/Cargo.toml --lib server::`:
+  **68 passed** — 53 прежних auth теста и 15 новых profile сценариев.
+- `cargo clippy --offline --manifest-path nexus-core/Cargo.toml --all-targets -- -D warnings`:
+  **PASS**.
+- `git diff --check` для изменённых файлов среза: **PASS**.
+- Полный `nexus-core --all-targets`: **322 passed**, один прежний ignored test;
+  `nexus-core-ffi --all-targets`: **21 passed**.
+
+Эти результаты относятся к Rust domain. Независимый read-only review Rust
+profile среза завершён без блокирующих замечаний. Проверки native runtime
+не выводятся автоматически из этого PASS.
+
+## Изолированный Swift bridge и actual ABI
+
+[NexusAuthProfile.swift](NexusAuthProfile.swift) принимает только собственный
+`profile_capture` envelope, проверяет expected account, exact PersistLogin ticket,
+CurrentUser ticket с тем же owner/generation/sequence и разрешённое состояние
+flow. В состоянии awaiting-vault-commit это только staging. У результата есть
+отдельные Missing/Null/Value для каждого known поля и typed Unavailable issue.
+Ни raw unknown поля, ни секреты в профиль не переносятся.
+
+Максимум envelope — 256 KiB; duplicate keys, unknown own-wire fields,
+неправильные типы, несовместимые availability/profile/issue и неверный owner
+отвергаются. UInt64 читаются напрямую, без NSNumber/Double. Rust отвечает за
+серверную schema/date валидацию; Swift сохраняет дату и URL строками, не
+запускает второй parser, не загружает изображение и не сохраняет cache.
+Public Decodable snapshot сам по себе не является доказательством auth;
+потребитель должен использовать полный BoundProfile и актуальный контекст.
+
+На 2026-11-05 прошли Swift 6 strict-concurrency typecheck с warnings-as-errors
+и actual Swift→C→Rust probe из [ServerAuthProbe.swift](ServerAuthProbe.swift)
+по host archive SHA-256
+`4c32ab84e093497bd3a1f0027393e04c2cbaa65856859fedae398e23b4a6714c`.
+
+Независимый read-only review Swift bridge не выявил блокирующих дефектов.
+Все пять foundation sources (owner context, bridge, HTTP, profile, vault)
+прошли strict Swift 6 complete-concurrency typecheck с warnings-as-errors для
+iOS 17 arm64 device и simulator. Это typecheck, не device Keychain, live HTTP
+или UI qualification. Перед применением уже выданного snapshot driver обязан
+повторно проверить текущего owner; logout другого handle не может сам изменить
+существующее immutable значение.
+Проверены все known/compat поля, missing/null/empty, account/ticket fences,
+невалидный профиль без потери credentials, неправильный vault readback и
+сохранение capture после credential commit. Прежние auth/rotation/recovery
+проверки этого probe также прошли. Native UI/cache не подключены.
+
+После isolated Rust/FFI/Swift среза остаются отдельные задачи: cache
 staging/merge, own repository driver, pending flow recovery и безопасное
 переключение composition root. Этот документ не объявляет их выполненными.

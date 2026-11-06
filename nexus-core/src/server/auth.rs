@@ -6,6 +6,7 @@
 //! authentication becomes visible only after the matching vault commit receipt.
 //! No transition deletes account data, drafts, history, or queued operations.
 
+use super::profile::BoundProfileCapture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -238,6 +239,7 @@ pub struct AuthFlow {
     clock: MonotonicClock,
     cooldowns: [Option<RateLimit>; 5],
     pending_login_write: Option<VaultWrite>,
+    profile_capture: Option<BoundProfileCapture>,
 }
 
 impl fmt::Debug for AuthFlow {
@@ -262,6 +264,7 @@ impl AuthFlow {
             clock: MonotonicClock::default(),
             cooldowns: [None; 5],
             pending_login_write: None,
+            profile_capture: None,
         }
     }
 
@@ -289,6 +292,35 @@ impl AuthFlow {
         }
     }
 
+    /// Exact own login capture, available for staging before credential commit
+    /// and for the same account after commit. This getter does not authorize UI.
+    pub fn profile_capture(
+        &self,
+        credentials_ticket: RequestTicket,
+    ) -> Result<&BoundProfileCapture, AuthError> {
+        let capture = self
+            .profile_capture
+            .as_ref()
+            .ok_or(AuthError::InvalidTransition)?;
+        if credentials_ticket != capture.credentials_ticket()
+            || credentials_ticket.owner != self.owner
+            || credentials_ticket.generation != self.generation
+        {
+            return Err(AuthError::StaleResponse);
+        }
+        let account = match &self.state {
+            FlowState::Persist(candidate) if candidate.ticket == credentials_ticket => {
+                &candidate.account_id
+            }
+            FlowState::Authenticated(account) => account,
+            _ => return Err(AuthError::InvalidTransition),
+        };
+        if account != capture.account_id() {
+            return Err(AuthError::AccountMismatch);
+        }
+        Ok(capture)
+    }
+
     /// Non-secret form values for the fresh-code recovery screen, not a retry
     /// instruction. The user must explicitly request another email challenge.
     pub fn recovery_context(&self) -> Option<(&str, AuthMode)> {
@@ -308,6 +340,7 @@ impl AuthFlow {
         self.pending = None;
         self.state = FlowState::Idle;
         self.pending_login_write = None;
+        self.profile_capture = None;
         Ok(())
     }
 
@@ -333,6 +366,7 @@ impl AuthFlow {
             return Err(AuthError::InvalidTransition);
         }
         let ticket = self.ticket(RequestKind::SendCode)?;
+        self.profile_capture = None;
         self.state = FlowState::SendingCode {
             email: email.to_owned(),
             mode,
@@ -871,7 +905,14 @@ impl AuthFlow {
                     account_id,
                     tokens: tokens.clone(),
                 };
+                let profile_capture = BoundProfileCapture::new(
+                    ticket,
+                    candidate.ticket,
+                    candidate.account_id.clone(),
+                    body,
+                );
                 self.pending = None;
+                self.profile_capture = Some(profile_capture);
                 self.state = FlowState::Persist(candidate.clone());
                 Ok(AuthEffect::Persist(candidate))
             }

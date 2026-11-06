@@ -1,7 +1,8 @@
 # R2: переключение действующего auth runtime на собственный Rust
 
 Дата аудита исходников: **2026-11-05**. Рабочее дерево `codex/independent-rust-core`,
-базовый HEAD `ec675e3`; аудит включает незакоммиченные изменения этого дерева.
+опубликованный инженерный checkpoint `dfe5176`; документ включает следующие
+проверенные изолированные изменения этого дерева.
 Ссылки с `#L` фиксируют ориентиры на дату чтения, а не обещают неизменные номера
 после следующих правок. Этот документ — worklist будущих кодовых срезов.
 Ни срок, ни процент готовности не оцениваются.
@@ -14,7 +15,7 @@
 
 ## Что работает сейчас и чего это не доказывает
 
-- В собственном Rust auth срезе прошли **53 сценарных теста**. Они подтверждают
+- В собственном Rust auth/profile срезе прошли **68 сценарных тестов**. Они подтверждают
   собственную state machine, bounded decode, account/ticket/revision fences,
   write-ahead refresh, readback receipts и local revoke; это не полная native
   runtime-приёмка.
@@ -53,12 +54,17 @@ clock, исполнением HTTP/vault effects и восстановление
 
 ## 2. Полный профиль после `/users/me`
 
-Источник: [Rust currently decodes id only](../../nexus-core/src/server/auth.rs#L850),
+Источник: [Rust identity и profile capture](../../nexus-core/src/server/auth.rs#L882),
 [UserProfile](../../nexus-chat-swift/Sources/NexusDomain/UserProfile.swift#L3),
 [старый UserDTO mapping](../../nexus-chat-swift/Sources/NexusAuth/AuthRemoteAPI.swift#L336),
 [публичный runtime snapshot](../../telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift#L24).
 
-Добавить собственный bounded typed профиль в Rust и sanitized FFI результат.
+Собственный bounded typed профиль, sanitized FFI getter и Swift bound decoder
+реализованы и проверены изолированно; точный контракт и результаты находятся в
+[PROFILE_CONTRACT_RU.md](PROFILE_CONTRACT_RU.md). Они сохраняют declared и
+compatibility поля, различают Missing/Null/Value и связывают результат с exact
+account/current-user/credential tickets. Остались cache merge, domain mapping
+и применение результата в действующем runtime.
 Обязательные для текущего runtime поля: id, email, username, displayName,
 avatarURL. Полная совместимость `UserProfile` также требует localName,
 isOnline, lastSeenAt, bio, status, isBlocked, blockedMe. Nullable значения,
@@ -71,9 +77,12 @@ isOnline, lastSeenAt, bio, status, isBlocked, blockedMe. Nullable значени
 owner context. Через обычную UI-модель секреты не передаются.
 
 Критерий завершения: каждый field round-trips через Rust→FFI→domain; nullable,
-неподходящий UUID, повреждённый профиль и stale callbacks покрыты. Существующий
-53-test auth gate пока проверяет UUID/additive-fields, но не сохранность всех
-перечисленных presentation полей.
+неподходящий UUID, повреждённый профиль и stale callbacks покрыты. Сейчас 68
+Rust auth/profile tests, 21 FFI tests и actual Swift→C→Rust probe проходят;
+strict Swift 6 typecheck пяти foundation sources проходит для iOS device и
+simulator. Это ещё не domain/cache/UI приёмка. Выданный immutable snapshot сам
+не аннулируется после logout: driver обязан повторно проверить активного owner
+перед cache/UI применением и закрыть прежний AuthFlow.
 
 ## 3. Pending flow и restart/recovery без повторного OTP
 

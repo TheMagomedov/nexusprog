@@ -26,6 +26,8 @@ public struct NexusAuthState: Decodable, Sendable {
     public let account_id: String?
     public let revision: UInt64?
     public let needs_authentication: Bool?
+    public let recovery_reason: String?
+    public let pending_write_failure: String?
 }
 
 public struct NexusAuthFailure: Decodable, Sendable {
@@ -91,12 +93,20 @@ public struct NexusAuthReply: Sendable, CustomStringConvertible, CustomDebugStri
 }
 
 private enum AuthHandleKind: Sendable {
-    case flow, session
+    case flow, session, durableFlow
     var callOperation: String {
-        self == .flow ? "server_auth_flow_call" : "server_auth_session_call"
+        switch self {
+        case .flow: return "server_auth_flow_call"
+        case .session: return "server_auth_session_call"
+        case .durableFlow: return "server_auth_durable_call"
+        }
     }
     var closeOperation: String {
-        self == .flow ? "server_auth_flow_close" : "server_auth_session_close"
+        switch self {
+        case .flow: return "server_auth_flow_close"
+        case .session: return "server_auth_session_close"
+        case .durableFlow: return "server_auth_durable_close"
+        }
     }
     var actions: Set<String> {
         switch self {
@@ -108,6 +118,10 @@ private enum AuthHandleKind: Sendable {
             return ["read", "access_token", "begin_refresh", "begin_local_revocation",
                     "pending_vault_write", "vault_write_failed", "vault_committed",
                     "receive_refresh", "transport_unknown", "detach"]
+        case .durableFlow:
+            return ["read", "profile_capture", "pending_write", "send_code", "verify_code", "complete_profile",
+                    "receive", "transport_unknown", "retry_current_user", "pending_readback_committed",
+                    "pending_write_failed", "retry_pending_write", "request_cancel", "resume_deferred_request"]
         }
     }
 }
@@ -145,8 +159,9 @@ private final class AuthWorker: @unchecked Sendable {
             struct ActionHeader: Decodable { let action: String }
             guard let header = try? JSONDecoder().decode(ActionHeader.self, from: action),
                   kind.actions.contains(header.action) else { throw NexusAuthBridgeError.invalidAction }
-            let observational = ["read", "profile_capture", "access_token", "pending_credentials", "pending_vault_write",
-                                 "credentials_write_failed", "vault_write_failed"].contains(header.action)
+            let observational = (kind == .durableFlow ? ["read", "profile_capture", "pending_write"] :
+                                 ["read", "profile_capture", "access_token", "pending_credentials", "pending_vault_write",
+                                  "credentials_write_failed", "vault_write_failed"]).contains(header.action)
             guard !outcomeUnknown || observational else { throw NexusAuthBridgeError.reconciliationRequired }
             // Retain the original JSON bytes, including UInt64 values. Never
             // round-trip action payloads through NSNumber/JSONSerialization.
@@ -259,6 +274,39 @@ public actor NexusServerAuth {
         return NexusAuthOpening(bridge: reply.openedHandle.map { _ in NexusServerAuth(worker: worker, ownerContext: .flow) }, reply: reply)
     }
 
+    /// Persistent flow identity and trusted boot evidence are distinct from this
+    /// instance's freshly generated nonce. Neither API opens an account session.
+    public static func openDurableFlow(flowID: Data, generation: UInt64, bootID: Data,
+                                       nowMS: UInt64) async throws -> NexusAuthOpening {
+        try validateFlowIdentity(flowID: flowID, bootID: bootID)
+        struct Open: Encodable {
+            let op = "server_auth_durable_open"
+            let flow_id: [UInt8]; let nonce: [UInt8]; let generation: UInt64
+            let boot_id: [UInt8]; let now_ms: UInt64
+        }
+        let worker = AuthWorker(kind: .durableFlow)
+        let command = Open(flow_id: Array(flowID), nonce: try freshNonce(), generation: generation,
+                           boot_id: Array(bootID), now_ms: nowMS)
+        let reply = try await worker.open(JSONEncoder().encode(command))
+        return NexusAuthOpening(bridge: reply.openedHandle.map { _ in NexusServerAuth(worker: worker, ownerContext: .durableFlow) }, reply: reply)
+    }
+
+    public static func restoreDurableFlow(flowID: Data, expectedRevision: UInt64, generation: UInt64,
+                                          vaultBytes: Data, bootID: Data, nowMS: UInt64) async throws -> NexusAuthOpening {
+        try validateFlowIdentity(flowID: flowID, bootID: bootID)
+        guard !vaultBytes.isEmpty, vaultBytes.count <= 128 * 1024 else { throw NexusAuthBridgeError.payloadTooLarge }
+        struct Open: Encodable {
+            let op = "server_auth_durable_restore"
+            let flow_id: [UInt8]; let expected_revision: UInt64; let generation: UInt64
+            let nonce: [UInt8]; let vault_bytes: [UInt8]; let boot_id: [UInt8]; let now_ms: UInt64
+        }
+        let command = Open(flow_id: Array(flowID), expected_revision: expectedRevision, generation: generation,
+                           nonce: try freshNonce(), vault_bytes: Array(vaultBytes), boot_id: Array(bootID), now_ms: nowMS)
+        let worker = AuthWorker(kind: .durableFlow)
+        let reply = try await worker.open(JSONEncoder().encode(command))
+        return NexusAuthOpening(bridge: reply.openedHandle.map { _ in NexusServerAuth(worker: worker, ownerContext: .durableFlow) }, reply: reply)
+    }
+
     public static func restoreSession(accountID: String, expectedRevision: UInt64, generation: UInt64,
                                       vaultBytes: Data, nowMS: UInt64) async throws -> NexusAuthOpening {
         guard vaultBytes.count <= 128 * 1024, accountID.utf8.count <= 128 else { throw NexusAuthBridgeError.payloadTooLarge }
@@ -285,5 +333,10 @@ public actor NexusServerAuth {
             if nonce.contains(where: { $0 != 0 }) { return nonce }
         }
         throw NexusAuthBridgeError.randomUnavailable
+    }
+
+    private static func validateFlowIdentity(flowID: Data, bootID: Data) throws {
+        guard flowID.count == 16, flowID.contains(where: { $0 != 0 }),
+              bootID.count == 16, bootID.contains(where: { $0 != 0 }) else { throw NexusAuthBridgeError.invalidAction }
     }
 }

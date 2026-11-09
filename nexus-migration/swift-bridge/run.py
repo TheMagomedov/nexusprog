@@ -52,8 +52,11 @@ def main() -> None:
         return
     auth_probe = str(ROOT / "nexus-migration/server-auth/run.py")
     run([sys.executable, auth_probe, "--library", str(isolated_archives / host_target / "libnexus_core_ffi.a")])
+    run([sys.executable, auth_probe, "--durable-probe", "--library", str(isolated_archives / host_target / "libnexus_core_ffi.a")]
+        + (["--ios-typecheck"] if options.apple_targets else []))
     run([sys.executable, auth_probe, "--transport-faults"])
     run([sys.executable, auth_probe, "--vault-checks"])
+    run([sys.executable, auth_probe, "--pending-vault-checks"])
     run([sys.executable, auth_probe, "--vault-locks"])
     run([sys.executable, auth_probe, "--http-checks"])
     with tempfile.TemporaryDirectory(prefix="nexus-swift-rust-") as temporary:

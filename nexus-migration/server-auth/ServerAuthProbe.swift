@@ -411,6 +411,12 @@ private func verifyProfileBridge() async throws {
 
         let session = try await restore(alice, ready)
         let sibling = try await restore(alice, ready)
+        for action in ["pending_write", "pending_readback_committed", "request_cancel"] {
+            do {
+                _ = try await session.call(action: Data("{\"action\":\"\(action)\"}".utf8))
+                throw ProbeError.failed("durable-flow action entered an account session")
+            } catch NexusAuthBridgeError.invalidAction { }
+        }
         try await withThrowingTaskGroup(of: Void.self) { group in
             for _ in 0..<12 {
                 group.addTask {

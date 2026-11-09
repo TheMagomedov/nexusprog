@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "27e46ff49e420789c91133af220461a40045bd9e",
+  "parentTree": "7aa39f42fda2ce72a3fea66791a93ae1e6806e68",
+  "previousApprovalSHA256": "04d085331e5379332b55610b759d6d64664bdf1c602fc36c1d5ca2ffa60b483a",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "651b19860c584cb302694799ee9015339ee68d2a0c9aab129ac61a6679c23b52"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "651b19860c584cb302694799ee9015339ee68d2a0c9aab129ac61a6679c23b52"
+        },
+        {
+          "mode": "100644",
+          "sha256": "bfb4c1580e3eb3318e8a35332afb1c0d6d876466db566fee2b520029a1acf481"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "eefc56004f4bb1b60c6f0ece7fda57b183c32dc90fbcc985fe9d1c59e4a11aca"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "eefc56004f4bb1b60c6f0ece7fda57b183c32dc90fbcc985fe9d1c59e4a11aca"
+        },
+        {
+          "mode": "100644",
+          "sha256": "365b7789b68773bb05c18fd97423b4a058244a9fac7fb0ebe1767f1cfc10ba56"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "eefc56004f4bb1b60c6f0ece7fda57b183c32dc90fbcc985fe9d1c59e4a11aca",
+  "nativeReviewedFiles": {
+    "submodules/CallListUI/Sources/CallListControllerNode.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "6aae22ea3b50aa72762d59cf50ae6ad1a3bf9691c42d78763bacff80ebe3be1b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "6aae22ea3b50aa72762d59cf50ae6ad1a3bf9691c42d78763bacff80ebe3be1b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "e0fe5c35f5d3f4298451956c7756e0d6d60632665791109f5d6bf2a399328da0"
+        }
+      ]
+    },
+    "submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "ea25993b81ccacd7a8b91cde98b6ddc7504183476f8167ff611ac8b6b7e66646"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "ea25993b81ccacd7a8b91cde98b6ddc7504183476f8167ff611ac8b6b7e66646"
+        },
+        {
+          "mode": "100644",
+          "sha256": "b3540d06f0c0961b1b083fb89ad52fa82b7739ebbe63f46e6ed01f33f5cd2c2f"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Components/GlassBarButtonComponent/Sources/GlassBarButtonComponent.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "f5ac5d235341afc25041acc4f1039bc8047e56a707c5170d638f17d43967f6cc"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "f5ac5d235341afc25041acc4f1039bc8047e56a707c5170d638f17d43967f6cc"
+        },
+        {
+          "mode": "100644",
+          "sha256": "6851791c017626dd0d602f0500b150186f24a6c3c954a2d9b7c8977dc0ec7ad0"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/ChatController.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c4f6fbbab81777272b5a5947de0d7067858e35611de5418888c82312fa824f73"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c4f6fbbab81777272b5a5947de0d7067858e35611de5418888c82312fa824f73"
+        },
+        {
+          "mode": "100644",
+          "sha256": "e863af86f10e5f37d788dcae4d52c3c6458b23d53a0df555e292f126d7181a6d"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "unchanged-runtime-with-accessible-controls-and-preserved-editor-language",
+  "serverActivation": false,
+  "scope": "Exact UI corrections only: localized accessible empty Calls text/action, preservation of the saved editor language when no current input mode exists, the existing Nexus upward send arrow and localized action labels in the modern photo toolbar, and enabled/visible accessibility activation through the existing glass-button action. Layout, touch handlers, animations, source manifest, storage/queue/auth authority and server activation remain unchanged. Build, actual accessibility and runtime qualification are separate checks."
+}

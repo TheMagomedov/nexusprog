@@ -157,7 +157,7 @@ public struct NexusAuthHTTPRequest: Sendable, CustomStringConvertible, CustomDeb
     private init(_ effect: Effect, ownerContext: NexusAuthOwnerContext) throws {
         let routes = ["send_code": "/send-code", "verify_code": "/verify-code", "set_profile": "/set-profile",
                       "current_user": "/users/me", "refresh": "/refresh-token"]
-        guard ownerContext == .flow || effect.ticket.kind == "refresh",
+        guard ownerContext != .session || effect.ticket.kind == "refresh",
               effect.ticket.owner.count == 32, effect.ticket.sequence > 0,
               routes[effect.ticket.kind] == effect.path, effect.body.count <= 128 * 1024 else { throw NexusAuthHTTPError.invalidEffect }
         if effect.ticket.kind == "current_user" {
@@ -263,7 +263,7 @@ public struct NexusAuthHTTPResult: Sendable, CustomStringConvertible, CustomDebu
         return try JSONEncoder().encode(Action(action: unknown ? "transport_unknown" : (ownerContext == .session ? "receive_refresh" : "receive"),
             ticket: ticket, status: unknown ? nil : status, body: unknown ? nil : Array(body),
             retry_after: unknown ? nil : retryAfter, received_unix_ms: unknown ? nil : receivedUnixMS,
-            now_ms: unknown ? nil : completedAt.monotonicMS))
+            now_ms: unknown && ownerContext != .durableFlow ? nil : completedAt.monotonicMS))
     }
 }
 

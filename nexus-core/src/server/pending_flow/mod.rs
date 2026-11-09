@@ -1,4 +1,4 @@
-//! Staged secure pending-auth codec. NOT exported or activated by AuthFlow.
+//! Secure pending-auth codec for the own durable auth authority.
 //!
 //! Bytes are exclusively for a device-only vault. A codec cannot prove a write
 //! committed, make an HTTP response durable, authenticate a user, or authorize
@@ -711,6 +711,128 @@ impl PendingWrite {
 }
 
 impl PendingRecord {
+    /// Secure typed view for the owning Rust authority, never a UI/FFI getter.
+    pub(crate) fn content(&self) -> Result<PendingContent, PendingError> {
+        fn mode(value: Mode) -> AuthMode {
+            match value {
+                Mode::SignIn => AuthMode::SignIn,
+                Mode::Register => AuthMode::Register,
+            }
+        }
+        fn secret(value: &str) -> Result<Secret, PendingError> {
+            Secret::new(value.to_owned()).map_err(|_| PendingError::Corrupt)
+        }
+        fn account(value: &Option<String>) -> Result<Option<AccountId>, PendingError> {
+            value
+                .as_ref()
+                .map(|v| AccountId::parse(v).map_err(|_| PendingError::Corrupt))
+                .transpose()
+        }
+        fn safe(value: &SafeContentWire) -> Result<PendingSafeContent, PendingError> {
+            Ok(match value {
+                SafeContentWire::FreshChallenge { email, mode: m } => {
+                    PendingSafeContent::FreshChallenge {
+                        email: email.clone(),
+                        mode: mode(*m),
+                    }
+                }
+                SafeContentWire::Challenge {
+                    email,
+                    mode: m,
+                    expiry,
+                } => PendingSafeContent::Challenge {
+                    email: email.clone(),
+                    mode: mode(*m),
+                    expiry: *expiry,
+                },
+                SafeContentWire::Enrollment {
+                    email,
+                    temp_token,
+                    expected_id,
+                    expiry,
+                } => PendingSafeContent::Enrollment {
+                    email: email.clone(),
+                    credential: secret(temp_token)?,
+                    expected_id: account(expected_id)?,
+                    expiry: *expiry,
+                },
+                SafeContentWire::AcceptedTokens {
+                    email,
+                    mode: m,
+                    access_token,
+                    refresh_token,
+                    expected_id,
+                    refresh_attempted,
+                } => PendingSafeContent::AcceptedTokens {
+                    email: email.clone(),
+                    mode: mode(*m),
+                    tokens: TokenPair {
+                        access: secret(access_token)?,
+                        refresh: secret(refresh_token)?,
+                    },
+                    expected_id: account(expected_id)?,
+                    refresh_attempted: *refresh_attempted,
+                },
+            })
+        }
+        Ok(match &self.wire.content {
+            ContentWire::FreshChallenge { email, mode: m } => PendingContent::FreshChallenge {
+                email: email.clone(),
+                mode: mode(*m),
+            },
+            ContentWire::Challenge {
+                email,
+                mode: m,
+                expiry,
+            } => PendingContent::Challenge {
+                email: email.clone(),
+                mode: mode(*m),
+                expiry: *expiry,
+            },
+            ContentWire::Enrollment {
+                email,
+                temp_token,
+                expected_id,
+                expiry,
+            } => PendingContent::Enrollment {
+                email: email.clone(),
+                credential: secret(temp_token)?,
+                expected_id: account(expected_id)?,
+                expiry: *expiry,
+            },
+            ContentWire::AcceptedTokens {
+                email,
+                mode: m,
+                access_token,
+                refresh_token,
+                expected_id,
+                refresh_attempted,
+            } => PendingContent::AcceptedTokens {
+                email: email.clone(),
+                mode: mode(*m),
+                tokens: TokenPair {
+                    access: secret(access_token)?,
+                    refresh: secret(refresh_token)?,
+                },
+                expected_id: account(expected_id)?,
+                refresh_attempted: *refresh_attempted,
+            },
+            ContentWire::MutationPending { request, previous } => PendingContent::MutationPending {
+                request: *request,
+                previous: safe(previous)?,
+            },
+            ContentWire::NeedsFreshCode {
+                email,
+                mode: m,
+                reason,
+            } => PendingContent::NeedsFreshCode {
+                email: email.clone(),
+                mode: mode(*m),
+                reason: *reason,
+            },
+            ContentWire::Cancelled => PendingContent::Cancelled,
+        })
+    }
     pub fn flow_id(&self) -> PendingFlowId {
         self.wire.flow_id
     }

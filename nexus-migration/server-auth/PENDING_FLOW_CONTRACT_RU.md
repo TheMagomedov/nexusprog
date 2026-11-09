@@ -1,16 +1,14 @@
 # Pending auth: изолированный secure codec перед подключением
 
-Обновлено: **2026-11-06**. Реализованы новый
-[test-only pending_flow/mod.rs](../../nexus-core/tests/pending_flow/mod.rs) и его
-[adversarial tests](../../nexus-core/tests/pending_flow/tests.rs).
-Модуль **не экспортирован** в `server::mod`, не включён в AuthFlow/FFI/platform,
-не меняет native приложение. Отдельный
-[pending_flow_staging test target](../../nexus-core/tests/pending_flow_staging.rs)
-подключает его обычным `mod pending_flow;` только для квалификации codec.
-Вложенные tests подключаются обычным `mod tests;`. External-source attributes
-и include не используются; production `server/mod.rs` остаётся неизменным.
-При отдельной интеграции DurableAuthFlow этот же проверенный codec будет
-перенесён в `src`, без второй копии реализации.
+Обновлено: **2026-11-06**. Проверенный codec перемещён из test-only staging в
+[server/pending_flow](../../nexus-core/src/server/pending_flow/mod.rs) вместе с
+[его adversarial tests](../../nexus-core/src/server/pending_flow/tests.rs).
+Собственная [DurableAuthFlow authority](../../nexus-core/src/server/durable_flow.rs)
+использует этот единственный codec; отдельная реализация не дублируется.
+Стандартные `mod` подключают источники без external-source attributes/include.
+Production library экспортирует собственные модули и отдельный durable FFI handle,
+но native composition root/UI на этот путь ещё не переключены. Точный контракт
+persistence/effects и текущие ограничения: [DURABLE_FLOW_RU.md](DURABLE_FLOW_RU.md).
 
 ## Что хранится
 
@@ -101,7 +99,11 @@ authority обязана создавать их только после про�
 разрешённого явного действия. UI не должен выбирать произвольный PendingContent,
 менять flow ID для обхода cooldown или сам подтверждать vault receipt.
 
-## Следующий activation срез
+## Authority и следующие integration gates
+
+DurableAuthFlow реализует memory authority и exact readback gate; платформенные
+проверки не равны activation действующего приложения. Остаются совместное
+исполнение через ABI и следующие gates:
 
 1. Новый pending-flow executor и namespace, serial/cross-process CAS, exact
    readback и различение definite pre-write failure / unknown write outcome.
@@ -137,16 +139,16 @@ data, drafts/history/outbox не должны удаляться вследст�
 ## Изолированные проверки
 
 ```sh
-cargo test --offline --manifest-path nexus-core/Cargo.toml --test pending_flow_staging
-cargo clippy --offline --manifest-path nexus-core/Cargo.toml --test pending_flow_staging -- -D warnings
+cargo test --offline --manifest-path nexus-core/Cargo.toml --lib server::pending_flow
+cargo clippy --offline --manifest-path nexus-core/Cargo.toml --all-targets -- -D warnings
 ```
 
 Сценарии покрывают secure roundtrip, отсутствие provisional IDs/OTP, markers,
 expired temp retention, same-boot/unknown clock, все cooldown gates, независимые
 writers, revision/owner fencing, Cancelled terminal state, Missing/Unavailable/
 Corrupt, повреждённые/duplicate/unknown данные и redacted diagnostics.
-Это проверка памяти/codec на synthetic credentials, не OS persistence proof,
-не AuthFlow activation и не native runtime приёмка.
+Это проверка памяти/codec на synthetic credentials, не OS persistence proof
+и не native runtime приёмка. Новая authority проверяется отдельно.
 
 На 2026-11-06: **14 tests PASS**, staging-target Clippy с `-D warnings` — **PASS**.
 Regression включает 100 000 отклонённых marker-to-safe conversions и hostile
@@ -156,7 +158,7 @@ review окончательного source SHA-256
 завершён без блокирующих замечаний; reviewer отдельно повторил 14 tests и
 staging Clippy — PASS. Это не доказательство durable commit или activation.
 
-После source-boundary проверки test-only модуль перенесён в стандартную
+Исторически после source-boundary проверки test-only модуль был перенесён в стандартную
 директорию `nexus-core/tests/pending_flow/`; убран только path attribute.
 Итоговый source SHA-256:
 `3a13d886ab891c5748619598ebb8318beaee190220bba6aad0692c038c1eefef`.
@@ -165,3 +167,8 @@ Tests SHA-256 остался
 standalone target SHA-256:
 `b4320f91935dded5a6f72ef0c19a7185e31da90d3a7094fd9b395967e9b18392`.
 На новом layout повторены 14 tests и focused Clippy — PASS.
+
+После P15 checkpoint 27e46ff codec перемещён из указанного исторического
+test-only layout в src/server/pending_flow. Старый standalone target удалён;
+14 codec tests теперь входят в общий server suite, не дублируются. Добавлен
+только crate-private typed content getter для owning authority.

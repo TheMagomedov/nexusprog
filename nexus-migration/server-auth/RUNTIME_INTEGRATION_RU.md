@@ -83,9 +83,10 @@ isOnline, lastSeenAt, bio, status, isBlocked, blockedMe. Nullable значени
 owner context. Через обычную UI-модель секреты не передаются.
 
 Критерий завершения: каждый field round-trips через Rust→FFI→domain; nullable,
-неподходящий UUID, повреждённый профиль и stale callbacks покрыты. Сейчас 68
-Rust auth/profile tests, 21 FFI tests и actual Swift→C→Rust probe проходят;
-strict Swift 6 typecheck пяти foundation sources проходит для iOS device и
+неподходящий UUID, повреждённый профиль и stale callbacks покрыты. Исходные 68
+Rust auth/profile tests сохраняются в расширенном наборе из 113 server tests;
+28 FFI tests и actual Swift→C→Rust probes проходят.
+Strict Swift 6 typecheck foundation sources проходит для iOS device и
 simulator. Это ещё не domain/cache/UI приёмка. Выданный immutable snapshot сам
 не аннулируется после logout: driver обязан повторно проверить активного owner
 перед cache/UI применением и закрыть прежний AuthFlow.
@@ -97,12 +98,17 @@ simulator. Это ещё не domain/cache/UI приёмка. Выданный i
 [accepted-session persistence](../../nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift#L352),
 [sessionRecovery route](../../nexus-chat-swift/Sources/NexusAuth/AuthStore.swift#L263).
 
-Сейчас Rust `AuthFlow` существует только в памяти. Собственный versioned
-pending-flow codec подготовлен в изолированном test-only модуле и прошёл 14
-сценариев, Clippy и независимый review; формат и границы описаны в
-[PENDING_FLOW_CONTRACT_RU.md](PENDING_FLOW_CONTRACT_RU.md). Он пока не выполняет
-OS writes и не восстанавливает AuthFlow. Следующий срез — собственная durable
-authority/executor с различением:
+Собственный versioned pending-flow codec перенесён из test-only fixture в
+`nexus-core/src/server/pending_flow/` без дублирования реализации. Новый
+`DurableAuthFlow` владеет AuthFlow, сохраняет переход до выдачи HTTP/UI эффекта
+и допускает продолжение только после точного readback. Формат описан в
+[PENDING_FLOW_CONTRACT_RU.md](PENDING_FLOW_CONTRACT_RU.md), authority и ABI — в
+[DURABLE_FLOW_RU.md](DURABLE_FLOW_RU.md), платформенный CAS и журнал отмены — в
+[PENDING_VAULT_EXECUTOR_RU.md](PENDING_VAULT_EXECUTOR_RU.md). Совместный
+Swift→C→Rust probe с fake backing проходит. Отдельный настоящий Simulator Keychain
+прошёл запись/readback, большой cancellation envelope и восстановление в новом
+процессе: [OS verification](PENDING_KEYCHAIN_OS_VERIFICATION_RU.md).
+Это ещё не совместный Rust→Keychain driver; текущий AuthStore не переключён. В ядре различаются:
 
 - challenge email/mode/expiry без сохранения введённого OTP;
 - выданного temporary enrollment credential в secret vault;
@@ -110,10 +116,12 @@ authority/executor с различением:
 - неизвестного результата verify/profile, который разрешает только свежий OTP;
 - отмены/выхода с exact pending vault write и sign-out journal.
 
-Для accepted tokens без `user_id` нужен отдельный pre-auth namespace, связанный
-с flow nonce и credential, а не выдуманный серверный account UUID. После
-подтверждённого `users/me` он переносится в account-bound vault с readback и
-завершением recovery marker. Падение между этапами не возвращает consumed OTP
+Accepted tokens без `user_id` сохраняются в отдельном pending namespace с
+постоянным flow ID; instance nonce и generation меняются при восстановлении.
+Выдуманный серверный account UUID не создаётся. После подтверждённого `users/me`
+ядро пока останавливается на AdoptionRequired. Перенос в account-bound vault
+с журналом, readback и подключением каталога аккаунтов — следующий срез.
+Падение между этапами не возвращает consumed OTP
 в активную форму. Секретный pending profile не попадает в Observable/UI/UserDefaults.
 
 Текущий `PendingAuthChallenge.expiresAt` обязателен, а Rust допускает неизвестный

@@ -92,6 +92,12 @@ class BoundaryTests(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+        self.phase16 = {"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []}
+        self.real_phase16_approval = boundary.phase16_approval
+        mock = patch.object(boundary, "phase16_approval", return_value=self.phase16)
+        mock.start()
+        self.addCleanup(mock.stop)
+
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
 
@@ -317,6 +323,23 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         with self.assertRaisesRegex(ValueError, "inside storage"):
             boundary.check_core_sources(core)
 
+    def test_process_identity_is_limited_to_the_ownership_guard_module(self):
+        for source in ("let pid = std::process::id();",
+                       "let pid = std :: process :: id ( );"):
+            boundary.check_rust_effects(source, Path("src/storage.rs"))
+            for path in ("src/feed.rs", "src/server/auth.rs", "src/storage/messaging.rs"):
+                with self.subTest(source=source, path=path), self.assertRaisesRegex(ValueError, "effect"):
+                    boundary.check_rust_effects(source, Path(path))
+        for source in ("use std::process::id;", "use std::{process::id};",
+                       "use std::process as process;", "use std::process::*;",
+                       "let f = std::process::id;", "std::process::id(1);",
+                       "std::process::exit(0);", "std::process::abort();",
+                       "std::process::Command::new(command);", "std::env::var(key);",
+                       "std::thread::spawn(worker);",
+                       "std::process::id(); std::process::exit(0);"):
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "effect"):
+                boundary.check_rust_effects(source, Path("src/storage.rs"))
+
     def test_network_root_alias_and_environment_expansion_stay_forbidden(self):
         for path in (Path("src/storage.rs"), Path("tests/storage_crash.rs"), Path("src/feed.rs")):
             for source in ("use std::net::TcpStream;", "use std::{net::TcpStream};",
@@ -499,15 +522,16 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
 
     def test_server_auth_ffi_addition_keeps_the_existing_effect_barrier(self):
         ffi, approval = self.ffi_fixture()
-        path = ffi / "src/server_auth.rs"
-        path.write_text("use nexus_core::server::auth::AuthFlow; pub fn decode() {}")
-        boundary.check_ffi_sources(ffi, approval)
-        for source in ("unsafe fn decode() {}", "use std::fs;", "use std::net;",
-                       "use std::process;", "use std::env;", "use rusqlite::Connection;"):
-            path.write_text(source)
-            with self.subTest(source=source), self.assertRaises(ValueError):
-                boundary.check_ffi_sources(ffi, approval)
-        path.unlink()
+        for name in ("src/server_auth.rs", "src/server_durable_auth.rs"):
+            path = ffi / name
+            path.write_text("use nexus_core::server::auth::AuthFlow; pub fn decode() {}")
+            boundary.check_ffi_sources(ffi, approval)
+            for source in ("unsafe fn decode() {}", "use std::fs;", "use std::net;",
+                           "use std::process;", "use std::env;", "use rusqlite::Connection;"):
+                path.write_text(source)
+                with self.subTest(path=name, source=source), self.assertRaises(ValueError):
+                    boundary.check_ffi_sources(ffi, approval)
+            path.unlink()
         (ffi / "src/server_network.rs").write_text("pub fn decode() {}")
         with self.assertRaisesRegex(ValueError, "Unreviewed FFI source module"):
             boundary.check_ffi_sources(ffi, approval)
@@ -1843,6 +1867,109 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         with self.assertRaisesRegex(ValueError, "Unreviewed P14 native changes"):
             native.compare(before, after, records, self.root, self.root)
 
+
+    def test_phase16_approval_rejects_scope_expansion_dependencies_and_deletions(self):
+        approved = self.real_phase16_approval()
+        changes = [("previousApprovalSHA256", "0" * 64), ("dependencyApprovalSHA256", "0" * 64),
+                   ("parentCommit", None), ("parentTree", "0" * 40),
+                   ("runtimeAuthority", "rust-authoritative"), ("serverActivation", True),
+                   ("ffiSourceModules", ["src/everything.rs"]), ("nativeReviewedFiles", {}),
+                   ("reviewedFiles", {}), ("scope", ""), ("extra", True)]
+        for key, value in changes:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                boundary.validate_phase16_approval({**approved, key: value})
+        for change in ("neighbour", "delete", "wildcard", "symlink", "wrong_mode"):
+            altered = copy.deepcopy(approved)
+            if change == "neighbour":
+                altered["nativeReviewedFiles"]["submodules/TelegramUI/Sources/UnreviewedNeighbor.swift"] = {"origin": None, "approved": [None]}
+            elif change == "delete":
+                altered["nativeReviewedFiles"]["submodules/CallListUI/Sources/CallListControllerNode.swift"]["approved"][-1] = None
+            elif change == "wildcard":
+                altered["reviewedFiles"]["telegram-integration/**"] = {"origin": None, "approved": [None]}
+            else:
+                record = altered["nativeReviewedFiles"]["submodules/CallListUI/Sources/CallListControllerNode.swift"]
+                record["approved"][-1] = {"mode": "120000" if change == "symlink" else "160000", "sha256": "0" * 64}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                boundary.validate_phase16_approval(altered)
+
+    def test_phase16_overlay_freezes_p13_even_when_previous_state_was_reviewed(self):
+        name = "app/source.swift"
+        path = self.root / name
+        first = path.read_bytes()
+        first_state = boundary.working_state(path)
+        p13_bytes = b"let exported = true\n"
+        p13_state = {"mode": "100644", "sha256": hashlib.sha256(p13_bytes).hexdigest()}
+        p14_bytes = b"let journaled = true\n"
+        p14_state = {"mode": "100644", "sha256": hashlib.sha256(p14_bytes).hexdigest()}
+        self.phase15.update(parentCommit=self.checkpoint, parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": first_state, "approved": [first_state, p13_state]}})
+        path.write_bytes(p13_bytes)
+        self.git("add", name)
+        self.git("commit", "-qm", "P15 export fixture")
+        self.phase16.update(parentCommit=self.git("rev-parse", "HEAD").strip(),
+                           parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                           reviewedFiles={name: {"origin": p13_state, "approved": [p13_state, p14_state]}})
+        self.check()
+        path.write_bytes(p14_bytes)
+        self.check()
+        self.git("add", name)
+        self.check()
+        self.git("commit", "-qm", "P16 journal fixture")
+        self.check()
+        path.write_bytes(first)
+        with self.assertRaisesRegex(ValueError, "Unreviewed P16 path state"):
+            self.check()
+        path.write_bytes(p14_bytes)
+        self.phase16["reviewedFiles"][name]["origin"] = p14_state
+        with self.assertRaisesRegex(ValueError, "P16 origin differs"):
+            self.check()
+        self.phase16["reviewedFiles"][name]["origin"] = p13_state
+        (self.root / "LICENSE").write_text("unapproved deletion of attribution")
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_phase16_native_replay_rejects_unreviewed_bytes_and_neighbours(self):
+        import check_native_phase16 as native
+        before = boundary.tree(self.root, "HEAD")
+        path = self.root / "app/source.swift"
+        origin = boundary.working_state(path)
+        path.write_text("let nativeJournal = true\n")
+        approved = boundary.working_state(path)
+        self.git("add", "app/source.swift")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        records = {"app/source.swift": {"origin": origin, "approved": [origin, approved]}}
+        self.assertEqual(native.compare(before, after, records, self.root, self.root), ["app/source.swift"])
+        records["app/source.swift"]["approved"] = [origin]
+        with self.assertRaisesRegex(ValueError, "Unreviewed native P16 content"):
+            native.compare(before, after, records, self.root, self.root)
+        records["app/source.swift"]["approved"] = [origin, approved]
+        with self.assertRaisesRegex(ValueError, "Unreviewed native P16 content"):
+            native.compare(before, before, records, self.root, self.root)
+        (self.root / "LICENSE").write_text("unexpected neighbour\n")
+        self.git("add", "LICENSE")
+        after = boundary.tree(self.root, self.git("write-tree").strip())
+        with self.assertRaisesRegex(ValueError, "Unreviewed P16 native changes"):
+            native.compare(before, after, records, self.root, self.root)
+
+    def test_phase16_rejects_bad_staged_bytes_even_with_exact_working_copy(self):
+        name = "app/source.swift"
+        path = self.root / name
+        original = boundary.working_state(path)
+        body = b"let protocolInjected = true\n"
+        final = {"mode": "100644", "sha256": hashlib.sha256(body).hexdigest()}
+        self.phase16.update(parentCommit=self.checkpoint,
+                            parentTree=self.git("rev-parse", "HEAD^{tree}").strip(),
+                            reviewedFiles={name: {"origin": original, "approved": [original, final]}})
+        path.write_bytes(b"unreviewed staged bytes\n")
+        self.git("add", name)
+        path.write_bytes(body)
+        with self.assertRaisesRegex(ValueError, "Unreviewed P16 path state"):
+            self.check()
+        self.git("add", name)
+        self.check()
+        path.unlink()
+        with self.assertRaisesRegex(ValueError, "Unreviewed P16 path state"):
+            self.check()
 
     def test_phase15_approval_rejects_scope_expansion_dependencies_and_deletions(self):
         approved = self.real_phase15_approval()

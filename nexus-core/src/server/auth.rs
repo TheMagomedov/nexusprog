@@ -214,6 +214,9 @@ enum FlowState {
         email: String,
         credential: Secret,
         expected_id: Option<AccountId>,
+        // Present only when restored from a record with a trusted same-boot
+        // deadline. Preserve the evidence across owner claims and retries.
+        expiry: Option<super::pending_flow::PendingDeadline>,
     },
     CurrentUser {
         email: String,
@@ -240,6 +243,170 @@ pub struct AuthFlow {
     cooldowns: [Option<RateLimit>; 5],
     pending_login_write: Option<VaultWrite>,
     profile_capture: Option<BoundProfileCapture>,
+}
+
+// Internal persistence hooks for the owning durable authority. They do not
+// decode server responses or publish credentials.
+impl AuthFlow {
+    pub(crate) fn durable_owner(&self) -> [u8; 32] {
+        self.owner
+    }
+    pub(crate) fn durable_pending(&self) -> Option<RequestTicket> {
+        self.pending
+    }
+    pub(crate) fn durable_limits(
+        &self,
+        clock: super::pending_flow::TrustedBootClock,
+    ) -> super::pending_flow::PendingLimits {
+        use super::pending_flow::{PendingDeadline, PendingLimits, PendingRetryGate};
+        let gate = |index: usize| match self.cooldowns[index] {
+            None => PendingRetryGate::Open,
+            Some(RateLimit { retry_at_ms: None }) => PendingRetryGate::Hold,
+            Some(RateLimit {
+                retry_at_ms: Some(deadline),
+            }) if deadline <= clock.now_ms => PendingRetryGate::Open,
+            Some(RateLimit {
+                retry_at_ms: Some(deadline),
+            }) => PendingRetryGate::Deadline {
+                evidence: PendingDeadline {
+                    boot_id: clock.boot_id,
+                    observed_ms: clock.now_ms,
+                    deadline_ms: deadline,
+                },
+            },
+        };
+        PendingLimits {
+            send_code: gate(0),
+            verify_code: gate(1),
+            set_profile: gate(2),
+            current_user: gate(3),
+            refresh: gate(4),
+        }
+    }
+    pub(crate) fn durable_content(
+        &self,
+        clock: super::pending_flow::TrustedBootClock,
+    ) -> Result<super::pending_flow::PendingContent, AuthError> {
+        use super::pending_flow::{PendingContent as C, PendingDeadline, PendingRecoveryReason};
+        Ok(match &self.state {
+            FlowState::SendingCode { email, mode } => C::FreshChallenge {
+                email: email.clone(),
+                mode: *mode,
+            },
+            FlowState::Code {
+                email,
+                mode,
+                expires_at_ms,
+            } => C::Challenge {
+                email: email.clone(),
+                mode: *mode,
+                expiry: expires_at_ms.map(|deadline_ms| PendingDeadline {
+                    boot_id: clock.boot_id,
+                    observed_ms: clock.now_ms.min(deadline_ms),
+                    deadline_ms,
+                }),
+            },
+            FlowState::Profile {
+                email,
+                credential,
+                expected_id,
+                expiry,
+            } => C::Enrollment {
+                email: email.clone(),
+                credential: credential.clone(),
+                expected_id: expected_id.clone(),
+                expiry: *expiry,
+            },
+            FlowState::CurrentUser {
+                email,
+                mode,
+                tokens,
+                expected_id,
+                refresh_attempted,
+            } => C::AcceptedTokens {
+                email: email.clone(),
+                mode: *mode,
+                tokens: tokens.clone(),
+                expected_id: expected_id.clone(),
+                refresh_attempted: *refresh_attempted,
+            },
+            FlowState::NeedsNewCode { email, mode } => C::NeedsFreshCode {
+                email: email.clone(),
+                mode: *mode,
+                reason: PendingRecoveryReason::ExplicitFreshCode,
+            },
+            _ => return Err(AuthError::InvalidTransition),
+        })
+    }
+    pub(crate) fn restore_durable(
+        generation: u64,
+        nonce: [u8; 16],
+        content: super::pending_flow::PendingContent,
+        limits: super::pending_flow::PendingLimits,
+        clock: super::pending_flow::TrustedBootClock,
+    ) -> Result<Self, AuthError> {
+        use super::pending_flow::{PendingContent as C, RetryStatus};
+        let mut result = Self::new(generation, nonce);
+        result.clock.now = clock.now_ms;
+        result.state = match content {
+            C::FreshChallenge { email, mode } | C::NeedsFreshCode { email, mode, .. } => {
+                FlowState::NeedsNewCode { email, mode }
+            }
+            C::Challenge {
+                email,
+                mode,
+                expiry,
+            } => FlowState::Code {
+                email,
+                mode,
+                expires_at_ms: expiry.map(|v| v.deadline_ms),
+            },
+            C::Enrollment {
+                email,
+                credential,
+                expected_id,
+                expiry,
+            } => FlowState::Profile {
+                email,
+                credential,
+                expected_id,
+                expiry,
+            },
+            C::AcceptedTokens {
+                email,
+                mode,
+                tokens,
+                expected_id,
+                refresh_attempted,
+            } => FlowState::CurrentUser {
+                email,
+                mode,
+                tokens,
+                expected_id,
+                refresh_attempted,
+            },
+            _ => return Err(AuthError::InvalidTransition),
+        };
+        for (index, gate) in [
+            limits.send_code,
+            limits.verify_code,
+            limits.set_profile,
+            limits.current_user,
+            limits.refresh,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            result.cooldowns[index] = match gate.classify(Some(clock)) {
+                RetryStatus::Open => None,
+                RetryStatus::Hold => Some(RateLimit { retry_at_ms: None }),
+                RetryStatus::Wait(delay) => Some(RateLimit {
+                    retry_at_ms: clock.now_ms.checked_add(delay),
+                }),
+            };
+        }
+        Ok(result)
+    }
 }
 
 impl fmt::Debug for AuthFlow {
@@ -447,9 +614,15 @@ impl AuthFlow {
         {
             return Err(AuthError::InvalidInput);
         }
-        let FlowState::Profile { credential, .. } = &self.state else {
+        let FlowState::Profile {
+            credential, expiry, ..
+        } = &self.state
+        else {
             return Err(AuthError::InvalidTransition);
         };
+        if expiry.is_some_and(|expiry| now_ms >= expiry.deadline_ms) {
+            return Err(AuthError::ChallengeExpired);
+        }
         let credential = credential.clone();
         let body = json!({"temp_token": credential.expose(), "username": username,
             "display_name": display_name, "avatar_url": avatar_url,
@@ -816,6 +989,7 @@ impl AuthFlow {
                             email,
                             credential,
                             expected_id,
+                            expiry: None,
                         };
                         Ok(AuthEffect::AwaitingProfile)
                     }

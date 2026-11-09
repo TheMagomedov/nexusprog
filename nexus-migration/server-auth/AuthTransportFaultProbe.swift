@@ -15,7 +15,10 @@ private func check(_ condition: @autoclosure () -> Bool) throws {
 @main private struct AuthTransportFaultProbe {
     static func main() async {
         do {
-            for fault: UInt32 in 1...6 { try await verify(fault) }
+            for fault: UInt32 in 1...6 {
+                try await verify(fault, durable: false)
+                try await verify(fault, durable: true)
+            }
             let closes = closeCount()
             try await discardOpenedActor()
             for _ in 0..<5_000 where closeCount() == closes {
@@ -29,8 +32,10 @@ private func check(_ condition: @autoclosure () -> Bool) throws {
         }
     }
 
-    static func verify(_ fault: UInt32) async throws {
-        let opening = try await NexusServerAuth.openFlow(generation: 1)
+    static func verify(_ fault: UInt32, durable: Bool) async throws {
+        let opening = try await (durable ? NexusServerAuth.openDurableFlow(flowID: Data(repeating: 1, count: 16), generation: 1,
+                                                                          bootID: Data(repeating: 2, count: 16), nowMS: 0) :
+                                           NexusServerAuth.openFlow(generation: 1))
         guard let bridge = opening.bridge else { throw Failure.invariant }
         let calls = callCount()
         do {
@@ -52,7 +57,7 @@ private func check(_ condition: @autoclosure () -> Bool) throws {
         try check(releaseCount() == releases + (fault == 1 ? 0 : 1))
         let state = try await bridge.call(action: Data("{\"action\":\"read\"}".utf8))
         try check(state.state?.stage == "idle")
-        for action in ["send_code", "invalidate"] {
+        for action in durable ? ["send_code", "request_cancel", "pending_readback_committed", "retry_pending_write"] : ["send_code", "invalidate"] {
             do {
                 _ = try await bridge.call(action: Data("{\"action\":\"\(action)\"}".utf8))
                 throw Failure.invariant

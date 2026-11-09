@@ -3,7 +3,6 @@
 use super::messaging_drafts as drafts;
 use crate::messaging::draft::{DraftContext, DraftError, DraftScope, DraftState};
 use crate::messaging::history::{HistoryError, MessageRecord, MessageScope, OutboxRecord};
-use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -100,7 +99,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct MessagingRepository {
     connection: Connection,
     _database: File,
-    _lock: File,
+    _lock: super::OwnershipLock,
     path: PathBuf,
     lock_path: PathBuf,
     context: DraftContext,
@@ -123,15 +122,15 @@ impl MessagingRepository {
         reject_special(&lock_path)?;
         let lock = drafts::private_file(&lock_path)?;
         super::verify_file_identity(&lock_path, &lock)?;
-        match lock.try_lock_exclusive() {
-            Ok(()) => {}
+        let lock = match super::OwnershipLock::acquire(lock) {
+            Ok(lock) => lock,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(super::Error::Busy.into());
             }
             Err(e) => return Err(e.into()),
-        }
+        };
         super::verify_file_identity(&canonical, &file)?;
-        super::verify_file_identity(&lock_path, &lock)?;
+        super::verify_file_identity(&lock_path, lock.file())?;
         super::preflight_sidecars_for(&canonical, &file, APPLICATION_ID, SCHEMA_VERSION)?;
         let mut connection = Connection::open_with_flags(
             &canonical,
@@ -210,7 +209,7 @@ impl MessagingRepository {
     }
     fn verify_identity(&self) -> Result<()> {
         super::verify_file_identity(&self.path, &self._database)?;
-        super::verify_file_identity(&self.lock_path, &self._lock)?;
+        super::verify_file_identity(&self.lock_path, self._lock.file())?;
         Ok(())
     }
     fn finish<T>(&mut self, result: Result<T>) -> Result<T> {

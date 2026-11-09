@@ -191,11 +191,42 @@ const SELECT_MESSAGE: &str = "SELECT m.account, m.conversation, m.client_id, m.c
     o.state, o.attempt, o.revision, o.server_id
     FROM messages m JOIN outbox o USING (account, client_id)";
 
+/// Owns a cooperative lock, rather than merely one descriptor referring to it.
+/// Close alone can leave flock alive in an unrelated fork/exec child. Explicit
+/// unlock ends the origin process's ownership even while such an FD survives.
+/// An inherited Rust repository is not a supported child-process handle: a child
+/// must exec or reopen independently. Its destructor must not unlock the parent.
+struct OwnershipLock {
+    file: File,
+    origin_process: u32,
+}
+impl OwnershipLock {
+    fn acquire(file: File) -> std::io::Result<Self> {
+        file.try_lock_exclusive()?;
+        Ok(Self {
+            file,
+            origin_process: std::process::id(),
+        })
+    }
+    fn file(&self) -> &File {
+        &self.file
+    }
+}
+impl Drop for OwnershipLock {
+    fn drop(&mut self) {
+        if self.origin_process == std::process::id() {
+            // A failed unlock remains conservative: File still closes, and a
+            // surviving duplicate may keep the lock busy until it closes too.
+            let _ = FileExt::unlock(&self.file);
+        }
+    }
+}
+
 pub struct SqliteStore {
     // Drop SQLite and its pinned DB descriptor before releasing ownership.
     connection: Connection,
     _database: File,
-    _lock: File,
+    _lock: OwnershipLock,
     instance: Arc<()>,
 }
 
@@ -259,15 +290,15 @@ impl SqliteStore {
                 return Err(Error::InvalidPath);
             }
         }
-        match lock.try_lock_exclusive() {
-            Ok(()) => {}
+        let lock = match OwnershipLock::acquire(lock) {
+            Ok(lock) => lock,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(Error::Busy);
             }
             Err(error) => return Err(Error::Io(error)),
-        }
+        };
         verify_file_identity(&canonical, &file)?;
-        verify_file_identity(&lock_path, &lock)?;
+        verify_file_identity(&lock_path, lock.file())?;
         preflight_sidecars(&canonical, &file)?;
         // Ancestor aliases share both the ownership file and SQLite journals.
         let mut connection = Connection::open_with_flags(
@@ -970,4 +1001,108 @@ fn validate(connection: &Connection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let path = PathBuf::from("/tmp").join(format!(
+                "nexus-owner-lifetime-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn database(&self) -> PathBuf {
+            self.0.join("synthetic.sqlite")
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn dropped_store_unlocks_while_duplicate_descriptor_survives() {
+        let fixture = Fixture::new();
+        let path = fixture.database();
+        let mut store = SqliteStore::open(&path).unwrap();
+        let account = AccountId::new("synthetic").unwrap();
+        let id = ClientMessageId::new("cancelled").unwrap();
+        store
+            .enqueue(
+                account.clone(),
+                ConversationId::new("chat").unwrap(),
+                id.clone(),
+                TextContent::new("retained payload").unwrap(),
+            )
+            .unwrap();
+        store.cancel(&account, &id).unwrap();
+        // dup and fork inherit the same underlying open-file description.
+        // Keeping this descriptor alive reproduces the close-only failure
+        // deterministically without unsafe code or subprocess timing.
+        let retained = store._lock.file().try_clone().unwrap();
+        for _ in 0..2 {
+            // A rejected acquisition must not run an unlock destructor and
+            // release the still-live owner.
+            assert!(matches!(SqliteStore::open(&path), Err(Error::Busy)));
+        }
+        drop(store);
+        let reopened = SqliteStore::open(&path).unwrap();
+        assert!(retained.metadata().unwrap().is_file());
+        assert_eq!(
+            reopened.get(&account, &id).unwrap().unwrap().state,
+            State::Cancelled
+        );
+        assert_eq!(
+            reopened
+                .get(&account, &id)
+                .unwrap()
+                .unwrap()
+                .content
+                .as_str(),
+            "retained payload"
+        );
+        drop(retained);
+        // Closing the old duplicate cannot unlock the new independent owner.
+        assert!(matches!(SqliteStore::open(&path), Err(Error::Busy)));
+    }
+
+    #[test]
+    fn constructor_error_unlocks_while_duplicate_descriptor_survives() {
+        fn fail_after_sqlite_open(path: &Path, retained: &mut Option<File>) -> Result<()> {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(sibling(path, ".nexus-owner.lock"))?;
+            let owner = OwnershipLock::acquire(file)?;
+            *retained = Some(owner.file().try_clone()?);
+            // Same lifetime order as repository constructors: SQLite is opened
+            // after the guard, then a fallible validation step unwinds both.
+            let connection = Connection::open(path)?;
+            connection.execute_batch("SELECT * FROM synthetic_missing_table")?;
+            Ok(())
+        }
+        let fixture = Fixture::new();
+        let path = fixture.database();
+        let mut retained = None;
+        assert!(matches!(
+            fail_after_sqlite_open(&path, &mut retained),
+            Err(Error::Sqlite(_))
+        ));
+        assert!(retained.as_ref().unwrap().metadata().unwrap().is_file());
+        let reopened = SqliteStore::open(&path).unwrap();
+        assert!(matches!(SqliteStore::open(&path), Err(Error::Busy)));
+        drop(reopened);
+        drop(SqliteStore::open(&path).unwrap());
+    }
 }

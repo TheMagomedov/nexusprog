@@ -73,7 +73,7 @@ pub(super) struct Ticket {
 }
 
 impl Ticket {
-    fn decode(self) -> Result<RequestTicket, AuthError> {
+    pub(super) fn decode(self) -> Result<RequestTicket, AuthError> {
         let kind = match self.kind.as_str() {
             "send_code" => RequestKind::SendCode,
             "verify_code" => RequestKind::VerifyCode,
@@ -432,7 +432,7 @@ fn state(flow: &AuthFlow) -> Value {
     json!({"stage":stage,"account_id":flow.account_id().map(|id|id.as_str()),"recovery":recovery})
 }
 
-fn ticket(value: RequestTicket) -> Value {
+pub(super) fn ticket(value: RequestTicket) -> Value {
     let kind = match value.kind {
         RequestKind::SendCode => "send_code",
         RequestKind::VerifyCode => "verify_code",
@@ -447,7 +447,7 @@ fn ticket(value: RequestTicket) -> Value {
     json!({"owner":value.owner,"generation":value.generation,"sequence":value.sequence,"kind":kind})
 }
 
-fn request(value: AuthRequest) -> Value {
+pub(super) fn request(value: AuthRequest) -> Value {
     json!({"kind":"request","ticket":ticket(value.ticket),
         "method":match value.method { HttpMethod::Get => "GET", HttpMethod::Post => "POST" },
         "path":value.path,"bearer":value.bearer().map(|secret|secret.expose()),"body":value.body()})
@@ -487,7 +487,7 @@ fn profile_snapshot(value: &ProfileSnapshot) -> Value {
     })
 }
 
-fn profile_capture(value: &BoundProfileCapture) -> Value {
+pub(super) fn profile_capture(value: &BoundProfileCapture) -> Value {
     let (availability, profile, issue) = match value.result() {
         ProfileCapture::Available(snapshot) => {
             ("available", profile_snapshot(snapshot), Value::Null)
@@ -540,7 +540,7 @@ fn effect(value: AuthEffect) -> Value {
     }
 }
 
-fn failure(value: AuthError) -> Value {
+pub(super) fn failure(value: AuthError) -> Value {
     let code = match value {
         AuthError::InvalidInput => "invalid_input",
         AuthError::InvalidTransition => "invalid_transition",

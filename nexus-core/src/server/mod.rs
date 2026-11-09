@@ -7,6 +7,8 @@
 //! branches only. Live fixture and client integration work is still required.
 
 pub mod auth;
+pub mod durable_flow;
+pub mod pending_flow;
 pub mod profile;
 
 pub const CONTRACT_ID: &str = "nexus-native-backend-delta/1";

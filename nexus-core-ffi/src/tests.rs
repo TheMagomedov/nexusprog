@@ -40,6 +40,361 @@ fn invoke_draft(session: u64, scope: Value, command: Value) -> Value {
 
 const AUTH_FIXTURE_ACCOUNT: &str = "7ffb69b0-5f36-4a13-b71f-3ab1247890ef";
 
+fn durable_open(nonce: u8) -> u64 {
+    let result = invoke(
+        json!({"op":"server_auth_durable_open","flow_id":vec![80;16],
+        "nonce":vec![nonce;16],"generation":7,"boot_id":vec![9;16],"now_ms":0}),
+    );
+    assert_eq!(result["ok"], true);
+    assert_eq!(result["result"]["failure"], Value::Null);
+    result["result"]["session"].as_u64().unwrap()
+}
+fn durable_call(session: u64, action: Value) -> Value {
+    let result = invoke(json!({"op":"server_auth_durable_call","session":session,"action":action}));
+    assert_eq!(result["ok"], true);
+    result["result"].clone()
+}
+fn durable_ack(session: u64, write: &Value) -> Value {
+    durable_call(
+        session,
+        json!({"action":"pending_readback_committed","writer":write["writer"],
+        "write_id":write["write_id"],"committed_bytes":write["bytes"]}),
+    )
+}
+fn durable_close(session: u64) {
+    assert_eq!(
+        invoke(json!({"op":"server_auth_durable_close","session":session}))["ok"],
+        true
+    );
+}
+fn durable_ready_code(nonce: u8) -> u64 {
+    let session = durable_open(nonce);
+    let sent = durable_call(
+        session,
+        json!({"action":"send_code","email":"fixture@example.invalid","mode":"sign_in","now_ms":1}),
+    );
+    assert_eq!(sent["effect"]["kind"], "persist_pending");
+    let request = durable_ack(session, &sent["effect"]["write"]);
+    let reply = durable_call(
+        session,
+        auth_response(request["effect"]["ticket"].clone(), 2, json!({"ttl":300})),
+    );
+    assert_eq!(
+        durable_ack(session, &reply["effect"]["write"])["effect"]["kind"],
+        "awaiting_code"
+    );
+    session
+}
+fn durable_accepted_tokens(nonce: u8) -> (u64, Value) {
+    let session = durable_ready_code(nonce);
+    let verified = durable_call(
+        session,
+        json!({"action":"verify_code","code":"001234","now_ms":3}),
+    );
+    let request = durable_ack(session, &verified["effect"]["write"]);
+    let body: Vec<u8> = serde_json::from_value(request["effect"]["body"].clone()).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["code"],
+        "001234"
+    );
+    let accepted = durable_call(
+        session,
+        auth_response(
+            request["effect"]["ticket"].clone(),
+            4,
+            json!({"is_new":false,"access_token":"pending-access-fixture","refresh_token":"pending-refresh-fixture"}),
+        ),
+    );
+    (session, accepted["effect"]["write"].clone())
+}
+fn durable_restore(write: &Value, nonce: u8) -> Value {
+    invoke(json!({"op":"server_auth_durable_restore","flow_id":write["flow_id"],"expected_revision":write["revision"],
+        "vault_bytes":write["bytes"],"nonce":vec![nonce;16],"generation":8,"boot_id":vec![9;16],"now_ms":5}))["result"].clone()
+}
+
+#[test]
+fn durable_auth_abi_requires_real_readback_and_separate_adoption_without_commit_bypass() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (session, accepted) = durable_accepted_tokens(31);
+    assert_eq!(accepted["server"], nexus_core::server::REST_BASE_URL);
+    assert_eq!(accepted["contract"], nexus_core::server::CONTRACT_ID);
+    assert_eq!(accepted["namespace"], "chat.nexus.pending-auth.v1");
+    assert_eq!(accepted["terminal_cancelled"], false);
+    assert_eq!(
+        durable_call(session, json!({"action":"retry_current_user","now_ms":5}))["failure"]["code"],
+        "busy"
+    );
+    let read = durable_ack(session, &accepted);
+    assert_eq!(read["effect"]["kind"], "request");
+    assert_eq!(read["effect"]["path"], "/users/me");
+    assert_eq!(
+        durable_ack(session, &accepted)["failure"]["code"],
+        "already_consumed"
+    );
+    let identity = durable_call(
+        session,
+        auth_response(
+            read["effect"]["ticket"].clone(),
+            6,
+            json!({"id":AUTH_FIXTURE_ACCOUNT,"display_name":"Fixture Name","email":null}),
+        ),
+    );
+    assert_eq!(identity["effect"]["kind"], "persist_pending");
+    let adoption = durable_ack(session, &identity["effect"]["write"]);
+    assert_eq!(adoption["state"]["stage"], "adoption_required");
+    assert_eq!(adoption["effect"]["account_id"], AUTH_FIXTURE_ACCOUNT);
+    assert!(!adoption.to_string().contains("pending-access-fixture"));
+    assert!(!adoption.to_string().contains("pending-refresh-fixture"));
+    let profile = durable_call(
+        session,
+        json!({"action":"profile_capture","credentials_ticket":adoption["effect"]["credentials_ticket"]}),
+    );
+    assert_eq!(profile["effect"]["availability"], "available");
+    assert_eq!(profile["effect"]["profile"]["email"]["presence"], "null");
+    assert_eq!(
+        profile["effect"]["profile"]["username"]["presence"],
+        "missing"
+    );
+    let bypass = invoke(json!({"op":"server_auth_durable_call","session":session,
+        "action":{"action":"credentials_committed","ticket":adoption["effect"]["credentials_ticket"],"revision":1,"committed_bytes":[]}}));
+    assert_eq!(bypass["error"]["code"], "invalid_request");
+    assert_eq!(
+        durable_call(
+            session,
+            json!({"action":"send_code","email":"other@example.invalid","mode":"sign_in","now_ms":7})
+        )["failure"]["code"],
+        "adoption_required"
+    );
+    durable_close(session);
+}
+
+#[test]
+fn durable_auth_abi_exact_write_identity_unknown_latch_and_cross_handle_isolation() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let a = durable_open(32);
+    let b = durable_open(33);
+    let action =
+        json!({"action":"send_code","email":"fixture@example.invalid","mode":"sign_in","now_ms":1});
+    let aw = durable_call(a, action.clone())["effect"]["write"].clone();
+    let bw = durable_call(b, action)["effect"]["write"].clone();
+    assert_ne!(aw["write_id"], bw["write_id"]);
+    assert_eq!(durable_ack(a, &bw)["failure"]["code"], "stale_receipt");
+    let forged = json!({"action":"pending_readback_committed","writer":aw["writer"],"write_id":aw["write_id"],"committed_bytes":bw["bytes"]});
+    assert_eq!(
+        durable_call(a, forged)["failure"]["code"],
+        "pending_binding_mismatch"
+    );
+    for outcome in ["outcome_unknown", "definitely_not_written"] {
+        durable_call(
+            a,
+            json!({"action":"pending_write_failed","writer":aw["writer"],"write_id":aw["write_id"],"outcome":outcome}),
+        );
+    }
+    let retry = durable_call(a, json!({"action":"retry_pending_write"}));
+    assert_eq!(retry["state"]["pending_write_failure"], "outcome_unknown");
+    assert_eq!(retry["effect"]["write"], aw);
+    assert_eq!(durable_ack(a, &aw)["effect"]["kind"], "request");
+    let legacy =
+        invoke(json!({"op":"server_auth_flow_call","session":a,"action":{"action":"read"}}));
+    assert_eq!(legacy["error"]["code"], "session_closed");
+    assert_eq!(
+        invoke(json!({"op":"server_auth_flow_close","session":a}))["error"]["code"],
+        "session_closed"
+    );
+    assert_eq!(
+        durable_call(a, json!({"action":"read"}))["state"]["stage"],
+        "request_in_flight"
+    );
+    durable_close(a);
+    durable_close(b);
+}
+
+#[test]
+fn durable_auth_abi_safe_restore_claim_and_marker_recovery_never_replay_otp() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (session, accepted) = durable_accepted_tokens(34);
+    let restored = durable_restore(&accepted, 35);
+    let restored_session = restored["session"].as_u64().unwrap();
+    assert_eq!(restored["effect"]["kind"], "persist_pending");
+    let claim = &restored["effect"]["write"];
+    assert_eq!(claim["expected_revision"], accepted["revision"]);
+    assert_ne!(claim["writer"]["owner"], accepted["writer"]["owner"]);
+    assert_eq!(
+        durable_ack(restored_session, claim)["effect"]["resume"]["stage"],
+        "read_identity"
+    );
+    let get = durable_call(
+        restored_session,
+        json!({"action":"retry_current_user","now_ms":6}),
+    );
+    assert_eq!(
+        durable_ack(restored_session, &get["effect"]["write"])["effect"]["bearer"],
+        "pending-access-fixture"
+    );
+    durable_close(session);
+    durable_close(restored_session);
+
+    let session = durable_ready_code(36);
+    let marker = durable_call(
+        session,
+        json!({"action":"verify_code","code":"001234","now_ms":3}),
+    )["effect"]["write"]
+        .clone();
+    let bytes: Vec<u8> = serde_json::from_value(marker["bytes"].clone()).unwrap();
+    assert!(!String::from_utf8(bytes).unwrap().contains("001234"));
+    let recovery = durable_restore(&marker, 37);
+    let recovered_session = recovery["session"].as_u64().unwrap();
+    assert_eq!(recovery["effect"]["kind"], "recovery_only");
+    assert_eq!(recovery["effect"]["reason"], "unknown_verification");
+    assert_eq!(
+        durable_call(
+            recovered_session,
+            json!({"action":"verify_code","code":"001234","now_ms":6})
+        )["failure"]["code"],
+        "recovery_only"
+    );
+    assert_eq!(
+        durable_call(recovered_session, json!({"action":"pending_write"}))["effect"],
+        Value::Null
+    );
+    durable_close(session);
+    durable_close(recovered_session);
+}
+
+#[test]
+fn durable_auth_abi_cancellation_settles_old_write_and_never_releases_held_http() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let session = durable_open(38);
+    let marker = durable_call(
+        session,
+        json!({"action":"send_code","email":"fixture@example.invalid","mode":"sign_in","now_ms":1}),
+    )["effect"]["write"]
+        .clone();
+    let cancel = durable_call(session, json!({"action":"request_cancel","now_ms":2}));
+    assert_eq!(cancel["effect"]["kind"], "settlement_required");
+    assert_eq!(cancel["effect"]["write"], marker);
+    let tombstone = durable_ack(session, &marker);
+    assert_eq!(tombstone["effect"]["kind"], "persist_pending");
+    assert_eq!(tombstone["effect"]["write"]["terminal_cancelled"], true);
+    assert_eq!(
+        tombstone["effect"]["write"]["expected_revision"],
+        marker["revision"]
+    );
+    assert_eq!(
+        durable_ack(session, &tombstone["effect"]["write"])["effect"]["kind"],
+        "cancelled"
+    );
+    assert_eq!(
+        durable_call(
+            session,
+            json!({"action":"send_code","email":"fixture@example.invalid","mode":"sign_in","now_ms":3})
+        )["failure"]["code"],
+        "cancelled"
+    );
+    let restore = durable_restore(&tombstone["effect"]["write"], 39);
+    assert_eq!(restore["effect"]["kind"], "cancelled");
+    durable_close(restore["session"].as_u64().unwrap());
+    durable_close(session);
+    let empty = durable_open(40);
+    let tombstone =
+        durable_call(empty, json!({"action":"request_cancel","now_ms":1}))["effect"]["write"]
+            .clone();
+    assert_eq!(tombstone["expected_revision"], 0);
+    assert_eq!(tombstone["revision"], 1);
+    assert_eq!(tombstone["terminal_cancelled"], true);
+    assert_eq!(
+        durable_ack(empty, &tombstone)["effect"]["kind"],
+        "cancelled"
+    );
+    durable_close(empty);
+}
+
+#[test]
+fn durable_auth_abi_strict_shapes_and_bound_restore_fail_without_consuming_state() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (session, accepted) = durable_accepted_tokens(41);
+    for action in [
+        json!({"action":"verify_code","code":1234,"now_ms":5}),
+        json!({"action":"pending_readback_committed","writer":accepted["writer"],"write_id":accepted["write_id"]}),
+        json!({"action":"read","extra":"credential-must-not-echo"}),
+    ] {
+        let rejected =
+            invoke(json!({"op":"server_auth_durable_call","session":session,"action":action}));
+        assert_eq!(rejected["error"]["code"], "invalid_request");
+        assert!(!rejected.to_string().contains("credential-must-not-echo"));
+    }
+    assert_eq!(
+        durable_call(session, json!({"action":"pending_write"}))["effect"]["write"],
+        accepted
+    );
+    let mut wrong = accepted.clone();
+    wrong["flow_id"] = json!(vec![81; 16]);
+    assert_eq!(
+        durable_restore(&wrong, 42)["failure"]["code"],
+        "pending_binding_mismatch"
+    );
+    wrong = accepted.clone();
+    wrong["revision"] = json!(999);
+    assert_eq!(
+        durable_restore(&wrong, 42)["failure"]["code"],
+        "pending_revision_mismatch"
+    );
+    wrong = accepted.clone();
+    wrong["bytes"] = json!([255]);
+    assert_eq!(
+        durable_restore(&wrong, 42)["failure"]["code"],
+        "pending_corrupt"
+    );
+    wrong["bytes"] = json!(vec![0; 128 * 1024 + 1]);
+    assert_eq!(
+        durable_restore(&wrong, 42)["failure"]["code"],
+        "pending_too_large"
+    );
+    assert_eq!(durable_ack(session, &accepted)["effect"]["kind"], "request");
+    durable_close(session);
+}
+
+#[test]
+fn durable_auth_abi_mutation_rate_limit_is_saved_before_failure_and_stays_recovery_only() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let session = durable_ready_code(43);
+    let marker = durable_call(
+        session,
+        json!({"action":"verify_code","code":"001234","now_ms":3}),
+    )["effect"]["write"]
+        .clone();
+    let request = durable_ack(session, &marker);
+    let rate = durable_call(
+        session,
+        json!({"action":"receive","ticket":request["effect"]["ticket"],"status":429,"body":[],"retry_after":["60"],"received_unix_ms":null,"now_ms":4}),
+    );
+    assert_eq!(rate["effect"]["kind"], "persist_pending");
+    assert_eq!(rate["failure"], Value::Null);
+    let failed = durable_ack(session, &rate["effect"]["write"]);
+    assert_eq!(failed["effect"]["kind"], "failure");
+    assert_eq!(failed["effect"]["failure"]["retry_at_ms"], 60004);
+    assert_eq!(failed["state"]["stage"], "recovery_only");
+    let restored = durable_restore(&rate["effect"]["write"], 44);
+    assert_eq!(restored["effect"]["reason"], "unknown_verification");
+    durable_close(restored["session"].as_u64().unwrap());
+    durable_close(session);
+}
+
+#[test]
+fn durable_auth_handles_share_global_capacity_and_do_not_leak_on_failed_open() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let bad = invoke(
+        json!({"op":"server_auth_durable_open","flow_id":vec![0;16],"nonce":vec![1;16],"generation":7,"boot_id":vec![9;16],"now_ms":0}),
+    );
+    assert_eq!(bad["result"]["session"], Value::Null);
+    let sessions: Vec<u64> = (50..58).map(durable_open).collect();
+    let overflow = invoke(json!({"op":"server_auth_flow_open","generation":7,"nonce":vec![58;16]}));
+    assert_eq!(overflow["error"]["code"], "session_limit");
+    for session in sessions {
+        durable_close(session);
+    }
+}
+
 fn auth_action(session: u64, durable: bool, action: Value) -> Value {
     let op = if durable {
         "server_auth_session_call"

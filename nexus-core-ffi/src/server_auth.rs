@@ -10,6 +10,9 @@ use nexus_core::server::auth::{
     DurableAuthSession, DurableSessionEffect, DurableSessionStage, HttpMethod, RequestKind,
     RequestTicket, ResponseMetadata, SessionCandidate, VaultState, VaultWrite,
 };
+use nexus_core::server::profile::{
+    BoundProfileCapture, ProfileCapture, ProfileField, ProfileSnapshot,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -70,7 +73,7 @@ pub(super) struct Ticket {
 }
 
 impl Ticket {
-    fn decode(self) -> Result<RequestTicket, AuthError> {
+    pub(super) fn decode(self) -> Result<RequestTicket, AuthError> {
         let kind = match self.kind.as_str() {
             "send_code" => RequestKind::SendCode,
             "verify_code" => RequestKind::VerifyCode,
@@ -96,6 +99,9 @@ impl Ticket {
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
     Read,
+    ProfileCapture {
+        credentials_ticket: Ticket,
+    },
     Invalidate {
         generation: u64,
     },
@@ -272,6 +278,9 @@ pub(super) fn execute(
 fn act(flow: &mut AuthFlow, action: Action) -> Result<Value, AuthError> {
     match action {
         Action::Read => Ok(Value::Null),
+        Action::ProfileCapture { credentials_ticket } => flow
+            .profile_capture(credentials_ticket.decode()?)
+            .map(profile_capture),
         Action::Invalidate { generation } => flow.invalidate(generation).map(|()| Value::Null),
         Action::SendCode {
             email,
@@ -423,7 +432,7 @@ fn state(flow: &AuthFlow) -> Value {
     json!({"stage":stage,"account_id":flow.account_id().map(|id|id.as_str()),"recovery":recovery})
 }
 
-fn ticket(value: RequestTicket) -> Value {
+pub(super) fn ticket(value: RequestTicket) -> Value {
     let kind = match value.kind {
         RequestKind::SendCode => "send_code",
         RequestKind::VerifyCode => "verify_code",
@@ -438,7 +447,7 @@ fn ticket(value: RequestTicket) -> Value {
     json!({"owner":value.owner,"generation":value.generation,"sequence":value.sequence,"kind":kind})
 }
 
-fn request(value: AuthRequest) -> Value {
+pub(super) fn request(value: AuthRequest) -> Value {
     json!({"kind":"request","ticket":ticket(value.ticket),
         "method":match value.method { HttpMethod::Get => "GET", HttpMethod::Post => "POST" },
         "path":value.path,"bearer":value.bearer().map(|secret|secret.expose()),"body":value.body()})
@@ -447,6 +456,52 @@ fn request(value: AuthRequest) -> Value {
 fn candidate(value: &SessionCandidate) -> Value {
     json!({"kind":"credentials_ready","ticket":ticket(value.ticket),
         "account_id":value.account_id.as_str()})
+}
+
+fn profile_field<T>(field: &ProfileField<T>, present: impl FnOnce(&T) -> Value) -> Value {
+    match field {
+        ProfileField::Missing => json!({"presence":"missing"}),
+        ProfileField::Null => json!({"presence":"null"}),
+        ProfileField::Value(value) => json!({"presence":"value","value":present(value)}),
+    }
+}
+
+fn profile_string(field: &ProfileField<String>) -> Value {
+    profile_field(field, |value| Value::String(value.clone()))
+}
+
+fn profile_snapshot(value: &ProfileSnapshot) -> Value {
+    json!({
+        "id":value.account_id.as_str(), "display_name":value.display_name,
+        "email":profile_string(&value.email), "username":profile_string(&value.username),
+        "avatar_url":profile_string(&value.avatar_url), "bio":profile_string(&value.bio),
+        "created_at":profile_field(&value.created_at, |date| Value::String(date.as_str().to_owned())),
+        "is_online":profile_field(&value.is_online, |online| Value::Bool(*online)),
+        "status":profile_string(&value.status),
+        "compatibility":{
+            "local_name":profile_string(&value.compatibility.local_name),
+            "last_seen":profile_string(&value.compatibility.last_seen),
+            "is_blocked":profile_field(&value.compatibility.is_blocked, |blocked| Value::Bool(*blocked)),
+            "blocked_me":profile_field(&value.compatibility.blocked_me, |blocked| Value::Bool(*blocked))
+        }
+    })
+}
+
+pub(super) fn profile_capture(value: &BoundProfileCapture) -> Value {
+    let (availability, profile, issue) = match value.result() {
+        ProfileCapture::Available(snapshot) => {
+            ("available", profile_snapshot(snapshot), Value::Null)
+        }
+        ProfileCapture::Unavailable(issue) => (
+            "unavailable",
+            Value::Null,
+            json!({"field":issue.field.code(),"reason":issue.reason.code()}),
+        ),
+    };
+    json!({"kind":"profile_capture", "account_id":value.account_id().as_str(),
+        "current_user_ticket":ticket(value.current_user_ticket()),
+        "credentials_ticket":ticket(value.credentials_ticket()),
+        "availability":availability, "profile":profile, "issue":issue})
 }
 
 fn vault_write(value: VaultWrite) -> Result<Value, AuthError> {
@@ -485,7 +540,7 @@ fn effect(value: AuthEffect) -> Value {
     }
 }
 
-fn failure(value: AuthError) -> Value {
+pub(super) fn failure(value: AuthError) -> Value {
     let code = match value {
         AuthError::InvalidInput => "invalid_input",
         AuthError::InvalidTransition => "invalid_transition",

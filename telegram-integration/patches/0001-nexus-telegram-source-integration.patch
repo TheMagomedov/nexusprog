@@ -1279,17 +1279,18 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..84587d0b
+index 00000000..9bb04775
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,113 @@
 +{
 +  "files": {
 +    "NexusAuth/AuthOnboardingPresentation.swift": "c9c95a761767c17169d871402fcef1937676e6f7672ae1ee370637fb9483a136",
 +    "NexusAuth/AuthOnboardingViews.swift": "1fe904cc3dd9e10eef827a9ad47fe674516872a039b93943301232fd448208cf",
 +    "NexusAuth/AuthRemoteAPI.swift": "0ca9ce24fbf9aa0a76f0ad6a0ff5ccc976970f19dee50edc96cb15fc56ecabc8",
-+    "NexusAuth/AuthRepository.swift": "3a6091f7752f72c0770d4d481ef71cbcaae11b0e917e038f1cd3de4b34b48c99",
-+    "NexusAuth/AuthStore.swift": "a7704b15773757b7cbbc4023e84a746f13312e3496a7b89a1c0a001796b69674",
++    "NexusAuth/AuthRepository.swift": "bc7bb9e1152c53d70ea102e134658878cbc8343abf1c3e87dcd422539d5b5f6c",
++    "NexusAuth/AuthRepositoryProtocol.swift": "06188ab0eee505b72c12b33209c48410999c27f37ec7c141242e2807c22158ba",
++    "NexusAuth/AuthStore.swift": "b3bde83ba85ba45614c0fda4a3d99f0a6daad61013940ade4a940080dd0d59f6",
 +    "NexusAuth/AuthUserMessage.swift": "a0342d6ed3a496e0bcdbf4ec14866e037e688d9235ef9699a9d92a05f4c52877",
 +    "NexusAuth/AuthValidation.swift": "cdcf151934ef5686fe571fd8c9de78ad5add31d7b8cd4720142dd18cf9b3aaca",
 +    "NexusAuth/DeviceIdentity.swift": "b0440ad2c5b4ac3809ab0800a3d256505beff3c401b9e3836cf15a4894c05040",
@@ -1393,7 +1394,7 @@ index 00000000..84587d0b
 +    "NexusFeed"
 +  ],
 +  "source": "../nexus-chat-swift/Sources",
-+  "sourceRevision": "c6572f1e7c7c1b9d0b851f6a6236dfac2a83ce76"
++  "sourceRevision": "b5d6d6c3035380a5b24ed9fb398eeb7f18e04e60"
 +}
 diff --git a/NexusBridge/sync_modules.py b/NexusBridge/sync_modules.py
 new file mode 100644
@@ -580343,10 +580344,43 @@ index 31353c2a..1c9090f4 100644
                  .position(CGPoint(x: context.availableSize.width / 2.0, y: originY + title.size.height / 2.0))
              )
 diff --git a/submodules/CallListUI/Sources/CallListControllerNode.swift b/submodules/CallListUI/Sources/CallListControllerNode.swift
-index ca0a0018..0b4a24cb 100644
+index ca0a0018..6f54a63b 100644
 --- a/submodules/CallListUI/Sources/CallListControllerNode.swift
 +++ b/submodules/CallListUI/Sources/CallListControllerNode.swift
-@@ -298,7 +298,6 @@ final class CallListControllerNode: ASDisplayNode {
+@@ -273,6 +273,10 @@ final class CallListControllerNode: ASDisplayNode {
+         self.emptyTextNode.displaysAsynchronously = false
+         self.emptyTextNode.textAlignment = .center
+         self.emptyTextNode.maximumNumberOfLines = 3
++        self.emptyTextNode.isAccessibilityElement = false
++        self.emptyTextNode.accessibilityElementsHidden = true
++        self.emptyTextNode.accessibilityTraits = .staticText
++        self.emptyTextNode.accessibilityIdentifier = "calls-empty-state"
+         
+         self.emptyAnimationNode = DefaultAnimatedStickerNodeImpl()
+         self.emptyAnimationNode.alpha = 0.0
+@@ -280,13 +284,21 @@ final class CallListControllerNode: ASDisplayNode {
+         
+         self.emptyButtonNode = HighlightTrackingButtonNode()
+         self.emptyButtonNode.isUserInteractionEnabled = false
++        self.emptyButtonNode.isAccessibilityElement = false
++        self.emptyButtonNode.accessibilityElementsHidden = true
++        self.emptyButtonNode.accessibilityTraits = .button
++        self.emptyButtonNode.accessibilityIdentifier = "calls-start-new-call"
+         
+         self.emptyButtonTextNode = ImmediateTextNode()
+         self.emptyButtonTextNode.isUserInteractionEnabled = false
++        self.emptyButtonTextNode.isAccessibilityElement = false
++        self.emptyButtonTextNode.accessibilityElementsHidden = true
+         
+         self.emptyButtonIconNode = ASImageNode()
+         self.emptyButtonIconNode.displaysAsynchronously = false
+         self.emptyButtonIconNode.isUserInteractionEnabled = false
++        self.emptyButtonIconNode.isAccessibilityElement = false
++        self.emptyButtonIconNode.accessibilityElementsHidden = true
+         
+         self.edgeEffectView = EdgeEffectView()
+         
+@@ -298,7 +310,6 @@ final class CallListControllerNode: ASDisplayNode {
          
          self.addSubnode(self.listNode)
          self.addSubnode(self.emptyTextNode)
@@ -580354,7 +580388,7 @@ index ca0a0018..0b4a24cb 100644
          self.addSubnode(self.emptyButtonTextNode)
          self.addSubnode(self.emptyButtonIconNode)
          self.addSubnode(self.emptyButtonNode)
-@@ -314,8 +313,7 @@ final class CallListControllerNode: ASDisplayNode {
+@@ -314,8 +325,7 @@ final class CallListControllerNode: ASDisplayNode {
                  self.listNode.backgroundColor = presentationData.theme.list.blocksBackgroundColor
          }
          
@@ -580364,7 +580398,7 @@ index ca0a0018..0b4a24cb 100644
          
          self.emptyButtonIconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Call List/CallIcon"), color: presentationData.theme.list.itemAccentColor)
          
-@@ -743,17 +741,6 @@ final class CallListControllerNode: ASDisplayNode {
+@@ -743,23 +753,16 @@ final class CallListControllerNode: ASDisplayNode {
          self.emptyTextNode.alpha = alpha
          self.emptyTextNode.layer.animateAlpha(from: previousAlpha, to: alpha, duration: 0.25)
          
@@ -580382,7 +580416,26 @@ index ca0a0018..0b4a24cb 100644
          
          self.emptyButtonIconNode.alpha = alpha
          self.emptyButtonIconNode.layer.animateAlpha(from: previousAlpha, to: alpha, duration: 0.25)
-@@ -910,7 +897,7 @@ final class CallListControllerNode: ASDisplayNode {
+         self.emptyButtonTextNode.alpha = alpha
+         self.emptyButtonTextNode.layer.animateAlpha(from: previousAlpha, to: alpha, duration: 0.25)
+         self.emptyButtonNode.isUserInteractionEnabled = !isHidden
++        self.emptyTextNode.isAccessibilityElement = !isHidden
++        self.emptyTextNode.accessibilityElementsHidden = isHidden
++        self.emptyButtonNode.isAccessibilityElement = !isHidden
++        self.emptyButtonNode.accessibilityElementsHidden = isHidden
+         
+         self.listNode.alpha = 1.0 - alpha
+         self.listNode.layer.animateAlpha(from: 1.0 - previousAlpha, to: 1.0 - alpha, duration: 0.25)
+@@ -788,6 +791,8 @@ final class CallListControllerNode: ASDisplayNode {
+             
+             self.emptyTextNode.attributedText = NSAttributedString(string: emptyText, font: textFont, textColor: color, paragraphAlignment: .center)
+             self.emptyButtonTextNode.attributedText = NSAttributedString(string: buttonText, font: buttonFont, textColor: theme.list.itemAccentColor, paragraphAlignment: .center)
++            self.emptyTextNode.accessibilityLabel = emptyText
++            self.emptyButtonNode.accessibilityLabel = buttonText
+             
+             if let layout = self.containerLayout {
+                 self.updateLayout(layout.0, navigationBarHeight: layout.1, transition: .immediate)
+@@ -910,7 +915,7 @@ final class CallListControllerNode: ASDisplayNode {
          let sideInset: CGFloat = 64.0
          
          let emptyAnimationHeight = self.emptyAnimationSize.height
@@ -580391,7 +580444,7 @@ index ca0a0018..0b4a24cb 100644
          let emptyTextSpacing: CGFloat = 23.0
          let emptyTextSize = self.emptyTextNode.updateLayout(CGSize(width: contentRect.width - sideInset * 2.0, height: size.height))
          let emptyButtonSize = self.emptyButtonTextNode.updateLayout(CGSize(width: contentRect.width - sideInset * 2.0, height: size.height))
-@@ -930,7 +917,6 @@ final class CallListControllerNode: ASDisplayNode {
+@@ -930,7 +935,6 @@ final class CallListControllerNode: ASDisplayNode {
          
          textTransition.updateFrame(node: self.emptyButtonNode, frame: CGRect(origin: CGPoint(x: emptyButtonX, y: emptyAnimationY + emptyAnimationHeight + emptyAnimationSpacing + emptyTextSize.height + emptyTextSpacing), size: CGSize(width: emptyButtonWidth, height: 44.0)))
          
@@ -581357,6 +581410,45 @@ index 05dd9f6e..548cb50e 100644
          _isActive = isActive;
          
          NSString *rawCode = code;
+diff --git a/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m b/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m
+index b1009265..c84da024 100644
+--- a/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m
++++ b/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m
+@@ -686,6 +686,7 @@ - (void)setUsesSimpleLayout:(bool)usesSimpleLayout
+ {
+     _usesSimpleLayout = usesSimpleLayout;
+     _landscapeToolbarView.hidden = usesSimpleLayout;
++    [self updateToolbarAccessibilityForOrientation:[self interfaceOrientation]];
+ }
+ 
+ - (void)itemFocused:(id<TGModernGalleryItem>)item itemView:(TGModernGalleryItemView *)itemView
+@@ -2020,8 +2021,18 @@ - (void)_layoutRecipientLabelForOrientation:(UIInterfaceOrientation)orientation
+     _recipientLabel.frame = CGRectMake(CGRectGetMaxX(_arrowView.frame) + 6.0f, _arrowView.frame.origin.y - 2.0f, recipientWidth, _recipientLabel.frame.size.height);
+ }
+ 
++- (void)updateToolbarAccessibilityForOrientation:(UIInterfaceOrientation)orientation
++{
++    bool usePortraitToolbar = self.usesSimpleLayout || TGIsPad() || !UIInterfaceOrientationIsLandscape(orientation);
++    _portraitToolbarView.accessibilityElementsHidden = !usePortraitToolbar;
++    _landscapeToolbarView.accessibilityElementsHidden = usePortraitToolbar;
++}
++
+ - (void)willRotateToInterfaceOrientation:(UIInterfaceOrientation)toInterfaceOrientation duration:(NSTimeInterval)__unused duration
+ {
++    // Neither old orientation's subtree is traversable while layout catches up.
++    _portraitToolbarView.accessibilityElementsHidden = true;
++    _landscapeToolbarView.accessibilityElementsHidden = true;
+     _landscapeToolbarView.interfaceOrientation = toInterfaceOrientation;
+     [self setNeedsLayout];
+ }
+@@ -2089,6 +2100,7 @@ - (void)layoutSubviews
+     [_captionMixin setContentAreaHeight:self.frame.size.height];
+     
+     UIInterfaceOrientation orientation = [self interfaceOrientation];
++    [self updateToolbarAccessibilityForOrientation:orientation];
+     CGSize screenSize = TGScreenSize();
+     if (TGIsPad())
+         screenSize = [self referenceViewSize];
 diff --git a/submodules/LocalMediaResources/Sources/MediaResources.swift b/submodules/LocalMediaResources/Sources/MediaResources.swift
 index 9cf14404..75abe33e 100644
 --- a/submodules/LocalMediaResources/Sources/MediaResources.swift
@@ -581523,6 +581615,82 @@ index 0caf1c7e..8485605d 100644
  }
  
 -
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift b/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift
+index cf16d908..b682bca8 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift
+@@ -432,7 +432,7 @@ private final class MediaPickerPhotoToolbarComponent: Component {
+             self.doneLongPressed = component.doneLongPressed
+             self.tabPressed = component.tabPressed
+ 
+-            //let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
++            let strings = component.context.sharedContext.currentPresentationData.with { $0 }.strings
+             let accentColor = UIColor(rgb: 0xffd300) //presentationData.theme.list.itemAccentColor
+             let selectedIconColor = UIColor.white //(rgb: 0xffd300)
+ 
+@@ -467,19 +467,24 @@ private final class MediaPickerPhotoToolbarComponent: Component {
+             )
+ 
+             let doneIconName: String
++            let doneAccessibilityLabel: String
+             let doneBackgroundColor: UIColor? = UIColor(rgb: 0x0088ff)
+             var doneWidth: CGFloat = toolbarButtonSide
+             switch component.doneButtonType {
+             case TGPhotoEditorDoneButtonSend:
+-                doneIconName = "Media Editor/Send"
++                doneIconName = "Chat/Input/Text/SendIcon"
++                doneAccessibilityLabel = strings.MediaPicker_Send
+                 doneWidth = 46.0
+             case TGPhotoEditorDoneButtonSchedule:
+                 doneIconName = "Chat/Input/ScheduleIcon"
++                doneAccessibilityLabel = strings.Conversation_SendMessage_ScheduleMessage
+                 doneWidth = 46.0
+             case TGPhotoEditorDoneButtonDone:
+                 doneIconName = "Navigation/Done"
++                doneAccessibilityLabel = strings.Common_Done
+             default:
+                 doneIconName = "Navigation/Done"
++                doneAccessibilityLabel = strings.Common_Done
+             }
+             
+             let doneSize = self.doneButton.update(
+@@ -537,6 +542,12 @@ private final class MediaPickerPhotoToolbarComponent: Component {
+             let sideAlpha = component.allButtonsHidden ? 0.0 : 1.0
+             let sideFrames = self.sideButtonFrames(availableSize: availableSize, cancelSize: cancelSize, doneSize: doneSize, component: component)
+             if let cancelButtonView = self.cancelButton.view {
++                let accessibilityHidden = component.cancelDoneButtonsHidden || component.allButtonsHidden
++                cancelButtonView.isAccessibilityElement = !accessibilityHidden
++                cancelButtonView.accessibilityElementsHidden = accessibilityHidden
++                cancelButtonView.accessibilityIdentifier = "media-picker-photo-cancel"
++                cancelButtonView.accessibilityLabel = component.backButtonType == TGPhotoEditorBackButtonBack ? strings.Common_Back : strings.Common_Close
++                cancelButtonView.accessibilityTraits = [.button]
+                 if cancelButtonView.superview == nil {
+                     self.addSubview(cancelButtonView)
+                 }
+@@ -544,6 +555,12 @@ private final class MediaPickerPhotoToolbarComponent: Component {
+                 transition.setFrame(view: cancelButtonView, frame: sideFrames.cancel)
+             }
+             if let doneButtonView = self.doneButton.view {
++                let accessibilityHidden = component.cancelDoneButtonsHidden || component.allButtonsHidden
++                doneButtonView.isAccessibilityElement = !accessibilityHidden
++                doneButtonView.accessibilityElementsHidden = accessibilityHidden
++                doneButtonView.accessibilityIdentifier = "media-picker-photo-done"
++                doneButtonView.accessibilityLabel = doneAccessibilityLabel
++                doneButtonView.accessibilityTraits = component.doneButtonEnabled ? [.button] : [.button, .notEnabled]
+                 if self.doneButtonContextView.superview == nil {
+                     self.addSubview(self.doneButtonContextView)
+                 }
+@@ -1172,6 +1189,10 @@ final class MediaPickerPhotoToolbarView: UIView, TGPhotoToolbarViewProtocol {
+             return
+         }
+ 
++        // The gallery owns orientation gating on the outer toolbar. Keep the
++        // transition gate on this child so neither lifecycle can reopen the
++        // other's hidden subtree.
++        view.accessibilityElementsHidden = self.transitionedOut || self.allButtonsHidden
+         var frame = CGRect(origin: .zero, size: self.bounds.size)
+         if self.transitionedOut {
+             if self.bounds.width > self.bounds.height {
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift b/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift
 index 3ff0fbe0..0d1de2ea 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift
@@ -581625,6 +581793,43 @@ index 3ff0fbe0..0d1de2ea 100644
  }
  
 -
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+index 5f4142c0..73626bab 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+@@ -2785,6 +2785,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 containerSize: CGSize(width: layout.size.width - barButtonSideInset * 2.0 - layout.safeInsets.left - layout.safeInsets.right, height: 44.0)
+             )
+             let buttonsFrame = CGRect(origin: CGPoint(x: barButtonSideInset + layout.safeInsets.left, y: barButtonSideInset), size: buttonsSize)
++            self.updateNavigationButtonAccessibility()
+             if let view = buttons.view {
+                 if view.superview == nil {
+                     self.view.addSubview(view)
+@@ -2811,7 +2812,24 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         }
+     }
+     
++    private func updateNavigationButtonAccessibility() {
++        guard let controlsView = self.buttons?.view as? GlassControlPanelComponent.View,
++              let leftItemView = controlsView.leftItemView else {
++            return
++        }
++        let labels = [("back", self.presentationData.strings.Common_Back), ("close", self.presentationData.strings.Common_Close)]
++        for (id, label) in labels {
++            if let control = leftItemView.itemView(id: AnyHashable(id)) {
++                control.isAccessibilityElement = true
++                control.accessibilityLabel = label
++                control.accessibilityIdentifier = "media-picker-navigation-\(id)"
++                control.accessibilityTraits = [.button]
++            }
++        }
++    }
++
+     private func updateThemeAndStrings() {
++        self.updateNavigationButtonAccessibility()
+         var navigationBarPresentationData: NavigationBarPresentationData
+         if case .glass = style {
+             navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: true, hideBadge: true, hideSeparator: true)
 diff --git a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift b/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
 index 67004334..5b1a5d2d 100644
 --- a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
@@ -584176,7 +584381,7 @@ index 12f78184..b8d57357 100644
          }
          return updated
 diff --git a/submodules/Postbox/Sources/Postbox.swift b/submodules/Postbox/Sources/Postbox.swift
-index 88bce418..2a4df0aa 100644
+index 88bce418..e6a202f1 100644
 --- a/submodules/Postbox/Sources/Postbox.swift
 +++ b/submodules/Postbox/Sources/Postbox.swift
 @@ -30,6 +30,172 @@ public final class Transaction {
@@ -584442,7 +584647,21 @@ index 88bce418..2a4df0aa 100644
          postboxLog("(Postbox initialization took \((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0) ms")
          
          let _ = self.transaction({ transaction -> Void in
-@@ -2717,7 +2918,13 @@ final class PostboxImpl {
+@@ -2080,7 +2281,12 @@ final class PostboxImpl {
+                 self.messageHistoryMetadataTable.setShouldReindexUnreadCounts(value: false)
+             }
+             
+-            if !isTemporary {
++            // Once the durable producer has claimed this account, elapsed wall
++            // time is not evidence of send failure. Preserve its whole queue,
++            // including imported entries, until the owning recovery/dispatch
++            // path decides their outcome. Use the native marker's existence:
++            // unavailable or corrupt Rust storage must not re-enable fallback.
++            if !isTemporary && !self.nexusProducerReceipts.isInitialized {
+                 for id in self.messageHistoryUnsentTable.get() {
+                     transaction.updateMessage(id, update: { message in
+                         if !message.flags.contains(.Failed) {
+@@ -2717,7 +2923,13 @@ final class PostboxImpl {
          var updatedTransactionState: Int64?
          var updatedMasterClientId: Int64?
          if !transaction.isEmpty {
@@ -584457,7 +584676,7 @@ index 88bce418..2a4df0aa 100644
              self.transactionStateVersion = self.metadataTable.incrementTransactionStateVersion()
              updatedTransactionState = self.transactionStateVersion
              
-@@ -2785,7 +2992,41 @@ final class PostboxImpl {
+@@ -2785,7 +2997,41 @@ final class PostboxImpl {
          for table in self.tables {
              table.beforeCommit()
          }
@@ -584499,7 +584718,7 @@ index 88bce418..2a4df0aa 100644
          return (updatedTransactionState, updatedMasterClientId)
      }
      
-@@ -2976,12 +3217,72 @@ final class PostboxImpl {
+@@ -2976,12 +3222,72 @@ final class PostboxImpl {
          }
      }
      
@@ -584572,7 +584791,7 @@ index 88bce418..2a4df0aa 100644
          let updatedState = state
          let (_, updatedEmbeddedState) = self.peerChatInterfaceStateTable.set(id, state: updatedState)
          if updatedEmbeddedState {
-@@ -2990,6 +3291,7 @@ final class PostboxImpl {
+@@ -2990,6 +3296,7 @@ final class PostboxImpl {
      }
      
      fileprivate func setPeerChatThreadInterfaceState(_ id: PeerId, threadId: Int64, state: StoredPeerChatInterfaceState?) {
@@ -584580,7 +584799,7 @@ index 88bce418..2a4df0aa 100644
          let updatedState = state
          let _ = self.peerChatThreadInterfaceStateTable.set(PeerChatThreadId(peerId: id, threadId: threadId), state: updatedState)
          self.currentUpdatedPeerChatListEmbeddedStates.insert(id)
-@@ -3215,7 +3517,7 @@ final class PostboxImpl {
+@@ -3215,7 +3522,7 @@ final class PostboxImpl {
              if previous != value && value {
                  let fs = self.queuedInternalTransactions.swap([])
                  for f in fs {
@@ -584589,7 +584808,7 @@ index 88bce418..2a4df0aa 100644
                  }
              }
              afterTransactionIfRunning()
-@@ -3226,6 +3528,14 @@ final class PostboxImpl {
+@@ -3226,6 +3533,14 @@ final class PostboxImpl {
      
      private func beginInternalTransaction(ignoreDisabled: Bool = false, _ f: @escaping () -> Void) {
          assert(self.queue.isCurrent())
@@ -584604,7 +584823,7 @@ index 88bce418..2a4df0aa 100644
          if ignoreDisabled || self.canBeginTransactionsValue.with({ $0 }) {
              f()
          } else {
-@@ -3239,96 +3549,232 @@ final class PostboxImpl {
+@@ -3239,96 +3554,232 @@ final class PostboxImpl {
      
      let isInTransaction: Atomic<Bool>
      
@@ -584898,7 +585117,7 @@ index 88bce418..2a4df0aa 100644
      func resolvedChatLocationInput(chatLocation: ChatLocationInput) -> Signal<(ResolvedChatLocationInput, Bool), NoError> {
          switch chatLocation {
          case let .peer(peerId, threadId):
-@@ -3735,6 +4181,34 @@ final class PostboxImpl {
+@@ -3735,6 +4186,34 @@ final class PostboxImpl {
          }
          |> switchToLatest
      }
@@ -584933,7 +585152,7 @@ index 88bce418..2a4df0aa 100644
      
      public func tailChatListView(groupId: PeerGroupId, filterPredicate: ChatListFilterPredicate?, count: Int, summaryComponents: ChatListEntrySummaryComponents, extractCachedData: ((CachedPeerData) -> AnyHashable?)?, accountPeerId: PeerId?) -> Signal<(ChatListView, ViewUpdateType), NoError> {
          return self.aroundChatListView(groupId: groupId, filterPredicate: filterPredicate, index: ChatListIndex.absoluteUpperBound, count: count, summaryComponents: summaryComponents, userInteractive: true, extractCachedData: extractCachedData, accountPeerId: accountPeerId)
-@@ -4236,6 +4710,16 @@ final class PostboxImpl {
+@@ -4236,6 +4715,16 @@ final class PostboxImpl {
      }
      
      fileprivate func setPreferencesEntry(key: ValueBoxKey, value: PreferencesEntry?) {
@@ -584950,7 +585169,7 @@ index 88bce418..2a4df0aa 100644
          self.preferencesTable.set(key: key, value: value, operations: &self.currentPreferencesOperations)
      }
  
-@@ -4658,6 +5142,50 @@ public class Postbox {
+@@ -4658,6 +5147,50 @@ public class Postbox {
          })
      }
  
@@ -585001,7 +585220,7 @@ index 88bce418..2a4df0aa 100644
      public func keychainEntryForKey(_ key: String) -> Data? {
          return self.impl.syncWith { impl -> Data? in
              return impl.keychainEntryForKey(key)
-@@ -4878,6 +5406,19 @@ public class Postbox {
+@@ -4878,6 +5411,19 @@ public class Postbox {
          }
      }
  
@@ -590157,6 +590376,35 @@ index 79e9e748..677a7a35 100644
                  if let view = self.emptyResultsTitle.view {
                      fadeTransition.setAlpha(view: view, alpha: 0.0, completion: { _ in
                          view.removeFromSuperview()
+diff --git a/submodules/TelegramUI/Components/GlassBarButtonComponent/Sources/GlassBarButtonComponent.swift b/submodules/TelegramUI/Components/GlassBarButtonComponent/Sources/GlassBarButtonComponent.swift
+index 9d60cd34..02553e2d 100644
+--- a/submodules/TelegramUI/Components/GlassBarButtonComponent/Sources/GlassBarButtonComponent.swift
++++ b/submodules/TelegramUI/Components/GlassBarButtonComponent/Sources/GlassBarButtonComponent.swift
+@@ -135,6 +135,24 @@ public final class GlassBarButtonComponent: Component {
+             fatalError("init(coder:) has not been implemented")
+         }
+         
++        override public func accessibilityActivate() -> Bool {
++            guard self.isAccessibilityElement, self.window != nil,
++                  !self.accessibilityTraits.contains(.notEnabled),
++                  let component = self.component, component.isEnabled, component.isVisible,
++                  let action = component.action else {
++                return false
++            }
++            var ancestor: UIView? = self
++            while let view = ancestor {
++                guard !view.isHidden, view.alpha > 0.01, !view.accessibilityElementsHidden else {
++                    return false
++                }
++                ancestor = view.superview
++            }
++            action(self)
++            return true
++        }
++
+         @objc private func pressed() {
+             guard let component = self.component, let action = component.action else {
+                 return
 diff --git a/submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift b/submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift
 index 2e37f87f..6f1236dd 100644
 --- a/submodules/TelegramUI/Components/LegacyMessageInputPanel/Sources/LegacyMessageInputPanel.swift
@@ -590379,6 +590627,172 @@ index 5ad64b0b..d29a2c71 100644
              if let disabledPlaceholderValue = component.disabledPlaceholder, !component.isChannel {
                  let disabledPlaceholder: ComponentView<Empty>
                  var disabledPlaceholderTransition = transition
+diff --git a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
+index bb653def..e13288d9 100644
+--- a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
++++ b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
+@@ -236,7 +236,30 @@ public final class NavigationBarImpl: ASDisplayNode, NavigationBar {
+     var previousItemListenerKey: Int?
+     var previousItemBackListenerKey: Int?
+     
++    // Only the automatic modal close needs this explicit UIKit container route.
++    // The glass subtree is not traversed consistently by accessibility services.
++    // Reuse its existing backing view, preserving its action and visibility gates.
++    private struct AutomaticCloseContainerBaseline {
++        var elements: [Any]?
++    }
++    private var automaticCloseContainerBaseline: AutomaticCloseContainerBaseline?
++
+     private func updateAccessibilityElements() {
++        guard let leftButtonsBackgroundView = self.leftButtonsBackgroundView else {
++            return
++        }
++        if let item = self.item, item.leftBarButtonItem == nil,
++           let previousItem = self.previousItem, case .close = previousItem,
++           self.leftButtonNodeImpl.view.superview != nil,
++           let closeNode = self.leftButtonNodeImpl.mainContentNode {
++            if self.automaticCloseContainerBaseline == nil {
++                self.automaticCloseContainerBaseline = AutomaticCloseContainerBaseline(elements: leftButtonsBackgroundView.background.accessibilityElements)
++            }
++            leftButtonsBackgroundView.background.accessibilityElements = [closeNode.view]
++        } else if let baseline = self.automaticCloseContainerBaseline {
++            self.automaticCloseContainerBaseline = nil
++            leftButtonsBackgroundView.background.accessibilityElements = baseline.elements
++        }
+     }
+     
+     override public var accessibilityElements: [Any]? {
+@@ -412,7 +435,9 @@ public final class NavigationBarImpl: ASDisplayNode, NavigationBar {
+                     self.leftButtonNodeImpl.updateItems([leftBarButtonItem], animated: animated)
+                 } else {
+                     self.leftButtonNodeImpl.updateItems([], animated: animated)
+-                    self.leftButtonNodeImpl.updateItems([UIBarButtonItem(title: "___close", style: .plain, target: nil, action: nil)], animated: animated)
++                    let closeItem = UIBarButtonItem(title: "___close", style: .plain, target: nil, action: nil)
++                    closeItem.accessibilityLabel = self.presentationData.strings.close
++                    self.leftButtonNodeImpl.updateItems([closeItem], animated: animated)
+                 }
+                 
+                 if self.leftButtonNodeImpl.supernode == nil {
+diff --git a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift
+index 99700501..59a29cac 100644
+--- a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift
++++ b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift
+@@ -225,6 +225,52 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+     }
+     
+     private var setEnabledListener: Int?
++    private var closeAccessibilityBaseline: (label: String?, traits: UIAccessibilityTraits)?
++
++    private var usesCloseAccessibility: Bool {
++        return self.item?.title == "___close" && self.node == nil
++    }
++
++    private func updateCloseAccessibility() {
++        if self.usesCloseAccessibility {
++            if self.closeAccessibilityBaseline == nil {
++                self.closeAccessibilityBaseline = (super.accessibilityLabel, super.accessibilityTraits)
++            }
++            if let baseline = self.closeAccessibilityBaseline {
++                // Write through the ASDisplayNode bridge: UIKit traverses the
++                // backing view, not merely this node's computed label getter.
++                super.accessibilityLabel = self.item?.accessibilityLabel
++                var traits = baseline.traits
++                if !self.isEnabled {
++                    traits.insert(.notEnabled)
++                }
++                super.accessibilityTraits = traits
++            }
++        } else if let baseline = self.closeAccessibilityBaseline {
++            self.closeAccessibilityBaseline = nil
++            super.accessibilityLabel = baseline.label
++            super.accessibilityTraits = baseline.traits
++        }
++    }
++
++    override public var accessibilityTraits: UIAccessibilityTraits {
++        get {
++            return super.accessibilityTraits
++        }
++        set(value) {
++            if self.usesCloseAccessibility {
++                if var baseline = self.closeAccessibilityBaseline {
++                    baseline.traits = value
++                    self.closeAccessibilityBaseline = baseline
++                } else {
++                    self.closeAccessibilityBaseline = (super.accessibilityLabel, value)
++                }
++                self.updateCloseAccessibility()
++            } else {
++                super.accessibilityTraits = value
++            }
++        }
++    }
+     
+     var item: UIBarButtonItem? {
+         didSet {
+@@ -248,6 +294,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+                     self.accessibilityLabel = item.accessibilityLabel
+                 }
+             }
++            self.updateCloseAccessibility()
+         }
+     }
+     
+@@ -311,6 +358,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+                     self.updatePointerInteraction()
+                 }
+             }
++            self.updateCloseAccessibility()
+         }
+     }
+     
+@@ -410,6 +458,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+     
+     override func didLoad() {
+         super.didLoad()
++        self.updateCloseAccessibility()
+         self.updatePointerInteraction()
+     }
+     
+@@ -443,6 +492,30 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+         return superSize
+     }
+     
++    override public func accessibilityActivate() -> Bool {
++        // The icon-only close node handles touches itself. Reuse its exact
++        // navigation callback for assistive activation; other item types retain
++        // their existing accessibility behavior.
++        guard self.item?.title == "___close", self.node == nil else {
++            return super.accessibilityActivate()
++        }
++        guard self.isEnabled, self.isNodeLoaded, let window = self.view.window,
++              !self.accessibilityTraits.contains(.notEnabled),
++              self.view.convert(self.view.bounds, to: window).intersects(window.bounds) else {
++            return false
++        }
++        var ancestor: UIView? = self.view
++        while let view = ancestor {
++            guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled,
++                  !view.accessibilityElementsHidden else {
++                return false
++            }
++            ancestor = view.superview
++        }
++        self.pressed()
++        return true
++    }
++
+     private func touchInsideApparentBounds(_ touch: UITouch) -> Bool {
+         var apparentBounds = self.bounds
+         let hitTestSlop = self.hitTestSlop
+@@ -527,6 +600,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+                     let _ = self.updateLayout(constrainedSize)
+                 }
+             }
++            self.updateCloseAccessibility()
+         }
+     }
+ }
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift
 index 69c09e98..82b1337f 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift
@@ -597993,7 +598407,7 @@ index 74efe5c0..cc686c59 100644
      selfController.updateSlowmodeStatus()
      
 diff --git a/submodules/TelegramUI/Sources/ChatController.swift b/submodules/TelegramUI/Sources/ChatController.swift
-index 23695c21..568ff574 100644
+index 23695c21..b0c5b3c7 100644
 --- a/submodules/TelegramUI/Sources/ChatController.swift
 +++ b/submodules/TelegramUI/Sources/ChatController.swift
 @@ -284,6 +284,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
@@ -598203,13 +598617,18 @@ index 23695c21..568ff574 100644
                  })
              ]), ActionSheetItemGroup(items: [
                  ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-@@ -8215,9 +8225,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8214,10 +8224,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+             let scrollState = self.chatDisplayNode.historyNode.immediateScrollState()
              interfaceState = interfaceState.withUpdatedHistoryScrollState(scrollState)
          }
-         interfaceState = interfaceState.withUpdatedInputLanguage(self.chatDisplayNode.currentTextInputLanguage)
+-        interfaceState = interfaceState.withUpdatedInputLanguage(self.chatDisplayNode.currentTextInputLanguage)
 -        let _ = ChatInterfaceState.update(engine: self.context.engine, peerId: peerId, threadId: threadId, { _ in
 -            return interfaceState
 -        }).startStandalone()
++        // Leaving a chat without a current input mode must not erase its saved keyboard language.
++        if let inputLanguage = self.chatDisplayNode.currentTextInputLanguage {
++            interfaceState = interfaceState.withUpdatedInputLanguage(inputLanguage)
++        }
 +        if self.context.isNexusLocalPreview {
 +            self.nexusSaveComposerInterfaceState(interfaceState, peerID: peerId, threadID: threadId)
 +        } else {
@@ -598220,7 +598639,7 @@ index 23695c21..568ff574 100644
          
          self.context.engine.peers.setPerstistentChatInterfaceState(peerId: peerId, state: CodableEntry(self.presentationInterfaceState.persistentData))
      }
-@@ -8742,9 +8756,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8742,9 +8759,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          self.present(tooltipScreen, in: .current)
      }
              
@@ -598234,7 +598653,7 @@ index 23695c21..568ff574 100644
      }
      
      @discardableResult func dismissAllUndoControllers() -> UndoOverlayController? {
-@@ -8848,12 +8863,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8848,12 +8866,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          }
      }
          
@@ -598251,7 +598670,7 @@ index 23695c21..568ff574 100644
                  defaultThreadId = EngineMessage.newTopicThreadId
              }
          case let .replyThread(replyThreadMessage):
-@@ -8863,7 +8879,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8863,7 +8882,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          case .customChatContents:
              break
          }
@@ -598260,7 +598679,7 @@ index 23695c21..568ff574 100644
              defaultReplyMessageSubject = EngineMessageReplySubject(messageId: editingOriginalMessageId, quote: nil, innerSubject: nil)
          }
          
-@@ -8897,7 +8913,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8897,7 +8916,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                  }
              }
              
@@ -598269,7 +598688,7 @@ index 23695c21..568ff574 100644
                  switch message {
                  case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets):
                      message = .message(text: text, attributes: attributes, inlineStickers: inlineStickers, mediaReference: mediaReference, threadId: threadId ?? replyThreadMessage.threadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: localGroupingKey, correlationId: correlationId, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets)
-@@ -8909,7 +8925,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8909,7 +8928,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
              return message.withUpdatedAttributes { attributes in
                  var attributes = attributes
                  
@@ -598278,7 +598697,7 @@ index 23695c21..568ff574 100644
                      var effectivePostpone = postpone
                      for i in (0 ..< attributes.count).reversed() {
                          if let paidStarsMessageAttribute = attributes[i] as? PaidStarsMessageAttribute {
-@@ -8936,27 +8952,27 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8936,27 +8955,27 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                      }
                  }
                  
@@ -598312,7 +598731,7 @@ index 23695c21..568ff574 100644
                      if attributes.first(where: { $0 is SuggestedPostMessageAttribute }) == nil {
                          attributes.append(SuggestedPostMessageAttribute(
                              amount: postSuggestionState.price,
-@@ -8974,15 +8990,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -8974,15 +8993,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          return .single(false)
      }
      
@@ -598336,7 +598755,7 @@ index 23695c21..568ff574 100644
          
          let _ = (self.shouldDivertMessagesToScheduled(messages: messages)
          |> deliverOnMainQueue).startStandalone(next: { [weak self] shouldDivert in
-@@ -9013,7 +9035,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9013,7 +9038,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
              if commit || !isScheduledMessages {
                  self.commitPurposefulAction()
                  
@@ -598345,7 +598764,7 @@ index 23695c21..568ff574 100644
                  |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
                      if let strongSelf = self, strongSelf.presentationInterfaceState.subject != .scheduledMessages {
                          strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
-@@ -9036,7 +9058,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9036,7 +9061,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
              } else {
                  self.presentScheduleTimePicker(style: media ? .media : .default, dismissByTapOutside: false, completion: { [weak self] result in
                      if let strongSelf = self {
@@ -598354,7 +598773,7 @@ index 23695c21..568ff574 100644
                      }
                  })
              }
-@@ -9052,14 +9074,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9052,14 +9077,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          replyToSubject: ChatInterfaceState.ReplyMessageSubject? = nil,
          parameters: ChatSendMessageActionSheetController.SendParameters? = nil,
          getAnimatedTransitionSource: ((String) -> UIView?)? = nil,
@@ -598378,7 +598797,7 @@ index 23695c21..568ff574 100644
          }
      }
      
-@@ -9072,6 +9101,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9072,6 +9104,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          replyToSubject: ChatInterfaceState.ReplyMessageSubject? = nil,
          parameters: ChatSendMessageActionSheetController.SendParameters? = nil,
          getAnimatedTransitionSource: ((String) -> UIView?)? = nil,
@@ -598388,7 +598807,7 @@ index 23695c21..568ff574 100644
          completion: @escaping () -> Void = {}
      ) {
          var animateTransition = true
-@@ -9171,8 +9203,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9171,8 +9206,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                      mappedMessages.append(message)
                  }
                  
@@ -598399,7 +598818,7 @@ index 23695c21..568ff574 100644
                  
                  var targetThreadId: Int64?
                  var clearMainThreadForward = false
-@@ -9270,16 +9302,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9270,16 +9305,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                      strongSelf.chatDisplayNode.setupSendActionOnViewUpdate({
                          if let strongSelf = self {
                              strongSelf.chatDisplayNode.collapseInput()
@@ -598419,7 +598838,7 @@ index 23695c21..568ff574 100644
                  }
                  
                  if let targetThreadId {
-@@ -9289,7 +9321,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9289,7 +9324,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                              return
                          }
                          doSend(targetThreadId)
@@ -598428,7 +598847,7 @@ index 23695c21..568ff574 100644
                              let _ = ChatInterfaceState.update(engine: strongSelf.context.engine, peerId: peerId, threadId: nil, { current in
                                  return current.withUpdatedForwardMessageIds(nil)
                              }).startStandalone()
-@@ -9315,6 +9347,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9315,6 +9350,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
              return
          }
          
@@ -598437,7 +598856,7 @@ index 23695c21..568ff574 100644
          var isScheduledMessages = false
          if case .scheduledMessages = self.presentationInterfaceState.subject {
              isScheduledMessages = true
-@@ -9324,10 +9358,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9324,10 +9361,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
              guard let self else {
                  return
              }
@@ -598451,7 +598870,7 @@ index 23695c21..568ff574 100644
                  self.chatDisplayNode.setupSendActionOnViewUpdate({ [weak self] in
                      if let strongSelf = self {
                          strongSelf.chatDisplayNode.collapseInput()
-@@ -9352,7 +9386,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9352,7 +9389,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                              return state
                          })
                      }
@@ -598460,7 +598879,7 @@ index 23695c21..568ff574 100644
              }
          }
          
-@@ -9874,6 +9908,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -9874,6 +9911,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
          commit: @escaping () -> Void = {}
      ) {
          self.commitPurposefulAction()
@@ -598476,7 +598895,7 @@ index 23695c21..568ff574 100644
          
          if allowInlineWebpageResolution, let message, let webpage = message.media.first(where: { $0 is TelegramMediaWebpage }) as? TelegramMediaWebpage, case let .Loaded(content) = webpage.content, content.url == url {
              if content.instantPage != nil {
-@@ -11106,52 +11149,59 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -11106,52 +11152,59 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                  completion?()
                  return
              }
@@ -598570,7 +598989,7 @@ index 23695c21..568ff574 100644
                  updatedChatLocation = .replyThread(message: ChatReplyThreadMessage(
                      peerId: peerId,
                      threadId: threadId,
-@@ -11170,10 +11220,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -11170,10 +11223,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
              } else {
                  updatedChatLocation = .peer(id: peerId)
              }
@@ -598583,7 +599002,7 @@ index 23695c21..568ff574 100644
              let chatLocationContextHolder = Atomic<ChatLocationContextHolder?>(value: nil)
              let historyNode = replaceInline ? self.chatDisplayNode.historyNode : self.chatDisplayNode.createHistoryNodeForChatLocation(chatLocation: updatedChatLocation, chatLocationContextHolder: chatLocationContextHolder)
              self.isUpdatingChatLocationThread = true
-@@ -11184,14 +11234,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -11184,14 +11237,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                  guard let self, let historyNode else {
                      return
                  }
@@ -598601,7 +599020,7 @@ index 23695c21..568ff574 100644
                  if let navigationSnapshot, let animationDirection {
                      let mappedAnimationDirection: ChatTitleView.AnimateFromSnapshotDirection
                      switch animationDirection {
-@@ -11204,19 +11254,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -11204,19 +11257,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                      case .right:
                          mappedAnimationDirection = .right
                      }
@@ -598626,7 +599045,7 @@ index 23695c21..568ff574 100644
                  if clearInputState {
                      //DispatchQueue.main.async { [weak self] in
                      //    guard let self else {
-@@ -11225,12 +11275,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
+@@ -11225,12 +11278,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                          self.updateChatPresentationInterfaceState(animated: false, interactive: false, { $0.updatedInterfaceState { $0.withUpdatedComposeInputState(ChatTextInputState()) } })
                      //}
                  }

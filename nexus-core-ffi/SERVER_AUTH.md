@@ -81,3 +81,26 @@ exact receipts, single-flight refresh, crash restoration, stale instances and
 local revocation. They do not prove OS Keychain persistence, cross-process
 locking, server deployment, real HTTP responses or application UI integration.
 Those are separate gates in the [server integration plan](../nexus-migration/server-contracts-20261028/INTEGRATION_PLAN_RU.md).
+
+## Bound profile capture
+
+The flow-only observational action `profile_capture` requires the exact
+`credentials_ticket` previously returned by `credentials_ready`. It returns an
+owned `profile_capture` effect with account ID, the original current-user ticket,
+the credentials ticket and `availability`. An available profile retains every
+known field; optional fields are explicitly `{presence: "missing"}`, `{presence:
+"null"}`, or `{presence: "value", value: ...}`. No defaults, URL fetching, date
+normalization or cache merge occur in the ABI. Compatibility fields are grouped
+separately from the accepted server schema. Unknown response fields are omitted.
+
+An unavailable profile returns only static `issue.field`/`issue.reason` codes,
+with `profile: null`. This does not discard accepted credentials, restart OTP,
+or clear cached profile fields. A minimal UUID-only identity response is not
+reported as a full profile. The getter remains tied to the existing candidate
+in pending-commit or authenticated state, survives the matching vault ACK and
+rejects stale tickets after invalidation. It never creates a capture implicitly.
+
+These results contain personal profile data and must not be logged. Token pairs
+remain absent. Publishing a profile to UI still requires the driver's verified
+credential commit, active owner and account/revocation fences; this action does
+not supply a persistent profile cache or pending-flow recovery.

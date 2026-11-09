@@ -1,7 +1,8 @@
 # R2: переключение действующего auth runtime на собственный Rust
 
 Дата аудита исходников: **2026-11-05**. Рабочее дерево `codex/independent-rust-core`,
-базовый HEAD `ec675e3`; аудит включает незакоммиченные изменения этого дерева.
+опубликованный инженерный checkpoint `dfe5176`; документ включает следующие
+проверенные изолированные изменения этого дерева.
 Ссылки с `#L` фиксируют ориентиры на дату чтения, а не обещают неизменные номера
 после следующих правок. Этот документ — worklist будущих кодовых срезов.
 Ни срок, ни процент готовности не оцениваются.
@@ -14,7 +15,7 @@
 
 ## Что работает сейчас и чего это не доказывает
 
-- В собственном Rust auth срезе прошли **53 сценарных теста**. Они подтверждают
+- В собственном Rust auth/profile срезе прошли **68 сценарных тестов**. Они подтверждают
   собственную state machine, bounded decode, account/ticket/revision fences,
   write-ahead refresh, readback receipts и local revoke; это не полная native
   runtime-приёмка.
@@ -36,11 +37,17 @@
 [AuthRoute](../../nexus-chat-swift/Sources/NexusAuth/AuthStore.swift#L12),
 [NexusAuthView](../../nexus-chat-swift/Sources/NexusAuth/NexusAuthView.swift).
 
-Минимальный контракт: `AuthRepositoryProtocol: Sendable` с async bootstrap,
+В P15 реализован минимальный контракт: `AuthRepositoryProtocol: Sendable` с async bootstrap,
 sendCode, verifyCode, completeProfile, cancelPendingChallenge,
 cancelPendingProfileSetup и logout. Существующий repository и новый Rust driver
 реализуют один интерфейс; `AuthStore` получает `any AuthRepositoryProtocol`.
 View layout, controls, шрифты, размеры, отступы и навигационные оболочки не меняются.
+Существующий actor уже соответствует протоколу, а `AuthStore` принимает
+`any AuthRepositoryProtocol`. Все 82 auth tests, включая два теста с отдельным
+actor driver, прошли. Exact source boundary и native manifest 96→97 проверены;
+результаты native сборки/UI фиксируются отдельно в [P15](../P15_BOUNDARY.md).
+Production composition root по-прежнему передаёт существующий repository;
+новый Rust driver этим изменением не включается.
 
 Driver владеет flow/session handles, уникальными nonce, generation, monotonic
 clock, исполнением HTTP/vault effects и восстановлением. Он не получает право
@@ -53,12 +60,17 @@ clock, исполнением HTTP/vault effects и восстановление
 
 ## 2. Полный профиль после `/users/me`
 
-Источник: [Rust currently decodes id only](../../nexus-core/src/server/auth.rs#L850),
+Источник: [Rust identity и profile capture](../../nexus-core/src/server/auth.rs#L882),
 [UserProfile](../../nexus-chat-swift/Sources/NexusDomain/UserProfile.swift#L3),
 [старый UserDTO mapping](../../nexus-chat-swift/Sources/NexusAuth/AuthRemoteAPI.swift#L336),
 [публичный runtime snapshot](../../telegram-ios/NexusBridge/Sources/NexusBridgeRuntime.swift#L24).
 
-Добавить собственный bounded typed профиль в Rust и sanitized FFI результат.
+Собственный bounded typed профиль, sanitized FFI getter и Swift bound decoder
+реализованы и проверены изолированно; точный контракт и результаты находятся в
+[PROFILE_CONTRACT_RU.md](PROFILE_CONTRACT_RU.md). Они сохраняют declared и
+compatibility поля, различают Missing/Null/Value и связывают результат с exact
+account/current-user/credential tickets. Остались cache merge, domain mapping
+и применение результата в действующем runtime.
 Обязательные для текущего runtime поля: id, email, username, displayName,
 avatarURL. Полная совместимость `UserProfile` также требует localName,
 isOnline, lastSeenAt, bio, status, isBlocked, blockedMe. Nullable значения,
@@ -71,9 +83,13 @@ isOnline, lastSeenAt, bio, status, isBlocked, blockedMe. Nullable значени
 owner context. Через обычную UI-модель секреты не передаются.
 
 Критерий завершения: каждый field round-trips через Rust→FFI→domain; nullable,
-неподходящий UUID, повреждённый профиль и stale callbacks покрыты. Существующий
-53-test auth gate пока проверяет UUID/additive-fields, но не сохранность всех
-перечисленных presentation полей.
+неподходящий UUID, повреждённый профиль и stale callbacks покрыты. Исходные 68
+Rust auth/profile tests сохраняются в расширенном наборе из 113 server tests;
+28 FFI tests и actual Swift→C→Rust probes проходят.
+Strict Swift 6 typecheck foundation sources проходит для iOS device и
+simulator. Это ещё не domain/cache/UI приёмка. Выданный immutable snapshot сам
+не аннулируется после logout: driver обязан повторно проверить активного owner
+перед cache/UI применением и закрыть прежний AuthFlow.
 
 ## 3. Pending flow и restart/recovery без повторного OTP
 
@@ -82,8 +98,17 @@ owner context. Через обычную UI-модель секреты не п�
 [accepted-session persistence](../../nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift#L352),
 [sessionRecovery route](../../nexus-chat-swift/Sources/NexusAuth/AuthStore.swift#L263).
 
-Сейчас Rust `AuthFlow` существует только в памяти. Нужен собственный versioned
-pending-flow record с различением:
+Собственный versioned pending-flow codec перенесён из test-only fixture в
+`nexus-core/src/server/pending_flow/` без дублирования реализации. Новый
+`DurableAuthFlow` владеет AuthFlow, сохраняет переход до выдачи HTTP/UI эффекта
+и допускает продолжение только после точного readback. Формат описан в
+[PENDING_FLOW_CONTRACT_RU.md](PENDING_FLOW_CONTRACT_RU.md), authority и ABI — в
+[DURABLE_FLOW_RU.md](DURABLE_FLOW_RU.md), платформенный CAS и журнал отмены — в
+[PENDING_VAULT_EXECUTOR_RU.md](PENDING_VAULT_EXECUTOR_RU.md). Совместный
+Swift→C→Rust probe с fake backing проходит. Отдельный настоящий Simulator Keychain
+прошёл запись/readback, большой cancellation envelope и восстановление в новом
+процессе: [OS verification](PENDING_KEYCHAIN_OS_VERIFICATION_RU.md).
+Это ещё не совместный Rust→Keychain driver; текущий AuthStore не переключён. В ядре различаются:
 
 - challenge email/mode/expiry без сохранения введённого OTP;
 - выданного temporary enrollment credential в secret vault;
@@ -91,10 +116,12 @@ pending-flow record с различением:
 - неизвестного результата verify/profile, который разрешает только свежий OTP;
 - отмены/выхода с exact pending vault write и sign-out journal.
 
-Для accepted tokens без `user_id` нужен отдельный pre-auth namespace, связанный
-с flow nonce и credential, а не выдуманный серверный account UUID. После
-подтверждённого `users/me` он переносится в account-bound vault с readback и
-завершением recovery marker. Падение между этапами не возвращает consumed OTP
+Accepted tokens без `user_id` сохраняются в отдельном pending namespace с
+постоянным flow ID; instance nonce и generation меняются при восстановлении.
+Выдуманный серверный account UUID не создаётся. После подтверждённого `users/me`
+ядро пока останавливается на AdoptionRequired. Перенос в account-bound vault
+с журналом, readback и подключением каталога аккаунтов — следующий срез.
+Падение между этапами не возвращает consumed OTP
 в активную форму. Секретный pending profile не попадает в Observable/UI/UserDefaults.
 
 Текущий `PendingAuthChallenge.expiresAt` обязателен, а Rust допускает неизвестный

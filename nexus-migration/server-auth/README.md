@@ -27,6 +27,12 @@ and warnings-as-errors are mandatory. The host target is macOS 14 or later.
 This does not qualify an iOS device/simulator build, a live HTTP executor, or
 actual Keychain persistence.
 
+The next own Rust slice implements account adoption and transactional auth-head
+storage, including public bootstrap, cancellation and process-crash recovery.
+It is not yet wired to this Swift bridge or the running app. See
+[ACCOUNT_ADOPTION_STORAGE_RU.md](ACCOUNT_ADOPTION_STORAGE_RU.md) for its exact
+authority boundary, checks and remaining platform integration requirements.
+
 An additional **synthetic** ABI exercises failures that the real Rust library
 must not be deliberately corrupted to produce:
 
@@ -58,6 +64,77 @@ python3 nexus-migration/server-auth/run.py --vault-locks
 ```
 
 It does not access Keychain, an app group container or application data.
+
+The separate pending-flow vault reuses the same backing and exclusion interfaces,
+with a distinct persistent flow-ID namespace and a new fixed Keychain service.
+It stores opaque Rust records, exact revision/write identity and a durable
+cancellation journal. It does not reinterpret a flow ID as an account, decide
+authentication, release HTTP or activate the current UI. The own Rust authority
+must acknowledge the actual stored bytes before releasing a held transition.
+
+```sh
+python3 nexus-migration/server-auth/run.py --pending-vault-checks --ios-typecheck
+```
+
+The nine synthetic suites cover CAS, stale writers, exact retries, unknown write
+outcomes, cancellation settlement, atomic cancellation of an empty flow, restart,
+corrupt records, bounded envelopes and redacted diagnostics. The optional
+`--ios-typecheck` checks all reusable foundation sources for both iOS 17 device
+and simulator using Swift 6 complete concurrency and warnings-as-errors. It
+does not build the application or exercise a device's secure store. See
+[PENDING_VAULT_EXECUTOR_RU.md](PENDING_VAULT_EXECUTOR_RU.md) for the precise ordering
+contract and remaining integration work.
+
+## Durable pending-flow ABI
+
+`NexusServerAuth.openDurableFlow` and `restoreDurableFlow` use a separate Rust
+handle kind. They reuse the same serial worker, bounded caller-buffer transport,
+response release and uncertainty latch as the existing flow/session adapters.
+Every opening generates a fresh CSPRNG instance nonce. The caller separately
+supplies the persistent 16-byte flow ID, trusted boot identity and monotonic time;
+a flow ID is never an account ID, and a new instance nonce is not boot evidence.
+Restore requires the exact secure revision and opaque bytes, plus a newer writer
+generation. UI views must not invent this storage or clock metadata.
+
+The immutable `.durableFlow` owner uses flow HTTP callbacks and cannot call the
+legacy credentials-commit or session-refresh API. Its observational `read`,
+`pending_write` and `profile_capture` do not clear an unknown transport outcome.
+After such an outcome, reconcile the secure record and cancellation journal,
+close the handle and restore; a lost response never permits blind HTTP replay.
+
+`NexusPendingAuthWire.swift` decodes only the own persistence-effect schema. It
+checks the expected flow/generation/context, exact server/contract/namespace,
+revision relationship, effect/state kind, duplicate keys and structural bounds.
+UInt64 values never pass through NSNumber or Double. The secure payload remains
+opaque, and descriptor decoding is not authorization or a successful commit.
+Only the Rust one-shot acknowledgement of the actual stored bytes releases the
+held request or next UI state. Cancellation receipts retain their intent until
+the exact Rust tombstone ACK completes the cancellation.
+
+```sh
+python3 nexus-migration/server-auth/run.py --durable-probe --ios-typecheck
+python3 nexus-migration/server-auth/run.py --durable-probe \
+  --library /absolute/path/to/fresh/host/libnexus_core_ffi.a
+```
+
+The first command only typechecks. The second links the supplied actual Rust
+archive and exercises Swift → C → Rust with an in-memory backing: leading-zero
+OTP, write-ahead/readback gating, exact-once release, accepted-token restart,
+new owner claims, stale callbacks, unknown mutation-marker recovery, competing
+CAS, unknown storage outcomes, cancellation settlement and empty-flow tombstone,
+and the still-blocked account-adoption boundary. It also rejects malformed own
+wire and cross-kind actions. The existing `--library` probe continues to cover
+the original flow/session/profile APIs; both are invoked by the shared bridge
+qualification runner. These are synthetic backing/response checks, not real
+Keychain, server, app-group or application activation.
+
+The combined durable probe passed on 2026-11-06 with host archive SHA-256
+`18bc45b4e01c4737dd8554a9c70d86c43612fed2317963a64b524bb6b145b4c1`.
+It additionally sends an intercepted HTTP network-loss result through the actual
+durable ABI. That callback requires `now_ms`; the original flow/session unknown
+callbacks keep their previous shape. Descriptor binding checks the flow,
+generation and owner kind. The exact instance owner is ultimately fenced by the
+Rust write/readback acknowledgement, not by the Swift enum alone.
 
 ## Auth HTTP executor
 
@@ -161,6 +238,39 @@ that a pure HTTP fixture cannot detect. It still makes no live network requests.
 
 ## Adapter contract
 
+`NexusAuthProfile.swift` decodes the **explicit** observational
+`profile_capture { credentials_ticket }` result from the own Rust flow. Construct
+`NexusAuthBoundProfile` with the reply bytes, the caller's expected account ID,
+the exact existing `persist_login` ticket, and `bridge.ownerContext`. An arbitrary
+UUID or a profile-shaped server response is not sufficient. The decoder checks
+both ticket owners/generations/sequences, the current-user/persist-login kinds,
+the bound account and the permitted `awaiting_vault_commit` or `authenticated`
+state. A pre-commit capture is staging data, not permission to publish a session.
+
+Every known optional field retains `.missing`, `.null` or `.value`; strings are
+not normalized or filled with defaults. All declared fields and the separately
+marked compatibility fields are preserved. Avatar strings remain strings, and
+the Rust-validated `created_at` remains its original text; Swift does not repeat
+the Rust date validator, convert it into `Date`, fetch URLs or write a cache.
+An unavailable profile carries only static field/reason codes and does not
+erase valid credentials. Diagnostics redact profile values and account IDs.
+
+This profile decoder accepts only the own version-1 sanitized wire schema. It
+bounds the envelope to 256 KiB, limits structural depth and collections, rejects
+duplicate/escaped-equivalent keys and unexpected fields, and decodes UInt64
+tickets directly rather than via NSNumber. Snapshot/issue Decodable types alone
+are not ownership proof; the caller must use the complete bound result. Future
+cache/UI consumers still need current owner/generation checks when applying it.
+
+The actual `--library` probe now includes every profile field, null/missing/empty
+distinction, precise date/URL strings, ignored unknown server secrets, redacted
+diagnostics, invalid profile codes, wrong account/owner/tickets, malformed own
+wire input, failed secure readback, and the same capture after successful commit.
+It passed against host archive SHA-256
+`4c32ab84e093497bd3a1f0027393e04c2cbaa65856859fedae398e23b4a6714c` on 2026-11-05.
+This is an isolated ABI result, not native UI/cache integration. The detailed
+contract is [PROFILE_CONTRACT_RU.md](PROFILE_CONTRACT_RU.md).
+
 - Each `openFlow` / `restoreSession` generates a fresh 16-byte nonce using
   `SecRandomCopyBytes`. A restored account never reuses a prior instance nonce.
   The nonce is not supplied by a view or stored in a vault record.
@@ -238,3 +348,8 @@ account switching and extension access, real HTTP cancellation/429 handling,
 monotonic and wall-clock sourcing, lifecycle cleanup, and existing UI/data
 preservation. The current application's appearance and native implementation are
 unchanged by this isolated directory.
+
+
+Системный backing отдельно проверен 9 ноября в изолированном iOS Simulator:
+[PENDING_KEYCHAIN_OS_VERIFICATION_RU.md](PENDING_KEYCHAIN_OS_VERIFICATION_RU.md).
+Это не физический device и не активация нового auth runtime.

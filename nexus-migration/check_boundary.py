@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enforce the independent Rust boundary and exact P13 producer-command and composer-consumption scope (Python 3.11+).
+"""Enforce the independent Rust boundary and exact P17 accessibility and November 9 E2EE security scopes (Python 3.11+).
 
 This does not qualify app behaviour, licensing, cryptography or a release.
 The native source-replay workflow separately checks the canonical Telegram
@@ -32,7 +32,7 @@ REVIEWED_DOCUMENTS = ("README.md", "PROJECT_MANIFEST.md")
 # Additive Nexus server-auth effect codec. It uses the existing C entry point,
 # approved dependencies and the same no-network/no-filesystem FFI rules. This
 # does not activate the server in the native app or alter a historical approval.
-SERVER_FFI_MODULES = ["src/server_auth.rs"]
+SERVER_FFI_MODULES = ["src/server_auth.rs", "src/server_durable_auth.rs"]
 PHASE3_SHA256 = "df9a9262e4529e933b3b21c7681ad325443f987796de843f06301c00b4ecbbf9"
 PHASE4_SHA256 = "bf891a6d805f2454c30c6ad05a2fbfbc61232571d72800234852cf92aa59a1de"
 PHASE5_PARENT = "c6b247733b1810635bb1e800b8b0eae71b50bdbd"
@@ -188,6 +188,122 @@ PHASE13_NATIVE_FILES = {
 }
 PHASE13_FFI_MODULES = ['src/live_commands.rs']
 PHASE13_AUTHORITY = "rust-producer-commands-and-composer-consumption-with-native-projection-executor-for-preview-account"
+
+
+PHASE14_PARENT = "dfe5176c098acf463f42953c79e573712dcb0234"
+PHASE14_PARENT_TREE = "34eb43012f2efa263bbaf3aaaa84a42d5a1d15d3"
+PHASE14_SHA256 = "d19fd6b1064db1b0fc4ceb75760f0341969521a190669fba9d911b3883bca1e0"
+PHASE14_FILES = {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch",
+    ".github/workflows/native-source-ci.yml",
+}
+PHASE14_NATIVE_FILES = {"submodules/Postbox/Sources/Postbox.swift"}
+PHASE14_FFI_MODULES = []
+PHASE14_AUTHORITY = "rust-producer-initialized-queue-preserved-during-native-startup"
+
+
+PHASE15_PARENT = "b5d6d6c3035380a5b24ed9fb398eeb7f18e04e60"
+PHASE15_PARENT_TREE = "68be59f96cbddb8b3cee396fd2f111d84ed0dd28"
+PHASE15_SHA256 = "04d085331e5379332b55610b759d6d64664bdf1c602fc36c1d5ca2ffa60b483a"
+PHASE15_BASELINE_FILES = {
+    "nexus-chat-swift/Sources/NexusAuth/AuthRepository.swift",
+    "nexus-chat-swift/Sources/NexusAuth/AuthStore.swift",
+}
+PHASE15_NEW_FILES = {
+    "nexus-chat-swift/Sources/NexusAuth/AuthRepositoryProtocol.swift",
+    "nexus-chat-swift/Tests/NexusAuthTests/AuthRepositoryInjectionTests.swift",
+}
+PHASE15_FILES = PHASE15_BASELINE_FILES | PHASE15_NEW_FILES | {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch",
+    ".github/workflows/native-source-ci.yml",
+}
+PHASE15_NATIVE_FILES = {"NexusBridge/source-manifest.json"}
+PHASE15_FFI_MODULES = []
+PHASE15_AUTHORITY = "existing-auth-repository-with-injectable-presentation-protocol-no-runtime-switch"
+
+PHASE16_PARENT = "27e46ff49e420789c91133af220461a40045bd9e"
+PHASE16_PARENT_TREE = "7aa39f42fda2ce72a3fea66791a93ae1e6806e68"
+PHASE16_SHA256 = "0859b70b812f2acb41439056a118fe411b215e88c0b822ed033fbdf8d225bc6f"
+PHASE16_FILES = {"telegram-integration/patches/0001-nexus-telegram-source-integration.patch",
+                 ".github/workflows/native-source-ci.yml"}
+PHASE16_NATIVE_FILES = {"submodules/CallListUI/Sources/CallListControllerNode.swift",
+                       "submodules/TelegramUI/Sources/ChatController.swift",
+                       "submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift",
+                       "submodules/TelegramUI/Components/GlassBarButtonComponent/Sources/GlassBarButtonComponent.swift"}
+PHASE16_FFI_MODULES = []
+PHASE16_AUTHORITY = "unchanged-runtime-with-accessible-controls-and-preserved-editor-language"
+
+# Separate security update; it does not rewrite a native phase or open a prefix.
+SECURITY_20261109_SHA256 = "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2"
+SECURITY_20261109_PARENT = "8d79b940c6be2ef6276c63832b19ce679ff06ce3"
+SECURITY_20261109_TREE = "8d7414523258e45b51506199c9d7b27317bdc22f"
+SECURITY_20261109_FILES = {
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.toml",
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.lock",
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/IOS_RELEASE_SHA256.txt",
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/Info.plist",
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64/libnexus_e2ee_core.a",
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64_x86_64-simulator/libnexus_e2ee_core_simulator.a",
+}
+
+
+def security_20261109_approval() -> dict:
+    path = Path(__file__).resolve().with_name("security-20261109-approval.json")
+    require(not path.is_symlink() and sha256(path) == SECURITY_20261109_SHA256,
+            "Security approval changed; review exact E2EE sources and artifacts")
+    approval = json.loads(path.read_text())
+    validate_security_20261109_approval(approval)
+    return approval
+
+
+def validate_security_20261109_approval(approval: dict) -> None:
+    require(isinstance(approval, dict), "Invalid security approval object")
+    expected_fields = {"schemaVersion", "parentCommit", "parentTree", "previousNativeApprovalSHA256",
+                       "independentCoreDependencyApprovalSHA256", "nativePatchSHA256", "advisory",
+                       "dependency", "fromVersion", "toVersion", "runtimePolicyUnchanged",
+                       "serverActivation", "reviewedFiles"}
+    require(set(approval) == expected_fields and type(approval["schemaVersion"]) is int and
+            approval["schemaVersion"] == 1,
+            "Unexpected security approval schema")
+    require(approval["parentCommit"] == SECURITY_20261109_PARENT and
+            approval["parentTree"] == SECURITY_20261109_TREE and
+            approval["previousNativeApprovalSHA256"] == PHASE16_SHA256 and
+            approval["independentCoreDependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256 and
+            approval["nativePatchSHA256"] == "365b7789b68773bb05c18fd97423b4a058244a9fac7fb0ebe1767f1cfc10ba56",
+            "Security update changed its immutable baseline or independent dependencies")
+    require(approval["advisory"] == "RUSTSEC-2026-0451" and approval["dependency"] == "vodozemac" and
+            approval["fromVersion"] == "0.10.0" and approval["toVersion"] == "0.11.2" and
+            approval["runtimePolicyUnchanged"] is True and approval["serverActivation"] is False,
+            "Security update cannot activate a protocol or change runtime policy")
+    require(isinstance(approval["reviewedFiles"], dict) and
+            set(approval["reviewedFiles"]) == SECURITY_20261109_FILES,
+            "Security update must contain exactly six reviewed E2EE files")
+    for record in approval["reviewedFiles"].values():
+        require(isinstance(record, dict) and set(record) == {"origin", "approved"} and isinstance(record["approved"], list) and
+                len(record["approved"]) == 2 and record["approved"][0] == record["origin"] and
+                record["approved"][1] != record["origin"], "Invalid exact security transition")
+        for value in record["approved"]:
+            require(isinstance(value, dict) and set(value) == {"mode", "sha256"} and
+                    value["mode"] == "100644" and isinstance(value["sha256"], str) and
+                    re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is not None,
+                    "Security update forbids deletion, executable files and symlinks")
+
+
+PHASE17_PARENT = 'd7be17edb57cf452fb6d9afca6004954b017c8b7'
+PHASE17_PARENT_TREE = '72165badaca271f3bda2e526561bbe14453e80b3'
+PHASE17_SHA256 = "44f8787ee5831a28cb2b6b8cc483c7529d7295fe78eaa53db6536d273637b4e7"
+PHASE17_FILES = {'.github/workflows/native-source-ci.yml', 'telegram-integration/patches/0001-nexus-telegram-source-integration.patch'}
+PHASE17_NATIVE_FILES = {'submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift', 'submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift', 'submodules/MediaPickerUI/Sources/MediaPickerScreen.swift', 'submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift', 'submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m'}
+PHASE17_FFI_MODULES = []
+PHASE17_AUTHORITY = 'unchanged-runtime-with-accessible-navigation-and-gallery-controls'
+
+PHASE18_PARENT = '63a638f0893e9da430c7ca1c5476422b9607f29e'
+PHASE18_PARENT_TREE = '4194d67596fccaccc72b8e5a408310caf639ecb0'
+PHASE18_SHA256 = "96616ba2a2d215ca90aa8bae776d40e6a8c338ab6068d8323c68ea8444c812fb"
+PHASE18_FILES = {'.github/workflows/native-source-ci.yml', 'telegram-integration/patches/0001-nexus-telegram-source-integration.patch'}
+PHASE18_NATIVE_FILES = {'submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift'}
+PHASE18_FFI_MODULES = []
+PHASE18_AUTHORITY = 'unchanged-runtime-with-accessible-automatic-close-container'
 
 
 def require(condition: bool, message: str) -> None:
@@ -410,7 +526,7 @@ def check_phase8_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P8 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"]
+    next_records = phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P8 origin differs from P7: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -470,7 +586,7 @@ def check_phase9_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P9 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"]
+    next_records = phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P9 origin differs from P8: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -530,7 +646,7 @@ def check_phase10_protection(root: Path, committed: dict, index: dict, dirty: li
             "P10 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"]
+    next_records = phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P10 origin differs from P9: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -590,7 +706,7 @@ def check_phase11_protection(root: Path, committed: dict, index: dict, dirty: li
             "P11 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"]
+    next_records = phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P11 origin differs from P10: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -650,7 +766,7 @@ def check_phase12_protection(root: Path, committed: dict, index: dict, dirty: li
             "P12 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase13_approval()["reviewedFiles"]
+    next_records = phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P12 origin differs from P11: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -701,6 +817,362 @@ def phase13_approval() -> dict:
     return approval
 
 
+
+def validate_phase14_approval(approval: dict) -> None:
+    require(set(approval) == {"schemaVersion", "parentCommit", "parentTree", "previousApprovalSHA256",
+                             "dependencyApprovalSHA256", "reviewedFiles", "nativeBaselinePatchSHA256",
+                             "nativeReviewedFiles", "ffiSourceModules", "runtimeAuthority", "serverActivation", "scope"},
+            "Unexpected P14 approval fields")
+    require(approval["schemaVersion"] == 1 and approval["parentCommit"] == PHASE14_PARENT and
+            approval["parentTree"] == PHASE14_PARENT_TREE, "Unexpected P14 checkpoint")
+    require(approval["previousApprovalSHA256"] == PHASE13_SHA256 and
+            approval["dependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256,
+            "P14 must preserve P0-P13 approvals and the dependency graph")
+    require(set(approval["reviewedFiles"]) == PHASE14_FILES and
+            set(approval["nativeReviewedFiles"]) == PHASE14_NATIVE_FILES,
+            "P14 does not authorize neighbouring app/UI paths")
+    require(approval["ffiSourceModules"] == PHASE14_FFI_MODULES, "Unreviewed P14 FFI source module")
+    require(approval["runtimeAuthority"] == PHASE14_AUTHORITY and approval["serverActivation"] is False,
+            "P14 only protects initialized queues from legacy startup aging; it cannot change UI, auth, dispatch policy or activate servers")
+    require(isinstance(approval["scope"], str) and bool(approval["scope"].strip()), "Missing P14 scope")
+    require(approval["nativeBaselinePatchSHA256"] == "2d6e2c41b6704de8b5c2fc97d82d9a54306aa5d4fcf90126ba1b58b0a10f60e7",
+            "P14 native baseline patch differs from P13")
+    for record in list(approval["reviewedFiles"].values()) + list(approval["nativeReviewedFiles"].values()):
+        require(set(record) == {"origin", "approved"} and isinstance(record["approved"], list) and
+                1 <= len(record["approved"]) <= 2 and record["approved"][0] == record["origin"],
+                "P14 requires exact origin and reviewed replacement states")
+        for state in record["approved"]:
+            require(state is None and record["origin"] is None or isinstance(state, dict) and
+                    set(state) == {"mode", "sha256"} and state["mode"] in {"100644", "100755"} and
+                    re.fullmatch(r"[0-9a-f]{64}", state["sha256"]), "Invalid P14 state or unapproved deletion")
+
+
+def phase14_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase14-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE14_SHA256,
+            "P14 approval changed; review the exact startup queue-preservation delta and repin")
+    approval = json.loads(path.read_text())
+    validate_phase14_approval(approval)
+    return approval
+
+
+
+def validate_phase15_approval(approval: dict) -> None:
+    require(set(approval) == {"schemaVersion", "parentCommit", "parentTree", "previousApprovalSHA256",
+                             "dependencyApprovalSHA256", "reviewedFiles", "nativeBaselinePatchSHA256",
+                             "nativeReviewedFiles", "ffiSourceModules", "runtimeAuthority", "serverActivation", "scope"},
+            "Unexpected P15 approval fields")
+    require(approval["schemaVersion"] == 1 and approval["parentCommit"] == PHASE15_PARENT and
+            approval["parentTree"] == PHASE15_PARENT_TREE, "Unexpected P15 checkpoint")
+    require(approval["previousApprovalSHA256"] == PHASE14_SHA256 and
+            approval["dependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256,
+            "P15 must preserve P0-P14 approvals and the dependency graph")
+    require(set(approval["reviewedFiles"]) == PHASE15_FILES and
+            set(approval["nativeReviewedFiles"]) == PHASE15_NATIVE_FILES,
+            "P15 only authorizes the six exact root paths and native source manifest")
+    require(approval["ffiSourceModules"] == PHASE15_FFI_MODULES, "Unreviewed P15 FFI source module")
+    require(approval["runtimeAuthority"] == PHASE15_AUTHORITY and approval["serverActivation"] is False,
+            "P15 cannot switch auth/runtime authority, UI or server activation")
+    require(isinstance(approval["scope"], str) and bool(approval["scope"].strip()), "Missing P15 scope")
+    require(approval["nativeBaselinePatchSHA256"] == "8eb1d3c908350a1ab90ffc79ab66f2d759af90a3b5cfa1862c1f978c784ea3ca",
+            "P15 native baseline patch differs from P14")
+    for name, record in (approval["reviewedFiles"] | approval["nativeReviewedFiles"]).items():
+        require(set(record) == {"origin", "approved"} and isinstance(record["approved"], list) and
+                len(record["approved"]) == 2 and record["approved"][0] == record["origin"] and
+                record["approved"][1] != record["origin"],
+                "P15 requires exact distinct origin and replacement states")
+        require((record["origin"] is None) == (name in PHASE15_NEW_FILES),
+                "P15 only permits the two reviewed new Swift files")
+        for state in record["approved"]:
+            require(state is None and name in PHASE15_NEW_FILES and state == record["origin"] or
+                    isinstance(state, dict) and set(state) == {"mode", "sha256"} and
+                    state["mode"] == "100644" and re.fullmatch(r"[0-9a-f]{64}", state["sha256"]),
+                    "Invalid P15 state or unapproved mode/deletion")
+        require(record["approved"][-1] is not None, "P15 cannot delete reviewed source")
+
+
+def phase15_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase15-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE15_SHA256,
+            "P15 approval changed; review the exact auth injection source and manifest delta and repin")
+    approval = json.loads(path.read_text())
+    validate_phase15_approval(approval)
+    return approval
+
+
+def validate_phase16_approval(approval: dict) -> None:
+    require(set(approval) == {"schemaVersion", "parentCommit", "parentTree", "previousApprovalSHA256",
+                             "dependencyApprovalSHA256", "reviewedFiles", "nativeBaselinePatchSHA256",
+                             "nativeReviewedFiles", "ffiSourceModules", "runtimeAuthority", "serverActivation", "scope"},
+            "Unexpected P16 approval fields")
+    require(approval["schemaVersion"] == 1 and approval["parentCommit"] == PHASE16_PARENT and
+            approval["parentTree"] == PHASE16_PARENT_TREE, "Unexpected P16 checkpoint")
+    require(approval["previousApprovalSHA256"] == PHASE15_SHA256 and
+            approval["dependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256,
+            "P16 must preserve P0-P15 approvals and the dependency graph")
+    require(set(approval["reviewedFiles"]) == PHASE16_FILES and
+            set(approval["nativeReviewedFiles"]) == PHASE16_NATIVE_FILES,
+            "P16 only authorizes two exact root paths and four native UI files")
+    require(approval["ffiSourceModules"] == PHASE16_FFI_MODULES, "Unreviewed P16 FFI source module")
+    require(approval["runtimeAuthority"] == PHASE16_AUTHORITY and approval["serverActivation"] is False,
+            "P16 cannot switch auth, queue or server authority")
+    require(isinstance(approval["scope"], str) and bool(approval["scope"].strip()), "Missing P16 scope")
+    require(approval["nativeBaselinePatchSHA256"] == "eefc56004f4bb1b60c6f0ece7fda57b183c32dc90fbcc985fe9d1c59e4a11aca",
+            "P16 native baseline patch differs from P15")
+    for record in list(approval["reviewedFiles"].values()) + list(approval["nativeReviewedFiles"].values()):
+        require(set(record) == {"origin", "approved"} and isinstance(record["approved"], list) and
+                len(record["approved"]) == 2 and record["approved"][0] == record["origin"] and
+                record["approved"][1] != record["origin"],
+                "P16 requires exact distinct origin and replacement states")
+        for state in record["approved"]:
+            require(isinstance(state, dict) and set(state) == {"mode", "sha256"} and
+                    state["mode"] == "100644" and re.fullmatch(r"[0-9a-f]{64}", state["sha256"]),
+                    "Invalid P16 state or unapproved mode/deletion")
+
+
+def phase16_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase16-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE16_SHA256,
+            "P16 approval changed; review the exact accessibility and preference delta and repin")
+    approval = json.loads(path.read_text())
+    validate_phase16_approval(approval)
+    return approval
+
+
+def validate_phase17_approval(approval: dict) -> None:
+    require(isinstance(approval, dict) and set(approval) == {"schemaVersion", "parentCommit", "parentTree", "previousApprovalSHA256",
+                             "dependencyApprovalSHA256", "previousSecurityApprovalSHA256", "reviewedFiles", "nativeBaselinePatchSHA256",
+                             "nativeReviewedFiles", "ffiSourceModules", "runtimeAuthority", "serverActivation", "scope"},
+            "Unexpected P17 approval fields")
+    require(type(approval["schemaVersion"]) is int and approval["schemaVersion"] == 1 and approval["parentCommit"] == PHASE17_PARENT and
+            approval["parentTree"] == PHASE17_PARENT_TREE, "Unexpected P17 checkpoint")
+    require(approval["previousApprovalSHA256"] == PHASE16_SHA256 and
+            approval["previousSecurityApprovalSHA256"] == SECURITY_20261109_SHA256 and
+            approval["dependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256,
+            "P17 must preserve P0-P16 and security approvals and the dependency graph")
+    require(isinstance(approval["reviewedFiles"], dict) and isinstance(approval["nativeReviewedFiles"], dict) and
+            set(approval["reviewedFiles"]) == PHASE17_FILES and
+            set(approval["nativeReviewedFiles"]) == PHASE17_NATIVE_FILES,
+            "P17 only authorizes two exact root paths and five native UI files")
+    require(approval["ffiSourceModules"] == PHASE17_FFI_MODULES, "Unreviewed P17 FFI source module")
+    require(approval["runtimeAuthority"] == PHASE17_AUTHORITY and approval["serverActivation"] is False,
+            "P17 cannot switch auth, queue or server authority")
+    require(isinstance(approval["scope"], str) and bool(approval["scope"].strip()), "Missing P17 scope")
+    require(approval["nativeBaselinePatchSHA256"] == "365b7789b68773bb05c18fd97423b4a058244a9fac7fb0ebe1767f1cfc10ba56",
+            "P17 native baseline patch differs from P16")
+    for record in list(approval["reviewedFiles"].values()) + list(approval["nativeReviewedFiles"].values()):
+        require(isinstance(record, dict) and set(record) == {"origin", "approved"} and isinstance(record["approved"], list) and
+                len(record["approved"]) == 2 and record["approved"][0] == record["origin"] and
+                record["approved"][1] != record["origin"],
+                "P17 requires exact distinct origin and replacement states")
+        for state in record["approved"]:
+            require(isinstance(state, dict) and set(state) == {"mode", "sha256"} and
+                    state["mode"] == "100644" and isinstance(state["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", state["sha256"]),
+                    "Invalid P17 state or unapproved mode/deletion")
+
+
+def phase17_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase17-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE17_SHA256,
+            "P17 approval changed; review the exact accessibility and preference delta and repin")
+    approval = json.loads(path.read_text())
+    validate_phase17_approval(approval)
+    return approval
+
+
+def validate_phase18_approval(approval: dict) -> None:
+    require(isinstance(approval, dict) and set(approval) == {"schemaVersion", "parentCommit", "parentTree", "previousApprovalSHA256",
+                             "dependencyApprovalSHA256", "previousSecurityApprovalSHA256", "reviewedFiles", "nativeBaselinePatchSHA256",
+                             "nativeReviewedFiles", "ffiSourceModules", "runtimeAuthority", "serverActivation", "scope"},
+            "Unexpected P18 approval fields")
+    require(type(approval["schemaVersion"]) is int and approval["schemaVersion"] == 1 and approval["parentCommit"] == PHASE18_PARENT and
+            approval["parentTree"] == PHASE18_PARENT_TREE, "Unexpected P18 checkpoint")
+    require(approval["previousApprovalSHA256"] == PHASE17_SHA256 and
+            approval["previousSecurityApprovalSHA256"] == SECURITY_20261109_SHA256 and
+            approval["dependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256,
+            "P18 must preserve P0-P17 and security approvals and the dependency graph")
+    require(isinstance(approval["reviewedFiles"], dict) and isinstance(approval["nativeReviewedFiles"], dict) and
+            set(approval["reviewedFiles"]) == PHASE18_FILES and
+            set(approval["nativeReviewedFiles"]) == PHASE18_NATIVE_FILES,
+            "P18 only authorizes two exact root paths and one native navigation file")
+    require(approval["ffiSourceModules"] == PHASE18_FFI_MODULES, "Unreviewed P18 FFI source module")
+    require(approval["runtimeAuthority"] == PHASE18_AUTHORITY and approval["serverActivation"] is False,
+            "P18 cannot switch auth, queue or server authority")
+    require(isinstance(approval["scope"], str) and bool(approval["scope"].strip()), "Missing P18 scope")
+    require(approval["nativeBaselinePatchSHA256"] == "571c2a1345490d1b609db1c50f27b77e0c987b24e7a757ec84d5e00d7a7dd49b",
+            "P18 native baseline patch differs from P17")
+    for record in list(approval["reviewedFiles"].values()) + list(approval["nativeReviewedFiles"].values()):
+        require(isinstance(record, dict) and set(record) == {"origin", "approved"} and isinstance(record["approved"], list) and
+                len(record["approved"]) == 2 and record["approved"][0] == record["origin"] and
+                record["approved"][1] != record["origin"],
+                "P18 requires exact distinct origin and replacement states")
+        for state in record["approved"]:
+            require(isinstance(state, dict) and set(state) == {"mode", "sha256"} and
+                    state["mode"] == "100644" and isinstance(state["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", state["sha256"]),
+                    "Invalid P18 state or unapproved mode/deletion")
+
+
+def phase18_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase18-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE18_SHA256,
+            "P18 approval changed; review the exact automatic-close container delta and repin")
+    approval = json.loads(path.read_text())
+    validate_phase18_approval(approval)
+    return approval
+
+
+def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+    approval = security_20261109_approval()
+    parent = approval.get("parentCommit")
+    if parent is None:  # Synthetic repositories only; real validator pins the parent.
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            "Security checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    records = approval["reviewedFiles"]
+    next_records = (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])
+    generations: dict[str, set[int]] = {"committed": set(), "staged": set(), "working-tree": set()}
+    for name, record in records.items():
+        require(blob_state(root, expected.get(name)) == record["origin"], "Security origin differs from checkpoint: " + name)
+        for label, value in (("committed", blob_state(root, committed.get(name))),
+                             ("staged", blob_state(root, index.get(name))),
+                             ("working-tree", working_state(root / name))):
+            require(value in record["approved"], "Unreviewed security " + label + " state: " + name)
+            generations[label].add(record["approved"].index(value))
+    for label, versions in generations.items():
+        require(len(versions) <= 1, "Mixed security source/artifact generation in " + label)
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
+        require(not changed, f"Security protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
+    require(not changed, "Security protected working-tree paths changed: " + ", ".join(changed[:30]))
+
+
+def check_phase17_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+    approval = phase17_approval()
+    parent = approval.get("parentCommit")
+    if parent is None:  # Synthetic repositories only; real validator pins the parent.
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            "P17 checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    records = approval["reviewedFiles"]
+    next_records = phase18_approval()["reviewedFiles"]
+    generations: dict[str, set[int]] = {"committed": set(), "staged": set(), "working-tree": set()}
+    for name, record in records.items():
+        require(blob_state(root, expected.get(name)) == record["origin"], "P17 origin differs from checkpoint: " + name)
+        permitted = record["approved"] + [state for state in next_records.get(name, {}).get("approved", [])
+                                           if state not in record["approved"]]
+        for label, value in (("committed", blob_state(root, committed.get(name))),
+                             ("staged", blob_state(root, index.get(name))),
+                             ("working-tree", working_state(root / name))):
+            require(value in permitted, "Unreviewed P17 " + label + " state: " + name)
+            generations[label].add(permitted.index(value))
+    for label, versions in generations.items():
+        require(len(versions) <= 1, "Mixed P17 source/artifact generation in " + label)
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
+        require(not changed, f"P17 protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
+    require(not changed, "P17 protected working-tree paths changed: " + ", ".join(changed[:30]))
+
+
+def check_phase18_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+    approval = phase18_approval()
+    parent = approval.get("parentCommit")
+    if parent is None:  # Synthetic repositories only; real validator pins the parent.
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            "P18 checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    records = approval["reviewedFiles"]
+    generations: dict[str, set[int]] = {"committed": set(), "staged": set(), "working-tree": set()}
+    for name, record in records.items():
+        require(blob_state(root, expected.get(name)) == record["origin"], "P18 origin differs from checkpoint: " + name)
+        for label, value in (("committed", blob_state(root, committed.get(name))),
+                             ("staged", blob_state(root, index.get(name))),
+                             ("working-tree", working_state(root / name))):
+            require(value in record["approved"], "Unreviewed P18 " + label + " state: " + name)
+            generations[label].add(record["approved"].index(value))
+    for label, versions in generations.items():
+        require(len(versions) <= 1, "Mixed P18 source/artifact generation in " + label)
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and name not in records and expected.get(name) != actual.get(name)]
+        require(not changed, f"P18 protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name) and name not in records]
+    require(not changed, "P18 protected working-tree paths changed: " + ", ".join(changed[:30]))
+
+
+def check_phase16_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+    approval = phase16_approval()
+    parent = approval.get("parentCommit")
+    if parent is None:  # Synthetic tests only; real validation requires PHASE16_PARENT.
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            "P16 checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    records = approval["reviewedFiles"]
+    next_records = (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"]))
+    for name, record in records.items():
+        require(blob_state(root, expected.get(name)) == record["origin"], "P16 origin differs from P15: " + name)
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+            require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P16 path state: " + name)
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
+        require(not changed, f"P16 protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
+    require(not changed, "P16 protected working-tree paths changed: " + ", ".join(changed[:30]))
+
+
+def check_phase15_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+    approval = phase15_approval()
+    parent = approval.get("parentCommit")
+    if parent is None:  # Synthetic tests only; real validation requires PHASE15_PARENT.
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            "P15 checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    records = approval["reviewedFiles"]
+    next_records = (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    for name, record in records.items():
+        require(blob_state(root, expected.get(name)) == record["origin"], "P15 origin differs from P14: " + name)
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+            require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P15 path state: " + name)
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
+        require(not changed, f"P15 protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
+    require(not changed, "P15 protected working-tree paths changed: " + ", ".join(changed[:30]))
+
+
+
+def check_phase14_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+    approval = phase14_approval()
+    parent = approval.get("parentCommit")
+    if parent is None:  # Synthetic tests only; real validation requires PHASE14_PARENT.
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            "P14 checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    records = approval["reviewedFiles"]
+    next_records = phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    for name, record in records.items():
+        require(blob_state(root, expected.get(name)) == record["origin"], "P14 origin differs from P13: " + name)
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+            require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P14 path state: " + name)
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
+        require(not changed, f"P14 protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
+    require(not changed, "P14 protected working-tree paths changed: " + ", ".join(changed[:30]))
+
+
 def check_phase13_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
     approval = phase13_approval()
     parent = approval.get("parentCommit")
@@ -710,15 +1182,16 @@ def check_phase13_protection(root: Path, committed: dict, index: dict, dirty: li
             "P13 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
+    next_records = phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P13 origin differs from P12: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
-            require(value in record["approved"], "Unreviewed P13 path state: " + name)
+            require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P13 path state: " + name)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
-                   if not allowed(name) and name not in records and expected.get(name) != actual.get(name)]
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
         require(not changed, f"P13 protected {label} paths changed: " + ", ".join(changed[:30]))
-    changed = [name for name in dirty + new if not allowed(name) and name not in records]
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
     require(not changed, "P13 protected working-tree paths changed: " + ", ".join(changed[:30]))
 
 
@@ -731,7 +1204,7 @@ def check_phase7_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P7 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"]
+    next_records = phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P7 origin differs from P6: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -754,7 +1227,7 @@ def check_phase6_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P6 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"]
+    next_records = phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P6 origin differs from P5: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -778,7 +1251,7 @@ def check_phase5_protection(root: Path, committed: dict, index: dict, dirty: lis
     require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
             "P5 checkpoint history missing or tree differs")
     expected = tree(root, parent)
-    phase6 = phase6_approval()["reviewedFiles"] | phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"]
+    phase6 = phase6_approval()["reviewedFiles"] | phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
                    if not allowed(name) and name not in phase6 and expected.get(name) != actual.get(name)]
@@ -821,13 +1294,16 @@ def check_reviewed_files(root: Path, expected: dict, committed: dict, index: dic
     phase11 = phase11_approval()["reviewedFiles"]
     phase12 = phase12_approval()["reviewedFiles"]
     phase13 = phase13_approval()["reviewedFiles"]
+    phase14 = phase14_approval()["reviewedFiles"]
+    phase15 = phase15_approval()["reviewedFiles"]
+    phase16 = (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
     for path, record in records.items():
         require(state(expected.get(path)) == record["origin"],
                 f"Reviewed P4 origin differs from immutable checkpoint: {path}")
         for label, value in (("committed", state(committed.get(path))),
                              ("staged", state(index.get(path))),
                              ("working-tree", working_state(root / path))):
-            permitted = record["approved"] + phase6.get(path, {}).get("approved", []) + phase7.get(path, {}).get("approved", []) + phase8.get(path, {}).get("approved", []) + phase9.get(path, {}).get("approved", []) + phase10.get(path, {}).get("approved", []) + phase11.get(path, {}).get("approved", []) + phase12.get(path, {}).get("approved", []) + phase13.get(path, {}).get("approved", [])
+            permitted = record["approved"] + phase6.get(path, {}).get("approved", []) + phase7.get(path, {}).get("approved", []) + phase8.get(path, {}).get("approved", []) + phase9.get(path, {}).get("approved", []) + phase10.get(path, {}).get("approved", []) + phase11.get(path, {}).get("approved", []) + phase12.get(path, {}).get("approved", []) + phase13.get(path, {}).get("approved", []) + phase14.get(path, {}).get("approved", []) + phase15.get(path, {}).get("approved", []) + phase16.get(path, {}).get("approved", [])
             require(value in permitted, f"Unreviewed P4 {label} state: {path}")
 
 
@@ -885,7 +1361,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     approval4 = phase4_approval()
     records = approval4["reviewedFiles"]
     retired_count = check_retirement(root, approval4)
-    reviewed = set(records) | set(phase6_approval()["reviewedFiles"]) | set(phase7_approval()["reviewedFiles"]) | set(phase8_approval()["reviewedFiles"]) | set(phase9_approval()["reviewedFiles"]) | set(phase10_approval()["reviewedFiles"]) | set(phase11_approval()["reviewedFiles"]) | set(phase12_approval()["reviewedFiles"]) | set(phase13_approval()["reviewedFiles"])
+    reviewed = set(records) | set(phase6_approval()["reviewedFiles"]) | set(phase7_approval()["reviewedFiles"]) | set(phase8_approval()["reviewedFiles"]) | set(phase9_approval()["reviewedFiles"]) | set(phase10_approval()["reviewedFiles"]) | set(phase11_approval()["reviewedFiles"]) | set(phase12_approval()["reviewedFiles"]) | set(phase13_approval()["reviewedFiles"]) | set(phase14_approval()["reviewedFiles"]) | set(phase15_approval()["reviewedFiles"]) | set((phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"]))))
     committed = tree(root, "HEAD")
     compare_snapshot(expected, committed, "committed", reviewed)
     index = {}
@@ -929,6 +1405,12 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_phase11_protection(root, committed, index, dirty, new)
     check_phase12_protection(root, committed, index, dirty, new)
     check_phase13_protection(root, committed, index, dirty, new)
+    check_phase14_protection(root, committed, index, dirty, new)
+    check_phase15_protection(root, committed, index, dirty, new)
+    check_phase16_protection(root, committed, index, dirty, new)
+    check_security_20261109_protection(root, committed, index, dirty, new)
+    check_phase17_protection(root, committed, index, dirty, new)
+    check_phase18_protection(root, committed, index, dirty, new)
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
     for path, (mode, object_id) in expected.items():
@@ -972,9 +1454,20 @@ def check_baseline(root: Path) -> dict:
         checkpoint_hash = hashlib.sha256(git(root, "show", CHECKPOINT + ":" + path)).hexdigest()
         require(checkpoint_hash == expected_hash, f"Immutable source/patch checkpoint differs: {path}")
         if path in phase4["reviewedFiles"]:
-            permitted = phase4["reviewedFiles"][path]["approved"] + phase6_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase7_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase8_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase9_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase10_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase11_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase12_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase13_approval()["reviewedFiles"].get(path, {}).get("approved", [])
+            permitted = phase4["reviewedFiles"][path]["approved"] + phase6_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase7_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase8_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase9_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase10_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase11_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase12_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase13_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase14_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase15_approval()["reviewedFiles"].get(path, {}).get("approved", []) + (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"]))).get(path, {}).get("approved", [])
             require(working_state(root / path) in permitted,
                     f"Unreviewed current source/patch SHA256: {path}")
+        elif path in PHASE15_BASELINE_FILES:
+            # Only these two original Auth sources are newly reviewed. Preserve
+            # both the immutable initial bytes and the exact P14 parent origin.
+            latest = phase15_approval()
+            record = latest["reviewedFiles"][path]
+            require(record["origin"] == {"mode": "100644", "sha256": expected_hash},
+                    f"P15 baseline Auth origin differs from immutable source: {path}")
+            require(blob_state(root, tree(root, latest["parentCommit"]).get(path)) == record["origin"],
+                    f"P15 baseline Auth parent origin differs: {path}")
+            require(working_state(root / path) in record["approved"],
+                    f"Unreviewed P15 baseline Auth source: {path}")
         else:
             require(sha256(root / path) == expected_hash, f"Protected source/patch SHA256 differs: {path}")
     # Receipts are private ignored historical evidence; require only safe paths
@@ -1054,6 +1547,13 @@ def check_lock(core: Path, approval: dict) -> None:
 
 def check_rust_effects(source: str, relative: Path) -> None:
     """A conservative source gate, not a Rust compiler or filesystem sandbox."""
+    # The ownership guard must distinguish its creating process from a forked
+    # child before unlocking. Permit only this fully qualified, argument-free
+    # identity read in the shared storage module; process imports, spawning,
+    # termination, environment access and domain-level PID reads remain denied.
+    if relative == Path("src/storage.rs"):
+        source = re.sub(r"\bstd\s*::\s*process\s*::\s*id\s*\(\s*\)",
+                        "nexus_current_process_identity()", source)
     parts = relative.parts
     storage = relative == Path("src/storage.rs") or parts[:2] == ("src", "storage")
     storage_test = len(parts) == 2 and parts[0] == "tests" and relative.name.startswith("storage_")
@@ -1191,7 +1691,7 @@ def check_ffi_sources(ffi: Path, approval: dict | None = None) -> None:
             approval[key] = phase4[key]
     extra_modules = {Path(p) for p in phase4_approval().get("ffiSourceModules", []) +
                      phase5_approval().get("ffiSourceModules", []) + phase6_approval().get("ffiSourceModules", []) +
-                     phase7_approval().get("ffiSourceModules", []) + phase8_approval().get("ffiSourceModules", []) + phase9_approval().get("ffiSourceModules", []) + phase10_approval().get("ffiSourceModules", []) + phase11_approval().get("ffiSourceModules", []) + phase12_approval().get("ffiSourceModules", []) + phase13_approval().get("ffiSourceModules", [])}
+                     phase7_approval().get("ffiSourceModules", []) + phase8_approval().get("ffiSourceModules", []) + phase9_approval().get("ffiSourceModules", []) + phase10_approval().get("ffiSourceModules", []) + phase11_approval().get("ffiSourceModules", []) + phase12_approval().get("ffiSourceModules", []) + phase13_approval().get("ffiSourceModules", []) + phase14_approval().get("ffiSourceModules", []) + phase15_approval().get("ffiSourceModules", []) + phase16_approval().get("ffiSourceModules", [])}
     extra_modules.update(Path(p) for p in SERVER_FFI_MODULES)
     require(ffi.is_dir() and not ffi.is_symlink(), "Missing independent FFI workspace")
     require(sha256(ffi / "Cargo.toml") == approval["ffiManifestSHA256"],
@@ -1303,8 +1803,13 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P13 " + phase13_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase13_approval()["parentCommit"],
+                      "activePhase": "P18 " + phase18_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase18_approval()["parentCommit"],
+                      "securityUpdate": {"advisory": security_20261109_approval()["advisory"],
+                                         "dependency": "vodozemac 0.10.0 -> 0.11.2",
+                                         "protectedCheckpoint": SECURITY_20261109_PARENT,
+                                         "exactReviewedFiles": len(SECURITY_20261109_FILES),
+                                         "runtimePolicyChanged": False},
                       "preservedSharedFiles": len(baseline["native"]["sourceManifest"]["files"]),
                       "scope": "source boundary; native journal delta, runtime parity and release qualification are separate checks"}, indent=2))
 

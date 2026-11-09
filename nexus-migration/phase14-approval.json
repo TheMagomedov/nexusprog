@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "dfe5176c098acf463f42953c79e573712dcb0234",
+  "parentTree": "34eb43012f2efa263bbaf3aaaa84a42d5a1d15d3",
+  "previousApprovalSHA256": "b3a639c9ec40c7346f7f56adc94daaa85a21be8dcd8cd8f3b005c7eafe6afb33",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "fbb5ead1a47ca9de0673ee71023b616a52bb0098243e927447583287866d6a93"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "fbb5ead1a47ca9de0673ee71023b616a52bb0098243e927447583287866d6a93"
+        },
+        {
+          "mode": "100644",
+          "sha256": "cff88013573617096c51c0567dadd1e1f420403ff91656f24bd21a94031f84f7"
+        }
+      ]
+    },
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "2d6e2c41b6704de8b5c2fc97d82d9a54306aa5d4fcf90126ba1b58b0a10f60e7"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "2d6e2c41b6704de8b5c2fc97d82d9a54306aa5d4fcf90126ba1b58b0a10f60e7"
+        },
+        {
+          "mode": "100644",
+          "sha256": "8eb1d3c908350a1ab90ffc79ab66f2d759af90a3b5cfa1862c1f978c784ea3ca"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "2d6e2c41b6704de8b5c2fc97d82d9a54306aa5d4fcf90126ba1b58b0a10f60e7",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/Postbox.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "8ae2cb4f964dd909dbb590a92732d497916d034ea3faa592a7203881270a2c77"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "8ae2cb4f964dd909dbb590a92732d497916d034ea3faa592a7203881270a2c77"
+        },
+        {
+          "mode": "100644",
+          "sha256": "679fe5b272131077627b938aab95c8cec273ae75ef1c2985488de91d533dec63"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "rust-producer-initialized-queue-preserved-during-native-startup",
+  "serverActivation": false,
+  "scope": "One native Postbox startup guard preserves all unsent messages in producer-initialized accounts instead of applying the legacy ten-minute automatic failure policy. The durable native marker remains authoritative for this protection when the Rust command store is unavailable. No UI, auth, dispatcher, data-format, dependency or server activation changes. Exact source approval is separate from native build and missing/corrupt-store runtime qualification."
+}

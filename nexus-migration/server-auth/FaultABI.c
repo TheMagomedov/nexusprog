@@ -25,9 +25,9 @@ uint64_t nexus_bridge_call(const uint8_t *request, size_t length) {
     memcpy(text, request, length);
     text[length] = 0;
     response_fault = 0;
-    if (strstr(text, "server_auth_flow_open")) {
+    if (strstr(text, "server_auth_flow_open") || strstr(text, "server_auth_durable_open")) {
         response_body = "{\"version\":1,\"ok\":true,\"result\":{\"session\":17,\"state\":{\"stage\":\"idle\"}}}";
-    } else if (strstr(text, "server_auth_flow_close")) {
+    } else if (strstr(text, "server_auth_flow_close") || strstr(text, "server_auth_durable_close")) {
         atomic_fetch_add(&closes, 1);
         response_body = "{\"version\":1,\"ok\":true,\"result\":{\"closed\":true}}";
     } else {

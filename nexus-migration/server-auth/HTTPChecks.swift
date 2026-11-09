@@ -123,6 +123,20 @@ private func unknown(_ result: NexusAuthHTTPResult, _ reason: NexusAuthHTTPUnkno
                   && sent.value(forHTTPHeaderField: "X-Nexus-App-Version") == "0.0.0-fixture"
                   && sent.value(forHTTPHeaderField: "X-Nexus-Contract-ID") == "nexus-native-backend-delta/1", "required client metadata absent")
 
+        // Durable login retains its distinct owner while using flow callbacks.
+        let durable = try request(context: .durableFlow)
+        let durableSuccess = try await execute(.response(200, [:], [Data("{}".utf8)]), request: durable)
+        struct DurableCallback: Decodable { let action: String; let now_ms: UInt64; let ticket: NexusAuthHTTPTicket }
+        let durableCallback = try JSONDecoder().decode(DurableCallback.self, from: durableSuccess.rustAction())
+        try check(durableSuccess.ownerContext == .durableFlow && durableCallback.action == "receive"
+                  && durableCallback.ticket == durable.ticket && durableCallback.now_ms == time.monotonicMS,
+                  "durable flow callback owner or clock changed")
+        let durableUnknown = try await execute(.failure(.networkConnectionLost), request: durable)
+        try unknown(durableUnknown, .network, durable)
+        let unknownCallback = try JSONDecoder().decode(DurableCallback.self, from: durableUnknown.rustAction())
+        try check(durableUnknown.ownerContext == .durableFlow && unknownCallback.now_ms == time.monotonicMS,
+                  "durable unknown callback lost clock or owner")
+
         struct Callback: Decodable {
             let action: String; let ticket: NexusAuthHTTPTicket; let status: UInt16
             let retry_after: [String]; let received_unix_ms: UInt64; let now_ms: UInt64

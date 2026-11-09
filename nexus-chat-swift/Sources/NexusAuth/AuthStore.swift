@@ -55,7 +55,7 @@ public final class AuthStore {
     public private(set) var resendAttemptsRemaining = 3
     public private(set) var verificationCooldownSeconds = 0
 
-    private let repository: AuthRepository
+    private let repository: any AuthRepositoryProtocol
     private var operation: Task<Void, Never>?
     private var operationID: UUID?
     private var sendCodeCooldownTask: Task<Void, Never>?
@@ -70,7 +70,7 @@ public final class AuthStore {
     private var successfulResendCount = 0
     private var hasStarted = false
 
-    public init(repository: AuthRepository) {
+    public init(repository: any AuthRepositoryProtocol) {
         self.repository = repository
     }
 

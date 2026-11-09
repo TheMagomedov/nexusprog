@@ -6,7 +6,6 @@
 use super::messaging_drafts::private_file;
 use super::native_history::{CommittedCursor, DraftCursor, NativeHistoryRepository};
 use crate::messaging::draft::{DraftContext, parse_command_json};
-use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -387,7 +386,7 @@ pub struct DispatchAdmissionRequest {
 pub struct NativeOutboxRepository {
     connection: Connection,
     database: File,
-    lock: File,
+    lock: super::OwnershipLock,
     path: PathBuf,
     lock_path: PathBuf,
     context: DraftContext,
@@ -446,20 +445,20 @@ impl NativeOutboxRepository {
         reject_special(&lock_path)?;
         let lock = private_file(&lock_path)?;
         super::verify_file_identity(&lock_path, &lock)?;
-        match lock.try_lock_exclusive() {
-            Ok(()) => (),
+        let lock = match super::OwnershipLock::acquire(lock) {
+            Ok(lock) => lock,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(super::Error::Busy.into());
             }
             Err(e) => return Err(e.into()),
-        }
+        };
         super::preflight_sidecars_for(&canonical, &database, APPLICATION_ID, SCHEMA_VERSION)?;
         let mut connection = Connection::open_with_flags(
             &canonical,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         super::verify_file_identity(&canonical, &database)?;
-        super::verify_file_identity(&lock_path, &lock)?;
+        super::verify_file_identity(&lock_path, lock.file())?;
         connection.busy_timeout(Duration::ZERO)?;
         connection.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;")?;
         let fresh:bool=connection.query_row("SELECT (SELECT application_id FROM pragma_application_id)=0 AND (SELECT user_version FROM pragma_user_version)=0 AND NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",[],|r|r.get(0))?;
@@ -535,7 +534,7 @@ impl NativeOutboxRepository {
             return Err(Error::ReloadRequired);
         }
         super::verify_file_identity(&self.path, &self.database)?;
-        super::verify_file_identity(&self.lock_path, &self.lock)?;
+        super::verify_file_identity(&self.lock_path, self.lock.file())?;
         let mode: String = self
             .connection
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))?;

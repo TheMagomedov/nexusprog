@@ -5,7 +5,6 @@
 //! does not claim independent codecs for those attributes or network delivery.
 use super::messaging_drafts::private_file;
 use crate::messaging::draft::{DraftContext, parse_command_json};
-use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -340,7 +339,7 @@ struct StoredCommand {
 pub struct LiveCommandRepository {
     connection: Connection,
     file: File,
-    lock: File,
+    lock: super::OwnershipLock,
     path: PathBuf,
     lock_path: PathBuf,
     media_path: PathBuf,
@@ -384,13 +383,13 @@ impl LiveCommandRepository {
         reject_special(&lock_path)?;
         let lock = private_file(&lock_path)?;
         super::verify_file_identity(&lock_path, &lock)?;
-        match lock.try_lock_exclusive() {
-            Ok(()) => {}
+        let lock = match super::OwnershipLock::acquire(lock) {
+            Ok(lock) => lock,
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(super::Error::Busy.into());
             }
             Err(e) => return Err(e.into()),
-        }
+        };
         super::verify_file_identity(&path, &file)?;
         super::preflight_sidecars_for(&path, &file, APPLICATION_ID, SCHEMA_VERSION)?;
         let mut connection = Connection::open_with_flags(
@@ -464,7 +463,7 @@ impl LiveCommandRepository {
             return Err(Error::ReloadRequired);
         }
         super::verify_file_identity(&self.path, &self.file)?;
-        super::verify_file_identity(&self.lock_path, &self.lock)?;
+        super::verify_file_identity(&self.lock_path, self.lock.file())?;
         let version: i64 = self
             .connection
             .query_row("PRAGMA data_version", [], |r| r.get(0))?;

@@ -17,13 +17,18 @@ INCLUDE = HERE.parent / "swift-bridge/include"
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", type=Path, help="Exact existing host libnexus_core_ffi.a to link")
+    parser.add_argument("--durable-probe", action="store_true", help="Typecheck or link the durable-flow and synthetic pending-vault ABI probe")
     parser.add_argument("--transport-faults", action="store_true", help="Run the synthetic fault ABI instead of Rust")
     parser.add_argument("--vault-checks", action="store_true", help="Run own vault checks with synthetic backing only")
     parser.add_argument("--vault-locks", action="store_true", help="Run isolated temporary host file-lock checks")
+    parser.add_argument("--pending-vault-checks", action="store_true", help="Run pending-flow CAS and cancellation checks with synthetic backing")
     parser.add_argument("--http-checks", action="store_true", help="Run synthetic URLProtocol checks without real networking")
+    parser.add_argument("--ios-typecheck", action="store_true", help="Also strictly typecheck foundation sources for iOS 17 device and simulator")
     args = parser.parse_args()
-    if sum((args.transport_faults, args.vault_checks, args.vault_locks, args.http_checks, args.library is not None)) > 1:
+    if sum((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks, args.library is not None)) > 1:
         parser.error("Choose only one execution mode")
+    if args.durable_probe and any((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks)):
+        parser.error("--durable-probe is only compatible with --library and --ios-typecheck")
     architecture = platform.machine()
     if platform.system() != "Darwin" or architecture not in ("arm64", "x86_64"):
         parser.error("Requires an Apple host Swift toolchain and Security.framework")
@@ -31,9 +36,23 @@ def main():
                "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
                "-parse-as-library", "-I", str(INCLUDE)]
     context = [str(HERE / "NexusAuthOwnerContext.swift")]
-    if args.vault_checks or args.vault_locks or args.http_checks:
+    if args.ios_typecheck:
+        foundation = context + [str(HERE / name) for name in (
+            "NexusServerAuth.swift", "NexusAuthHTTP.swift", "NexusAuthProfile.swift",
+            "NexusAuthVault.swift", "NexusPendingAuthVault.swift", "NexusPendingAuthWire.swift")]
+        for sdk_name, target in (("iphoneos", "arm64-apple-ios17.0"),
+                                 ("iphonesimulator", "arm64-apple-ios17.0-simulator")):
+            sdk = subprocess.check_output(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], text=True).strip()
+            subprocess.run(["xcrun", "swiftc", "-target", target, "-sdk", sdk,
+                            "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
+                            "-I", str(INCLUDE), "-typecheck", *foundation], check=True)
+            print("PASS: Swift 6 strict foundation typecheck:", target)
+    if args.vault_checks or args.vault_locks or args.pending_vault_checks or args.http_checks:
         if args.http_checks:
             command = common + context + [str(HERE / "NexusAuthHTTP.swift"), str(HERE / "HTTPChecks.swift"), "-D", "NEXUS_HTTP_TESTING"]
+        elif args.pending_vault_checks:
+            command = common + [str(HERE / name) for name in (
+                "NexusAuthVault.swift", "NexusPendingAuthVault.swift", "PendingVaultChecks.swift")]
         else:
             command = common + [str(HERE / "NexusAuthVault.swift"), str(HERE / ("VaultLockChecks.swift" if args.vault_locks else "VaultChecks.swift"))]
         with tempfile.TemporaryDirectory(prefix="nexus-auth-vault-") as temporary:
@@ -51,8 +70,13 @@ def main():
             subprocess.run(command + [str(object_file), "-framework", "Security", "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
         return
-    command = common + context + [str(HERE / "NexusServerAuth.swift"), str(HERE / "NexusAuthHTTP.swift"),
-                                  str(HERE / "ServerAuthProbe.swift"), "-D", "NEXUS_HTTP_TESTING"]
+    if args.durable_probe:
+        command = common + context + [str(HERE / name) for name in (
+            "NexusServerAuth.swift", "NexusAuthHTTP.swift", "NexusAuthVault.swift", "NexusPendingAuthVault.swift",
+            "NexusPendingAuthWire.swift", "PendingAuthProbe.swift")] + ["-D", "NEXUS_HTTP_TESTING"]
+    else:
+        command = common + context + [str(HERE / "NexusServerAuth.swift"), str(HERE / "NexusAuthHTTP.swift"), str(HERE / "NexusAuthProfile.swift"),
+                                      str(HERE / "ServerAuthProbe.swift"), "-D", "NEXUS_HTTP_TESTING"]
     if args.library is None:
         subprocess.run(command + ["-typecheck"], check=True)
         print("PASS: Swift 6 strict-concurrency typecheck; ABI execution not run")

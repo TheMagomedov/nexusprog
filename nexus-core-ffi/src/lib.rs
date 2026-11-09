@@ -15,6 +15,7 @@ mod native_history;
 mod native_journal;
 mod native_outbox;
 mod server_auth;
+mod server_durable_auth;
 #[cfg(test)]
 mod tests;
 

@@ -1,0 +1,112 @@
+{
+  "advisory": "RUSTSEC-2026-0451",
+  "dependency": "vodozemac",
+  "fromVersion": "0.10.0",
+  "independentCoreDependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "nativePatchSHA256": "365b7789b68773bb05c18fd97423b4a058244a9fac7fb0ebe1767f1cfc10ba56",
+  "parentCommit": "8d79b940c6be2ef6276c63832b19ce679ff06ce3",
+  "parentTree": "8d7414523258e45b51506199c9d7b27317bdc22f",
+  "previousNativeApprovalSHA256": "0859b70b812f2acb41439056a118fe411b215e88c0b822ed033fbdf8d225bc6f",
+  "reviewedFiles": {
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.lock": {
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "43595bf33c086ba3b181f2464b7477e17f066cb15eb05197c46bdc549b24a2d8"
+        },
+        {
+          "mode": "100644",
+          "sha256": "3bb8d598699509ae18bb84ce7d777c53a70ee065213ac135aad94b2799c09c6e"
+        }
+      ],
+      "origin": {
+        "mode": "100644",
+        "sha256": "43595bf33c086ba3b181f2464b7477e17f066cb15eb05197c46bdc549b24a2d8"
+      }
+    },
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.toml": {
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "7a805509f80fb61a85c0bff68f93de5ed66c5bd4cfbf421e6822b12c9597f35f"
+        },
+        {
+          "mode": "100644",
+          "sha256": "e4d57186f4c246b2275f6d9d77989ac962d332f7dd722b6b5c3b9337f51d8678"
+        }
+      ],
+      "origin": {
+        "mode": "100644",
+        "sha256": "7a805509f80fb61a85c0bff68f93de5ed66c5bd4cfbf421e6822b12c9597f35f"
+      }
+    },
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/IOS_RELEASE_SHA256.txt": {
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "76b886b29682b2fde262d76aa4fcffbe5afc9656c4e5a7ae4e4a3387cbad74e5"
+        },
+        {
+          "mode": "100644",
+          "sha256": "01fd8dd0b0ff2b4c12fff50461efa20135c57fb6b3ae62cb383cdb902b7e9d23"
+        }
+      ],
+      "origin": {
+        "mode": "100644",
+        "sha256": "76b886b29682b2fde262d76aa4fcffbe5afc9656c4e5a7ae4e4a3387cbad74e5"
+      }
+    },
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/Info.plist": {
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c949d422caca1bc6367a1917035d267ae5f7d58fb10e3285b6b1435e9682a848"
+        },
+        {
+          "mode": "100644",
+          "sha256": "3604141eaceb193f33cb016f590a12bdeaa8ae965d2b88b336e146706850daf3"
+        }
+      ],
+      "origin": {
+        "mode": "100644",
+        "sha256": "c949d422caca1bc6367a1917035d267ae5f7d58fb10e3285b6b1435e9682a848"
+      }
+    },
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64/libnexus_e2ee_core.a": {
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "46ce25b61cb01ca0afbb867f997bde078085836ca52b10a5ad820f2c5f54e456"
+        },
+        {
+          "mode": "100644",
+          "sha256": "ad870581ff46cffc0dba7a5d6e46fe059223ca5ccd2f1772d612f73935ab8576"
+        }
+      ],
+      "origin": {
+        "mode": "100644",
+        "sha256": "46ce25b61cb01ca0afbb867f997bde078085836ca52b10a5ad820f2c5f54e456"
+      }
+    },
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64_x86_64-simulator/libnexus_e2ee_core_simulator.a": {
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "e9457799f4df0fd5e94e6f67da15341f6c6fe05330ddc5a5da1a7a73d2a49192"
+        },
+        {
+          "mode": "100644",
+          "sha256": "f58a143a91002b15b33314259e86260924ea6b53e1ac76f289874969b972f4fb"
+        }
+      ],
+      "origin": {
+        "mode": "100644",
+        "sha256": "e9457799f4df0fd5e94e6f67da15341f6c6fe05330ddc5a5da1a7a73d2a49192"
+      }
+    }
+  },
+  "runtimePolicyUnchanged": true,
+  "schemaVersion": 1,
+  "serverActivation": false,
+  "toVersion": "0.11.2"
+}

@@ -28,6 +28,7 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
+    ServerDurableAuth(crate::server_durable_auth::Command),
     ServerAuth(crate::server_auth::Command),
     LiveCommands(crate::live_commands::Command),
     NativeOutbox(crate::native_outbox::Command),
@@ -102,6 +103,7 @@ struct Registry {
     live_commands: BTreeMap<u64, nexus_core::storage::live_commands::LiveCommandRepository>,
     auth_flows: BTreeMap<u64, nexus_core::server::auth::AuthFlow>,
     auth_sessions: BTreeMap<u64, nexus_core::server::auth::DurableAuthSession>,
+    durable_auth_flows: BTreeMap<u64, nexus_core::server::durable_flow::DurableAuthFlow>,
     responses: BTreeMap<u64, Vec<u8>>,
     response_bytes: usize,
 }
@@ -118,6 +120,7 @@ impl Registry {
             + self.live_commands.len()
             + self.auth_flows.len()
             + self.auth_sessions.len()
+            + self.durable_auth_flows.len()
     }
 
     fn id(&mut self) -> Option<u64> {
@@ -130,6 +133,15 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::ServerDurableAuth(command) => {
+                if command.is_open() && self.session_count() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::server_durable_auth::execute(command, &mut self.durable_auth_flows, id)
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
             RequestCommand::ServerAuth(command) => {
                 if command.is_open() && self.session_count() >= MAX_SESSIONS {
                     Err(ApiError::new("session_limit"))

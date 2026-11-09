@@ -5,6 +5,8 @@ on:
     paths:
       - "nexus-core/**"
       - "nexus-core-ffi/**"
+      - "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/**"
+      - "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/**"
       - "nexus-chat-swift/Sources/NexusFeed/**"
       - "nexus-chat-swift/Tests/NexusFeedTests/**"
       - "nexus-chat-swift/Package.swift"
@@ -45,6 +47,7 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.97.0
         run: |
           python3 -m unittest discover -s nexus-migration -p test_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_security_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_independence_status.py
           python3 nexus-migration/check_boundary.py --pre-fetch
           python3 nexus-migration/render_catalogue.py --check
@@ -111,3 +114,33 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: 1.97.0
         run: python3 nexus-migration/swift-bridge/run.py --apple-targets
+
+  e2ee-upgrade-compatibility:
+    name: Patched E2EE reads preserved legacy sessions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: 1.97.0
+    steps:
+      - name: Check out the pinned security transition and its history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: false
+
+      - name: Install the pinned host toolchain
+        run: rustup toolchain install 1.97.0 --profile minimal
+
+      - name: Verify exact source and artifact approval before dependency download
+        run: python3 nexus-migration/check_boundary.py --pre-fetch
+
+      - name: Build only the patched host C ABI
+        run: cargo build --locked --lib --manifest-path nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.toml
+
+      - name: Replay immutable synthetic sessions without the vulnerable library
+        run: |
+          python3 nexus-migration/e2ee-security/validate_legacy_fixture.py \
+            --library nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/target/debug/libnexus_e2ee_core.so \
+            --fixture nexus-migration/e2ee-security/legacy-0.10.0-cabi.json \
+            --output "$RUNNER_TEMP/nexus-e2ee-legacy-compatibility.json"

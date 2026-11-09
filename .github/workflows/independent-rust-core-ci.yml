@@ -77,6 +77,32 @@ jobs:
           cargo +1.97.0 test --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --all-targets
           cargo +1.97.0 test --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --doc
 
+      - name: Verify exact auth crash checkpoints on synthetic databases
+        id: auth_crash
+        timeout-minutes: 6
+        env:
+          RUSTUP_TOOLCHAIN: 1.97.0
+          PYTHONUNBUFFERED: "1"
+          CARGO_TERM_COLOR: never
+        run: |
+          python3 nexus-migration/server-auth/auth-heads-qa/run_auth_crash_ci.py \
+            --manifest-path nexus-core/Cargo.toml \
+            --output-root "$RUNNER_TEMP/nexus-auth-crash-ci" \
+            --deadline-seconds 300
+
+      - name: Preserve auth crash evidence on success or failure
+        if: ${{ always() && steps.auth_crash.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nexus-auth-crash-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/nexus-auth-crash-ci/**
+            !${{ runner.temp }}/nexus-auth-crash-ci/**/cargo-target/**
+          if-no-files-found: error
+          include-hidden-files: true
+          compression-level: 1
+          retention-days: 14
+
       - name: Validate side-effect-free legacy export on synthetic data
         run: python3 -m unittest discover -s nexus-migration/legacy-feed -v
 

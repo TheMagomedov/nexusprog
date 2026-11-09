@@ -80,6 +80,9 @@ P17 собран и установлен поверх сохранённой QA-
 сбой автоматизации SpringBoard сохранены; полный P17 не объявляется успешным.
 Следующие задачи — navigation-container AX, selected-media Back и проверка
 ориентационной политики. См. [PHASE17_VERIFICATION.md](PHASE17_VERIFICATION.md).
+P17 опубликован как **46fb988**, все семь remote checks прошли. Отдельный
+последующий UI-сценарий подтвердил сохранение вертикальной геометрии и одной
+пары Send/Back после поворотов устройства; это не приёмка landscape-ветви.
 Текущая работа ведётся в ветке **codex/independent-rust-core** отдельного worktree.
 Копия на рабочем столе остаётся на **codex/local-ui-polish-20260930**, commit
 **2ba9889**; это сохранённая более ранняя точка, не текущая миграция.
@@ -89,7 +92,7 @@ P17 собран и установлен поверх сохранённой QA-
 | Локальная лента | Production-путь Rust domain/storage/FFI; импорт, комментарии, реакции, сохранение и отдельные перезапуски проверены | Серверная лента, полная пересылка постов и комментариев, весь UI/доступность/device-проход |
 | Черновики, история, очередь | P6–P12: хранение, импорт, ограниченное чтение из Rust, durable допуск отправки и сохранность исходных данных | Собственные codecs/индексы/исполнители, полное управление живым редактором, все режимы отправки и синхронизация |
 | P13 / P14 | Собственные команды, версии редактора, media leases; десять реальных сценариев текста/фото и перезапуска прошли; P14 прошла сборку, повтор этих десяти сценариев, aged healthy/missing/corrupt store и exact restore | Другие входы вложений/отправки, полная rollback/relocation приёмка и проверки на физических устройствах |
-| Авторизация Rust | 113 server tests и 28 FFI tests; профиль, durable pending flow, cooldown, readback, восстановление и отмена; совместные Swift→C→Rust probes с тестовым vault проходят; отдельно проверены настоящий Simulator Keychain и перезапуск | Account adoption/catalog, profile cache/UI mapping, подключение к приложению, Keychain/journal на устройстве, remote logout и реальные серверные ответы |
+| Авторизация Rust | Профиль, durable pending flow, cooldown, readback, восстановление и отмена; добавлены own account adoption/catalog и transactional SQLite executor; после переноса 449 core tests и 28 FFI tests PASS. Прежний pending Simulator Keychain проверен отдельно | Immutable object Keychain и SQLite в одном driver, filesystem custody, existing-account settlement, profile cache/UI mapping, подключение к приложению, remote logout и реальные серверные ответы |
 | Сервер | Приняты 340 HTTP-операций и каталог 239 функций; повторный ZIP совпал с первым | Проверить фактический deployment, включённые возможности, закрыть расхождения и подключить текущий клиент |
 | Чаты и звонки текущего приложения | Локальные экраны и маршруты сохранены | Live auth сейчас ведёт в transport gate; серверные чаты/лента/звонки текущей сборки не квалифицированы |
 | Независимость интерфейса | Эталон сохранён; некоторые экраны сравнивались до/после | Текущая сборка всё ещё использует прежние UI/Core/Postbox/transport; нужны собственные замены |
@@ -195,8 +198,13 @@ A → B → A, перезапуск до принятия команды, пос
 и чтение после перезапуска с сохранением cancellation journal; см.
 [PENDING_KEYCHAIN_OS_VERIFICATION_RU.md](server-auth/PENDING_KEYCHAIN_OS_VERIFICATION_RU.md).
 Физический device и общий app driver этим не квалифицированы.
-Следующий незакрытый переход — AdoptionRequired → account vault/catalog.
-Он требует журнала и точного readback до переключения активного аккаунта;
+Переход AdoptionRequired → account vault/catalog теперь реализован в собственном
+Rust domain и SQLite executor. Проверены публичный bootstrap без SQL seed,
+конкурирующие записи, отмена и 14 настоящих аварийных завершений процесса.
+После включения исходников в рабочее дерево повторно прошли 449 core tests
+и 28 FFI tests. См. [ACCOUNT_ADOPTION_STORAGE_RU.md](server-auth/ACCOUNT_ADOPTION_STORAGE_RU.md).
+Следующий незакрытый переход — соединить этот код с immutable Keychain objects,
+защищённым каталогом и FFI driver. Действующая авторизация ещё не переключена;
 наличие принятого токена само по себе не означает завершённый вход.
 
 Соединить Rust auth с FFI, собственным сетевым executor и device-only Keychain.

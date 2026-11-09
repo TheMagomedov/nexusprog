@@ -454,3 +454,66 @@ fn valid_rfc3339(bytes: &[u8]) -> bool {
         true
     }
 }
+
+// Private adoption prototype: canonical known-field snapshot. It reuses the
+// existing decoder for validation, retains Missing/Null/Value, and discards no
+// known profile field. This is not a server response authority constructor.
+impl ProfileSnapshot {
+    pub(crate) fn encode_for_local_snapshot(&self) -> Result<Vec<u8>, ProfileIssue> {
+        use serde_json::{Map, Value};
+        fn field<T>(
+            map: &mut Map<String, Value>,
+            key: &str,
+            value: &ProfileField<T>,
+            encode: impl Fn(&T) -> Value,
+        ) {
+            match value {
+                ProfileField::Missing => {}
+                ProfileField::Null => {
+                    map.insert(key.into(), Value::Null);
+                }
+                ProfileField::Value(v) => {
+                    map.insert(key.into(), encode(v));
+                }
+            }
+        }
+        let mut map = Map::new();
+        map.insert("id".into(), Value::String(self.account_id.as_str().into()));
+        map.insert(
+            "display_name".into(),
+            Value::String(self.display_name.clone()),
+        );
+        for (key, value) in [
+            ("email", &self.email),
+            ("username", &self.username),
+            ("avatar_url", &self.avatar_url),
+            ("bio", &self.bio),
+            ("status", &self.status),
+            ("local_name", &self.compatibility.local_name),
+            ("last_seen", &self.compatibility.last_seen),
+        ] {
+            field(&mut map, key, value, |v| Value::String(v.clone()));
+        }
+        field(&mut map, "created_at", &self.created_at, |v| {
+            Value::String(v.as_str().into())
+        });
+        for (key, value) in [
+            ("is_online", &self.is_online),
+            ("is_blocked", &self.compatibility.is_blocked),
+            ("blocked_me", &self.compatibility.blocked_me),
+        ] {
+            field(&mut map, key, value, |v| Value::Bool(*v));
+        }
+        let bytes = serde_json::to_vec(&map).map_err(|_| {
+            ProfileIssue::new(ProfileFieldName::Response, ProfileIssueReason::InvalidJson)
+        })?;
+        let restored = Self::decode(&bytes, &self.account_id)?;
+        if restored != *self {
+            return Err(ProfileIssue::new(
+                ProfileFieldName::Response,
+                ProfileIssueReason::InvalidJson,
+            ));
+        }
+        Ok(bytes)
+    }
+}

@@ -142,6 +142,27 @@ impl fmt::Debug for DurableAuthFlow {
 }
 
 impl DurableAuthFlow {
+    // Storage-only custody binding; no credential/profile export to UI.
+    pub(crate) fn storage_source(&self) -> (PendingFlowId, Option<&PendingRecord>) {
+        (self.flow_id, self.committed.as_ref())
+    }
+    // Private prototype hook. The adoption authority takes this entire flow by
+    // value, so the source cannot continue through another public handle.
+    pub(crate) fn adoption_source(
+        &self,
+        ticket: RequestTicket,
+    ) -> Result<(super::auth::SessionCandidate, PendingRecord), DurableFlowError> {
+        self.profile_capture(ticket)?;
+        let candidate = self
+            .inner
+            .pending_credentials()
+            .ok_or(AuthError::InvalidTransition)?;
+        let record = self.committed.clone().ok_or(AuthError::InvalidTransition)?;
+        if candidate.ticket != ticket {
+            return Err(AuthError::StaleResponse.into());
+        }
+        Ok((candidate, record))
+    }
     /// Platform supplies a globally fresh per-instance nonce and trusted boot
     /// evidence. Persistent flow_id is separate and must not reset rate limits.
     pub fn new(

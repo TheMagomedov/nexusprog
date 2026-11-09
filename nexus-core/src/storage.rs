@@ -23,6 +23,7 @@ use std::time::Duration;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const APPLICATION_ID: i32 = 0x4e585332; // NXS2, not an upstream database.
 pub use crate::limits::MAX_SNAPSHOT_BYTES;
+pub mod auth_heads;
 pub mod document;
 pub mod live_commands;
 pub mod messaging;

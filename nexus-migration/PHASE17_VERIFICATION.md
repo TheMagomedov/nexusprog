@@ -56,6 +56,20 @@ it is not silently removed from the qualification record.
 
 ## Data preservation
 
+A separately named follow-up case passed after device-left, device-right and
+portrait requests while explicitly requiring the observed portrait window and
+exactly one exposed Send/Back pair. It returned normally without sending. This
+narrower result does not replace the original failed landscape requirement.
+
+A discovery run selected only the synthetic photo through the visually reviewed
+checkbox, captured the selected state, then undid that selection and returned to
+Chats. Screenshots show the same photo selected with ordinal one and unselected
+after undo. The new selected-media entry appears as a single unnamed Button;
+its actual Back route has not yet been exercised. The discovery deliberately
+ends as `discoveryRequired`, not an acceptance PASS. The follow-up session has
+one passing test and one explicit discovery failure, with no skips. SpringBoard
+retained the same PID throughout this session.
+
 Stopped snapshots before and after both runs passed the existing read-only
 preservation check against the original fixture:
 
@@ -66,7 +80,7 @@ preservation check against the original fixture:
 - Seven original local attachments: 183,017 bytes, all exact.
 - Rust live commands, preparations, members and resources: zero, no send created.
 - Five Feed files, including the Rust database and preserved import/origin:
-  byte-identical before and after each run.
+  byte-identical before and after the original runs and the follow-up.
 
 No recipient was chosen, no message/photo sent, no real call started, no backend
 authorization performed and no production account modified.
@@ -75,6 +89,7 @@ Private evidence: `.local/phase17-integration-20261109/`, especially
 `approved-artifact.json`, `upgrade-receipt.json`, `runtime-acceptance/` and
 `runtime-acceptance-correct-derived-data/`. Original logs, xcresults, screenshots,
 AX trees and container snapshots remain separate from published source.
+The published P17 commit is `46fb988`; all seven remote CI checks passed.
 
 ## Still required
 

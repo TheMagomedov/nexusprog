@@ -6,6 +6,7 @@
 //! schemas are open, so auth decoding deliberately supports explicit documented
 //! branches only. Live fixture and client integration work is still required.
 
+pub mod adoption;
 pub mod auth;
 pub mod durable_flow;
 pub mod pending_flow;

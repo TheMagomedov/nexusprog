@@ -27,6 +27,12 @@ and warnings-as-errors are mandatory. The host target is macOS 14 or later.
 This does not qualify an iOS device/simulator build, a live HTTP executor, or
 actual Keychain persistence.
 
+The next own Rust slice implements account adoption and transactional auth-head
+storage, including public bootstrap, cancellation and process-crash recovery.
+It is not yet wired to this Swift bridge or the running app. See
+[ACCOUNT_ADOPTION_STORAGE_RU.md](ACCOUNT_ADOPTION_STORAGE_RU.md) for its exact
+authority boundary, checks and remaining platform integration requirements.
+
 An additional **synthetic** ABI exercises failures that the real Rust library
 must not be deliberately corrupted to produce:
 

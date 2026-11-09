@@ -1669,7 +1669,7 @@ impl VaultRecord {
         };
         serde_json::to_vec(&wire).map_err(|_| AuthError::MalformedResponse)
     }
-    fn decode_bound(
+    pub(crate) fn decode_bound(
         bytes: &[u8],
         expected_account: &AccountId,
         expected_revision: u64,

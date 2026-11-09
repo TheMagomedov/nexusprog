@@ -75,3 +75,28 @@ component and independent-review records in `phase18-navigation-20261109/` and
 message delivery or physical device was exercised. Selected-preview semantics,
 orientation/layout branches, real VoiceOver traversal and the other release
 requirements remain open.
+
+
+## Remote checks after publication
+
+Commit `582d95855a07cc1d3777fd49a77a7af77ce15049` was pushed. Its six
+normal push checks passed: independent Rust/preservation, iOS/Feed parity,
+preserved E2EE sessions, boundary/secrets, Rust security and Swift/Release.
+The separate source-replay workflow did not create any jobs. Its second attempt
+reported `Internal server error` in GitHub's own run annotations (correlation
+`26324878-8a5e-48ab-a38b-76c8d4ec8422`). The subsequent main merge run reported
+an equivalent internal error (`f14d068c-02fb-4c7e-8f54-013c54dcca1c`). These
+failures are retained; local replay success does not replace remote qualification.
+
+Read-only browser inspection confirmed these annotations after the REST API
+returned zero jobs/check runs. A single delayed retry was requested after that
+diagnosis. Attempt 3 created the real source-replay job and passed all its steps
+on 9 November at 18:42:45 UTC, without any workflow/source changes. All seven
+checks for the published push are now successful. Evidence is retained in
+`ci-source-ui-diagnosis.json`, `ci-source-final.json` and the separate rerun
+receipts under the private P18 evidence directory. The two earlier internal
+errors remain recorded; the workflow and required assertions were not weakened.
+
+Run links: [source replay](https://github.com/TheMagomedov/nexusprog/actions/runs/42673415675),
+[independent Rust](https://github.com/TheMagomedov/nexusprog/actions/runs/42673415682),
+[Swift and Rust release checks](https://github.com/TheMagomedov/nexusprog/actions/runs/42673415518).

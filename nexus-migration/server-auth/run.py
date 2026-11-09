@@ -22,12 +22,13 @@ def main():
     parser.add_argument("--vault-checks", action="store_true", help="Run own vault checks with synthetic backing only")
     parser.add_argument("--vault-locks", action="store_true", help="Run isolated temporary host file-lock checks")
     parser.add_argument("--pending-vault-checks", action="store_true", help="Run pending-flow CAS and cancellation checks with synthetic backing")
+    parser.add_argument("--immutable-object-checks", action="store_true", help="Run immutable auth-object checks with injected Security API only")
     parser.add_argument("--http-checks", action="store_true", help="Run synthetic URLProtocol checks without real networking")
     parser.add_argument("--ios-typecheck", action="store_true", help="Also strictly typecheck foundation sources for iOS 17 device and simulator")
     args = parser.parse_args()
-    if sum((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks, args.library is not None)) > 1:
+    if sum((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks, args.immutable_object_checks, args.library is not None)) > 1:
         parser.error("Choose only one execution mode")
-    if args.durable_probe and any((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks)):
+    if args.durable_probe and any((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks, args.immutable_object_checks)):
         parser.error("--durable-probe is only compatible with --library and --ios-typecheck")
     architecture = platform.machine()
     if platform.system() != "Darwin" or architecture not in ("arm64", "x86_64"):
@@ -39,7 +40,8 @@ def main():
     if args.ios_typecheck:
         foundation = context + [str(HERE / name) for name in (
             "NexusServerAuth.swift", "NexusAuthHTTP.swift", "NexusAuthProfile.swift",
-            "NexusAuthVault.swift", "NexusPendingAuthVault.swift", "NexusPendingAuthWire.swift")]
+            "NexusAuthVault.swift", "NexusPendingAuthVault.swift", "NexusPendingAuthWire.swift",
+            "NexusImmutableAuthObjects.swift")]
         for sdk_name, target in (("iphoneos", "arm64-apple-ios17.0"),
                                  ("iphonesimulator", "arm64-apple-ios17.0-simulator")):
             sdk = subprocess.check_output(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], text=True).strip()
@@ -47,8 +49,16 @@ def main():
                             "-swift-version", "6", "-strict-concurrency=complete", "-warnings-as-errors",
                             "-I", str(INCLUDE), "-typecheck", *foundation], check=True)
             print("PASS: Swift 6 strict foundation typecheck:", target)
-    if args.vault_checks or args.vault_locks or args.pending_vault_checks or args.http_checks:
-        if args.http_checks:
+    if args.vault_checks or args.vault_locks or args.pending_vault_checks or args.http_checks or args.immutable_object_checks:
+        execution_args = []
+        if args.immutable_object_checks:
+            vector = HERE / "fixtures/immutable-object-vector-v1.json"
+            vector_sha256 = "9ae40b1853d038b1703a8c302b2baccc77a02d87351ed9bce227c7876f586a2f"
+            if hashlib.sha256(vector.read_bytes()).hexdigest() != vector_sha256:
+                raise RuntimeError("Rust immutable-object golden vector changed; review contract before running")
+            command = common + [str(HERE / "NexusImmutableAuthObjects.swift"), str(HERE / "ImmutableObjectChecks.swift")]
+            execution_args = [str(vector)]
+        elif args.http_checks:
             command = common + context + [str(HERE / "NexusAuthHTTP.swift"), str(HERE / "HTTPChecks.swift"), "-D", "NEXUS_HTTP_TESTING"]
         elif args.pending_vault_checks:
             command = common + [str(HERE / name) for name in (
@@ -58,7 +68,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix="nexus-auth-vault-") as temporary:
             executable = Path(temporary) / "vault-checks"
             subprocess.run(command + ["-framework", "Security", "-o", str(executable)], check=True)
-            subprocess.run([str(executable)], check=True)
+            if args.immutable_object_checks and hashlib.sha256(vector.read_bytes()).hexdigest() != vector_sha256:
+                raise RuntimeError("Rust immutable-object golden vector changed while compiling")
+            subprocess.run([str(executable), *execution_args], check=True)
         return
     if args.transport_faults:
         command = common + context + [str(HERE / "NexusServerAuth.swift"), str(HERE / "AuthTransportFaultProbe.swift")]

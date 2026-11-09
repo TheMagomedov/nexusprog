@@ -57,6 +57,7 @@ def main() -> None:
     run([sys.executable, auth_probe, "--transport-faults"])
     run([sys.executable, auth_probe, "--vault-checks"])
     run([sys.executable, auth_probe, "--pending-vault-checks"])
+    run([sys.executable, auth_probe, "--immutable-object-checks"])
     run([sys.executable, auth_probe, "--vault-locks"])
     run([sys.executable, auth_probe, "--http-checks"])
     with tempfile.TemporaryDirectory(prefix="nexus-swift-rust-") as temporary:

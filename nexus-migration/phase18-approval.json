@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "63a638f0893e9da430c7ca1c5476422b9607f29e",
+  "parentTree": "4194d67596fccaccc72b8e5a408310caf639ecb0",
+  "previousApprovalSHA256": "44f8787ee5831a28cb2b6b8cc483c7529d7295fe78eaa53db6536d273637b4e7",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "571c2a1345490d1b609db1c50f27b77e0c987b24e7a757ec84d5e00d7a7dd49b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "571c2a1345490d1b609db1c50f27b77e0c987b24e7a757ec84d5e00d7a7dd49b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "50b1fdcfc91a5b79667dbd197354aa154aac59aef1b6871556e4cd7720b848d5"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a18be764684f82f70ef12baef0b190db754257b6b497cff008817f65b2b19ab2"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a18be764684f82f70ef12baef0b190db754257b6b497cff008817f65b2b19ab2"
+        },
+        {
+          "mode": "100644",
+          "sha256": "3aedee2bd9005ddab94e4bfe2ef3e483f06ee51bdbc1a8243df5a6ed6ab720e1"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "571c2a1345490d1b609db1c50f27b77e0c987b24e7a757ec84d5e00d7a7dd49b",
+  "nativeReviewedFiles": {
+    "submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "9cc2f442fe9b778c7eba259b59adb21e83ce7c983c36f8d0b16c5b4a8c641169"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "9cc2f442fe9b778c7eba259b59adb21e83ce7c983c36f8d0b16c5b4a8c641169"
+        },
+        {
+          "mode": "100644",
+          "sha256": "015c66e4c10c7cebb61373a98a1de65668d786fc1aa1a745d953317fd94e0a14"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "unchanged-runtime-with-accessible-automatic-close-container",
+  "serverActivation": false,
+  "scope": "Exact automatic modal close accessibility container route only: expose the existing backing UIView through its outer glass wrapper and restore its original accessibility list on item/type removal. No geometry, rendering, animation, touch callbacks, other bar items, auth, storage, history, queue, E2EE, dependency or server authority changes. Private full-container before/after tests do not replace full-app or VoiceOver qualification; P17 runtime gaps remain preserved."
+}

@@ -65,10 +65,23 @@ A discovery run selected only the synthetic photo through the visually reviewed
 checkbox, captured the selected state, then undid that selection and returned to
 Chats. Screenshots show the same photo selected with ordinal one and unselected
 after undo. The new selected-media entry appears as a single unnamed Button;
-its actual Back route has not yet been exercised. The discovery deliberately
+its actual Back route had not yet been exercised in that run. The discovery deliberately
 ends as `discoveryRequired`, not an acceptance PASS. The follow-up session has
 one passing test and one explicit discovery failure, with no skips. SpringBoard
 retained the same PID throughout this session.
+
+A subsequent selected-media test exercised the real selected-header route and
+Back, retained the exact synthetic asset's selection, undid it and returned to
+Chats without sending. Visual review confirms the same blue Nexus synthetic
+image in the selected preview and the ordinal-one selection before and after
+Back. The preview does not expose a proven asset accessibility identity, so the
+test deliberately ends as `discoveryRequired`: zero passes, one failure, no
+skips. This observed functional Back path does not qualify selected-preview
+accessibility. All original data and five Feed files remained exact. After this
+test, SpringBoard again crashed in the same XCTest automation initialization
+block; report SHA256
+`9d1fe29c8d13914127c32b8b8edfc79a0ab15fc10ff707f5dadcf8bba7348a31`
+is retained in `runtime-selected-back/`, alongside the visual review and xcresult.
 
 Stopped snapshots before and after both runs passed the existing read-only
 preservation check against the original fixture:
@@ -94,7 +107,8 @@ The published P17 commit is `46fb988`; all seven remote CI checks passed.
 ## Still required
 
 Fix and reproduce the actual Calls navigation-container accessibility route;
-exercise selected-media Back with selection continuity; establish the supported
+give the selected-preview media and selection control meaningful accessibility
+semantics; establish the supported
 orientation policy and separately qualify landscape/simple layouts and
 transient toolbar visibility. Actual VoiceOver traversal, physical devices,
 iPad, multiple locales and all remaining media/send entry points remain open.

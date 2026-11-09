@@ -590628,10 +590628,41 @@ index 5ad64b0b..d29a2c71 100644
                  let disabledPlaceholder: ComponentView<Empty>
                  var disabledPlaceholderTransition = transition
 diff --git a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
-index bb653def..46d4e29f 100644
+index bb653def..e13288d9 100644
 --- a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
 +++ b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
-@@ -412,7 +412,9 @@ public final class NavigationBarImpl: ASDisplayNode, NavigationBar {
+@@ -236,7 +236,30 @@ public final class NavigationBarImpl: ASDisplayNode, NavigationBar {
+     var previousItemListenerKey: Int?
+     var previousItemBackListenerKey: Int?
+     
++    // Only the automatic modal close needs this explicit UIKit container route.
++    // The glass subtree is not traversed consistently by accessibility services.
++    // Reuse its existing backing view, preserving its action and visibility gates.
++    private struct AutomaticCloseContainerBaseline {
++        var elements: [Any]?
++    }
++    private var automaticCloseContainerBaseline: AutomaticCloseContainerBaseline?
++
+     private func updateAccessibilityElements() {
++        guard let leftButtonsBackgroundView = self.leftButtonsBackgroundView else {
++            return
++        }
++        if let item = self.item, item.leftBarButtonItem == nil,
++           let previousItem = self.previousItem, case .close = previousItem,
++           self.leftButtonNodeImpl.view.superview != nil,
++           let closeNode = self.leftButtonNodeImpl.mainContentNode {
++            if self.automaticCloseContainerBaseline == nil {
++                self.automaticCloseContainerBaseline = AutomaticCloseContainerBaseline(elements: leftButtonsBackgroundView.background.accessibilityElements)
++            }
++            leftButtonsBackgroundView.background.accessibilityElements = [closeNode.view]
++        } else if let baseline = self.automaticCloseContainerBaseline {
++            self.automaticCloseContainerBaseline = nil
++            leftButtonsBackgroundView.background.accessibilityElements = baseline.elements
++        }
+     }
+     
+     override public var accessibilityElements: [Any]? {
+@@ -412,7 +435,9 @@ public final class NavigationBarImpl: ASDisplayNode, NavigationBar {
                      self.leftButtonNodeImpl.updateItems([leftBarButtonItem], animated: animated)
                  } else {
                      self.leftButtonNodeImpl.updateItems([], animated: animated)

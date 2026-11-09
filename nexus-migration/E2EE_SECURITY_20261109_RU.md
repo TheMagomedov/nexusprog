@@ -5,6 +5,14 @@
 `RUSTSEC-2026-0451`. Это настоящая ошибка dependency audit; исключение для
 advisory не добавлялось. Сам checkpoint и его неуспешный job сохранены.
 
+Исправление опубликовано как **`d7be17edb57cf452fb6d9afca6004954b017c8b7`**.
+Все семь remote checks прошли, включая новый Linux replay старых сессий,
+Rust/security, Swift/Release и Apple core/Feed parity. Первый Apple parity job
+не получил hosted runner из-за capacity constraints и не выполнил ни одного
+шага; его cancelled outcome сохранён. Повтор завершился успешно:
+[Apple parity](https://github.com/TheMagomedov/nexusprog/actions/runs/42648921794/job/129294437476),
+[Rust/security](https://github.com/TheMagomedov/nexusprog/actions/runs/42648921785/job/129269652327).
+
 ## Исправление и границы
 
 Канонический `nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2` обновлён с

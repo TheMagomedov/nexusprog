@@ -581410,6 +581410,45 @@ index 05dd9f6e..548cb50e 100644
          _isActive = isActive;
          
          NSString *rawCode = code;
+diff --git a/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m b/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m
+index b1009265..c84da024 100644
+--- a/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m
++++ b/submodules/LegacyComponents/Sources/TGMediaPickerGalleryInterfaceView.m
+@@ -686,6 +686,7 @@ - (void)setUsesSimpleLayout:(bool)usesSimpleLayout
+ {
+     _usesSimpleLayout = usesSimpleLayout;
+     _landscapeToolbarView.hidden = usesSimpleLayout;
++    [self updateToolbarAccessibilityForOrientation:[self interfaceOrientation]];
+ }
+ 
+ - (void)itemFocused:(id<TGModernGalleryItem>)item itemView:(TGModernGalleryItemView *)itemView
+@@ -2020,8 +2021,18 @@ - (void)_layoutRecipientLabelForOrientation:(UIInterfaceOrientation)orientation
+     _recipientLabel.frame = CGRectMake(CGRectGetMaxX(_arrowView.frame) + 6.0f, _arrowView.frame.origin.y - 2.0f, recipientWidth, _recipientLabel.frame.size.height);
+ }
+ 
++- (void)updateToolbarAccessibilityForOrientation:(UIInterfaceOrientation)orientation
++{
++    bool usePortraitToolbar = self.usesSimpleLayout || TGIsPad() || !UIInterfaceOrientationIsLandscape(orientation);
++    _portraitToolbarView.accessibilityElementsHidden = !usePortraitToolbar;
++    _landscapeToolbarView.accessibilityElementsHidden = usePortraitToolbar;
++}
++
+ - (void)willRotateToInterfaceOrientation:(UIInterfaceOrientation)toInterfaceOrientation duration:(NSTimeInterval)__unused duration
+ {
++    // Neither old orientation's subtree is traversable while layout catches up.
++    _portraitToolbarView.accessibilityElementsHidden = true;
++    _landscapeToolbarView.accessibilityElementsHidden = true;
+     _landscapeToolbarView.interfaceOrientation = toInterfaceOrientation;
+     [self setNeedsLayout];
+ }
+@@ -2089,6 +2100,7 @@ - (void)layoutSubviews
+     [_captionMixin setContentAreaHeight:self.frame.size.height];
+     
+     UIInterfaceOrientation orientation = [self interfaceOrientation];
++    [self updateToolbarAccessibilityForOrientation:orientation];
+     CGSize screenSize = TGScreenSize();
+     if (TGIsPad())
+         screenSize = [self referenceViewSize];
 diff --git a/submodules/LocalMediaResources/Sources/MediaResources.swift b/submodules/LocalMediaResources/Sources/MediaResources.swift
 index 9cf14404..75abe33e 100644
 --- a/submodules/LocalMediaResources/Sources/MediaResources.swift
@@ -581577,7 +581616,7 @@ index 0caf1c7e..8485605d 100644
  
 -
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift b/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift
-index cf16d908..640124b9 100644
+index cf16d908..b682bca8 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerPhotoToolbarView.swift
 @@ -432,7 +432,7 @@ private final class MediaPickerPhotoToolbarComponent: Component {
@@ -581615,7 +581654,20 @@ index cf16d908..640124b9 100644
              }
              
              let doneSize = self.doneButton.update(
-@@ -544,6 +549,12 @@ private final class MediaPickerPhotoToolbarComponent: Component {
+@@ -537,6 +542,12 @@ private final class MediaPickerPhotoToolbarComponent: Component {
+             let sideAlpha = component.allButtonsHidden ? 0.0 : 1.0
+             let sideFrames = self.sideButtonFrames(availableSize: availableSize, cancelSize: cancelSize, doneSize: doneSize, component: component)
+             if let cancelButtonView = self.cancelButton.view {
++                let accessibilityHidden = component.cancelDoneButtonsHidden || component.allButtonsHidden
++                cancelButtonView.isAccessibilityElement = !accessibilityHidden
++                cancelButtonView.accessibilityElementsHidden = accessibilityHidden
++                cancelButtonView.accessibilityIdentifier = "media-picker-photo-cancel"
++                cancelButtonView.accessibilityLabel = component.backButtonType == TGPhotoEditorBackButtonBack ? strings.Common_Back : strings.Common_Close
++                cancelButtonView.accessibilityTraits = [.button]
+                 if cancelButtonView.superview == nil {
+                     self.addSubview(cancelButtonView)
+                 }
+@@ -544,6 +555,12 @@ private final class MediaPickerPhotoToolbarComponent: Component {
                  transition.setFrame(view: cancelButtonView, frame: sideFrames.cancel)
              }
              if let doneButtonView = self.doneButton.view {
@@ -581628,6 +581680,17 @@ index cf16d908..640124b9 100644
                  if self.doneButtonContextView.superview == nil {
                      self.addSubview(self.doneButtonContextView)
                  }
+@@ -1172,6 +1189,10 @@ final class MediaPickerPhotoToolbarView: UIView, TGPhotoToolbarViewProtocol {
+             return
+         }
+ 
++        // The gallery owns orientation gating on the outer toolbar. Keep the
++        // transition gate on this child so neither lifecycle can reopen the
++        // other's hidden subtree.
++        view.accessibilityElementsHidden = self.transitionedOut || self.allButtonsHidden
+         var frame = CGRect(origin: .zero, size: self.bounds.size)
+         if self.transitionedOut {
+             if self.bounds.width > self.bounds.height {
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift b/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift
 index 3ff0fbe0..0d1de2ea 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerPlaceholderNode.swift
@@ -581730,6 +581793,43 @@ index 3ff0fbe0..0d1de2ea 100644
  }
  
 -
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+index 5f4142c0..73626bab 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
+@@ -2785,6 +2785,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 containerSize: CGSize(width: layout.size.width - barButtonSideInset * 2.0 - layout.safeInsets.left - layout.safeInsets.right, height: 44.0)
+             )
+             let buttonsFrame = CGRect(origin: CGPoint(x: barButtonSideInset + layout.safeInsets.left, y: barButtonSideInset), size: buttonsSize)
++            self.updateNavigationButtonAccessibility()
+             if let view = buttons.view {
+                 if view.superview == nil {
+                     self.view.addSubview(view)
+@@ -2811,7 +2812,24 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         }
+     }
+     
++    private func updateNavigationButtonAccessibility() {
++        guard let controlsView = self.buttons?.view as? GlassControlPanelComponent.View,
++              let leftItemView = controlsView.leftItemView else {
++            return
++        }
++        let labels = [("back", self.presentationData.strings.Common_Back), ("close", self.presentationData.strings.Common_Close)]
++        for (id, label) in labels {
++            if let control = leftItemView.itemView(id: AnyHashable(id)) {
++                control.isAccessibilityElement = true
++                control.accessibilityLabel = label
++                control.accessibilityIdentifier = "media-picker-navigation-\(id)"
++                control.accessibilityTraits = [.button]
++            }
++        }
++    }
++
+     private func updateThemeAndStrings() {
++        self.updateNavigationButtonAccessibility()
+         var navigationBarPresentationData: NavigationBarPresentationData
+         if case .glass = style {
+             navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: true, hideBadge: true, hideSeparator: true)
 diff --git a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift b/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
 index 67004334..5b1a5d2d 100644
 --- a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
@@ -590527,6 +590627,141 @@ index 5ad64b0b..d29a2c71 100644
              if let disabledPlaceholderValue = component.disabledPlaceholder, !component.isChannel {
                  let disabledPlaceholder: ComponentView<Empty>
                  var disabledPlaceholderTransition = transition
+diff --git a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
+index bb653def..46d4e29f 100644
+--- a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
++++ b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationBarImpl.swift
+@@ -412,7 +412,9 @@ public final class NavigationBarImpl: ASDisplayNode, NavigationBar {
+                     self.leftButtonNodeImpl.updateItems([leftBarButtonItem], animated: animated)
+                 } else {
+                     self.leftButtonNodeImpl.updateItems([], animated: animated)
+-                    self.leftButtonNodeImpl.updateItems([UIBarButtonItem(title: "___close", style: .plain, target: nil, action: nil)], animated: animated)
++                    let closeItem = UIBarButtonItem(title: "___close", style: .plain, target: nil, action: nil)
++                    closeItem.accessibilityLabel = self.presentationData.strings.close
++                    self.leftButtonNodeImpl.updateItems([closeItem], animated: animated)
+                 }
+                 
+                 if self.leftButtonNodeImpl.supernode == nil {
+diff --git a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift
+index 99700501..59a29cac 100644
+--- a/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift
++++ b/submodules/TelegramUI/Components/NavigationBarImpl/Sources/NavigationButtonNode.swift
+@@ -225,6 +225,52 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+     }
+     
+     private var setEnabledListener: Int?
++    private var closeAccessibilityBaseline: (label: String?, traits: UIAccessibilityTraits)?
++
++    private var usesCloseAccessibility: Bool {
++        return self.item?.title == "___close" && self.node == nil
++    }
++
++    private func updateCloseAccessibility() {
++        if self.usesCloseAccessibility {
++            if self.closeAccessibilityBaseline == nil {
++                self.closeAccessibilityBaseline = (super.accessibilityLabel, super.accessibilityTraits)
++            }
++            if let baseline = self.closeAccessibilityBaseline {
++                // Write through the ASDisplayNode bridge: UIKit traverses the
++                // backing view, not merely this node's computed label getter.
++                super.accessibilityLabel = self.item?.accessibilityLabel
++                var traits = baseline.traits
++                if !self.isEnabled {
++                    traits.insert(.notEnabled)
++                }
++                super.accessibilityTraits = traits
++            }
++        } else if let baseline = self.closeAccessibilityBaseline {
++            self.closeAccessibilityBaseline = nil
++            super.accessibilityLabel = baseline.label
++            super.accessibilityTraits = baseline.traits
++        }
++    }
++
++    override public var accessibilityTraits: UIAccessibilityTraits {
++        get {
++            return super.accessibilityTraits
++        }
++        set(value) {
++            if self.usesCloseAccessibility {
++                if var baseline = self.closeAccessibilityBaseline {
++                    baseline.traits = value
++                    self.closeAccessibilityBaseline = baseline
++                } else {
++                    self.closeAccessibilityBaseline = (super.accessibilityLabel, value)
++                }
++                self.updateCloseAccessibility()
++            } else {
++                super.accessibilityTraits = value
++            }
++        }
++    }
+     
+     var item: UIBarButtonItem? {
+         didSet {
+@@ -248,6 +294,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+                     self.accessibilityLabel = item.accessibilityLabel
+                 }
+             }
++            self.updateCloseAccessibility()
+         }
+     }
+     
+@@ -311,6 +358,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+                     self.updatePointerInteraction()
+                 }
+             }
++            self.updateCloseAccessibility()
+         }
+     }
+     
+@@ -410,6 +458,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+     
+     override func didLoad() {
+         super.didLoad()
++        self.updateCloseAccessibility()
+         self.updatePointerInteraction()
+     }
+     
+@@ -443,6 +492,30 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+         return superSize
+     }
+     
++    override public func accessibilityActivate() -> Bool {
++        // The icon-only close node handles touches itself. Reuse its exact
++        // navigation callback for assistive activation; other item types retain
++        // their existing accessibility behavior.
++        guard self.item?.title == "___close", self.node == nil else {
++            return super.accessibilityActivate()
++        }
++        guard self.isEnabled, self.isNodeLoaded, let window = self.view.window,
++              !self.accessibilityTraits.contains(.notEnabled),
++              self.view.convert(self.view.bounds, to: window).intersects(window.bounds) else {
++            return false
++        }
++        var ancestor: UIView? = self.view
++        while let view = ancestor {
++            guard !view.isHidden, view.alpha > 0.01, view.isUserInteractionEnabled,
++                  !view.accessibilityElementsHidden else {
++                return false
++            }
++            ancestor = view.superview
++        }
++        self.pressed()
++        return true
++    }
++
+     private func touchInsideApparentBounds(_ touch: UITouch) -> Bool {
+         var apparentBounds = self.bounds
+         let hitTestSlop = self.hitTestSlop
+@@ -527,6 +600,7 @@ private final class NavigationButtonItemNode: ImmediateTextNode {
+                     let _ = self.updateLayout(constrainedSize)
+                 }
+             }
++            self.updateCloseAccessibility()
+         }
+     }
+ }
 diff --git a/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift b/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift
 index 69c09e98..82b1337f 100644
 --- a/submodules/TelegramUI/Components/PeerInfo/PeerCopyProtectionInfoScreen/Sources/PeerCopyProtectionInfoScreen.swift

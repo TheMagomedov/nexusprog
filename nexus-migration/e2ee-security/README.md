@@ -28,8 +28,9 @@ Use an isolated runner or a unique output directory for concurrent jobs.
 Each run requires a new output path and refuses existing results, including
 symlinks. Always check the process exit status; an old JSON is not a new PASS.
 Build only the current patched manifest. No old Rust sources or binaries belong
-in this CI job. Linux command is prepared; actual execution on2026-11-09 was
-macOS arm64 using the equivalent `.dylib`,52C ABI calls, PASS.
+in this CI job. On 2026-11-09 both macOS arm64 replay and the Linux CI job at
+checkpoint `d7be17e` passed with 52 C ABI calls. Linux runs in the separate
+`Patched E2EE reads preserved legacy sessions` job.
 
 ## What fails the gate
 

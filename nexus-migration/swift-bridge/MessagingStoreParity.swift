@@ -271,15 +271,68 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: JSON) throws -> T {
         try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys]).write(to: source.appendingPathComponent("export.json"))
     }
 
+    private static func lostReceiptChecks(_ store: MessagingStoreBridge, scope: MessagingStoreScope,
+                                          database: String, operationID: String) async throws {
+        let original = try Data(contentsOf: URL(fileURLWithPath: database))
+        let messageID = "33000000-0000-4000-8000-000000000004"
+        func body(_ status: String, terminal: Bool, refetch: Bool, refs: [String:String] = [:],
+                  operation: String? = nil, nonacceptance: Bool = false) throws -> Data {
+            let json: [String: Any] = ["schema_version": 2, "operation_id": operation ?? operationID, "status": status,
+                "reason": status == "unknown" ? "receipt_unavailable" : "retained_receipt",
+                "authoritative_nonacceptance": nonacceptance, "terminal_receipt_found": terminal,
+                "refetch_required": refetch, "references": refs]
+            return try JSONSerialization.data(withJSONObject: json, options: .sortedKeys)
+        }
+        let accepted = try body("accepted", terminal: true, refetch: true, refs: ["message_id":messageID])
+        let cases: [(UInt16, Data, MessagingReceiptDecision)] = try [
+            (200, accepted, .refetchMessage(id: messageID, expectedChatID: scope.chatID)),
+            (404, accepted, .awaitReconciliation),
+            (200, body("unknown", terminal:false, refetch:true), .awaitReconciliation),
+            (200, body("pending", terminal:false, refetch:true), .awaitReconciliation),
+            (200, body("rejected", terminal:true, refetch:false), .rejectedForOperation),
+            (200, body("accepted", terminal:true, refetch:true, refs:["unknown_ref":messageID]), .awaitReconciliation),
+            (200, body("accepted", terminal:true, refetch:true, refs:["message_id":messageID, "chat_id":messageID]), .awaitReconciliation),
+            (200, body("accepted", terminal:true, refetch:true, refs:["call_id":messageID]), .awaitReconciliation),
+            (200, body("accepted", terminal:true, refetch:true, refs:["message_id":messageID], operation:"another"), .awaitReconciliation),
+            (200, body("rejected", terminal:false, refetch:true, nonacceptance:true), .awaitReconciliation),
+            (200, Data([255]), .awaitReconciliation)
+        ]
+        for (code, data, expected) in cases {
+            let report = try await store.readOperationStatus(scope:scope, messageKey:"local/1", operationID:operationID,
+                requestAccountID:scope.accountID, statusCode:code, body:data)
+            try require(report == expected, "Wrong operation lookup decision")
+        }
+        try await rejected(["permission_denied"]) {
+            _ = try await store.readOperationStatus(scope:scope, messageKey:"local/1", operationID:operationID,
+                requestAccountID:"another-account", statusCode:200, body:accepted)
+        }
+        try await rejected(["stale_attempt"]) {
+            _ = try await store.readOperationStatus(scope:scope, messageKey:"local/1", operationID:"client/1",
+                requestAccountID:scope.accountID, statusCode:200, body:accepted)
+        }
+        let otherChat = MessagingStoreScope(accountID: scope.accountID, actorID: scope.actorID,
+            chatID: messageID, threadID: scope.threadID, lane: scope.lane)
+        try await rejected(["permission_denied"]) {
+            _ = try await store.readOperationStatus(scope: otherChat, messageKey: "local/1", operationID: operationID,
+                requestAccountID: scope.accountID, statusCode: 200, body: accepted)
+        }
+        try await rejected(["conflict"]) {
+            _ = try await store.beginLedgerAttempt(scope: scope, messageKey: "another-message", operationID: operationID,
+                expectedRevision: 0, token: "another-token", atMilliseconds: 3)
+        }
+        try require(try Data(contentsOf: URL(fileURLWithPath:database)) == original, "Read-only receipts mutated the outbox")
+        print("PASS account and operation-bound v2 lost-ACK reads, canonical refetch, terminal rejection and unchanged SQLite")
+    }
+
     private static func transactions(root: URL) async throws {
         let context = MessagingStoreContext(accountID: "qualified-Ж", actorID: "self-😀")
-        let scope = MessagingStoreScope(accountID: context.accountID, actorID: context.actorID, chatID: "chat/1", threadID: nil, lane: "regular")
+        let scope = MessagingStoreScope(accountID: context.accountID, actorID: context.actorID, chatID: "11000000-0000-4000-8000-000000000002", threadID: nil, lane: "regular")
         let path = root.appendingPathComponent("atomic.sqlite").path
         let id = "62000000-0000-4000-8000-000000000001"
         let huge = String(repeating: "9", count: 400)
         let document = #"{"id":"\#(id)","text":"A😀B","entities":[{"type":"bold","offset":1,"length":2}],"composeInputState":{"content":{"blocks":[{"kind":"table","rows":[]}]}},"future":\#(huge)}"#
         let save = #"{"op":"save","operationID":"save/1","expectedRevision":0,"atMilliseconds":1,"document":\#(document)}"#
-        let message = #"{"accountID":"qualified-Ж","actorID":"self-😀","chatID":"chat/1","lane":"regular","messageKey":"local/1","clientID":"client/1","order":{"timestamp":2,"namespace":-1,"id":1},"content":{"text":"A😀B","entities":[{"type":"bold","offset":1,"length":2}]},"media":[{"type":"future","rawBase64":"AAEC"}],"source":{"richDraft":\#(document)},"future":{"huge":\#(huge),"exact":1.230000000000000000001}}"#
+        let message = #"{"accountID":"qualified-Ж","actorID":"self-😀","chatID":"\#(scope.chatID)","lane":"regular","messageKey":"local/1","clientID":"client/1","order":{"timestamp":2,"namespace":-1,"id":1},"content":{"text":"A😀B","entities":[{"type":"bold","offset":1,"length":2}]},"media":[{"type":"future","rawBase64":"AAEC"}],"source":{"richDraft":\#(document)},"future":{"huge":\#(huge),"exact":1.230000000000000000001}}"#
         let bridge = try MessagingStoreBridge.open(path: path, context: context)
         let saved = try await bridge.draft(scope: scope.draft, commandJSON: save)
         try require(saved.contains(huge), "Draft number narrowed")
@@ -314,19 +367,26 @@ private func decode<T: Decodable>(_ type: T.Type, _ json: JSON) throws -> T {
         let history = try JSON.parse(await bridge.history(scope: scope))
         try require(history["messages"].items == [JSON.parse(message)], "Enqueue narrowed rich message")
         print("PASS atomic rich draft enqueue, invalid-batch rollback, idempotency and late autosave fence")
-        let start = #"{"op":"begin_attempt","expectedRevision":0,"atMilliseconds":3,"token":"attempt/1"}"#
-        _ = try await bridge.outboxExecute(scope: scope, messageKey: "local/1", operationID: "start/1", commandJSON: start)
+        let operationID = " wire/Ж "
+        _ = try await bridge.beginLedgerAttempt(scope: scope, messageKey: "local/1", operationID: operationID,
+                                                expectedRevision: 0, token: "attempt/1", atMilliseconds: 3)
         try await bridge.close()
         let reopened = try MessagingStoreBridge.open(path: path, context: context)
-        let resumed = try JSON.parse(await reopened.outboxExecute(scope: scope, messageKey: "local/1", operationID: "start/1", commandJSON: start))
+        let resumed = try JSON.parse(await reopened.beginLedgerAttempt(scope: scope, messageKey: "local/1", operationID: operationID,
+                                                                        expectedRevision: 0, token: "attempt/1", atMilliseconds: 3))
         try require(resumed["replayed"] == .token("true") && resumed["networkAuthorized"] == .token("false"), "Replay authorized sending")
         try require(resumed["currentOutbox"]["state"].text == "awaiting_reconciliation", "Restart retried unknown outcome")
+        try await lostReceiptChecks(reopened, scope:scope, database:path, operationID:operationID)
         let uncertainRetry = #"{"op":"begin_attempt","expectedRevision":2,"atMilliseconds":4,"token":"attempt/2"}"#
         try await rejected(["invalid_transition"]) { _ = try await reopened.outboxExecute(scope: scope, messageKey: "local/1", operationID: "unsafe/retry", commandJSON: uncertainRetry) }
         let reconciliation = #"{"op":"reconcile","expectedRevision":2,"atMilliseconds":4,"generation":1,"token":"attempt/1","outcome":"not_accepted","evidence":{"lookup":"definitive absence"}}"#
         _ = try await reopened.outboxExecute(scope: scope, messageKey: "local/1", operationID: "reconcile/1", commandJSON: reconciliation)
         let second = uncertainRetry.replacingOccurrences(of: "\"expectedRevision\":2", with: "\"expectedRevision\":3")
         _ = try await reopened.outboxExecute(scope: scope, messageKey: "local/1", operationID: "start/2", commandJSON: second)
+        try await rejected(["stale_attempt"]) {
+            _ = try await reopened.readOperationStatus(scope:scope, messageKey:"local/1", operationID:operationID,
+                requestAccountID:scope.accountID, statusCode:404, body:Data())
+        }
         let stale = #"{"op":"accepted","expectedRevision":4,"atMilliseconds":5,"generation":1,"token":"attempt/1","serverID":"server/1","evidence":{"receipt":"ack/1"}}"#
         try await rejected(["stale_attempt"]) { _ = try await reopened.outboxExecute(scope: scope, messageKey: "local/1", operationID: "old/ack", commandJSON: stale) }
         let accepted = stale.replacingOccurrences(of: "\"generation\":1", with: "\"generation\":2").replacingOccurrences(of: "attempt/1", with: "attempt/2")

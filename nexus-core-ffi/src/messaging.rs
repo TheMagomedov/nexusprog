@@ -50,6 +50,16 @@ pub(super) enum Command {
         after_json: Option<String>,
         limit: usize,
     },
+    #[serde(rename = "messaging_read_operation_status")]
+    ReadOperationStatus {
+        session: u64,
+        scope: MessageScope,
+        message_key: String,
+        request_account_id: String,
+        operation_id: String,
+        http_status: u16,
+        body: String,
+    },
     #[serde(rename = "messaging_outbox_execute")]
     OutboxExecute {
         session: u64,
@@ -91,6 +101,7 @@ pub(super) fn execute(
         | Command::Enqueue { session, .. }
         | Command::History { session, .. }
         | Command::OutboxPage { session, .. }
+        | Command::ReadOperationStatus { session, .. }
         | Command::OutboxExecute { session, .. } => *session,
     };
     let repository = sessions
@@ -165,6 +176,25 @@ fn dispatch(repository: &mut MessagingRepository, command: Command) -> Result<Va
         } => {
             let after = cursor(after_json)?;
             bounded_page(repository.outbox_page(after.as_ref(), limit)?)
+        }
+        Command::ReadOperationStatus {
+            scope,
+            message_key,
+            request_account_id,
+            operation_id,
+            http_status,
+            body,
+            ..
+        } => {
+            let decision = repository.read_operation_status(
+                &scope,
+                &message_key,
+                &request_account_id,
+                &operation_id,
+                http_status,
+                body.as_bytes(),
+            )?;
+            Ok(json!({"decision": decision, "networkAuthorized":false}))
         }
         Command::OutboxExecute {
             scope,

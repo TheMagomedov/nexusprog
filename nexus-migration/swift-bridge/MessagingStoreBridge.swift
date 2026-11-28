@@ -26,6 +26,25 @@ struct MessagingStoreBridgeError: Error, Sendable {
     let reloadRequired: Bool
 }
 
+/// Read-only advice for the exact account and attempted WS operation.
+enum MessagingReceiptDecision: Equatable, Sendable, Decodable {
+    case awaitReconciliation
+    case refetchMessage(id: String, expectedChatID: String)
+    case rejectedForOperation
+
+    private enum CodingKeys: String, CodingKey { case action, messageID = "message_id", expectedChatID = "expected_chat_id" }
+    init(from decoder: Decoder) throws {
+        let record = try decoder.container(keyedBy: CodingKeys.self)
+        switch try record.decode(String.self, forKey: .action) {
+        case "await_reconciliation": self = .awaitReconciliation
+        case "refetch_message": self = .refetchMessage(id: try record.decode(String.self, forKey: .messageID),
+                                        expectedChatID: try record.decode(String.self, forKey: .expectedChatID))
+        case "rejected_for_operation": self = .rejectedForOperation
+        default: throw MessagingStoreBridgeError(code: "invalid_response", reloadRequired: false)
+        }
+    }
+}
+
 /// P6 qualification only. The application does not instantiate this adapter.
 /// The actor serializes synchronous transactions; cancellation is checked before
 /// entering Rust, never used to pretend an already committed write was undone.
@@ -79,6 +98,37 @@ actor MessagingStoreBridge {
     }
     func outboxExecute(scope: MessagingStoreScope, messageKey: String, operationID: String, commandJSON: String) throws -> String {
         try perform("messaging_outbox_execute", fields: "\"scope\":\(try Self.encoded(scope)),\"message_key\":\(try Self.encoded(messageKey)),\"operation_id\":\(try Self.encoded(operationID)),\"command_json\":\(try Self.encoded(commandJSON))")
+    }
+    /// Records the exact operation ID that the transport will put on the wire.
+    /// The operations table reserves that ID across this account's messages.
+    func beginLedgerAttempt(scope: MessagingStoreScope, messageKey: String, operationID: String,
+                            expectedRevision: UInt64, token: String, atMilliseconds: Int64) throws -> String {
+        struct Begin: Encodable {
+            let op = "begin_attempt"
+            let serverOperationID: String
+            let expectedRevision: UInt64
+            let token: String
+            let atMilliseconds: Int64
+        }
+        let command = Begin(serverOperationID: operationID, expectedRevision: expectedRevision,
+                            token: token, atMilliseconds: atMilliseconds)
+        return try outboxExecute(scope: scope, messageKey: messageKey, operationID: operationID,
+                                 commandJSON: Self.encoded(command))
+    }
+
+    /// requestAccountID is the account bound to the authenticated HTTP request.
+    /// The v2 body contains no account ID and is never used as proof of ownership.
+    func readOperationStatus(scope: MessagingStoreScope, messageKey: String, operationID: String,
+                             requestAccountID: String, statusCode: UInt16, body: Data) throws -> MessagingReceiptDecision {
+        struct Response: Decodable { let networkAuthorized: Bool; let decision: MessagingReceiptDecision }
+        let content = body.count <= 16 * 1024 ? (String(data: body, encoding: .utf8) ?? "") : ""
+        let result = try perform("messaging_read_operation_status", fields:
+            "\"scope\":\(try Self.encoded(scope)),\"message_key\":\(try Self.encoded(messageKey))," +
+            "\"operation_id\":\(try Self.encoded(operationID)),\"request_account_id\":\(try Self.encoded(requestAccountID))," +
+            "\"http_status\":\(statusCode),\"body\":\(try Self.encoded(content))")
+        let reply = try JSONDecoder().decode(Response.self, from: Data(result.utf8))
+        guard !reply.networkAuthorized else { throw Self.failure("invalid_response", false) }
+        return reply.decision
     }
     func reload() throws {
         try Task.checkCancellation()

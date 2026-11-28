@@ -5,3 +5,4 @@
 
 pub mod draft;
 pub mod history;
+pub mod operation_receipt;

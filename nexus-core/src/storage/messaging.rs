@@ -475,6 +475,47 @@ impl MessagingRepository {
         Ok(json!({"revision":revision,"records":result,"nextCursor":next}))
     }
 
+    /// Interpret a reply obtained using the specified authenticated account. Only
+    /// the matching current attempt can consume it; this method never updates the row.
+    pub fn read_operation_status(
+        &mut self,
+        scope: &MessageScope,
+        message_key: &str,
+        request_account_id: &str,
+        operation_id: &str,
+        http_status: u16,
+        body: &[u8],
+    ) -> Result<crate::messaging::operation_receipt::MessageLookup> {
+        use crate::messaging::history::OutboxState;
+        use crate::messaging::operation_receipt::{classify, valid_operation_id};
+        let result = (|| {
+            self.ready()?;
+            scope.validate_owner(&self.context)?;
+            if request_account_id != scope.account_id {
+                return Err(Error::WrongOwner);
+            }
+            if !valid_operation_id(operation_id) {
+                return Err(Error::InvalidInput("invalid server operation ID"));
+            }
+            let bytes = read_payload(&self.connection, "outbox", message_key)?
+                .ok_or(Error::InvalidInput("unknown outbox record"))?;
+            let record = OutboxRecord::from_document(scope, parse(&bytes)?)?;
+            if record.message_key() != message_key {
+                return Err(Error::InvalidDatabase);
+            }
+            if !matches!(
+                record.state(),
+                OutboxState::InFlight | OutboxState::AwaitingReconciliation
+            ) || record.document()["attempt"]["serverOperationID"].as_str() != Some(operation_id)
+            {
+                return Err(HistoryError::StaleAttempt.into());
+            }
+            self.verify_identity()?;
+            Ok(classify(http_status, body, operation_id, &scope.chat_id))
+        })();
+        self.finish(result)
+    }
+
     pub fn outbox_execute(
         &mut self,
         scope: &MessageScope,
@@ -486,6 +527,13 @@ impl MessagingRepository {
             self.ready()?;
             scope.validate_owner(&self.context)?;
             valid_id(operation_id)?;
+            // The account-local operations primary key reserves this ID for the
+            // exact begin request. The ordinary clientID is not a WS ledger ID.
+            if let Some(server_id) = command.get("serverOperationID") {
+                if command["op"] != "begin_attempt" || server_id.as_str() != Some(operation_id) {
+                    return Err(Error::InvalidInput("unbound server operation ID"));
+                }
+            }
             let fingerprint = digest(&encode(
                 &json!({"op":"outbox","scope":scope,"messageKey":message_key,"command":command}),
                 MAX_RECORD,

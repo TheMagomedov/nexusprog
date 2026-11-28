@@ -1,7 +1,8 @@
 //! Read-side projection of the persisted iOS history record. Variable-size object
 //! lists stay in the original record; no object deserialization is needed for a preview.
-use super::{Error, Result};
+use super::{Error, NativeMessageObjectSection, Result};
 use serde::Serialize;
+use serde_json::{Value, json};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,15 +71,19 @@ impl<'a> Reader<'a> {
     fn string(&mut self) -> Result<Option<&'a str>> {
         Ok(std::str::from_utf8(self.block()?).ok())
     }
-    fn blocks(&mut self) -> Result<usize> {
+    fn blocks(&mut self) -> Result<Blocks<'a>> {
         let count = self.length()?;
-        if count > self.0.len() / 4 {
+        let start = self.0;
+        if count > start.len() / 4 {
             return Err(Error::Conflict);
         }
         for _ in 0..count {
             self.block()?;
         }
-        Ok(count)
+        Ok(Blocks {
+            count,
+            data: &start[..start.len() - self.0.len()],
+        })
     }
     fn forward(&mut self) -> Result<Option<Forward<'a>>> {
         let mask = self.byte()?;
@@ -118,7 +123,60 @@ impl<'a> Reader<'a> {
     }
 }
 
+#[derive(Default)]
+struct Blocks<'a> {
+    count: usize,
+    data: &'a [u8],
+}
+
+impl Blocks<'_> {
+    fn at(&self, index: usize) -> Result<Option<&[u8]>> {
+        if index >= self.count {
+            return Ok(None);
+        }
+        let mut input = Reader(self.data);
+        for _ in 0..index {
+            input.block()?;
+        }
+        Ok(Some(input.block()?))
+    }
+}
+
+struct Sections<'a> {
+    attributes: Blocks<'a>,
+    embedded: Blocks<'a>,
+    references: &'a [u8],
+    custom: Blocks<'a>,
+}
+
 pub(super) fn decode(bytes: &[u8]) -> Result<Envelope<'_>> {
+    Ok(parse(bytes)?.0)
+}
+
+pub(super) fn read_object(
+    bytes: &[u8],
+    section: NativeMessageObjectSection,
+    index: usize,
+) -> Result<Option<Value>> {
+    let (_, sections) = parse(bytes)?;
+    let data = match section {
+        NativeMessageObjectSection::Attribute => sections.attributes.at(index)?,
+        NativeMessageObjectSection::EmbeddedMedia => sections.embedded.at(index)?,
+        NativeMessageObjectSection::CustomTag => sections.custom.at(index)?,
+        NativeMessageObjectSection::ReferencedMedia => {
+            let Some(record) = sections.references.chunks_exact(12).nth(index) else {
+                return Ok(None);
+            };
+            let mut reference = Reader(record);
+            return Ok(Some(
+                json!({"namespace": reference.i32()?, "id": reference.i64()?}),
+            ));
+        }
+    };
+    Ok(data.map(|bytes| json!({"bytesBase64": super::encode_base64(bytes)})))
+}
+
+fn parse(bytes: &[u8]) -> Result<(Envelope<'_>, Sections<'_>)> {
     let mut input = Reader(bytes);
     if input.byte()? != 0 {
         return Err(Error::Conflict);
@@ -129,48 +187,67 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Envelope<'_>> {
     if mask & !0x3f != 0 {
         return Err(Error::Conflict);
     }
-    let mut envelope = Envelope {
-        stable_id,
-        stable_version,
-        global_id: (mask & 1 != 0).then(|| input.i64()).transpose()?,
-        global_tags: (mask & 2 != 0)
-            .then(|| input.u32())
-            .transpose()?
-            .unwrap_or_default(),
-        grouping_key: (mask & 4 != 0).then(|| input.i64()).transpose()?,
-        group_stable_id: (mask & 8 != 0).then(|| input.u32()).transpose()?,
-        local_tags: (mask & 16 != 0)
-            .then(|| input.u32())
-            .transpose()?
-            .unwrap_or_default(),
-        thread_id: (mask & 32 != 0).then(|| input.i64()).transpose()?,
-        flags: input.u32()?,
-        tags: input.u32()?,
-        forward: input.forward()?,
-        author_id: match input.byte()? {
-            0 => None,
-            1 => Some(input.i64()?),
-            _ => return Err(Error::Conflict),
-        },
-        text: input.string()?.unwrap_or_default(),
-        attribute_count: input.blocks()?,
-        embedded_media_count: input.blocks()?,
-        referenced_media_count: input.length()?,
-        custom_tag_count: 0,
+    let global_id = (mask & 1 != 0).then(|| input.i64()).transpose()?;
+    let global_tags = (mask & 2 != 0)
+        .then(|| input.u32())
+        .transpose()?
+        .unwrap_or_default();
+    let grouping_key = (mask & 4 != 0).then(|| input.i64()).transpose()?;
+    let group_stable_id = (mask & 8 != 0).then(|| input.u32()).transpose()?;
+    let local_tags = (mask & 16 != 0)
+        .then(|| input.u32())
+        .transpose()?
+        .unwrap_or_default();
+    let thread_id = (mask & 32 != 0).then(|| input.i64()).transpose()?;
+    let flags = input.u32()?;
+    let tags = input.u32()?;
+    let forward = input.forward()?;
+    let author_id = match input.byte()? {
+        0 => None,
+        1 => Some(input.i64()?),
+        _ => return Err(Error::Conflict),
     };
-    let media_bytes = envelope
-        .referenced_media_count
-        .checked_mul(12)
-        .ok_or(Error::Conflict)?;
-    input.take(media_bytes)?;
+    let text = input.string()?.unwrap_or_default();
+    let attributes = input.blocks()?;
+    let embedded = input.blocks()?;
+    let reference_count = input.length()?;
+    let references = input.take(reference_count.checked_mul(12).ok_or(Error::Conflict)?)?;
     // Older rows end immediately after their media references.
-    if !input.0.is_empty() {
-        envelope.custom_tag_count = input.blocks()?;
-    }
+    let custom = if input.0.is_empty() {
+        Blocks::default()
+    } else {
+        input.blocks()?
+    };
     if !input.0.is_empty() {
         return Err(Error::Conflict);
     }
-    Ok(envelope)
+    Ok((
+        Envelope {
+            stable_id,
+            stable_version,
+            global_id,
+            global_tags,
+            grouping_key,
+            group_stable_id,
+            local_tags,
+            thread_id,
+            flags,
+            tags,
+            forward,
+            author_id,
+            text,
+            attribute_count: attributes.count,
+            embedded_media_count: embedded.count,
+            referenced_media_count: reference_count,
+            custom_tag_count: custom.count,
+        },
+        Sections {
+            attributes,
+            embedded,
+            references,
+            custom,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -258,6 +335,42 @@ mod tests {
         }
         bytes.push(12);
         assert!(decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn object_lookup_preserves_order_empty_objects_and_signed_media_identifiers() {
+        use NativeMessageObjectSection::*;
+        let mut bytes = vec![0; 24];
+        for objects in [&[b"a".as_slice(), b""][..], &[b"embedded".as_slice()][..]] {
+            bytes.extend((objects.len() as i32).to_le_bytes());
+            for data in objects {
+                block(&mut bytes, data);
+            }
+        }
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(i32::MIN.to_le_bytes());
+        bytes.extend(i64::MAX.to_le_bytes());
+        let old_end = bytes.len();
+        bytes.extend(1_i32.to_le_bytes());
+        block(&mut bytes, &[0xfb, 0xff]);
+        for (section, index, expected) in [
+            (Attribute, 0, json!({"bytesBase64":"YQ=="})),
+            (Attribute, 1, json!({"bytesBase64":""})),
+            (EmbeddedMedia, 0, json!({"bytesBase64":"ZW1iZWRkZWQ="})),
+            (
+                ReferencedMedia,
+                0,
+                json!({"namespace": i32::MIN, "id": i64::MAX}),
+            ),
+            (CustomTag, 0, json!({"bytesBase64":"+/8="})),
+        ] {
+            assert_eq!(read_object(&bytes, section, index).unwrap(), Some(expected));
+            assert!(read_object(&bytes, section, usize::MAX).unwrap().is_none());
+        }
+        assert_eq!(read_object(&bytes[..old_end], CustomTag, 0).unwrap(), None);
+        // Even an earlier valid object must not be exposed from a corrupt row.
+        bytes.pop();
+        assert!(read_object(&bytes, Attribute, 0).is_err());
     }
 
     #[test]

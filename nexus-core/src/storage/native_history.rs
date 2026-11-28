@@ -1093,6 +1093,11 @@ impl NativeHistoryRepository {
                         let body = envelope::decode(&bytes)?;
                         json!({"timestamp": row.timestamp, "incoming": row.incoming, "body": body})
                     }
+                    NativeMessageView::Object { section, index } => {
+                        let bytes = decode_base64_bytes(&row.history_payload_base64, MAX_VALUE)?;
+                        let object = envelope::read_object(&bytes, section, index)?;
+                        json!({"timestamp": row.timestamp, "incoming": row.incoming, "object": object})
+                    }
                 },
             };
             self.verify_identity()?;
@@ -1301,11 +1306,24 @@ impl NativeHistoryRepository {
 /// The default preserves source bytes. The preview decodes the historical message
 /// envelope without hydrating attached objects from other tables.
 #[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativeMessageView {
     #[default]
     Raw,
     Preview,
+    Object {
+        section: NativeMessageObjectSection,
+        index: usize,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeMessageObjectSection {
+    Attribute,
+    EmbeddedMedia,
+    ReferencedMedia,
+    CustomTag,
 }
 
 /// Composite identity stored in the native history index. The owning account

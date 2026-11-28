@@ -220,3 +220,13 @@ including seven incoming messages and nine outgoing messages. The separate app
 export also matched the 15 records shared with that export. The retained sample
 contained three attributes and no forwards or media. Binary test cases cover
 forwarded metadata, media sections, truncation and rows preceding custom tags.
+
+To read one object, pass `"view":{"object":{"section":"attribute","index":0}}`.
+The four sections are `attribute`, `embedded_media`, `referenced_media` and
+`custom_tag`; the index is zero-based within that section. The response under
+`message.object` contains `bytesBase64` for a length-delimited object, or a
+signed 32-bit namespace and signed 64-bit ID for a media reference. An empty
+object has an empty base64 string. An index past the end yields a null object.
+The reader validates the complete row before exposing any object. Parity on the
+retained sample was byte-exact for all three stored attributes. Binary fixtures
+also cover opaque embedded bytes, signed references, custom tags and empty values.

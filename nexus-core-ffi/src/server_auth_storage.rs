@@ -62,6 +62,12 @@ fn present_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
+    CurrentCatalogReference {},
+    CurrentCatalogReadback {
+        head: String,
+        actual_selector: String,
+        bytes: Vec<u8>,
+    },
     PrepareCatalog {
         operation_id: [u8; 16],
     },
@@ -141,6 +147,28 @@ pub(super) fn execute(
                 .ok_or(ApiError::new("session_closed"))?
                 .storage;
             let (effect, publication) = match action {
+                Action::CurrentCatalogReference {} => {
+                    let (head, reference) = owner.current_catalog_reference().map_err(error)?;
+                    return Ok(
+                        json!({"session":session,"capability":"catalog_only","account_ready":false,"value":{"head":head,"reference":reference_value(&reference)}}),
+                    );
+                }
+                Action::CurrentCatalogReadback {
+                    head,
+                    actual_selector,
+                    bytes,
+                } => {
+                    if head.len() != 64 || actual_selector.len() > 128 || bytes.len() > 512 * 1024 {
+                        return Err(ApiError::new("auth_storage_invalid_object"));
+                    }
+                    let view = owner
+                        .current_catalog_readback(&head, &actual_selector, &bytes)
+                        .map_err(error)?;
+                    return Ok(
+                        json!({"session":session,"capability":"catalog_only","account_ready":false,"value":{"revision":view.revision,"switch_generation":view.switch_generation,
+                        "active_account":view.active_account,"accounts":view.accounts,"has_reservation":view.has_reservation}}),
+                    );
+                }
                 Action::PrepareCatalog { operation_id } => (
                     Some(owner.prepare_catalog(operation_id).map_err(error)?),
                     None,
@@ -317,10 +345,13 @@ fn opened(
     }
 }
 
+fn reference_value(reference: &nexus_core::storage::auth_heads::ObjectRef) -> Value {
+    json!({"service":reference.service(),"selector":reference.selector(),"payload_hash":reference.payload_hash(),"payload_length":reference.payload_length()})
+}
 fn effect_value(effect: ObjectEffect) -> Value {
     let reference = effect.reference();
     json!({"effect_id":effect.id(),"kind":match effect.kind(){ObjectEffectKind::Put=>"immutable_put",ObjectEffectKind::Read=>"immutable_read"},
-        "reference":{"service":reference.service(),"selector":reference.selector(),"payload_hash":reference.payload_hash(),"payload_length":reference.payload_length()},
+        "reference":reference_value(reference),
         "bytes":effect.bytes_for_secure_store()})
 }
 fn committed(value: CatalogCommitMetadata) -> Value {

@@ -358,6 +358,48 @@ fn object_put(
 }
 
 impl Executor {
+    /// Read the current catalog, including revisions installed by account adoption.
+    /// The immutable reference can be read after this transaction has returned.
+    pub(in crate::storage) fn current_catalog_reference(
+        &mut self,
+    ) -> Result<(String, ObjectRef), StoreError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)?;
+        validate_database(&tx, self.instance)?;
+        let head = read_logical(&tx, self.instance, CATALOG_NS, &catalog_selector())?;
+        let reference = head.object.ok_or(StoreError::Unavailable)?;
+        tx.commit()?;
+        Ok((head.identity, reference))
+    }
+
+    pub(in crate::storage) fn current_catalog_readback(
+        &mut self,
+        expected_head: &str,
+        selector: &str,
+        bytes: &[u8],
+    ) -> Result<Catalog, StoreError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)?;
+        validate_database(&tx, self.instance)?;
+        let head = read_logical(&tx, self.instance, CATALOG_NS, &catalog_selector())?;
+        if head.identity != expected_head {
+            return Err(StoreError::Stale);
+        }
+        let reference = head.object.ok_or(StoreError::Unavailable)?;
+        if reference.selector() != selector {
+            return Err(StoreError::WrongStore);
+        }
+        verify_object(&reference, bytes)?;
+        let catalog = Catalog::decode(bytes).map_err(|_| StoreError::Corrupt)?;
+        if catalog.revision != head.revision {
+            return Err(StoreError::Corrupt);
+        }
+        tx.commit()?;
+        Ok(catalog)
+    }
+
     /// Initializes only this explicitly created v2 store. This is not proof that
     /// old v1 credentials elsewhere do not exist and never changes old routing.
     pub fn prepare_initial_catalog(&mut self, id: [u8; 16]) -> Result<ObjectPut, StoreError> {

@@ -205,6 +205,56 @@ fn expect_error<T>(result: Result<T, StoreError>, expected: StoreError) {
 }
 
 #[test]
+fn current_catalog_follows_adoption_and_rejects_a_superseded_head() {
+    let (mut f, mut lifecycle, mut outcome) = Fixture::new("current-catalog");
+    let (initial, prior_ref) = f.executor.current_catalog_reference().unwrap();
+    let old = f.objects[prior_ref.selector()].clone();
+    let mut saw_reservation = false;
+    while matches!(outcome, Outcome::Persist(_)) {
+        outcome = f.step(&mut lifecycle, outcome);
+        let (head, current) = f.executor.current_catalog_reference().unwrap();
+        let actual = &f.objects[current.selector()];
+        let catalog = f
+            .executor
+            .current_catalog_readback(&head, current.selector(), actual)
+            .unwrap();
+        saw_reservation |= catalog.has_reservation();
+    }
+    assert!(saw_reservation);
+    assert!(matches!(outcome, Outcome::CompletedNonactivating));
+    expect_error(
+        f.executor
+            .current_catalog_readback(&initial, prior_ref.selector(), &old),
+        StoreError::Stale,
+    );
+    let mut reopened = Executor::open_existing(&f.directory.join("auth.sqlite"), [3; 32]).unwrap();
+    let (head, reference) = reopened.current_catalog_reference().unwrap();
+    let bytes = &f.objects[reference.selector()];
+    expect_error(
+        reopened.current_catalog_readback(&head, prior_ref.selector(), bytes),
+        StoreError::WrongStore,
+    );
+    expect_error(
+        reopened.current_catalog_readback(&head, reference.selector(), &old),
+        StoreError::Corrupt,
+    );
+    let catalog = reopened
+        .current_catalog_readback(&head, reference.selector(), bytes)
+        .unwrap();
+    assert!(!catalog.has_reservation());
+    let ids: std::collections::BTreeSet<_> = catalog
+        .entries
+        .iter()
+        .map(|v| v.account_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [ACCOUNT, crate::server::adoption::tests::OLD_ACCOUNT].into()
+    );
+    assert_eq!(catalog.active_account.as_deref(), Some(ACCOUNT));
+}
+
+#[test]
 fn real_sqlite_commits_full_lifecycle_and_contains_no_credential_payload() {
     let (mut f, mut owner, effect) = Fixture::new("normal");
     assert!(matches!(

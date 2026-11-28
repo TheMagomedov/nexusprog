@@ -85,6 +85,15 @@ pub enum CatalogPublication {
     HistoricalCommit,
 }
 
+/// Display metadata only. Credential values and receipt authority remain in Rust.
+pub struct CurrentCatalog {
+    pub revision: u64,
+    pub switch_generation: u64,
+    pub active_account: Option<String>,
+    pub accounts: Vec<String>,
+    pub has_reservation: bool,
+}
+
 struct PendingEffect {
     id: u64,
     kind: ObjectEffectKind,
@@ -159,6 +168,33 @@ impl AuthStorageSession {
             Ok(())
         }
     }
+    pub fn current_catalog_reference(&mut self) -> Result<(String, ObjectRef), SessionError> {
+        self.verify()?;
+        Ok(self.executor.current_catalog_reference()?)
+    }
+    pub fn current_catalog_readback(
+        &mut self,
+        expected_head: &str,
+        selector: &str,
+        bytes: &[u8],
+    ) -> Result<CurrentCatalog, SessionError> {
+        self.verify()?;
+        let catalog = self
+            .executor
+            .current_catalog_readback(expected_head, selector, bytes)?;
+        Ok(CurrentCatalog {
+            has_reservation: catalog.has_reservation(),
+            revision: catalog.revision,
+            switch_generation: catalog.switch_generation,
+            active_account: catalog.active_account,
+            accounts: catalog
+                .entries
+                .into_iter()
+                .map(|entry| entry.account_id)
+                .collect(),
+        })
+    }
+
     pub fn prepare_catalog(&mut self, operation: [u8; 16]) -> Result<ObjectEffect, SessionError> {
         self.verify()?;
         self.require_idle()?;

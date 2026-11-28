@@ -134,7 +134,29 @@ private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws
         print("PASS prior 6 Swift→C ABI→Rust SQLite catalog groups")
         try await closeRejectsMalformedOwnerWithoutClosingAnotherSession()
         try await closeAcceptsActualClosedAndFailedOwnerTombstones()
-        print("PASS 8 Swift→C ABI→Rust SQLite catalog groups; injected Security only")
+        try await currentCatalogRead()
+        print("PASS 9 Swift→C ABI→Rust SQLite catalog groups; injected Security only")
+    }
+    static func currentCatalogRead() async throws {
+        let fixture = try Fixture()
+        let transport = FaultTransport()
+        let owner = try fixture.client(owner: 115, transport: transport)
+        try await owner.open()
+        try await fails(.rejected("auth_storage_unavailable")) { _ = try await owner.readCurrentCatalog() }
+        try await owner.prepareCatalog(operationID: Array(repeating: 88, count: 16))
+        try await fails(.rejected("auth_storage_unavailable")) { _ = try await owner.readCurrentCatalog() }
+        _ = try await owner.executeCurrentEffect()
+        transport.lose("current_catalog_readback")
+        try await fails(.transportOutcomeUnknown) { _ = try await owner.readCurrentCatalog() }
+        let current = try await owner.readCurrentCatalog()
+        try require(current.accounts.isEmpty && current.activeAccount == nil && !current.hasReservation && current.revision == 0 && current.switchGeneration == 0, "verified empty catalog")
+        try await owner.close()
+        let restarted = try fixture.client(owner: 116, mode: .existing)
+        try await restarted.open()
+        let next = try await restarted.readCurrentCatalog()
+        try require(next == current && fixture.security.addCount == 1, "catalog read across reopen")
+        try await restarted.close()
+        try fixture.cleanup()
     }
     static func basic() async throws {
         let f = try Fixture(); let client = try f.client(owner:101)

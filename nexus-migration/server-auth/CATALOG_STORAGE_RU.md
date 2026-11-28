@@ -45,6 +45,14 @@ Owner nonce — process-local idempotency identifier, не credential. Повт�
 удаления старых записей; новый owner при исчерпании получает явный отказ. Общий
 лимит живых FFI sessions остаётся 8. Это ограниченный catalog lifecycle.
 
+`readCurrentCatalog()` возвращает список идентификаторов аккаунтов, сохранённый выбор,
+ревизию, поколение переключения и признак незавершённого добавления аккаунта. Swift
+получает ссылку на объект текущей версии, читает его из хранилища и передаёт байты
+Rust. Rust ещё раз сверяет текущую версию в SQLite, проверяет идентификатор объекта,
+его хеш и ревизию каталога. При смене версии запрос можно повторить с начала.
+Для отсутствующего каталога возвращается ошибка. Подготовленная и ещё не зафиксированная
+операция создания каталога сама по себе не делает доступным список аккаунтов.
+
 ## Проверки
 
 Существующая обязательная Apple CI ветка вызывает `swift-bridge/run.py`, который
@@ -55,15 +63,15 @@ python3 nexus-migration/server-auth/run.py --catalog-storage-probe \
   --library /absolute/path/to/libnexus_core_ffi.a --ios-typecheck
 ```
 
-`--ios-typecheck` отдельно проверяет Swift 6 device/Simulator; CI уже выполняет
-этот foundation check в durable probe. Новый catalog probe обязателен, не gated
-переменной окружения. Он запускает 8 групп через настоящий C ABI и Rust SQLite,
-но Security API исключительно injected: open/prepare/publish reply loss, exact
-lookup, close/late retry, immutable late completion/Missing/retry, restart,
-неоднозначные/дублированные JSON поля, 12 неверных owner lookup responses без
-единого Close вызова, сохранение другой живой сессии и реальные closed/failed tombstones. Ни пользовательские базы, ни реальные
-Keychain entries не принимаются как параметры. Rust archive SHA проверяется
-до и после link. Host deployment target следует общему runner: macOS14.0.
+`--ios-typecheck` проверяет Swift 6 для iOS-устройства и симулятора. Девять
+групп тестов работают через настоящий C ABI и SQLite. В этих тестах операции
+Keychain выполняет тестовый адаптер. Проверки охватывают потерю ответов при
+открытии сессии, подготовке и фиксации каталога, повторное чтение и сохранение
+объекта, закрытие сессии и перезапуск. Для 12 некорректных ответов поиска
+владельца проверено, что другая живая сессия сохраняется. Новая группа проверяет
+чтение текущего каталога после потери ответа и повторного открытия базы.
+Сборка тестового приложения для macOS 14 проверяет SHA256 архива Rust до и после
+компоновки.
 
 Core session, path/coordinator и typed FFI тесты входят в обычные Cargo suites.
 Новый модуль FFI разрешён ровно одним source path; effect/dependency/unsafe guards

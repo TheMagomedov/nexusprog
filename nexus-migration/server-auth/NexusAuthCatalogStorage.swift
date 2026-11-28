@@ -49,7 +49,8 @@ private struct Action: Encodable {
     var operation_id: [UInt8]?; var effect_id: UInt64?
     var actual_selector: String?; var bytes: [UInt8]?
     var receipt_handle: UInt64?
-    enum CodingKeys: String, CodingKey { case action, operation_id, effect_id, actual_selector, bytes, receipt_handle }
+    var head: String?
+    enum CodingKeys: String, CodingKey { case action, operation_id, effect_id, actual_selector, bytes, receipt_handle, head }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(action, forKey: .action)
@@ -57,7 +58,8 @@ private struct Action: Encodable {
         try c.encodeIfPresent(effect_id, forKey: .effect_id)
         try c.encodeIfPresent(actual_selector, forKey: .actual_selector)
         try c.encodeIfPresent(receipt_handle, forKey: .receipt_handle)
-        if action == "object_readback" { try c.encode(bytes, forKey: .bytes) }
+        try c.encodeIfPresent(head, forKey: .head)
+        if action == "object_readback" || action == "current_catalog_readback" { try c.encode(bytes, forKey: .bytes) }
     }
 }
 private struct AnyKey: CodingKey { let stringValue: String; var intValue: Int? { nil }; init?(stringValue: String) {self.stringValue = stringValue}; init?(intValue: Int) {return nil} }
@@ -76,6 +78,55 @@ private struct WireReference: Decodable {
     }
     func reference() throws -> NexusImmutableObjectReference {
         try NexusImmutableObjectReference(service: service, selector: selector, payloadHash: payload_hash, payloadLength: payload_length)
+    }
+}
+private struct CatalogQuery<Value: Decodable>: Decodable {
+    let session: UInt64
+    let value: Value
+    enum CodingKeys: String, CodingKey { case session, value, capability, account_ready }
+    init(from decoder: Decoder) throws {
+        try keys(decoder, ["session", "value", "capability", "account_ready"])
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        session = try c.decode(UInt64.self, forKey: .session)
+        guard try c.decode(String.self, forKey: .capability) == "catalog_only",
+              try !c.decode(Bool.self, forKey: .account_ready) else { throw NexusCatalogStorageError.invalidResponse }
+        value = try c.decode(Value.self, forKey: .value)
+    }
+}
+private struct CatalogHead: Decodable {
+    let head: String
+    let reference: WireReference
+    enum CodingKeys: String, CodingKey { case head, reference }
+    init(from decoder: Decoder) throws {
+        try keys(decoder, ["head", "reference"])
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        head = try c.decode(String.self, forKey: .head)
+        reference = try c.decode(WireReference.self, forKey: .reference)
+        guard head.utf8.count == 64, head.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw NexusCatalogStorageError.invalidResponse
+        }
+    }
+}
+/// Stored account choices for startup. Authentication and credential validation are separate steps.
+public struct NexusStoredAccounts: Sendable, Equatable, Decodable {
+    public let revision, switchGeneration: UInt64
+    public let accounts: [String]
+    public let activeAccount: String?
+    public let hasReservation: Bool
+    enum CodingKeys: String, CodingKey {
+        case revision, accounts, switchGeneration = "switch_generation", activeAccount = "active_account", hasReservation = "has_reservation"
+    }
+    public init(from decoder: Decoder) throws {
+        try keys(decoder, ["revision", "accounts", "switch_generation", "active_account", "has_reservation"])
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        revision = try c.decode(UInt64.self, forKey: .revision)
+        switchGeneration = try c.decode(UInt64.self, forKey: .switchGeneration)
+        activeAccount = try c.decodeIfPresent(String.self, forKey: .activeAccount)
+        accounts = try c.decode([String].self, forKey: .accounts)
+        hasReservation = try c.decode(Bool.self, forKey: .hasReservation)
+        guard accounts.count <= 64, Set(accounts).count == accounts.count,
+              accounts.allSatisfy({ UUID(uuidString: $0)?.uuidString.lowercased() == $0 }),
+              activeAccount.map(accounts.contains) ?? true else { throw NexusCatalogStorageError.invalidResponse }
     }
 }
 private struct WireEffect: Decodable {
@@ -149,7 +200,7 @@ private enum CatalogOwnerState {
         }
     }
 }
-private struct WireEnvelope: Decodable {
+private struct WireEnvelope<Result: Decodable>: Decodable {
     struct Failure: Decodable {
         let code: String; let reload_required: Bool; let message: String?
         enum CodingKeys: String, CodingKey { case code, reload_required, message }
@@ -160,20 +211,20 @@ private struct WireEnvelope: Decodable {
             code = try c.decode(String.self,forKey:.code); reload_required = try c.decode(Bool.self,forKey:.reload_required); message = try c.decodeIfPresent(String.self,forKey:.message)
         }
     }
-    let version: Int; let ok: Bool; let result: WireResult?; let error: Failure?
+    let version: Int; let ok: Bool; let result: Result?; let error: Failure?
     enum CodingKeys: String, CodingKey { case version, ok, result, error }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decode(Int.self,forKey:.version); ok = try c.decode(Bool.self,forKey:.ok)
         try keys(decoder, ok ? ["version","ok","result"] : ["version","ok","error"])
-        result = try c.decodeIfPresent(WireResult.self,forKey:.result); error = try c.decodeIfPresent(Failure.self,forKey:.error)
+        result = try c.decodeIfPresent(Result.self,forKey:.result); error = try c.decodeIfPresent(Failure.self,forKey:.error)
     }
 }
 
-private func decodeCatalogEnvelope(_ bytes: Data) throws -> WireEnvelope {
+private func decodeCatalogEnvelope<R: Decodable>(_ bytes: Data, as: R.Type) throws -> WireEnvelope<R> {
     guard !bytes.isEmpty, bytes.count <= wireLimit else { throw NexusCatalogStorageError.invalidResponse }
     var scanner = CatalogWireScanner(bytes:Array(bytes)); try scanner.validate()
-    let reply = try JSONDecoder().decode(WireEnvelope.self,from:bytes)
+    let reply = try JSONDecoder().decode(WireEnvelope<R>.self,from:bytes)
     guard reply.version == 1, reply.ok ? reply.result != nil && reply.error == nil : reply.error != nil && reply.result == nil else { throw NexusCatalogStorageError.invalidResponse }
     return reply
 }
@@ -200,7 +251,7 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
         opening = Command(op:mode == .create ? "server_auth_storage_create" : "server_auth_storage_open", owner:owner, path:path, instance:instance)
         self.objects = objects; self.transport = transport
     }
-    private func perform<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+    private func perform<T: Sendable>(readOnly: Bool = false, _ body: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 do { continuation.resume(returning:try body()) }
@@ -209,7 +260,7 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
                     case NexusCatalogStorageError.invalidResponse, NexusCatalogStorageError.transportOutcomeUnknown,
                          NexusCatalogStorageError.rejected("auth_storage_commit_outcome_unknown"),
                          NexusCatalogStorageError.rejected("auth_storage_open_outcome_unknown"):
-                        needsReconciliation = true
+                        if !readOnly { needsReconciliation = true }
                     default: break
                     }
                     continuation.resume(throwing:error)
@@ -217,18 +268,18 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
             }
         }
     }
-    private func invoke(_ command: Command) throws -> WireResult {
+    private func invoke<R: Decodable>(_ command: Command, decoding: R.Type) throws -> R {
         let bytes: Data
-        do { bytes = try transport.invoke(JSONEncoder().encode(Frame(command:command))) }
-        catch { needsReconciliation = true; throw NexusCatalogStorageError.transportOutcomeUnknown }
-        do {
-            let reply = try decodeCatalogEnvelope(bytes)
-            if !reply.ok { throw NexusCatalogStorageError.rejected(reply.error!.code) }
-            return reply.result!
-        } catch let error as NexusCatalogStorageError {
-            if case .rejected = error {} else { needsReconciliation = true }
-            throw error
-        } catch { needsReconciliation = true; throw NexusCatalogStorageError.invalidResponse }
+        do { bytes = try transport.invoke(JSONEncoder().encode(Frame(command: command))) }
+        catch { throw NexusCatalogStorageError.transportOutcomeUnknown }
+        let reply: WireEnvelope<R>
+        do { reply = try decodeCatalogEnvelope(bytes, as: R.self) }
+        catch { throw NexusCatalogStorageError.invalidResponse }
+        if let result = reply.result { return result }
+        throw NexusCatalogStorageError.rejected(reply.error!.code)
+    }
+    private func invoke(_ command: Command) throws -> WireResult {
+        try invoke(command, decoding: WireResult.self)
     }
     private var lookupCommand: Command {
         Command(op:"server_auth_storage_lookup", owner:opening.owner, path:opening.path, instance:opening.instance, mode:opening.op == "server_auth_storage_create" ? "create" : "existing")
@@ -256,6 +307,27 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
         let result = try invoke(Command(op:"server_auth_storage_call", session:handle, action:action))
         guard result.session == handle, result.capability == "catalog_only", result.owner_state == nil, result.closed == nil else { needsReconciliation = true; throw NexusCatalogStorageError.invalidResponse }
         return result
+    }
+    private func query<R: Decodable>(_ action: Action, expecting: R.Type) throws -> R {
+        guard !isClosed, let handle else { throw NexusCatalogStorageError.closed }
+        let command = Command(op: "server_auth_storage_call", session: handle, action: action)
+        let result = try invoke(command, decoding: CatalogQuery<R>.self)
+        guard result.session == handle else { throw NexusCatalogStorageError.invalidResponse }
+        return result.value
+    }
+    /// Reads the latest catalog at its SQL head. Retrying starts a fresh read.
+    public func readCurrentCatalog() async throws -> NexusStoredAccounts {
+        try await perform(readOnly: true) { [self] in
+            let head = try query(Action(action: "current_catalog_reference"), expecting: CatalogHead.self)
+            let reference = try head.reference.reference()
+            let read: NexusImmutableObjectReadback?
+            do { read = try objects.read(reference) }
+            catch { throw NexusCatalogStorageError.objectOutcomeUnknown }
+            guard let read else { throw NexusCatalogStorageError.objectMissing }
+            guard read.reference == reference else { throw NexusCatalogStorageError.invalidResponse }
+            return try query(Action(action: "current_catalog_readback", actual_selector: reference.selector,
+                                    bytes: Array(read.bytesForRust), head: head.head), expecting: NexusStoredAccounts.self)
+        }
     }
     public func prepareCatalog(operationID: [UInt8]) async throws {
         try await perform { [self] in
@@ -338,7 +410,7 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
             var target = handle
             if target == nil, attempted,
                let request = try? JSONEncoder().encode(Frame(command:lookup)),
-               let bytes = try? transport.invoke(request), let reply = try? decodeCatalogEnvelope(bytes), reply.ok,
+               let bytes = try? transport.invoke(request), let reply = try? decodeCatalogEnvelope(bytes, as: WireResult.self), reply.ok,
                let result = reply.result, let state = try? CatalogOwnerState(result),
                case .live(let session) = state { target = session }
             if let target, let request = try? JSONEncoder().encode(Frame(command:Command(op:"server_auth_storage_close",session:target))) { _ = try? transport.invoke(request) }

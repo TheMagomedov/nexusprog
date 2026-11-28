@@ -1106,6 +1106,24 @@ impl NativeHistoryRepository {
         self.finish(result)
     }
 
+    /// Read the stored media descriptor within the same account and pinned cursor
+    /// as its referencing message. Referenced messages and file data are separate reads.
+    pub fn read_media(&mut self, read_id: u64, id: NativeMediaId) -> Result<Value> {
+        let result = (|| {
+            let (snapshot, policy) = self.pinned(read_id, "t6")?;
+            if policy != ReadKeyPolicy::Blob {
+                return Err(Error::InvalidInput);
+            }
+            let media = read_record(&self.connection, "t6", &id.key())?
+                .and_then(|record| record.payload)
+                .map(|payload| envelope::decode_media(&decode_base64_bytes(&payload, MAX_VALUE)?))
+                .transpose()?;
+            self.verify_identity()?;
+            Ok(json!({"readID":read_id, "cursor":snapshot.cursor, "id":id, "media":media}))
+        })();
+        self.finish(result)
+    }
+
     pub fn read_end(&mut self, read_id: u64) -> Result<Value> {
         let result = (|| {
             if self
@@ -1324,6 +1342,24 @@ pub enum NativeMessageObjectSection {
     EmbeddedMedia,
     ReferencedMedia,
     CustomTag,
+}
+
+/// Media identities share their signed integer representation with references
+/// embedded in message envelopes. Table keys sort those fields in big-endian order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeMediaId {
+    pub namespace: i32,
+    pub id: i64,
+}
+
+impl NativeMediaId {
+    fn key(self) -> String {
+        let mut key = [0; 12];
+        key[..4].copy_from_slice(&self.namespace.to_be_bytes());
+        key[4..].copy_from_slice(&self.id.to_be_bytes());
+        encode_base64(&key)
+    }
 }
 
 /// Composite identity stored in the native history index. The owning account

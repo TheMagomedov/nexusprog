@@ -2,7 +2,7 @@
 use crate::engine::{ApiError, storage_error};
 use nexus_core::messaging::draft::DraftContext;
 use nexus_core::storage::native_history::{
-    CommittedCursor, DraftCursor, Error, NativeHistoryRepository, NativeMessageId,
+    CommittedCursor, DraftCursor, Error, NativeHistoryRepository, NativeMediaId, NativeMessageId,
     NativeMessageView, ReadBound, ReadDirection, ReadQuery, ReadTable, RowKey,
 };
 use serde::Deserialize;
@@ -59,6 +59,12 @@ pub(super) enum Command {
         id: NativeMessageId,
         #[serde(default)]
         view: NativeMessageView,
+    },
+    #[serde(rename = "messaging_native_history_read_media")]
+    ReadMedia {
+        session: u64,
+        read_id: u64,
+        id: NativeMediaId,
     },
     #[serde(rename = "messaging_native_history_read_get")]
     ReadGet {
@@ -146,6 +152,7 @@ pub(super) fn execute(
         | Command::Page { session, .. }
         | Command::ReadBegin { session, .. }
         | Command::ReadMessage { session, .. }
+        | Command::ReadMedia { session, .. }
         | Command::ReadGet { session, .. }
         | Command::ReadExists { session, .. }
         | Command::ReadQuery { session, .. }
@@ -186,6 +193,7 @@ pub(super) fn execute(
         Command::ReadMessage {
             read_id, id, view, ..
         } => repository.read_message_view(read_id, id, view),
+        Command::ReadMedia { read_id, id, .. } => repository.read_media(read_id, id),
         Command::ReadGet {
             read_id,
             table,

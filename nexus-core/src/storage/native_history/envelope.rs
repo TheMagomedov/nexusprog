@@ -1,6 +1,6 @@
 //! Read-side projection of the persisted iOS history record. Variable-size object
 //! lists stay in the original record; no object deserialization is needed for a preview.
-use super::{Error, NativeMessageObjectSection, Result};
+use super::{Error, NativeMediaId, NativeMessageId, NativeMessageObjectSection, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -168,12 +168,48 @@ pub(super) fn read_object(
                 return Ok(None);
             };
             let mut reference = Reader(record);
-            return Ok(Some(
-                json!({"namespace": reference.i32()?, "id": reference.i64()?}),
-            ));
+            return Ok(Some(json!(NativeMediaId {
+                namespace: reference.i32()?,
+                id: reference.i64()?
+            })));
         }
     };
     Ok(data.map(|bytes| json!({"bytesBase64": super::encode_base64(bytes)})))
+}
+
+/// Decode the table entry and its root-object framing. The media type hash and
+/// field payload remain opaque, including for types unknown to this version.
+pub(super) fn decode_media(bytes: &[u8]) -> Result<Value> {
+    let mut input = Reader(bytes);
+    let media = match input.byte()? {
+        0 => {
+            let object = input.block()?;
+            let mut root = Reader(object);
+            if root.take(3)? != [1, b'_', 5] {
+                return Err(Error::Conflict);
+            }
+            let _type_hash = root.i32()?;
+            root.block()?;
+            if !root.0.is_empty() {
+                return Err(Error::Conflict);
+            }
+            json!({"kind": "direct", "bytesBase64": super::encode_base64(object),
+                   "referenceCount": input.i32()?})
+        }
+        1 => {
+            let id = NativeMessageId {
+                peer_id: input.i64()?,
+                namespace: input.i32()?,
+                id: input.i32()?,
+            };
+            json!({"kind": "messageReference", "messageID": id, "timestamp": input.i32()?})
+        }
+        _ => return Err(Error::Conflict),
+    };
+    if !input.0.is_empty() {
+        return Err(Error::Conflict);
+    }
+    Ok(media)
 }
 
 fn parse(bytes: &[u8]) -> Result<(Envelope<'_>, Sections<'_>)> {
@@ -371,6 +407,53 @@ mod tests {
         // Even an earlier valid object must not be exposed from a corrupt row.
         bytes.pop();
         assert!(read_object(&bytes, Attribute, 0).is_err());
+    }
+
+    #[test]
+    fn media_entries_require_complete_framing_and_keep_unknown_class_bytes() {
+        let mut object = vec![1, b'_', 5];
+        object.extend(i32::MIN.to_le_bytes());
+        block(&mut object, &[255, 0, 128]);
+        let mut direct = vec![0];
+        block(&mut direct, &object);
+        direct.extend(i32::MIN.to_le_bytes());
+        assert_eq!(
+            decode_media(&direct).unwrap(),
+            json!({"kind": "direct", "referenceCount": i32::MIN, "bytesBase64": super::super::encode_base64(&object)})
+        );
+        let mut reference = vec![1];
+        reference.extend(i64::MIN.to_le_bytes());
+        reference.extend(i32::MAX.to_le_bytes());
+        reference.extend((-1i32).to_le_bytes());
+        reference.extend(i32::MIN.to_le_bytes());
+        assert_eq!(
+            decode_media(&reference).unwrap(),
+            json!({"kind":"messageReference","messageID":{"peerID":i64::MIN,"namespace":i32::MAX,"id":-1},"timestamp":i32::MIN})
+        );
+        for valid in [&direct, &reference] {
+            for n in 0..valid.len() {
+                assert!(matches!(decode_media(&valid[..n]), Err(Error::Conflict)));
+            }
+            let mut trailing = valid.clone();
+            trailing.push(0);
+            assert!(matches!(decode_media(&trailing), Err(Error::Conflict)));
+        }
+        for (offset, replacement) in [
+            (0, 2),
+            (4, 255),
+            (5, 0),
+            (6, b'x'),
+            (7, 6),
+            (12, 0),
+            (15, 128),
+        ] {
+            let mut malformed = direct.clone();
+            malformed[offset] = replacement;
+            assert!(
+                matches!(decode_media(&malformed), Err(Error::Conflict)),
+                "{offset}"
+            );
+        }
     }
 
     #[test]

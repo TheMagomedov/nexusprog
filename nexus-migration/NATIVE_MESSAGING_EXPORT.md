@@ -230,3 +230,27 @@ object has an empty base64 string. An index past the end yields a null object.
 The reader validates the complete row before exposing any object. Parity on the
 retained sample was byte-exact for all three stored attributes. Binary fixtures
 also cover opaque embedded bytes, signed references, custom tags and empty values.
+
+## Read a stored media descriptor
+
+Use `messaging_native_history_read_media` with the history session, the pinned
+`read_id` and `id` containing a signed 32-bit `namespace` and signed 64-bit
+`id`. Include t6 with `blob-v1` when opening the read. For a message and its
+media, request t4, t6 and t7 together and reuse that read ID.
+
+The response includes the same cursor and ID. A missing record returns
+`media: null`. A `direct` entry returns the original encoded root object in
+`bytesBase64` and the signed `referenceCount`. A `messageReference` entry
+returns the stored `messageID` and `timestamp`. The reader validates type,
+lengths, root framing and the end of the record, and preserves opaque class
+data. Malformed or unfamiliar framing reports a conflict. A descriptor
+describes what the database stores. File availability and delivery require
+separate checks.
+
+The 28 November 2026 comparison used copies of the retained account database
+with its WAL and its matching Rust history store at cursor 461. All three t6
+rows matched via the C ABI, including every object byte (338, 339 and 341 bytes)
+and all three reference counts (2). The same pinned read retrieved a message
+whose bytes matched t7. The original files retained their SHA-256 hashes.
+The retained t6 rows were direct objects. A binary fixture covers the historical
+message-reference layout, signed limits, malformed lengths and unknown tags.

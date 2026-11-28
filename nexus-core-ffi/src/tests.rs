@@ -1597,6 +1597,108 @@ fn native_history_abi_stages_complete_transactions_and_fences_missing_acknowledg
 }
 
 #[test]
+fn native_media_read_abi_is_scoped_and_preserves_binary_objects_and_message_references() {
+    use nexus_core::storage::native_history::{Change, Chunk, DraftCursor, Manifest};
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let source = "4602B386-39E0-44A4-9B2C-FF22AEE8AF6D";
+    let epoch = "AC6810CB-F8F5-49CD-9204-992C22A25278";
+    let tables = vec!["t6".to_owned(), "t7".to_owned()];
+    let opened = invoke(
+        json!({"op":"messaging_native_history_open","path":fixture.database(),"context":{"accountID":"native-media","actorID":"self"},"source_id":source,"source_epoch":epoch,"tables":tables,"acknowledged_cursor":null}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let draft = DraftCursor {
+        source_id: source.into(),
+        last_sequence: 0,
+        last_event_id: None,
+        last_fingerprint: None,
+    };
+    let mut chunk = Chunk {
+        manifest: Manifest {
+            source_id: source.into(),
+            source_epoch: epoch.into(),
+            sequence: 1,
+            transaction_id: format!("{epoch}:1"),
+            kind: "baseline".into(),
+            previous_sequence: 0,
+            previous_transaction_id: None,
+            previous_fingerprint: None,
+            tables,
+            draft_before: draft.clone(),
+            draft_after: draft.clone(),
+            chunk_count: 1,
+            transaction_fingerprint: "0".repeat(64),
+        },
+        chunk_index: 0,
+        chunk_fingerprint: String::new(),
+        changes: [
+            ("AAAAAAAAAAAAAAAB", "AAwAAAABXwX7////AQAAAP/+////"),
+            ("///////////////+", "Afb/////////9f////T////z////"),
+            ("AAAAAP/////////+", "TQ=="),
+        ]
+        .into_iter()
+        .map(|(key, payload)| Change {
+            table: "t6".into(),
+            key_base64: key.into(),
+            before_base64: None,
+            after_base64: Some(payload.into()),
+        })
+        .collect(),
+    };
+    chunk.chunk_fingerprint = chunk.fingerprint();
+    chunk.manifest.transaction_fingerprint = chunk
+        .manifest
+        .fingerprint(std::slice::from_ref(&chunk.chunk_fingerprint));
+    let cursor = store_result(json!({"op":"messaging_native_history_apply_chunk","session":session,"chunk_json":chunk.to_value().to_string()}))["cursor"].clone();
+    let begin = |table| {
+        store_result(json!({"op":"messaging_native_history_read_begin","session":session,"expected_cursor":cursor,
+        "expected_draft_cursor":draft,"tables":[{"table":table,"keyPolicy":"blob-v1"}]}))["readID"].clone()
+    };
+    let request = |read: &Value, namespace: i32, id: i64| json!({"op":"messaging_native_history_read_media","session":session,"read_id":read,"id":{"namespace":namespace,"id":id}});
+    let end = |read: &Value| {
+        store_result(
+            json!({"op":"messaging_native_history_read_end","session":session,"read_id":read}),
+        )
+    };
+    let limited = begin("t7");
+    assert_eq!(
+        invoke(request(&limited, 0, 1))["error"]["code"],
+        "invalid_input"
+    );
+    end(&limited);
+    let read = begin("t6");
+    let direct = store_result(request(&read, 0, 1));
+    assert_eq!(
+        direct,
+        json!({"readID":read,"cursor":cursor,"id":{"namespace":0,"id":1},"media":{"kind":"direct","bytesBase64":"AV8F+////wEAAAD/","referenceCount":-2}})
+    );
+    assert_eq!(
+        store_result(request(&read, -1, -2))["media"],
+        json!({"kind":"messageReference","messageID":{"peerID":-10,"namespace":-11,"id":-12},"timestamp":-13})
+    );
+    assert!(store_result(request(&read, 1, -2))["media"].is_null());
+    assert_eq!(invoke(request(&read, 0, -2))["error"]["code"], "conflict");
+    assert_eq!(store_result(request(&read, 0, 1)), direct);
+    for id in [
+        json!({"namespace":0,"id":true}),
+        json!({"namespace":0,"id":u64::MAX}),
+        json!({"namespace":4294967296i64,"id":1}),
+        json!({"namespace":0,"id":1,"fileAvailable":true}),
+    ] {
+        let mut malformed = request(&read, 0, 1);
+        malformed["id"] = id;
+        assert_eq!(invoke(malformed)["error"]["code"], "invalid_request");
+    }
+    end(&read);
+    assert_eq!(invoke(request(&read, 0, 1))["error"]["code"], "read_closed");
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_history_close","session":session}))["result"]["closed"],
+        true
+    );
+}
+
+#[test]
 fn native_journal_abi_retains_nulls_exact_ids_and_acknowledges_only_committed_batches() {
     let _registry = TEST_REGISTRY.lock().unwrap();
     let fixture = Fixture::new();

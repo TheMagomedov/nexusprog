@@ -15,6 +15,8 @@ mod native_history;
 mod native_journal;
 mod native_outbox;
 mod server_auth;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+mod server_auth_storage;
 mod server_durable_auth;
 #[cfg(test)]
 mod tests;

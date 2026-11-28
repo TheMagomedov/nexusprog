@@ -233,6 +233,17 @@ impl Executor {
         Self::create_internal(
             path,
             instance,
+            executor_open_flags(),
+            #[cfg(test)]
+            None,
+        )
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    pub(super) fn create_guarded(path: &Path, instance: [u8; 32]) -> Result<Self, StoreError> {
+        Self::create_internal(
+            path,
+            instance,
+            super::auth_path::existing_sqlite_flags(),
             #[cfg(test)]
             None,
         )
@@ -243,11 +254,12 @@ impl Executor {
         instance: [u8; 32],
         probe: fn(CommitCheckpoint),
     ) -> Result<Self, StoreError> {
-        Self::create_internal(path, instance, Some(probe))
+        Self::create_internal(path, instance, executor_open_flags(), Some(probe))
     }
     fn create_internal(
         path: &Path,
         instance: [u8; 32],
+        flags: OpenFlags,
         #[cfg(test)] probe: Option<fn(CommitCheckpoint)>,
     ) -> Result<Self, StoreError> {
         if instance == [0; 32] {
@@ -264,7 +276,7 @@ impl Executor {
                 StoreError::StorageFailure
             }
         })?;
-        let mut connection = open_connection(path)?;
+        let mut connection = open_connection(path, flags)?;
         configure_connection(&connection)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch("PRAGMA application_id=1314406741; PRAGMA user_version=2;")?;
@@ -296,7 +308,18 @@ impl Executor {
         Ok(this)
     }
     pub fn open_existing(path: &Path, instance: [u8; 32]) -> Result<Self, StoreError> {
-        let connection = open_connection(path)?;
+        Self::open_internal(path, instance, executor_open_flags())
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    pub(super) fn open_guarded(path: &Path, instance: [u8; 32]) -> Result<Self, StoreError> {
+        Self::open_internal(path, instance, super::auth_path::existing_sqlite_flags())
+    }
+    fn open_internal(
+        path: &Path,
+        instance: [u8; 32],
+        flags: OpenFlags,
+    ) -> Result<Self, StoreError> {
+        let connection = open_connection(path, flags)?;
         let this = Self {
             connection,
             instance,
@@ -784,7 +807,12 @@ fn validate_stored_head(instance: [u8; 32], head: &Head) -> Result<(), StoreErro
     }
     Ok(())
 }
-fn open_connection(path: &Path) -> Result<Connection, StoreError> {
+// The existing executor accepts parent aliases supplied by the OS, including /var
+// on Apple platforms. The session opens a canonical path under an exclusive lease.
+fn executor_open_flags() -> OpenFlags {
+    OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
+}
+fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, StoreError> {
     let metadata = fs::symlink_metadata(path).map_err(|_| StoreError::Unavailable)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(StoreError::InvalidInput);
@@ -793,10 +821,7 @@ fn open_connection(path: &Path) -> Result<Connection, StoreError> {
     if metadata.nlink() != 1 || metadata.mode() & 0o077 != 0 {
         return Err(StoreError::InvalidInput);
     }
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(std::time::Duration::ZERO)?;
     Ok(connection)
 }

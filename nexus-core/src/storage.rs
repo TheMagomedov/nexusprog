@@ -23,7 +23,12 @@ use std::time::Duration;
 pub const SCHEMA_VERSION: u32 = 1;
 pub const APPLICATION_ID: i32 = 0x4e585332; // NXS2, not an upstream database.
 pub use crate::limits::MAX_SNAPSHOT_BYTES;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+pub mod auth_custody;
 pub mod auth_heads;
+pub mod auth_path;
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+pub mod auth_session;
 pub mod document;
 pub mod live_commands;
 pub mod messaging;
@@ -202,6 +207,14 @@ struct OwnershipLock {
     origin_process: u32,
 }
 impl OwnershipLock {
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    fn acquire_shared(file: File) -> std::io::Result<Self> {
+        FileExt::try_lock_shared(&file)?;
+        Ok(Self {
+            file,
+            origin_process: std::process::id(),
+        })
+    }
     fn acquire(file: File) -> std::io::Result<Self> {
         file.try_lock_exclusive()?;
         Ok(Self {

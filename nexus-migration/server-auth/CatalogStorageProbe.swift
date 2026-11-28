@@ -1,0 +1,295 @@
+import Foundation
+import Security
+import Darwin
+
+private final class SyntheticSecurity: NexusImmutableSecurityAPI, @unchecked Sendable {
+    enum Behavior { case normal, commitThenError, delayed }
+    private let lock = NSLock()
+    private var items: [String: [String: Any]] = [:]
+    private var delayed: [String: Any]?
+    private var behavior: Behavior = .normal
+    private var additions = 0
+    func set(_ behavior: Behavior) { lock.withLock { self.behavior = behavior } }
+    var addCount: Int { lock.withLock { additions } }
+    func completeDelayed() {
+        lock.withLock { if let item = delayed, let key = item[kSecAttrAccount as String] as? String { items[key] = item; delayed = nil } }
+    }
+    func add(_ attributes: [String: Any]) -> OSStatus {
+        lock.withLock {
+            additions += 1
+            let key = attributes[kSecAttrAccount as String] as! String
+            if items[key] != nil { return errSecDuplicateItem }
+            switch behavior {
+            case .normal: items[key] = attributes; return errSecSuccess
+            case .commitThenError: items[key] = attributes; return errSecNotAvailable
+            case .delayed: delayed = attributes; return errSecNotAvailable
+            }
+        }
+    }
+    func copyMatching(_ query: [String: Any]) -> NexusImmutableSecurityRead {
+        lock.withLock {
+            guard let key = query[kSecAttrAccount as String] as? String, let item = items[key] else { return .missing }
+            return .decode(status:errSecSuccess, result:item as CFDictionary)
+        }
+    }
+}
+private final class FaultTransport: NexusCatalogTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var drop: String?
+    private var malformed = false
+    let base = NexusCatalogCABI()
+    init(drop: String? = nil) { self.drop = drop }
+    func lose(_ name: String) { lock.withLock { drop = name } }
+    func corrupt() { lock.withLock { malformed = true } }
+    func invoke(_ request: Data) throws -> Data {
+        let raw = try JSONSerialization.jsonObject(with:request) as! [String:Any]
+        let command = raw["command"] as! [String:Any]
+        let name = (command["action"] as? [String:Any])?["action"] as? String ?? command["op"] as! String
+        let bytes = try base.invoke(request)
+        return try lock.withLock {
+            if drop == name { drop = nil; throw NexusCatalogStorageError.transportOutcomeUnknown }
+            if malformed { malformed = false; return Data(String(decoding:bytes,as:UTF8.self).replacingOccurrences(of:"\"version\":1",with:"\"version\":1,\"ver\\u0073ion\":1").utf8) }
+            return bytes
+        }
+    }
+}
+/// Records every Close before forwarding to the real C ABI. The only injected
+/// response is the next lookup; normal opens/calls/close use real Rust storage.
+private final class CloseGuardTransport: NexusCatalogTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private let base = NexusCatalogCABI()
+    private var loseOpen: Bool
+    private var lookupReply: Data?
+    private var openingReply: Data?
+    private var closes: [UInt64] = []
+    init(loseOpen: Bool = true) { self.loseOpen = loseOpen }
+    var closeRequests: [UInt64] { lock.withLock { closes } }
+    func successfulOpenReply() throws -> Data {
+        try lock.withLock {
+            guard let openingReply else { throw NSError(domain:"missing actual open result",code:1) }
+            return openingReply
+        }
+    }
+    func replaceNextLookup(with bytes: Data) { lock.withLock { lookupReply = bytes } }
+    func invoke(_ request: Data) throws -> Data {
+        let frame = try JSONSerialization.jsonObject(with:request) as! [String:Any]
+        let command = frame["command"] as! [String:Any]
+        let op = command["op"] as! String
+        if op == "server_auth_storage_close" {
+            let session = (command["session"] as! NSNumber).uint64Value
+            lock.withLock { closes.append(session) }
+        }
+        if op == "server_auth_storage_lookup", let reply = lock.withLock({ () -> Data? in
+            defer { lookupReply = nil }; return lookupReply
+        }) { return reply }
+        let bytes = try base.invoke(request)
+        if op == "server_auth_storage_create" || op == "server_auth_storage_open" {
+            return try lock.withLock {
+                openingReply = bytes
+                if loseOpen { loseOpen = false; throw NexusCatalogStorageError.transportOutcomeUnknown }
+                return bytes
+            }
+        }
+        return bytes
+    }
+}
+private struct Fixture {
+    let root: URL
+    let security = SyntheticSecurity()
+    init() throws {
+        let parent = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        root = parent.appendingPathComponent("nexus-catalog-probe-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+    }
+    var path: String {
+        // Foundation normalizes /private/var back to /var; the Rust contract
+        // deliberately requires the kernel-canonical, symlink-free spelling.
+        let pointer = realpath(root.path, nil)!
+        defer { free(pointer) }
+        return String(cString:pointer) + "/auth.sqlite"
+    }
+    func client(owner: UInt8, mode: NexusAuthCatalogStorage.Mode = .create, transport: (any NexusCatalogTransport)? = nil, instance: UInt8 = 71) throws -> NexusAuthCatalogStorage {
+        let backing = try NexusImmutableKeychainObjects(accessGroup:"synthetic.nexus.fixture", security:security)
+        return try NexusAuthCatalogStorage(path:path, instance:Array(repeating:instance,count:32), owner:Array(repeating:owner,count:16),mode:mode,objects:NexusImmutableAuthObjects(backing:backing),transport:transport ?? NexusCatalogCABI())
+    }
+    func cleanup() throws { try FileManager.default.removeItem(at:root) }
+}
+private func require(_ value: Bool, _ message: String) throws { if !value { throw NSError(domain:message,code:1) } }
+private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws -> Void) async throws {
+    do { try await body(); throw NSError(domain:"expected failure",code:1) }
+    catch let error as NexusCatalogStorageError { try require(error == expected,"wrong failure: \(error)") }
+}
+@main private struct CatalogProbe {
+    static func main() async {
+        do { try await run() }
+        catch { print("FAIL catalog probe: \(error)"); exit(1) }
+    }
+    private static func run() async throws {
+        try await basic()
+        try await lostOpeningAndBinding()
+        try await lostPrepareAndPublish()
+        try await delayedImmutableCompletion()
+        try await missingImmutableRetry()
+        try await malformedReplyAndCloseLoss()
+        print("PASS prior 6 Swift→C ABI→Rust SQLite catalog groups")
+        try await closeRejectsMalformedOwnerWithoutClosingAnotherSession()
+        try await closeAcceptsActualClosedAndFailedOwnerTombstones()
+        print("PASS 8 Swift→C ABI→Rust SQLite catalog groups; injected Security only")
+    }
+    static func basic() async throws {
+        let f = try Fixture(); let client = try f.client(owner:101)
+        try await client.open(); try await client.prepareCatalog(operationID:Array(repeating:81,count:16))
+        let receipt = try await client.executeCurrentEffect()
+        try require(!receipt.accountReady && receipt.operationID == Array(repeating:81,count:16),"catalog is not login")
+        let read = try await client.readReceipt(handle:receipt.handle)
+        try require(read == receipt,"owned receipt")
+        try await client.close()
+        try await fails(.closed) { try await client.open() }
+        let reopened = try f.client(owner:102,mode:.existing)
+        try await reopened.open(); try require(try await reopened.reconcile(),"restart operation")
+        let again = try await reopened.executeCurrentEffect()
+        try require(again.sequence == receipt.sequence && again.operationID == receipt.operationID,"exact recovered operation")
+        try require(f.security.addCount == 1,"restart read has no Add")
+        try await reopened.close(); try f.cleanup()
+    }
+    static func lostOpeningAndBinding() async throws {
+        let f = try Fixture(); let transport = FaultTransport(drop:"server_auth_storage_create")
+        let client = try f.client(owner:103,transport:transport)
+        try await fails(.transportOutcomeUnknown) { try await client.open() }
+        try await client.open()
+        let wrong = try f.client(owner:103,instance:72)
+        for _ in 0..<2 { try await fails(.rejected("auth_storage_owner_binding_mismatch")) { try await wrong.open() } }
+        let competitor = try f.client(owner:104,mode:.existing)
+        try await fails(.rejected("auth_storage_busy")) { try await competitor.open() }
+        try await client.close()
+        let late = try f.client(owner:103)
+        try await fails(.rejected("auth_storage_owner_closed")) { try await late.open() }
+        try await fails(.closed) { try await late.open() }
+        try f.cleanup()
+    }
+    static func lostPrepareAndPublish() async throws {
+        let f = try Fixture(); let transport = FaultTransport()
+        let client = try f.client(owner:105,transport:transport)
+        try await client.open(); transport.lose("prepare_catalog")
+        try await fails(.transportOutcomeUnknown) { try await client.prepareCatalog(operationID:Array(repeating:82,count:16)) }
+        try await fails(.reconciliationRequired) { try await client.prepareCatalog(operationID:Array(repeating:83,count:16)) }
+        try require(try await client.reconcile(),"retained prepare")
+        transport.lose("object_readback")
+        try await fails(.transportOutcomeUnknown) { _ = try await client.executeCurrentEffect() }
+        try require(try await client.reconcile(),"retained commit")
+        let result = try await client.executeCurrentEffect()
+        try require(result.operationID == Array(repeating:82,count:16),"no replacement operation")
+        try require(f.security.addCount == 1,"no replay Add after SQL committed")
+        try await client.close(); try f.cleanup()
+    }
+    static func delayedImmutableCompletion() async throws {
+        let f = try Fixture(); f.security.set(.delayed)
+        let client = try f.client(owner:106)
+        try await client.open(); try await client.prepareCatalog(operationID:Array(repeating:84,count:16))
+        try await fails(.objectOutcomeUnknown) { _ = try await client.executeCurrentEffect() }
+        try await client.requestRead()
+        try await fails(.objectMissing) { _ = try await client.executeCurrentEffect() }
+        f.security.completeDelayed()
+        let result = try await client.executeCurrentEffect()
+        try require(!result.accountReady && f.security.addCount == 1,"late exact object only")
+        try await client.close(); try f.cleanup()
+    }
+    static func missingImmutableRetry() async throws {
+        let f = try Fixture(); f.security.set(.delayed)
+        let client = try f.client(owner:107)
+        try await client.open(); try await client.prepareCatalog(operationID:Array(repeating:85,count:16))
+        try await fails(.objectOutcomeUnknown) { _ = try await client.executeCurrentEffect() }
+        try await client.requestRead(); try await client.retryImmutablePut(); f.security.set(.commitThenError)
+        let result = try await client.executeCurrentEffect()
+        try require(result.operationID == Array(repeating:85,count:16) && f.security.addCount == 2,"immutable retry exact bytes")
+        f.security.completeDelayed()
+        try await client.close()
+        let next = try f.client(owner:108,mode:.existing)
+        try await next.open(); try require(try await next.reconcile(),"recovery after late duplicate")
+        let recovered = try await next.executeCurrentEffect(); try require(recovered.sequence == result.sequence,"same SQL head")
+        try await next.close(); try f.cleanup()
+    }
+    static func closeRejectsMalformedOwnerWithoutClosingAnotherSession() async throws {
+        let targetFixture = try Fixture(), victimFixture = try Fixture()
+        let targetTransport = CloseGuardTransport(), victimTransport = CloseGuardTransport(loseOpen:false)
+        let target = try targetFixture.client(owner:110,transport:targetTransport)
+        let victim = try victimFixture.client(owner:111,transport:victimTransport)
+        try await fails(.transportOutcomeUnknown) { try await target.open() }
+        try await victim.open()
+        let actualReply = try JSONSerialization.jsonObject(with:targetTransport.successfulOpenReply()) as! [String:Any]
+        let victimReply = try JSONSerialization.jsonObject(with:victimTransport.successfulOpenReply()) as! [String:Any]
+        let actualOwner = actualReply["result"] as! [String:Any]
+        let victimID = (victimReply["result"] as! [String:Any])["session"]!
+        let malformedOwners: [[String:Any]] = [
+            ["capability":"account_ready","session":victimID],
+            ["owner_state":"closed","session":victimID],
+            ["owner_state":"failed","session":victimID,"failure_code":"auth_storage_busy"],
+            ["owner_state":"unknown","session":victimID],
+            ["owner_state":NSNull(),"session":victimID],
+            ["failure_code":"auth_storage_busy","session":victimID],
+            ["session":0],
+            ["session":NSNull()],
+            ["owner_state":"failed","session":NSNull(),"failure_code":NSNull()],
+            ["owner_state":"failed","session":NSNull(),"failure_code":""],
+            ["owner_state":"closed","session":NSNull(),"failure_code":"auth_storage_busy"],
+            ["session":victimID,"publication":["kind":"historical_commit","account_ready":false]]
+        ]
+        for fields in malformedOwners {
+            var owner = actualOwner
+            for (key,value) in fields { owner[key] = value }
+            let bytes = try JSONSerialization.data(withJSONObject:["version":1,"ok":true,"result":owner])
+            targetTransport.replaceNextLookup(with:bytes)
+            var failure: NexusCatalogStorageError?
+            do { try await target.close() }
+            catch let error as NexusCatalogStorageError { failure = error }
+            try require(targetTransport.closeRequests.isEmpty,"malformed owner emitted an unintended Close")
+            try require(failure == .invalidResponse,"malformed owner must be rejected")
+        }
+        // A genuine lookup after all malformed replies still closes only target.
+        try await target.close()
+        let targetID = (actualOwner["session"] as! NSNumber).uint64Value
+        try require(targetTransport.closeRequests == [targetID],"normal lookup closes its exact session once")
+        try await target.close()
+        try require(targetTransport.closeRequests == [targetID],"local close remains idempotent")
+        // The unrelated live session is usable, not merely present in test memory.
+        try await victim.prepareCatalog(operationID:Array(repeating:87,count:16))
+        let receipt = try await victim.executeCurrentEffect()
+        try require(!receipt.accountReady && receipt.operationID == Array(repeating:87,count:16),"unrelated Rust session survived")
+        try await victim.close()
+        try targetFixture.cleanup(); try victimFixture.cleanup()
+    }
+    static func closeAcceptsActualClosedAndFailedOwnerTombstones() async throws {
+        let f = try Fixture(), transport = CloseGuardTransport()
+        let original = try f.client(owner:112,transport:transport)
+        try await fails(.transportOutcomeUnknown) { try await original.open() }
+        let sameOwner = try f.client(owner:112)
+        try await sameOwner.open(); try await sameOwner.close()
+        // Actual Rust closed tombstone carries no handle, so no Close is emitted.
+        try await original.close()
+        try require(transport.closeRequests.isEmpty,"closed tombstone must not emit Close")
+        try await fails(.closed) { try await original.open() }
+        let live = try f.client(owner:113,mode:.existing)
+        try await live.open()
+        let failedTransport = CloseGuardTransport(loseOpen:false)
+        let busy = try f.client(owner:114,mode:.existing,transport:failedTransport)
+        try await fails(.rejected("auth_storage_busy")) { try await busy.open() }
+        // Actual Rust failed owner has no live authority either.
+        try await busy.close()
+        try require(failedTransport.closeRequests.isEmpty,"failed tombstone must not emit Close")
+        try await live.close(); try f.cleanup()
+    }
+    static func malformedReplyAndCloseLoss() async throws {
+        let f = try Fixture(); let transport = FaultTransport()
+        let client = try f.client(owner:109,transport:transport)
+        transport.corrupt()
+        try await fails(.invalidResponse) { try await client.open() }
+        try await client.open()
+        try await client.prepareCatalog(operationID:Array(repeating:86,count:16))
+        _ = try await client.executeCurrentEffect()
+        transport.lose("server_auth_storage_close")
+        try await fails(.transportOutcomeUnknown) { try await client.close() }
+        try await client.close()
+        try await fails(.closed) { try await client.open() }
+        try f.cleanup()
+    }
+}

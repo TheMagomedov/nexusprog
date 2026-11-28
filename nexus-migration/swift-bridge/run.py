@@ -54,6 +54,8 @@ def main() -> None:
     run([sys.executable, auth_probe, "--library", str(isolated_archives / host_target / "libnexus_core_ffi.a")])
     run([sys.executable, auth_probe, "--durable-probe", "--library", str(isolated_archives / host_target / "libnexus_core_ffi.a")]
         + (["--ios-typecheck"] if options.apple_targets else []))
+    # Mandatory catalog-only vertical slice; Security is injected, SQLite and C ABI are real.
+    run([sys.executable, auth_probe, "--catalog-storage-probe", "--library", str(isolated_archives / host_target / "libnexus_core_ffi.a")])
     run([sys.executable, auth_probe, "--transport-faults"])
     run([sys.executable, auth_probe, "--vault-checks"])
     run([sys.executable, auth_probe, "--pending-vault-checks"])

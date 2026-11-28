@@ -367,3 +367,6 @@ unchanged by this isolated directory.
 Системный backing отдельно проверен 9 ноября в изолированном iOS Simulator:
 [PENDING_KEYCHAIN_OS_VERIFICATION_RU.md](PENDING_KEYCHAIN_OS_VERIFICATION_RU.md).
 Это не физический device и не активация нового auth runtime.
+
+Каталог Rust storage, typed FFI/Swift API и обязательные synthetic checks:
+[CATALOG_STORAGE_RU.md](CATALOG_STORAGE_RU.md). Это catalog-only срез без активации входа.

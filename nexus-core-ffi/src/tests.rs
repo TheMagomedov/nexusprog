@@ -12,6 +12,378 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // independent fixtures from exhausting its production limit in parallel tests.
 static TEST_REGISTRY: Mutex<()> = Mutex::new(());
 
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_owner() -> Vec<u8> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut owner = vec![91u8; 8];
+    owner.extend_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    owner
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_fixture() -> (Fixture, PathBuf) {
+    let fixture = Fixture::new();
+    assert!(
+        std::process::Command::new("/bin/chmod")
+            .arg("700")
+            .arg(&fixture.0)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = fs::canonicalize(&fixture.0).unwrap().join("auth.sqlite");
+    (fixture, path)
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_call(session: u64, action: Value) -> Value {
+    invoke(json!({"op":"server_auth_storage_call","session":session,"action":action}))
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_catalog_exact_readback_is_catalog_only_and_restart_is_idempotent() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(opened["result"]["capability"], "catalog_only");
+    let prepared = auth_storage_call(
+        session,
+        json!({"action":"prepare_catalog","operation_id":vec![72;16]}),
+    );
+    assert_eq!(prepared["ok"], true, "{prepared}");
+    let effect = &prepared["result"]["effect"];
+    assert_eq!(effect["kind"], "immutable_put");
+    let committed = auth_storage_call(
+        session,
+        json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]}),
+    );
+    assert_eq!(committed["ok"], true, "{committed}");
+    let publication = committed["result"]["publication"].clone();
+    assert_eq!(publication["account_ready"], false);
+    assert_eq!(publication["kind"], "catalog_committed");
+    assert_eq!(publication["commit_sequence"], 1);
+    let receipt = auth_storage_call(
+        session,
+        json!({"action":"catalog_receipt","receipt_handle":publication["receipt_handle"]}),
+    );
+    assert_eq!(receipt["result"]["publication"], publication);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    assert_eq!(
+        auth_storage_call(session, json!({"action":"effect"}))["error"]["code"],
+        "session_closed"
+    );
+    let reopened = invoke(
+        json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let fresh = reopened["result"]["session"].as_u64().unwrap();
+    assert_ne!(fresh, session);
+    let read = auth_storage_call(fresh, json!({"action":"recover_catalog"}));
+    let read = &read["result"]["effect"];
+    assert_eq!(read["kind"], "immutable_read");
+    assert_eq!(read["bytes"], Value::Null);
+    let recovered = auth_storage_call(
+        fresh,
+        json!({"action":"object_readback","effect_id":read["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]}),
+    );
+    assert_eq!(recovered["result"]["publication"]["commit_sequence"], 1);
+    assert_eq!(recovered["result"]["publication"]["account_ready"], false);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":fresh}))["ok"],
+        true
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_rejects_wrong_stale_missing_and_caller_forged_receipt_fields() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let prepared = auth_storage_call(
+        session,
+        json!({"action":"prepare_catalog","operation_id":vec![72;16]}),
+    );
+    let effect = &prepared["result"]["effect"];
+    for bytes in [Value::Null, json!([1, 2, 3])] {
+        assert_eq!(
+            auth_storage_call(
+                session,
+                json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":bytes})
+            )["ok"],
+            false
+        );
+    }
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":"wrong","bytes":effect["bytes"]})
+        )["error"]["code"],
+        "auth_storage_binding_mismatch"
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"]})
+        )["ok"],
+        false
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"],"receipt":{"committed":true}})
+        )["ok"],
+        false
+    );
+    let read = auth_storage_call(
+        session,
+        json!({"action":"request_read","effect_id":effect["effect_id"]}),
+    );
+    let current = &read["result"]["effect"];
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]})
+        )["error"]["code"],
+        "auth_storage_stale_effect"
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":current["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        auth_storage_call(session, json!({"action":"authenticate","receipt_handle":1}))["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_busy_and_restart_keep_pending_immutable_operation() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(
+        invoke(
+            json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()})
+        )["error"]["code"],
+        "auth_storage_busy"
+    );
+    let prepared = auth_storage_call(
+        session,
+        json!({"action":"prepare_catalog","operation_id":vec![72;16]}),
+    );
+    let put = prepared["result"]["effect"].clone();
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    let fresh = invoke(json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}))
+        ["result"]["session"]
+        .as_u64()
+        .unwrap();
+    let read =
+        auth_storage_call(fresh, json!({"action":"recover_catalog"}))["result"]["effect"].clone();
+    assert_eq!(read["reference"], put["reference"]);
+    assert_eq!(
+        auth_storage_call(
+            fresh,
+            json!({"action":"object_readback","effect_id":read["effect_id"],"actual_selector":read["reference"]["selector"],"bytes":null})
+        )["error"]["code"],
+        "auth_storage_object_unavailable"
+    );
+    let retry = auth_storage_call(
+        fresh,
+        json!({"action":"retry_put","effect_id":read["effect_id"]}),
+    )["result"]["effect"]
+        .clone();
+    assert_eq!(retry["bytes"], put["bytes"]);
+    assert_eq!(
+        auth_storage_call(
+            fresh,
+            json!({"action":"object_readback","effect_id":retry["effect_id"],"actual_selector":retry["reference"]["selector"],"bytes":retry["bytes"]})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":fresh}))["ok"],
+        true
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_journal_failure_preserves_all_bytes_before_opening_sqlite() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    let before = fs::read(&path).unwrap();
+    let journal = path.with_file_name("auth.sqlite-journal");
+    fs::write(&journal, b"unresolved journal").unwrap();
+    assert!(
+        std::process::Command::new("/bin/chmod")
+            .arg("600")
+            .arg(&journal)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        invoke(
+            json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()})
+        )["error"]["code"],
+        "auth_storage_recovery_required"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::read(journal).unwrap(), b"unresolved journal");
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_open_reply_loss_lookup_and_exact_owner_binding() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let owner = auth_storage_owner();
+    let create =
+        json!({"op":"server_auth_storage_create","owner":owner,"path":path,"instance":vec![71;32]});
+    let reply = call(&serde_json::to_vec(&json!({"version":1,"command":create})).unwrap());
+    assert_ne!(reply, 0);
+    // Simulate a client that lost the response after C completed the open.
+    assert_eq!(release(reply), 0);
+    let lookup = json!({"op":"server_auth_storage_lookup","owner":owner,"path":path,"instance":vec![71;32],"mode":"create"});
+    let found = invoke(lookup.clone());
+    assert_eq!(found["result"]["owner_state"], "live");
+    let session = found["result"]["session"].as_u64().unwrap();
+    assert_eq!(invoke(create.clone()), found);
+    for (field, value) in [
+        ("path", json!(path.with_file_name("other.sqlite"))),
+        ("instance", json!(vec![72; 32])),
+        ("op", json!("server_auth_storage_open")),
+    ] {
+        let mut changed = create.clone();
+        changed[field] = value;
+        assert_eq!(
+            invoke(changed)["error"]["code"],
+            "auth_storage_owner_binding_mismatch"
+        );
+    }
+    for (field, value) in [
+        ("path", json!(path.with_file_name("other.sqlite"))),
+        ("instance", json!(vec![72; 32])),
+        ("mode", json!("existing")),
+    ] {
+        let mut changed = lookup.clone();
+        changed[field] = value;
+        assert_eq!(
+            invoke(changed)["error"]["code"],
+            "auth_storage_owner_binding_mismatch"
+        );
+    }
+    assert_eq!(invoke(lookup.clone()), found);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    let before = fs::read(&path).unwrap();
+    assert_eq!(invoke(create)["error"]["code"], "auth_storage_owner_closed");
+    let closed = invoke(lookup);
+    assert_eq!(closed["result"]["owner_state"], "closed");
+    assert_eq!(closed["result"]["session"], Value::Null);
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_owner_registry_is_bounded_and_never_evicts_failure_tombstones() {
+    use crate::server_auth_storage::{Command, OpenKind, StorageRegistry, execute};
+    let (_fixture, path) = auth_storage_fixture();
+    let mut registry = StorageRegistry::default();
+    let owner = [1; 16];
+    for index in 1u8..=64 {
+        let command = Command::Open {
+            path: path.to_str().unwrap().into(),
+            instance: [71; 32],
+            owner: [index; 16],
+        };
+        assert!(execute(command, &mut registry, u64::from(index)).is_err());
+    }
+    assert_eq!(registry.live_count(), 0);
+    let command = Command::Open {
+        path: path.to_str().unwrap().into(),
+        instance: [71; 32],
+        owner: [65; 16],
+    };
+    assert_eq!(
+        execute(command, &mut registry, 65).err().unwrap().code,
+        "auth_storage_owner_capacity"
+    );
+    let found = execute(
+        Command::Lookup {
+            owner,
+            path: path.to_str().unwrap().into(),
+            instance: [71; 32],
+            mode: OpenKind::Existing,
+        },
+        &mut registry,
+        66,
+    )
+    .ok()
+    .unwrap();
+    assert_eq!(found["owner_state"], "failed");
+    assert!(
+        found["failure_code"]
+            .as_str()
+            .unwrap()
+            .starts_with("auth_storage_")
+    );
+    let retry = Command::Open {
+        path: path.to_str().unwrap().into(),
+        instance: [71; 32],
+        owner,
+    };
+    assert_eq!(
+        execute(retry, &mut registry, 67).err().unwrap().code,
+        "auth_storage_owner_failed"
+    );
+    let rebound = Command::Create {
+        path: path.to_str().unwrap().into(),
+        instance: [71; 32],
+        owner,
+    };
+    assert_eq!(
+        execute(rebound, &mut registry, 68).err().unwrap().code,
+        "auth_storage_owner_binding_mismatch"
+    );
+    assert!(!path.exists());
+}
+
 fn invoke_bytes(request: &[u8]) -> Value {
     let response = call(request);
     assert_ne!(response, 0);

@@ -32,7 +32,7 @@ REVIEWED_DOCUMENTS = ("README.md", "PROJECT_MANIFEST.md")
 # Additive Nexus server-auth effect codec. It uses the existing C entry point,
 # approved dependencies and the same no-network/no-filesystem FFI rules. This
 # does not activate the server in the native app or alter a historical approval.
-SERVER_FFI_MODULES = ["src/server_auth.rs", "src/server_durable_auth.rs"]
+SERVER_FFI_MODULES = ["src/server_auth.rs", "src/server_durable_auth.rs", "src/server_auth_storage.rs"]
 PHASE3_SHA256 = "df9a9262e4529e933b3b21c7681ad325443f987796de843f06301c00b4ecbbf9"
 PHASE4_SHA256 = "bf891a6d805f2454c30c6ad05a2fbfbc61232571d72800234852cf92aa59a1de"
 PHASE5_PARENT = "c6b247733b1810635bb1e800b8b0eae71b50bdbd"

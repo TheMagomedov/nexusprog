@@ -218,6 +218,13 @@ pub enum ReadDirection {
     Ascending,
     Descending,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessagePageProjection {
+    Raw,
+    Plain,
+    Layout,
+}
+
 #[derive(Clone, Debug)]
 pub struct ReadQuery {
     pub lower: Option<ReadBound>,
@@ -1240,10 +1247,29 @@ impl NativeHistoryRepository {
         query: &ReadQuery,
         include_plain_messages: bool,
     ) -> Result<Value> {
+        self.read_query_projected(
+            read_id,
+            table,
+            query,
+            if include_plain_messages {
+                MessagePageProjection::Plain
+            } else {
+                MessagePageProjection::Raw
+            },
+        )
+    }
+
+    pub fn read_query_projected(
+        &mut self,
+        read_id: u64,
+        table: &str,
+        query: &ReadQuery,
+        projection: MessagePageProjection,
+    ) -> Result<Value> {
         let result = (|| {
             let (read, policy) = self.pinned(read_id, table)?;
             if !(1..=512).contains(&query.limit)
-                || (include_plain_messages
+                || (projection != MessagePageProjection::Raw
                     && (table != "t7" || !query.include_values || policy != ReadKeyPolicy::Blob))
             {
                 return Err(Error::InvalidInput);
@@ -1295,10 +1321,8 @@ impl NativeHistoryRepository {
                     record.validate()?;
                     let payload = record.payload.as_deref().ok_or(Error::InvalidDatabase)?;
                     let mut result = json!({"keyBase64":record.key,"payloadBase64":payload});
-                    if include_plain_messages {
-                        if let Some(plain) = record.plain_message(payload) {
-                            result["plainMessage"] = json!(plain);
-                        }
+                    if let Some((key, metadata)) = record.message_projection(payload, projection) {
+                        result[key] = metadata;
                     }
                     result
                 } else {
@@ -1695,18 +1719,33 @@ struct StoredRecord {
     checksum: String,
 }
 impl StoredRecord {
-    fn plain_message(&self, payload: &str) -> Option<envelope::PlainMessage> {
-        const MAX_PLAIN_RECORD_BYTES: usize = 64 * 1024;
+    fn message_projection(
+        &self,
+        payload: &str,
+        projection: MessagePageProjection,
+    ) -> Option<(&'static str, Value)> {
+        const MAX_PROJECTED_RECORD_BYTES: usize = 64 * 1024;
+        if projection == MessagePageProjection::Raw {
+            return None;
+        }
         // A canonical 20-byte t7 composite key has 27 base64 digits and one padding byte.
         if self.key.len() != 28
             || !self.key.ends_with('=')
             || self.key.ends_with("==")
-            || payload.len() > MAX_PLAIN_RECORD_BYTES.div_ceil(3) * 4
+            || payload.len() > MAX_PROJECTED_RECORD_BYTES.div_ceil(3) * 4
         {
             return None;
         }
-        let bytes = decode_base64_bytes(payload, MAX_PLAIN_RECORD_BYTES).ok()?;
-        envelope::plain_message(&bytes)
+        let bytes = decode_base64_bytes(payload, MAX_PROJECTED_RECORD_BYTES).ok()?;
+        match projection {
+            MessagePageProjection::Raw => None,
+            MessagePageProjection::Plain => {
+                Some(("plainMessage", json!(envelope::plain_message(&bytes)?)))
+            }
+            MessagePageProjection::Layout => {
+                Some(("messageLayout", json!(envelope::message_layout(&bytes)?)))
+            }
+        }
     }
 
     fn from_row(row: &rusqlite::Row<'_>) -> Result<Self> {

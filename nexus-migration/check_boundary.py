@@ -336,6 +336,18 @@ PHASE20_NATIVE_FILES = {
 }
 PHASE20_AUTHORITY = "committed-plain-history-read-with-native-fallback"
 
+PHASE21_PARENT = "0432e7066047005e29e10b28a17237db7c970755"
+PHASE21_PARENT_TREE = "4d96d80e288bd021e41cb928f803639d298487cf"
+PHASE21_SHA256 = "eda0c915b545a183f55d56851cdff76e9fbe1e03d102d32d0d625f90ffc7eb60"
+PHASE21_NATIVE_FILES = {
+    "NexusBridge/source-manifest.json",
+    "submodules/Postbox/Sources/MessageHistoryTable.swift",
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift",
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift",
+}
+PHASE21_AUTHORITY = "committed-history-envelope-with-native-object-materialization"
+
+
 
 def git(root: Path, *arguments: str) -> bytes:
     return command(["git", *arguments], root)
@@ -1123,8 +1135,19 @@ def networking_query_approval() -> dict:
             "parentTree": "4d96d80e288bd021e41cb928f803639d298487cf", "reviewedFiles": records}
 
 
+def phase21_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase21-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE21_SHA256, "P21 approval changed")
+    approval = json.loads(path.read_text())
+    validate_native_transition(approval, phase="P21", checkpoint=(PHASE21_PARENT, PHASE21_PARENT_TREE),
+                               previous_sha=PHASE20_SHA256, native_files=PHASE21_NATIVE_FILES,
+                               baseline_patch="7230240ed467f0c6207a38f1b692ec2475c26a9f59e1b2ffc79cfaededb99cd2",
+                               authority=PHASE21_AUTHORITY)
+    return approval
+
+
 def latest_native_reviewed_files():
-    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"]
+    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"]
 
 
 def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
@@ -1549,9 +1572,11 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_phase17_protection(root, committed, index, dirty, new)
     check_phase18_protection(root, committed, index, dirty, new)
     client_review = networking_query_approval()
+    later = phase21_approval()["reviewedFiles"] | client_review["reviewedFiles"]
     check_native_transition(root, committed, index, dirty, new, phase19_approval(), "P19",
-                            phase20_approval()["reviewedFiles"] | client_review["reviewedFiles"])
-    check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", client_review["reviewedFiles"])
+                            phase20_approval()["reviewedFiles"] | later)
+    check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", later)
+    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", client_review["reviewedFiles"])
     check_native_transition(root, committed, index, dirty, new, client_review, "Networking query", latest_native_reviewed_files())
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
@@ -1942,8 +1967,8 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P20 " + phase20_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase20_approval()["parentCommit"],
+                      "activePhase": "P21 " + phase21_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase21_approval()["parentCommit"],
                       "securityUpdate": {"advisory": security_20261109_approval()["advisory"],
                                          "dependency": "vodozemac 0.10.0 -> 0.11.2",
                                          "protectedCheckpoint": SECURITY_20261109_PARENT,

@@ -550,7 +550,7 @@ private enum NativeHistoryTransportChecks {
             try check(command["read_id"] as? UInt64 == readID, "Read token lost precision")
             try check(command["lower"] is NSNull && command["upper"] is NSNull && command["after_base64"] is NSNull,
                       "Pinned scan omitted null bounds")
-            try check(command["include_plain_messages"] as? Bool == true, "t7 hydration omitted the plain message projection")
+            try check(command["include_message_layout"] as? Bool == true, "t7 hydration omitted the message layout")
             try check(command["include_values"] as? Bool == true && command["direction"] as? String == "ascending", "Wrong read policy")
             abi.queue("messaging_native_history_read_end", .init(bytes: try Fixture.reply(["readID": readID, "ended": true])))
             try transport.endRead(readID: String(readID))

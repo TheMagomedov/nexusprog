@@ -26,7 +26,23 @@ class Phase20BoundaryTests(unittest.TestCase):
         self.assertEqual(tree["telegram-ios"], ("160000", boundary.NATIVE_PIN))
         for name, record in phase["reviewedFiles"].items():
             self.assertEqual(boundary.blob_state(ROOT, tree[name]), record["origin"])
-            self.assertEqual(boundary.working_state(ROOT / name), record["approved"][-1])
+            self.assertEqual(boundary.blob_state(ROOT, boundary.tree(ROOT, boundary.PHASE21_PARENT)[name]),
+                             record["approved"][-1])
+
+    def test_next_patch_starts_at_exact_reviewed_history_sources(self):
+        current = boundary.phase21_approval()
+        self.assertEqual(current["previousApprovalSHA256"], boundary.PHASE20_SHA256)
+        self.assertEqual(set(current["nativeReviewedFiles"]), (NATIVE_PATHS | {"NexusBridge/source-manifest.json"}) - {
+            "submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift",
+        })
+        previous = boundary.phase20_approval()
+        previous_native = boundary.phase15_approval()["nativeReviewedFiles"] | previous["nativeReviewedFiles"]
+        for group in ("nativeReviewedFiles", "reviewedFiles"):
+            for name, change in current[group].items():
+                source = previous_native if group == "nativeReviewedFiles" else previous[group]
+                self.assertEqual(change["origin"], source[name]["approved"][-1], name)
+        for name, change in current["reviewedFiles"].items():
+            self.assertEqual(boundary.working_state(ROOT / name), change["approved"][-1], name)
 
     def test_stale_unrelated_or_privileged_states_are_refused(self):
         phase = boundary.phase20_approval()
@@ -53,7 +69,7 @@ class Phase20BoundaryTests(unittest.TestCase):
             for path in phase["reviewedFiles"]:
                 dest = repo / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes((ROOT / path).read_bytes())
+                dest.write_bytes(boundary.git(ROOT, "show", boundary.PHASE21_PARENT + ":" + path))
                 current[path] = ("100644", boundary.git(repo, "hash-object", "-w", str(dest)).decode().strip())
             mixed = dict(before)
             mixed[replay.PATCH] = current[replay.PATCH]

@@ -194,21 +194,28 @@ private enum NativeHistoryAuthorityChecks {
         let t4 = ValueBoxTable(id: 4, keyType: .binary, compactValuesOnCreation: true)
         let t7 = ValueBoxTable(id: 7, keyType: .binary, compactValuesOnCreation: false)
         do {
-            let bytes = Data([1, 2, 3, 4]), key = Data(repeating: 2, count: 20)
-            let plain = NexusPlainHistoryMessage(stableId: 8, stableVersion: 3, flags: 0, tags: 0,
-                globalTags: 0, localTags: 0, authorId: nil, textOffset: 2, textLength: 2)
-            let cache = try NexusHistoryAuthorityCache(rows: [4: [:], 7: [key: bytes], 11: [:]], plainMessages: [key: plain])
+            let bytes = Data([1, 2, 0, 0, 0, 0, 0, 0, 0, 0]), key = Data(repeating: 2, count: 20)
+            let layout = NexusHistoryMessageLayout(stableId: 8, stableVersion: 3, flags: 0, tags: 0, globalTags: 0, localTags: 0,
+                authorId: nil, globalId: 37, groupingKey: nil, threadId: nil, groupStableId: nil, textOffset: 0, textLength: 2,
+                forward: nil, attributes: .init(offset: 2, length: 4), embeddedMedia: .init(offset: 6, length: 4),
+                referencedMedia: [], customTags: [])
+            let cache = try NexusHistoryAuthorityCache(rows: [4: [:], 7: [key: bytes], 11: [:]], messageLayouts: [key: layout])
             let box = NexusHistoryAuthorityValueBox(base: SqliteValueBox())
             box.install(cache)
-            func point(_ input: Data) -> UInt32? {
-                input.withUnsafeBytes { box.plainMessage(makeKey(key), matching: $0)?.stableId }
-            }
-            try expect(point(bytes) == 8 && point(Data([1, 2, 3, 5])) == nil, "plain message tied to exact bytes")
+            func point(_ input: Data) -> Int64? { input.withUnsafeBytes { box.messageLayout(makeKey(key), matching: $0)?.globalId } }
+            var altered = bytes
+            altered[3] = 1
+            try expect(point(bytes) == 37 && point(altered) == nil, "layout tied to exact source bytes")
             box.set(t7, key: makeKey(key), value: ReadBuffer(data: bytes))
-            try expect(point(bytes) == nil, "transaction overlay discards committed projection")
+            try expect(point(bytes) == nil, "transaction overlay discards committed layout")
             box.beginOverlay()
-            try expect(point(bytes) == 8, "new transaction reads committed projection")
-            try expect(!plain.fits(3) && !plain.fits(65537), "bounded optional text window")
+            try expect(point(bytes) == 37, "new transaction reads committed layout")
+            let invalid = try NexusHistoryAuthorityCache(rows: [4: [:], 7: [key: altered], 11: [:]], messageLayouts: [key: layout])
+            box.install(invalid)
+            try expect(point(altered) == nil, "incomplete opaque-object list retained only in raw form")
+            try expect(box.get(t7, key: makeKey(key))?.makeData() == altered, "optional layout never removes raw history")
+            let overflowing = NexusHistoryMessageLayout.Window(offset: Int.max, length: Int.max)
+            try expect(!overflowing.fits(1024), "invalid window cannot overflow or access memory")
         }
         let keys = [Data([0, 0]), Data([0, 1]), Data([1]), Data([1, 0]), Data([127]), Data([128]), Data([255, 254])]
         let rows = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($1, Data([$0 == 0 ? 0 : UInt8($0)])) })

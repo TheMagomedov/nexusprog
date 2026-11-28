@@ -72,6 +72,7 @@ impl<'a> Reader<'a> {
         Ok(std::str::from_utf8(self.block()?).ok())
     }
     fn blocks(&mut self) -> Result<Blocks<'a>> {
+        let framed = self.0;
         let count = self.length()?;
         let start = self.0;
         if count > start.len() / 4 {
@@ -82,6 +83,7 @@ impl<'a> Reader<'a> {
         }
         Ok(Blocks {
             count,
+            framed: &framed[..framed.len() - self.0.len()],
             data: &start[..start.len() - self.0.len()],
         })
     }
@@ -126,6 +128,7 @@ impl<'a> Reader<'a> {
 #[derive(Default)]
 struct Blocks<'a> {
     count: usize,
+    framed: &'a [u8],
     data: &'a [u8],
 }
 
@@ -316,13 +319,36 @@ pub(super) fn plain_message(bytes: &[u8]) -> Option<PlainMessage> {
     {
         return None;
     }
-    // A nonempty decoded string borrows this exact input. An empty string can
-    // also be the native decoder's canonical result for malformed UTF-8.
-    let text_offset = if body.text.is_empty() {
-        0
-    } else {
-        (body.text.as_ptr() as usize).checked_sub(bytes.as_ptr() as usize)?
-    };
+    header(bytes, &body)
+}
+
+/// Byte windows, rather than projected strings or objects, keep response size
+/// independent of the amount of escaped text or the size of an attachment.
+#[derive(Serialize)]
+struct ByteWindow {
+    offset: usize,
+    length: usize,
+}
+
+impl ByteWindow {
+    fn of(source: &[u8], part: &[u8]) -> Option<Self> {
+        let offset = if part.is_empty() {
+            0
+        } else {
+            (part.as_ptr() as usize).checked_sub(source.as_ptr() as usize)?
+        };
+        if offset.checked_add(part.len())? > source.len() {
+            return None;
+        }
+        Some(Self {
+            offset,
+            length: part.len(),
+        })
+    }
+}
+
+fn header(bytes: &[u8], body: &Envelope<'_>) -> Option<PlainMessage> {
+    let text = ByteWindow::of(bytes, body.text.as_bytes())?;
     Some(PlainMessage {
         stable_id: body.stable_id,
         stable_version: body.stable_version,
@@ -331,8 +357,82 @@ pub(super) fn plain_message(bytes: &[u8]) -> Option<PlainMessage> {
         global_tags: body.global_tags,
         local_tags: body.local_tags,
         author_id: body.author_id,
-        text_offset,
-        text_length: body.text.len(),
+        text_offset: text.offset,
+        text_length: text.length,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ForwardLayout {
+    author_id: Option<i64>,
+    date: i32,
+    source_id: Option<i64>,
+    source_message: Option<NativeMessageId>,
+    signature: Option<ByteWindow>,
+    psa_type: Option<ByteWindow>,
+    flags: i32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MessageLayout {
+    #[serde(flatten)]
+    header: PlainMessage,
+    global_id: Option<i64>,
+    grouping_key: Option<i64>,
+    group_stable_id: Option<u32>,
+    thread_id: Option<i64>,
+    forward: Option<ForwardLayout>,
+    attributes: ByteWindow,
+    embedded_media: ByteWindow,
+    referenced_media: Vec<NativeMediaId>,
+    custom_tags: Vec<ByteWindow>,
+}
+
+pub(super) fn message_layout(bytes: &[u8]) -> Option<MessageLayout> {
+    let (body, sections) = parse(bytes).ok()?;
+    // Bound metadata growth per cached message. The complete raw row remains
+    // available when a message carries more separately materialized entries.
+    if body.referenced_media_count + body.custom_tag_count > 64 {
+        return None;
+    }
+    let mut references = Reader(sections.references);
+    let mut referenced_media = Vec::with_capacity(body.referenced_media_count);
+    while !references.0.is_empty() {
+        referenced_media.push(NativeMediaId {
+            namespace: references.i32().ok()?,
+            id: references.i64().ok()?,
+        });
+    }
+    let mut tags = Reader(sections.custom.data);
+    let mut custom_tags = Vec::with_capacity(body.custom_tag_count);
+    for _ in 0..body.custom_tag_count {
+        custom_tags.push(ByteWindow::of(bytes, tags.block().ok()?)?);
+    }
+    let header = header(bytes, &body)?;
+    let forward = body.forward.map(|f| ForwardLayout {
+        author_id: f.author_id,
+        date: f.date,
+        source_id: f.source_id,
+        source_message: f.source_message,
+        signature: f
+            .signature
+            .and_then(|s| ByteWindow::of(bytes, s.as_bytes())),
+        psa_type: f.psa_type.and_then(|s| ByteWindow::of(bytes, s.as_bytes())),
+        flags: f.flags,
+    });
+    Some(MessageLayout {
+        header,
+        global_id: body.global_id,
+        grouping_key: body.grouping_key,
+        group_stable_id: body.group_stable_id,
+        thread_id: body.thread_id,
+        forward,
+        attributes: ByteWindow::of(bytes, sections.attributes.framed)?,
+        embedded_media: ByteWindow::of(bytes, sections.embedded.framed)?,
+        referenced_media,
+        custom_tags,
     })
 }
 
@@ -362,6 +462,25 @@ mod tests {
             assert!(decode(&frame).is_ok());
             assert!(plain_message(&frame).is_none());
         }
+    }
+
+    #[test]
+    fn layouts_bound_materialized_media_and_tags_without_restricting_opaque_objects() {
+        let mut bytes = vec![0; 24]; // basic header and zero text length
+        bytes.extend(80_i32.to_le_bytes());
+        for _ in 0..80 {
+            block(&mut bytes, b"opaque future type");
+        }
+        bytes.extend([0; 4]); // embedded media
+        bytes.extend(64_i32.to_le_bytes());
+        for i in 0_i64..64 {
+            bytes.extend((-2_i32).to_le_bytes());
+            bytes.extend(i.to_le_bytes());
+        }
+        assert_eq!(message_layout(&bytes).unwrap().referenced_media.len(), 64);
+        bytes.extend(1_i32.to_le_bytes());
+        block(&mut bytes, b"tag");
+        assert!(decode(&bytes).is_ok() && message_layout(&bytes).is_none());
     }
 
     #[test]
@@ -404,6 +523,36 @@ mod tests {
         block(&mut bytes, b"two");
         let record = decode(&bytes).unwrap();
         assert!(plain_message(&bytes).is_none());
+        let layout = message_layout(&bytes).unwrap();
+        let span = |w: &ByteWindow| &bytes[w.offset..w.offset + w.length];
+        assert_eq!(span(&layout.attributes), &[1, 0, 0, 0, 2, 0, 0, 0, 255, 0]);
+        assert_eq!(span(&layout.embedded_media), span(&layout.attributes));
+        assert_eq!(
+            layout.referenced_media,
+            [NativeMediaId {
+                namespace: 17,
+                id: 18
+            }]
+        );
+        assert_eq!(
+            layout.custom_tags.iter().map(span).collect::<Vec<_>>(),
+            [b"one", b"two"]
+        );
+        assert_eq!(
+            (
+                layout.global_id,
+                layout.grouping_key,
+                layout.group_stable_id,
+                layout.thread_id
+            ),
+            (Some(-11), Some(3), Some(4), Some(6))
+        );
+        let forward = layout.forward.unwrap();
+        assert_eq!(
+            span(forward.signature.as_ref().unwrap()),
+            "Автор".as_bytes()
+        );
+        assert_eq!(span(forward.psa_type.as_ref().unwrap()), b"notice");
         assert_eq!(
             (
                 record.stable_id,

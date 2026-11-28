@@ -1279,7 +1279,7 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..9bb04775
+index 00000000..ce97433b
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
 @@ -0,0 +1,113 @@
@@ -1369,7 +1369,7 @@ index 00000000..9bb04775
 +    "NexusNetworking/AccountScopedHTTPClient.swift": "8b87b1544add6586485f898d3135a766b4c7e2a403b2dc843965a3bac3e6accd",
 +    "NexusNetworking/AuthSessionInvalidation.swift": "d3dc29a1098cfc82808c626c0fa9603d1c5490d73421db5a44a110d800dc8508",
 +    "NexusNetworking/HTTPTypes.swift": "eb7f6695903d997074c6cc8eb677de88165caaf9caa6e3a206e3a28e0d225ff9",
-+    "NexusNetworking/LiveAPIClient.swift": "6768edecd8fcdb139c60bd495024a25d0e11e976541ed321011cc3372bd3b0c4",
++    "NexusNetworking/LiveAPIClient.swift": "3958081731d1b6d1d11ed580f77871d36253ccbb60fe5c027e5cdcf418d2330e",
 +    "NexusNetworking/MandatoryUpdateRelay.swift": "bb1dee6663e67f5c40147e6239800c709433156daea7030bf98e411c5f426ec6",
 +    "NexusNetworking/NexusBackendContract.swift": "b54450ab8ddbf90a4a31687f5b611f5ffbefe6b29bdd81f1d25ad24f33a1c8eb",
 +    "NexusNetworking/NexusBackendReleasePolicy.swift": "2bce9408e26e758da7514f302bb8e8e5e602f94f5ad5c3ca2236d4680bf1d779",
@@ -582314,28 +582314,50 @@ index aafeb87f..7e185e1f 100644
 +    func nexusWithLocalSourcePaths(_ paths: [String]) -> MediaResource? { nil }
 +}
 diff --git a/submodules/Postbox/Sources/MessageHistoryTable.swift b/submodules/Postbox/Sources/MessageHistoryTable.swift
-index 35722793..35fd5c82 100644
+index 35722793..80bceda8 100644
 --- a/submodules/Postbox/Sources/MessageHistoryTable.swift
 +++ b/submodules/Postbox/Sources/MessageHistoryTable.swift
-@@ -2414,6 +2414,23 @@ final class MessageHistoryTable: Table {
+@@ -2411,9 +2411,44 @@ final class MessageHistoryTable: Table {
+         return nil
+     }
+     
++    private func projectedMessage(_ layout: NexusHistoryMessageLayout, index: MessageIndex, value: ReadBuffer) -> IntermediateMessage? {
++        // Every window has been validated against this exact immutable record.
++        func text(_ window: NexusHistoryMessageLayout.Window) -> String? {
++            let pointer = value.memory.advanced(by: window.offset).assumingMemoryBound(to: UInt8.self)
++            return String(bytes: UnsafeBufferPointer(start: pointer, count: window.length), encoding: .utf8)
++        }
++        func data(_ window: NexusHistoryMessageLayout.Window) -> Data {
++            return Data(bytes: value.memory.advanced(by: window.offset), count: window.length)
++        }
++        guard let messageText = text(.init(offset: layout.textOffset, length: layout.textLength)) else { return nil }
++        var forwardInfo: IntermediateMessageForwardInfo?
++        if let f = layout.forward {
++            let signature = f.signature.flatMap(text), psaType = f.psaType.flatMap(text)
++            guard f.signature == nil || signature != nil, f.psaType == nil || psaType != nil else { return nil }
++            let sourceMessage = f.sourceMessage.map { MessageId(peerId: PeerId($0.peerID), namespace: $0.namespace, id: $0.id) }
++            forwardInfo = IntermediateMessageForwardInfo(authorId: f.authorId.map { PeerId($0) }, sourceId: f.sourceId.map { PeerId($0) },
++                sourceMessageId: sourceMessage, date: f.date, authorSignature: signature, psaType: psaType,
++                flags: MessageForwardInfo.Flags(rawValue: f.flags))
++        }
++        return IntermediateMessage(stableId: layout.stableId, stableVersion: layout.stableVersion, id: index.id,
++            globallyUniqueId: layout.globalId, groupingKey: layout.groupingKey, groupInfo: layout.groupStableId.map { MessageGroupInfo(stableId: $0) },
++            threadId: layout.threadId, timestamp: index.timestamp, flags: MessageFlags(rawValue: layout.flags), tags: MessageTags(rawValue: layout.tags),
++            globalTags: GlobalMessageTags(rawValue: layout.globalTags), localTags: LocalMessageTags(rawValue: layout.localTags),
++            customTags: layout.customTags.map { MemoryBuffer(data: data($0)) }, forwardInfo: forwardInfo, authorId: layout.authorId.map { PeerId($0) },
++            text: messageText, attributesData: ReadBuffer(data: data(layout.attributes)), embeddedMediaData: ReadBuffer(data: data(layout.embeddedMedia)),
++            referencedMedia: layout.referencedMedia.map { MediaId(namespace: $0.namespace, id: $0.id) })
++    }
++
      private func readIntermediateEntry(_ key: ValueBoxKey, value: ReadBuffer) -> IntermediateMessageHistoryEntry {
          let index = extractKey(key)
-         
+-        
++
 +        if value.offset == 0, let history = valueBox as? NexusHistoryAuthorityValueBox,
-+           let plain = history.plainMessage(key, matching: UnsafeRawBufferPointer(start: value.memory, count: value.length)) {
-+            let utf8 = UnsafeBufferPointer(start: value.memory.advanced(by: plain.textOffset)
-+                .assumingMemoryBound(to: UInt8.self), count: plain.textLength)
-+            if let text = String(bytes: utf8, encoding: .utf8) {
-+                let emptyList = Data(repeating: 0, count: 4)
-+                let message = IntermediateMessage(stableId: plain.stableId, stableVersion: plain.stableVersion,
-+                    id: index.id, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil,
-+                    timestamp: index.timestamp, flags: MessageFlags(rawValue: plain.flags), tags: MessageTags(rawValue: plain.tags),
-+                    globalTags: GlobalMessageTags(rawValue: plain.globalTags), localTags: LocalMessageTags(rawValue: plain.localTags),
-+                    customTags: [], forwardInfo: nil, authorId: plain.authorId.map { PeerId($0) },
-+                    text: text, attributesData: ReadBuffer(data: emptyList), embeddedMediaData: ReadBuffer(data: emptyList), referencedMedia: [])
-+                value.skip(value.length)
-+                return IntermediateMessageHistoryEntry(message: message)
-+            }
++           let layout = history.messageLayout(key, matching: UnsafeRawBufferPointer(start: value.memory, count: value.length)),
++           let message = projectedMessage(layout, index: index, value: value) {
++            value.skip(value.length)
++            return IntermediateMessageHistoryEntry(message: message)
 +        }
 +
          var type: Int8 = 0
@@ -583019,10 +583041,10 @@ index 00000000..f9ec035d
 +}
 diff --git a/submodules/Postbox/Sources/NexusHistoryAuthority.swift b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
 new file mode 100644
-index 00000000..c068fe51
+index 00000000..dcbfc2b6
 --- /dev/null
 +++ b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
-@@ -0,0 +1,947 @@
+@@ -0,0 +1,993 @@
 +import Foundation
 +
 +/// The native journal remains write ingress. These methods run only before a
@@ -583147,16 +583169,59 @@ index 00000000..c068fe51
 +    }
 +}
 +
-+/// Offsets refer to the exact immutable t7 payload in this snapshot. Object-bearing
-+/// messages retain the raw codec, including attributes, media, and unknown objects.
-+struct NexusPlainHistoryMessage: Decodable {
-+    let stableId, stableVersion, flags, tags, globalTags, localTags: UInt32
-+    let authorId: Int64?
-+    let textOffset, textLength: Int
++/// The layout and its byte windows belong to a single immutable t7 record.
++struct NexusHistoryMessageLayout: Decodable {
++    struct Window: Decodable {
++        let offset, length: Int
++        func fits(_ count: Int) -> Bool {
++            offset >= 0 && offset <= count && length >= 0 && length <= count - offset
++        }
 +
-+    func fits(_ count: Int) -> Bool {
-+        count <= 64 * 1024 && textOffset >= 0 && textOffset <= count
-+            && textLength >= 0 && textLength <= count - textOffset
++        // The native attribute/media renderers consume these lists as one buffer.
++        // Validate count and every length before passing them opaque object bytes.
++        func containsObjectList(in bytes: UnsafeRawBufferPointer) -> Bool {
++            guard fits(bytes.count), length >= 4 else { return false }
++            let end = offset + length
++            var pos = offset
++            func nextWord() -> Int? {
++                guard end - pos >= 4 else { return nil }
++                let number = Int(Int32(littleEndian: bytes.loadUnaligned(fromByteOffset: pos, as: Int32.self)))
++                pos += 4
++                return number >= 0 ? number : nil
++            }
++            guard let count = nextWord(), count <= (end - pos) / 4 else { return false }
++            for _ in 0..<count {
++                guard let size = nextWord(), size <= end - pos else { return false }
++                pos += size
++            }
++            return pos == end
++        }
++    }
++    struct MediaReference: Decodable { let namespace: Int32; let id: Int64 }
++    struct SourceMessage: Decodable { let peerID: Int64; let namespace, id: Int32 }
++    struct Forward: Decodable {
++        let authorId, sourceId: Int64?
++        let date, flags: Int32
++        let sourceMessage: SourceMessage?
++        let signature, psaType: Window?
++    }
++
++    let stableId, stableVersion, flags, tags, globalTags, localTags: UInt32
++    let authorId, globalId, groupingKey, threadId: Int64?
++    let groupStableId: UInt32?
++    let textOffset, textLength: Int
++    let forward: Forward?
++    let attributes, embeddedMedia: Window
++    let referencedMedia: [MediaReference]
++    let customTags: [Window]
++
++    func fits(_ bytes: UnsafeRawBufferPointer) -> Bool {
++        let count = bytes.count
++        return count <= 64 * 1024 && Window(offset: textOffset, length: textLength).fits(count)
++            && referencedMedia.count <= 64 && customTags.count <= 64 - referencedMedia.count
++            && attributes.containsObjectList(in: bytes) && embeddedMedia.containsObjectList(in: bytes)
++            && (forward?.signature?.fits(count) ?? true) && (forward?.psaType?.fits(count) ?? true)
++            && customTags.allSatisfy { $0.fits(count) }
 +    }
 +}
 +
@@ -583171,11 +583236,14 @@ index 00000000..c068fe51
 +    let decodedBytes: Int
 +    let rowCount: Int
 +
-+    let plainMessages: [Data: NexusPlainHistoryMessage]
-+    static let maximumPlainMessages = 4096
++    let messageLayouts: [Data: NexusHistoryMessageLayout]
++    static let maximumMessageLayouts = 4096
 +
-+    init(rows: [Int32: [Data: Data]], plainMessages: [Data: NexusPlainHistoryMessage] = [:]) throws {
-+        self.plainMessages = plainMessages
++    init(rows: [Int32: [Data: Data]], messageLayouts: [Data: NexusHistoryMessageLayout] = [:]) throws {
++        self.messageLayouts = messageLayouts.filter { key, layout in
++            guard key.count == 20, let row = rows[7]?[key] else { return false }
++            return row.withUnsafeBytes { layout.fits($0) }
++        }
 +        guard Set(rows.keys) == Set([Int32(4), Int32(7), Int32(11)]) else {
 +            throw NexusHistoryAuthorityError(code: "history_snapshot_scope")
 +        }
@@ -583217,12 +583285,12 @@ index 00000000..c068fe51
 +        overlay.removeAll()
 +        orderedKeys.removeAll()
 +    }
-+    func plainMessage(_ key: ValueBoxKey, matching bytes: UnsafeRawBufferPointer) -> NexusPlainHistoryMessage? {
-+        guard key.length == 20, bytes.count <= 64 * 1024, let cache, !cache.plainMessages.isEmpty else { return nil }
++    func messageLayout(_ key: ValueBoxKey, matching bytes: UnsafeRawBufferPointer) -> NexusHistoryMessageLayout? {
++        guard key.length == 20, bytes.count <= 64 * 1024, let cache, !cache.messageLayouts.isEmpty else { return nil }
 +        let rawKey = raw(key)
-+        guard let message = cache.plainMessages[rawKey], overlay[7]?[rawKey] == nil,
++        guard let message = cache.messageLayouts[rawKey], overlay[7]?[rawKey] == nil,
 +              let original = cache.rows[7]?[rawKey], original.count == bytes.count,
-+              let pointer = bytes.baseAddress, message.fits(bytes.count),
++              let pointer = bytes.baseAddress,
 +              original.withUnsafeBytes({ $0.baseAddress.map { memcmp($0, pointer, bytes.count) == 0 } ?? false })
 +        else { return nil }
 +        return message
@@ -583498,14 +583566,14 @@ index 00000000..c068fe51
 +    struct Row: Decodable {
 +        let keyBase64: String
 +        let payloadBase64: String?
-+        let plainMessage: NexusPlainHistoryMessage?
-+        private enum CodingKeys: String, CodingKey { case keyBase64, payloadBase64, plainMessage }
++        let messageLayout: NexusHistoryMessageLayout?
++        private enum CodingKeys: String, CodingKey { case keyBase64, payloadBase64, messageLayout }
 +        init(from decoder: Decoder) throws {
 +            let values = try decoder.container(keyedBy: CodingKeys.self)
 +            keyBase64 = try values.decode(String.self, forKey: .keyBase64)
 +            payloadBase64 = try values.decodeIfPresent(String.self, forKey: .payloadBase64)
 +            // A future or malformed optional projection must not discard the raw row.
-+            plainMessage = try? values.decode(NexusPlainHistoryMessage.self, forKey: .plainMessage)
++            messageLayout = try? values.decode(NexusHistoryMessageLayout.self, forKey: .messageLayout)
 +        }
 +    }
 +    let readID: UInt64
@@ -583824,7 +583892,7 @@ index 00000000..c068fe51
 +        // Committed queue keys come from NXO1, after equality with the exact
 +        // NXH1 snapshot and native projection. No fallible read reaches callers.
 +        rows[11] = queue
-+        return try NexusHistoryAuthorityCache(rows: rows, plainMessages: cache.plainMessages)
++        return try NexusHistoryAuthorityCache(rows: rows, messageLayouts: cache.messageLayouts)
 +    }
 +
 +    private func hydrate(_ backend: NexusHistoryAuthorityBackend, expected: NexusHistoryAuthorityCursor,
@@ -583843,7 +583911,7 @@ index 00000000..c068fe51
 +        var ended = false
 +        defer { if !ended { try? backend.endRead(readID: String(lease.readID)) } }
 +        var rows: [Int32: [Data: Data]] = [4: [:], 7: [:], 11: [:]]
-+        var plainMessages: [Data: NexusPlainHistoryMessage] = [:]
++        var messageLayouts: [Data: NexusHistoryMessageLayout] = [:]
 +        var bytes = 0, count = 0
 +        for id: Int32 in [4, 7, 11] {
 +            var after: String?, previous: Data?
@@ -583866,9 +583934,9 @@ index 00000000..c068fe51
 +                        throw NexusHistoryAuthorityError(code: "history_snapshot_limit")
 +                    }
 +                    rows[id, default: [:]][key] = value
-+                    if id == 7, key.count == 20, plainMessages.count < NexusHistoryAuthorityCache.maximumPlainMessages,
-+                       let plain = row.plainMessage, plain.fits(value.count) {
-+                        plainMessages[key] = plain
++                    if id == 7, key.count == 20, messageLayouts.count < NexusHistoryAuthorityCache.maximumMessageLayouts,
++                       let layout = row.messageLayout {
++                        messageLayouts[key] = layout
 +                    }
 +                    previous = key
 +                }
@@ -583881,7 +583949,7 @@ index 00000000..c068fe51
 +        }
 +        try backend.endRead(readID: String(lease.readID))
 +        ended = true
-+        return try NexusHistoryAuthorityCache(rows: rows, plainMessages: plainMessages)
++        return try NexusHistoryAuthorityCache(rows: rows, messageLayouts: messageLayouts)
 +    }
 +
 +    private func compareProjection(_ cache: NexusHistoryAuthorityCache) throws {
@@ -601718,7 +601786,7 @@ index 00000000..b0d9ecc1
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
 new file mode 100644
-index 00000000..af69b321
+index 00000000..4a14dedd
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
 @@ -0,0 +1,535 @@
@@ -602107,7 +602175,7 @@ index 00000000..af69b321
 +            "direction": "ascending", "after_base64": afterBase64 as Any? ?? NSNull(),
 +            "limit": 512, "include_values": true
 +        ]
-+        if table == "t7" { fields["include_plain_messages"] = true }
++        if table == "t7" { fields["include_message_layout"] = true }
 +        let reply = try perform("messaging_native_history_read_query", fields: fields, maximumResponse: 64 * 1024 * 1024)
 +        let (data, object) = try Self.readReply(reply, maximumBytes: 32 * 1024 * 1024)
 +        guard nexusHistoryFields(object, ["readID", "cursor", "table", "records", "nextBase64", "includesValues"]),
@@ -602115,7 +602183,7 @@ index 00000000..af69b321
 +              let rows = object["records"] as? [Any],
 +              rows.allSatisfy({ row in
 +                  nexusHistoryFields(row, ["keyBase64", "payloadBase64"])
-+                      || (table == "t7" && nexusHistoryFields(row, ["keyBase64", "payloadBase64", "plainMessage"]))
++                      || (table == "t7" && nexusHistoryFields(row, ["keyBase64", "payloadBase64", "messageLayout"]))
 +              }) else {
 +            throw NexusLiveHistoryTransportError(code: "invalid_response")
 +        }

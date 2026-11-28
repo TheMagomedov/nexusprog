@@ -2,8 +2,9 @@
 use crate::engine::{ApiError, storage_error};
 use nexus_core::messaging::draft::DraftContext;
 use nexus_core::storage::native_history::{
-    CommittedCursor, DraftCursor, Error, NativeHistoryRepository, NativeMediaId, NativeMessageId,
-    NativeMessageView, ReadBound, ReadDirection, ReadQuery, ReadTable, RowKey,
+    CommittedCursor, DraftCursor, Error, MessagePageProjection, NativeHistoryRepository,
+    NativeMediaId, NativeMessageId, NativeMessageView, ReadBound, ReadDirection, ReadQuery,
+    ReadTable, RowKey,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -96,6 +97,8 @@ pub(super) enum Command {
         include_values: bool,
         #[serde(default)]
         include_plain_messages: bool,
+        #[serde(default)]
+        include_message_layout: bool,
     },
     #[serde(rename = "messaging_native_history_read_count")]
     ReadCount {
@@ -218,8 +221,9 @@ pub(super) fn execute(
             limit,
             include_values,
             include_plain_messages,
+            include_message_layout,
             ..
-        } => repository.read_query_with_plain_messages(
+        } => repository.read_query_projected(
             read_id,
             &table,
             &ReadQuery {
@@ -230,7 +234,12 @@ pub(super) fn execute(
                 limit,
                 include_values,
             },
-            include_plain_messages,
+            match (include_plain_messages, include_message_layout) {
+                (false, false) => MessagePageProjection::Raw,
+                (true, false) => MessagePageProjection::Plain,
+                (false, true) => MessagePageProjection::Layout,
+                (true, true) => return Err(error(Error::InvalidInput)),
+            },
         ),
         Command::ReadCount {
             read_id,

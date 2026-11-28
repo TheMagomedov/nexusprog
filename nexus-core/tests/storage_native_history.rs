@@ -1118,6 +1118,17 @@ fn paged_plain_messages_keep_raw_bytes_across_text_limits_and_edits() {
     assert_eq!(optional["textOffset"], 24);
     assert_eq!(optional["textLength"], 65500);
     assert!(optional.get("text").is_none());
+    let rich = repo
+        .read_query_projected(
+            read,
+            "t7",
+            &scan_query(),
+            nexus_core::storage::native_history::MessagePageProjection::Layout,
+        )
+        .unwrap();
+    assert_eq!(rich["records"][0]["messageLayout"]["textLength"], 65500);
+    assert!(rich.to_string().len() - raw.to_string().len() < 700);
+    assert_eq!(rich["records"][1], raw["records"][1]);
     assert!(decorated.to_string().len() - raw.to_string().len() < 300);
     assert_eq!(decorated["records"][0]["payloadBase64"], small);
     assert_eq!(decorated["records"][1], raw["records"][1]);

@@ -14,19 +14,19 @@ previous = historical.previous
 PATCH = previous.PATCH
 
 
-def compare(before, after, records, before_root, after_root):
+def compare(before, after, records, before_root, after_root, *, phase=20):
     changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
-    boundary.require(set(changed) == records.keys(), "P20 native changes differ from the approved paths")
+    boundary.require(set(changed) == records.keys(), f"P{phase} native changes differ from the approved paths")
     for name, record in records.items():
         boundary.require(boundary.blob_state(before_root, before.get(name)) == record["origin"],
-                         "Native P19 origin changed: " + name)
+                         f"Native P{phase - 1} origin changed: " + name)
         boundary.require(boundary.blob_state(after_root, after.get(name)) == record["approved"][-1],
-                         "Unreviewed native P20 content: " + name)
+                         f"Unreviewed native P{phase} content: " + name)
     previous.check_source_whitespace(changed, before, after, before_root, after_root)
     return changed
 
 
-def verify(root: Path, *, working_tree: bool = False) -> dict:
+def verify(root: Path, *, working_tree: bool = False, later_phases=()) -> dict:
     native = root / "telegram-ios"
     boundary.require(boundary.git(native, "rev-parse", "HEAD").decode().strip() == boundary.NATIVE_PIN,
                      "Native source is not at the preserved upstream pin")
@@ -47,6 +47,8 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
         (boundary.phase19_approval, historical.compare),
         (boundary.phase20_approval, compare),
     )
+    phases += later_phases
+    current_phase = 5 + len(phases)
     approvals = [load() for load, _ in phases]
 
     def baseline(approval):
@@ -58,15 +60,15 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
     last = approvals[-1]
     current_path = root / PATCH
     boundary.require(boundary.working_state(current_path) == last["reviewedFiles"][PATCH]["approved"][-1],
-                     "Native P20 patch differs from the current exact approval")
+                     f"Native P{current_phase} patch differs from the current exact approval")
     changes = {}
-    with tempfile.TemporaryDirectory(prefix="nexus-phase20-native-") as name:
+    with tempfile.TemporaryDirectory(prefix=f"nexus-phase{current_phase}-native-") as name:
         before_root = Path(name) / "p5"
         before_root.mkdir()
         before, _ = previous.replay(root, baseline(approvals[0]), before_root)
         for index, (approval, (_, comparator)) in enumerate(zip(approvals, phases)):
             number = index + 6
-            is_current = number == 20
+            is_current = number == current_phase
             payload = current_path.read_bytes() if is_current else baseline(approvals[index + 1])
             after_root = Path(name) / f"p{number}"
             after_root.mkdir()
@@ -79,7 +81,7 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
             for path in sorted(patch_paths | previous.unmasked_working_paths(native, boundary.NATIVE_PIN)):
                 expected = boundary.blob_state(before_root, before.get(path))
                 boundary.require(boundary.working_state(native / path) == expected,
-                                 "Native working tree differs from reviewed P20 replay: " + path)
+                                 f"Native working tree differs from reviewed P{current_phase} replay: " + path)
     return {"result": "PASS", "parent": last["parentCommit"], **changes,
             "workingTreeChecked": working_tree, "runtimeAuthority": last["runtimeAuthority"]}
 

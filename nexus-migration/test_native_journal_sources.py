@@ -17,9 +17,9 @@ class NativeJournalSourceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.repository = Path(__file__).resolve().parents[1]
         cls.patch_bytes = (cls.repository / sources.PATCH).read_bytes()
-        cls.approval = check_boundary.phase20_approval()
+        cls.approval = check_boundary.phase21_approval()
         cls.records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
-                       check_boundary.phase8_approval()["nativeReviewedFiles"] | check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"] | check_boundary.phase11_approval()["nativeReviewedFiles"] | check_boundary.phase12_approval()["nativeReviewedFiles"] | check_boundary.phase13_approval()["nativeReviewedFiles"] | check_boundary.phase14_approval()["nativeReviewedFiles"] | check_boundary.phase15_approval()["nativeReviewedFiles"] | check_boundary.phase16_approval()["nativeReviewedFiles"] | check_boundary.phase17_approval()["nativeReviewedFiles"] | check_boundary.phase18_approval()["nativeReviewedFiles"] | check_boundary.phase19_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"])
+                       check_boundary.phase8_approval()["nativeReviewedFiles"] | check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"] | check_boundary.phase11_approval()["nativeReviewedFiles"] | check_boundary.phase12_approval()["nativeReviewedFiles"] | check_boundary.phase13_approval()["nativeReviewedFiles"] | check_boundary.phase14_approval()["nativeReviewedFiles"] | check_boundary.phase15_approval()["nativeReviewedFiles"] | check_boundary.phase16_approval()["nativeReviewedFiles"] | check_boundary.phase17_approval()["nativeReviewedFiles"] | check_boundary.phase18_approval()["nativeReviewedFiles"] | check_boundary.phase19_approval()["nativeReviewedFiles"] | check_boundary.phase20_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"])
         cls.expected = {}
         for name in (sources.JOURNAL, sources.TRANSPORT, sources.MIRROR, sources.AUTHORITY,
                      sources.HISTORY_JOURNAL, sources.HISTORY_TRANSPORT, sources.HISTORY_MIRROR,
@@ -101,7 +101,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         prior = (check_boundary.phase13_approval()["nativeReviewedFiles"] |
                  check_boundary.phase14_approval()["nativeReviewedFiles"] | previous["nativeReviewedFiles"])
         later = [check_boundary.phase17_approval(), check_boundary.phase18_approval(),
-                 check_boundary.phase19_approval(), self.approval]
+                 check_boundary.phase19_approval(), check_boundary.phase20_approval(), self.approval]
         for name, record in prior.items():
             expected = record["approved"][-1]
             for phase in [current, *later]:
@@ -325,7 +325,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         original = check_boundary.working_state(self.patch_path)
         altered["reviewedFiles"][sources.PATCH]["approved"] = [
             original, {"mode": "100644", "sha256": "0" * 64}]
-        with patch.object(check_boundary, "phase20_approval", return_value=altered):
+        with patch.object(check_boundary, "phase21_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Native patch is not reviewed"):
                 sources.materialize(self.root, self.output)
         self.assertEqual(list(self.output.iterdir()), [])
@@ -335,7 +335,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         original = self.records[sources.TRANSPORT]["approved"][-1]
         altered["nativeReviewedFiles"][sources.TRANSPORT] = {
             "origin": original, "approved": [original, {"mode": "100644", "sha256": "0" * 64}]}
-        with patch.object(check_boundary, "phase20_approval", return_value=altered):
+        with patch.object(check_boundary, "phase21_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
                 sources.materialize(self.root, self.output)
         shutil.rmtree(self.output)

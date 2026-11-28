@@ -133,6 +133,12 @@ class BoundaryTests(unittest.TestCase):
         client.start()
         self.addCleanup(client.stop)
 
+        self.phase21 = {"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []}
+        self.real_phase21_approval = boundary.phase21_approval
+        mock = patch.object(boundary, "phase21_approval", return_value=self.phase21)
+        mock.start()
+        self.addCleanup(mock.stop)
+
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
 

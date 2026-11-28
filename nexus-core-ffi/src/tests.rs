@@ -2338,6 +2338,18 @@ fn native_outbox_abi_fixture(dispatch: bool) {
             raw_page,
             "opaque history bytes survive optional projection"
         );
+        page_request["include_message_layout"] = json!(true);
+        assert_eq!(
+            invoke(page_request.clone())["ok"],
+            false,
+            "a page selects one projection"
+        );
+        page_request["include_plain_messages"] = json!(false);
+        assert_eq!(
+            store_result(page_request.clone()),
+            raw_page,
+            "future rows stay raw under the layout contract"
+        );
         page_request["table"] = json!("t4");
         assert_eq!(invoke(page_request)["ok"], false);
         let mut request = json!({"op":"messaging_native_history_read_message","session":history,"read_id":read,"id":{"peerID":2,"namespace":0,"id":1}});

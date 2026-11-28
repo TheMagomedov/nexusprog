@@ -51,6 +51,7 @@ jobs:
           python3 -m unittest discover -s nexus-migration -p test_phase17_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase18_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase19_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase20_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_independence_status.py
           python3 nexus-migration/check_boundary.py --pre-fetch
           python3 nexus-migration/render_catalogue.py --check

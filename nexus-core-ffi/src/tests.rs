@@ -2274,6 +2274,18 @@ fn native_outbox_abi_fixture(dispatch: bool) {
     if !dispatch {
         let read = store_result(json!({"op":"messaging_native_history_read_begin","session":history,"expected_cursor":cursor,"expected_draft_cursor":draft,
             "tables":[{"table":"t4","keyPolicy":"blob-v1"},{"table":"t7","keyPolicy":"blob-v1"}]}))["readID"].clone();
+        let mut page_request = json!({"op":"messaging_native_history_read_query","session":history,
+            "read_id":read,"table":"t7","lower":null,"upper":null,"direction":"ascending",
+            "after_base64":null,"limit":16,"include_values":true});
+        let raw_page = store_result(page_request.clone());
+        page_request["include_plain_messages"] = json!(true);
+        assert_eq!(
+            store_result(page_request.clone()),
+            raw_page,
+            "opaque history bytes survive optional projection"
+        );
+        page_request["table"] = json!("t4");
+        assert_eq!(invoke(page_request)["ok"], false);
         let mut request = json!({"op":"messaging_native_history_read_message","session":history,"read_id":read,"id":{"peerID":2,"namespace":0,"id":1}});
         // The fixture deliberately stores an opaque body. A failed preview must
         // leave the same snapshot readable through the lossless default view.

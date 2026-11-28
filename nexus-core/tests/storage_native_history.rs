@@ -1069,6 +1069,79 @@ fn pinned_reads_fail_on_replaced_storage_and_end_releases_the_original_lock() {
 }
 
 #[test]
+fn paged_plain_messages_keep_raw_bytes_across_text_limits_and_edits() {
+    let sandbox = Sandbox::new();
+    let tables = vec!["t7".to_owned()];
+    let mut repo = NativeHistoryRepository::open(
+        sandbox.path(),
+        context(),
+        SOURCE.into(),
+        EPOCH.into(),
+        tables.clone(),
+        None,
+    )
+    .unwrap();
+    let read_tables = [ReadTable {
+        table: "t7".into(),
+        key_policy: ReadKeyPolicy::Blob,
+    }];
+    let first = b64(&[0; 20]);
+    let second = b64(&[1; 20]);
+    let frame = |size: usize| {
+        let mut bytes = vec![0; 20];
+        let text = size - 36;
+        bytes.extend((text as i32).to_le_bytes());
+        bytes.resize(24 + text, 0); // Every text byte would expand sixfold in JSON.
+        bytes.extend([0; 12]);
+        b64(&bytes)
+    };
+    let small = frame(65536);
+    let large = frame(65537);
+    let changes = vec![
+        change("t7", &first, None, Some(&small)),
+        change("t7", &second, None, Some(&large)),
+    ];
+    let begin = |repo: &mut NativeHistoryRepository, head: &CommittedCursor| {
+        repo.read_begin(head, Some(&draft(9)), &read_tables)
+            .unwrap()["readID"]
+            .as_u64()
+            .unwrap()
+    };
+    let chunk = chunks_for_tables(tables.clone(), None, draft(9), draft(9), vec![changes]);
+    let head = cursor(&apply(&mut repo, &chunk[0]).unwrap());
+    let read = begin(&mut repo, &head);
+    let raw = repo.read_query(read, "t7", &scan_query()).unwrap();
+    let decorated = repo
+        .read_query_with_plain_messages(read, "t7", &scan_query(), true)
+        .unwrap();
+    let optional = &decorated["records"][0]["plainMessage"];
+    assert_eq!(optional["textOffset"], 24);
+    assert_eq!(optional["textLength"], 65500);
+    assert!(optional.get("text").is_none());
+    assert!(decorated.to_string().len() - raw.to_string().len() < 300);
+    assert_eq!(decorated["records"][0]["payloadBase64"], small);
+    assert_eq!(decorated["records"][1], raw["records"][1]);
+    repo.read_end(read).unwrap();
+    let chunk = chunks_for_tables(
+        tables,
+        Some(&head),
+        draft(9),
+        draft(9),
+        vec![vec![change("t7", &first, Some(&small), Some("fw=="))]],
+    );
+    let head = cursor(&apply(&mut repo, &chunk[0]).unwrap());
+    let read = begin(&mut repo, &head);
+    let updated = repo
+        .read_query_with_plain_messages(read, "t7", &scan_query(), true)
+        .unwrap();
+    assert_eq!(
+        updated["records"][0],
+        json!({"keyBase64":first,"payloadBase64":"fw=="})
+    );
+    repo.read_end(read).unwrap();
+}
+
+#[test]
 fn typed_message_lookup_pins_both_tables_and_preserves_payloads() {
     const FIRST_INDEX: &str = "/////////53////9////7w==";
     const FIRST_ROW: &str = "/////////53////9////T////+8=";

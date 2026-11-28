@@ -286,6 +286,56 @@ fn parse(bytes: &[u8]) -> Result<(Envelope<'_>, Sections<'_>)> {
     ))
 }
 
+/// Fixed-size metadata for a plain message whose complete object lists are empty.
+/// The text stays in its source row, including control characters that expand in JSON.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PlainMessage {
+    stable_id: u32,
+    stable_version: u32,
+    flags: u32,
+    tags: u32,
+    global_tags: u32,
+    local_tags: u32,
+    author_id: Option<i64>,
+    text_offset: usize,
+    text_length: usize,
+}
+
+pub(super) fn plain_message(bytes: &[u8]) -> Option<PlainMessage> {
+    let body = decode(bytes).ok()?;
+    if body.global_id.is_some()
+        || body.grouping_key.is_some()
+        || body.group_stable_id.is_some()
+        || body.thread_id.is_some()
+        || body.forward.is_some()
+        || body.attribute_count != 0
+        || body.embedded_media_count != 0
+        || body.referenced_media_count != 0
+        || body.custom_tag_count != 0
+    {
+        return None;
+    }
+    // A nonempty decoded string borrows this exact input. An empty string can
+    // also be the native decoder's canonical result for malformed UTF-8.
+    let text_offset = if body.text.is_empty() {
+        0
+    } else {
+        (body.text.as_ptr() as usize).checked_sub(bytes.as_ptr() as usize)?
+    };
+    Some(PlainMessage {
+        stable_id: body.stable_id,
+        stable_version: body.stable_version,
+        flags: body.flags,
+        tags: body.tags,
+        global_tags: body.global_tags,
+        local_tags: body.local_tags,
+        author_id: body.author_id,
+        text_offset,
+        text_length: body.text.len(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +343,25 @@ mod tests {
     fn block(bytes: &mut Vec<u8>, value: &[u8]) {
         bytes.extend((value.len() as i32).to_le_bytes());
         bytes.extend(value);
+    }
+
+    #[test]
+    fn plain_projection_borrows_utf8_and_excludes_any_opaque_object() {
+        for text in [&b""[..], "Привет 👋".as_bytes(), &[0, 10, 34, 92], &[0xff]] {
+            let mut frame = vec![0; 20]; // Type, stable IDs, metadata flags, tags, forward and author flags.
+            block(&mut frame, text);
+            let attributes = frame.len();
+            frame.extend([0; 12]);
+            let plain = plain_message(&frame).unwrap();
+            let word = &frame[plain.text_offset..plain.text_offset + plain.text_length];
+            assert_eq!(
+                word,
+                std::str::from_utf8(text).unwrap_or_default().as_bytes()
+            );
+            frame.splice(attributes..attributes + 4, [1, 0, 0, 0, 0, 0, 0, 0]);
+            assert!(decode(&frame).is_ok());
+            assert!(plain_message(&frame).is_none());
+        }
     }
 
     #[test]
@@ -334,6 +403,7 @@ mod tests {
         block(&mut bytes, b"one");
         block(&mut bytes, b"two");
         let record = decode(&bytes).unwrap();
+        assert!(plain_message(&bytes).is_none());
         assert_eq!(
             (
                 record.stable_id,

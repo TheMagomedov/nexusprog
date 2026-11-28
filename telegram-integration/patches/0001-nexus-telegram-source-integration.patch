@@ -582001,20 +582001,37 @@ index 5f4142c0..8527c746 100644
          let diameter: CGFloat = self.glass ? 44.0 : 21.0
          let font = self.glass ? Font.with(size: 17.0, weight: .medium, traits: [.monospacedNumbers]) : Font.with(size: 15.0, design: .round, weight: .semibold, traits: [.monospacedNumbers])
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift b/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
-index 2f582751..f178d9b4 100644
+index 2f582751..cec29947 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
-@@ -25,6 +25,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+@@ -18,6 +18,16 @@ import ComponentFlow
+ import ComponentDisplayAdapters
+ import MediaAssetsContext
+ 
++/// The item handles taps and the list handles reordering. The preview accepts
++/// hits inside the image while the separate check button stays on top.
++private final class MediaPickerSelectedPreviewAccessibilityNode: ASDisplayNode {
++    var activate: (() -> Bool)?
++
++    override func accessibilityActivate() -> Bool {
++        return self.activate?() ?? false
++    }
++}
++
+ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     let asset: TGMediaEditableItem
+     private let interaction: MediaPickerInteraction?
+@@ -25,6 +35,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
      private let isExternalPreview: Bool
      
      private let imageNode: ImageNode
-+    private let accessibilityAreaNode: AccessibilityAreaNode?
++    private let accessibilityAreaNode: MediaPickerSelectedPreviewAccessibilityNode?
 +    private var accessibilityStrings: PresentationStrings?
 +    private var accessibilityHasSpoiler = false
      private var checkNode: InteractiveCheckNode?
      private var durationBackgroundNode: ASDisplayNode?
      private var durationTextNode: ImmediateTextNode?
-@@ -62,12 +65,13 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+@@ -62,12 +75,13 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
      
      private var videoDuration: Double?
      
@@ -582025,11 +582042,11 @@ index 2f582751..f178d9b4 100644
          self.enableAnimations = enableAnimations
          self.isExternalPreview = isExternalPreview
          
-+        self.accessibilityAreaNode = enableAccessibility ? AccessibilityAreaNode() : nil
++        self.accessibilityAreaNode = enableAccessibility ? MediaPickerSelectedPreviewAccessibilityNode() : nil
          self.imageNode = ImageNode()
          self.imageNode.contentMode = .scaleAspectFill
          self.imageNode.clipsToBounds = true
-@@ -78,6 +82,25 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+@@ -78,6 +92,25 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
          self.clipsToBounds = true
          
          self.addSubnode(self.imageNode)
@@ -582055,7 +582072,7 @@ index 2f582751..f178d9b4 100644
          
          if let editingState = interaction?.editingState {
              if asset.isVideo {
-@@ -180,6 +203,8 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+@@ -180,6 +213,8 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
      
      private var didSetupSpoiler = false
      private func updateHasSpoiler(_ hasSpoiler: Bool, price: Int64?) {
@@ -582064,7 +582081,7 @@ index 2f582751..f178d9b4 100644
          var animated = true
          if !self.didSetupSpoiler {
              animated = false
-@@ -273,6 +298,7 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+@@ -273,6 +308,7 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
      }
      
      func updateSelectionState() {
@@ -582072,7 +582089,7 @@ index 2f582751..f178d9b4 100644
          if self.checkNode == nil, let _ = self.interaction?.selectionState, let theme = self.theme {
              let checkNode = InteractiveCheckNode(theme: CheckNodeTheme(theme: theme, style: .overlay))
              checkNode.valueChanged = { [weak self] value in
-@@ -326,6 +352,42 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+@@ -326,6 +362,42 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
          }
      }
      
@@ -582115,7 +582132,7 @@ index 2f582751..f178d9b4 100644
      func update(theme: PresentationTheme) {
          var updatedTheme = false
          if self.theme != theme {
-@@ -342,6 +404,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+@@ -342,6 +414,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
          self.validLayout = size
          
          transition.updateFrame(node: self.imageNode, frame: CGRect(origin: CGPoint(), size: size))
@@ -582125,7 +582142,7 @@ index 2f582751..f178d9b4 100644
          
          if let spoilerNode = self.spoilerNode {
              transition.updateFrame(node: spoilerNode, frame: CGRect(origin: CGPoint(), size: size))
-@@ -971,13 +1036,14 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
+@@ -971,13 +1046,14 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
              if let current = self.itemNodes[identifier] {
                  itemNode = current
              } else {
@@ -582141,7 +582158,7 @@ index 2f582751..f178d9b4 100644
              itemNode.updateSelectionState()
              if !self.isReordering {
                  itemNode.updateHiddenMedia()
-@@ -1281,6 +1347,12 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
+@@ -1281,6 +1357,12 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
          self.contentSize = CGSize(width: contentWidth, height: contentHeight)
      }
      
@@ -582296,6 +582313,34 @@ index aafeb87f..7e185e1f 100644
 +    var nexusCanResolveLocalSource: Bool { false }
 +    func nexusWithLocalSourcePaths(_ paths: [String]) -> MediaResource? { nil }
 +}
+diff --git a/submodules/Postbox/Sources/MessageHistoryTable.swift b/submodules/Postbox/Sources/MessageHistoryTable.swift
+index 35722793..35fd5c82 100644
+--- a/submodules/Postbox/Sources/MessageHistoryTable.swift
++++ b/submodules/Postbox/Sources/MessageHistoryTable.swift
+@@ -2414,6 +2414,23 @@ final class MessageHistoryTable: Table {
+     private func readIntermediateEntry(_ key: ValueBoxKey, value: ReadBuffer) -> IntermediateMessageHistoryEntry {
+         let index = extractKey(key)
+         
++        if value.offset == 0, let history = valueBox as? NexusHistoryAuthorityValueBox,
++           let plain = history.plainMessage(key, matching: UnsafeRawBufferPointer(start: value.memory, count: value.length)) {
++            let utf8 = UnsafeBufferPointer(start: value.memory.advanced(by: plain.textOffset)
++                .assumingMemoryBound(to: UInt8.self), count: plain.textLength)
++            if let text = String(bytes: utf8, encoding: .utf8) {
++                let emptyList = Data(repeating: 0, count: 4)
++                let message = IntermediateMessage(stableId: plain.stableId, stableVersion: plain.stableVersion,
++                    id: index.id, globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil,
++                    timestamp: index.timestamp, flags: MessageFlags(rawValue: plain.flags), tags: MessageTags(rawValue: plain.tags),
++                    globalTags: GlobalMessageTags(rawValue: plain.globalTags), localTags: LocalMessageTags(rawValue: plain.localTags),
++                    customTags: [], forwardInfo: nil, authorId: plain.authorId.map { PeerId($0) },
++                    text: text, attributesData: ReadBuffer(data: emptyList), embeddedMediaData: ReadBuffer(data: emptyList), referencedMedia: [])
++                value.skip(value.length)
++                return IntermediateMessageHistoryEntry(message: message)
++            }
++        }
++
+         var type: Int8 = 0
+         value.read(&type, offset: 0, length: 1)
+         if type == 0 {
 diff --git a/submodules/Postbox/Sources/NexusDraftAuthority.swift b/submodules/Postbox/Sources/NexusDraftAuthority.swift
 new file mode 100644
 index 00000000..041d79dc
@@ -582974,10 +583019,10 @@ index 00000000..f9ec035d
 +}
 diff --git a/submodules/Postbox/Sources/NexusHistoryAuthority.swift b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
 new file mode 100644
-index 00000000..9ba0712f
+index 00000000..c068fe51
 --- /dev/null
 +++ b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
-@@ -0,0 +1,903 @@
+@@ -0,0 +1,947 @@
 +import Foundation
 +
 +/// The native journal remains write ingress. These methods run only before a
@@ -583102,6 +583147,19 @@ index 00000000..9ba0712f
 +    }
 +}
 +
++/// Offsets refer to the exact immutable t7 payload in this snapshot. Object-bearing
++/// messages retain the raw codec, including attributes, media, and unknown objects.
++struct NexusPlainHistoryMessage: Decodable {
++    let stableId, stableVersion, flags, tags, globalTags, localTags: UInt32
++    let authorId: Int64?
++    let textOffset, textLength: Int
++
++    func fits(_ count: Int) -> Bool {
++        count <= 64 * 1024 && textOffset >= 0 && textOffset <= count
++            && textLength >= 0 && textLength <= count - textOffset
++    }
++}
++
 +/// Complete immutable rows, never a partial window. The explicit cap is a
 +/// qualification boundary: oversized accounts wait with an error, not a
 +/// truncated history. Native nonthrowing reads cannot perform fallible IO.
@@ -583113,7 +583171,11 @@ index 00000000..9ba0712f
 +    let decodedBytes: Int
 +    let rowCount: Int
 +
-+    init(rows: [Int32: [Data: Data]]) throws {
++    let plainMessages: [Data: NexusPlainHistoryMessage]
++    static let maximumPlainMessages = 4096
++
++    init(rows: [Int32: [Data: Data]], plainMessages: [Data: NexusPlainHistoryMessage] = [:]) throws {
++        self.plainMessages = plainMessages
 +        guard Set(rows.keys) == Set([Int32(4), Int32(7), Int32(11)]) else {
 +            throw NexusHistoryAuthorityError(code: "history_snapshot_scope")
 +        }
@@ -583154,6 +583216,16 @@ index 00000000..9ba0712f
 +        self.cache = cache
 +        overlay.removeAll()
 +        orderedKeys.removeAll()
++    }
++    func plainMessage(_ key: ValueBoxKey, matching bytes: UnsafeRawBufferPointer) -> NexusPlainHistoryMessage? {
++        guard key.length == 20, bytes.count <= 64 * 1024, let cache, !cache.plainMessages.isEmpty else { return nil }
++        let rawKey = raw(key)
++        guard let message = cache.plainMessages[rawKey], overlay[7]?[rawKey] == nil,
++              let original = cache.rows[7]?[rawKey], original.count == bytes.count,
++              let pointer = bytes.baseAddress, message.fits(bytes.count),
++              original.withUnsafeBytes({ $0.baseAddress.map { memcmp($0, pointer, bytes.count) == 0 } ?? false })
++        else { return nil }
++        return message
 +    }
 +    func beginOverlay() { overlay.removeAll(); orderedKeys.removeAll() }
 +    private func active(_ table: ValueBoxTable) -> Bool { cache != nil && (table.id == 4 || table.id == 7 || table.id == 11) }
@@ -583423,7 +583495,19 @@ index 00000000..9ba0712f
 +}
 +
 +private struct NexusHistoryAuthorityPage: Decodable {
-+    struct Row: Decodable { let keyBase64: String; let payloadBase64: String? }
++    struct Row: Decodable {
++        let keyBase64: String
++        let payloadBase64: String?
++        let plainMessage: NexusPlainHistoryMessage?
++        private enum CodingKeys: String, CodingKey { case keyBase64, payloadBase64, plainMessage }
++        init(from decoder: Decoder) throws {
++            let values = try decoder.container(keyedBy: CodingKeys.self)
++            keyBase64 = try values.decode(String.self, forKey: .keyBase64)
++            payloadBase64 = try values.decodeIfPresent(String.self, forKey: .payloadBase64)
++            // A future or malformed optional projection must not discard the raw row.
++            plainMessage = try? values.decode(NexusPlainHistoryMessage.self, forKey: .plainMessage)
++        }
++    }
 +    let readID: UInt64
 +    let cursor: NexusHistoryAuthorityCursor
 +    let table: String
@@ -583740,7 +583824,7 @@ index 00000000..9ba0712f
 +        // Committed queue keys come from NXO1, after equality with the exact
 +        // NXH1 snapshot and native projection. No fallible read reaches callers.
 +        rows[11] = queue
-+        return try NexusHistoryAuthorityCache(rows: rows)
++        return try NexusHistoryAuthorityCache(rows: rows, plainMessages: cache.plainMessages)
 +    }
 +
 +    private func hydrate(_ backend: NexusHistoryAuthorityBackend, expected: NexusHistoryAuthorityCursor,
@@ -583759,6 +583843,7 @@ index 00000000..9ba0712f
 +        var ended = false
 +        defer { if !ended { try? backend.endRead(readID: String(lease.readID)) } }
 +        var rows: [Int32: [Data: Data]] = [4: [:], 7: [:], 11: [:]]
++        var plainMessages: [Data: NexusPlainHistoryMessage] = [:]
 +        var bytes = 0, count = 0
 +        for id: Int32 in [4, 7, 11] {
 +            var after: String?, previous: Data?
@@ -583781,6 +583866,10 @@ index 00000000..9ba0712f
 +                        throw NexusHistoryAuthorityError(code: "history_snapshot_limit")
 +                    }
 +                    rows[id, default: [:]][key] = value
++                    if id == 7, key.count == 20, plainMessages.count < NexusHistoryAuthorityCache.maximumPlainMessages,
++                       let plain = row.plainMessage, plain.fits(value.count) {
++                        plainMessages[key] = plain
++                    }
 +                    previous = key
 +                }
 +                guard let next = page.nextBase64 else { break }
@@ -583792,7 +583881,7 @@ index 00000000..9ba0712f
 +        }
 +        try backend.endRead(readID: String(lease.readID))
 +        ended = true
-+        return try NexusHistoryAuthorityCache(rows: rows)
++        return try NexusHistoryAuthorityCache(rows: rows, plainMessages: plainMessages)
 +    }
 +
 +    private func compareProjection(_ cache: NexusHistoryAuthorityCache) throws {
@@ -601629,10 +601718,10 @@ index 00000000..b0d9ecc1
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
 new file mode 100644
-index 00000000..0c341efb
+index 00000000..af69b321
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,535 @@
 +import Foundation
 +import NexusRustC
 +
@@ -602013,16 +602102,21 @@ index 00000000..0c341efb
 +        if let afterBase64 {
 +            after = try Self.readBytes(afterBase64, maximumBytes: 1024 * 1024)
 +        } else { after = nil }
-+        let reply = try perform("messaging_native_history_read_query", fields: [
++        var fields: [String: Any] = [
 +            "read_id": lease.readID, "table": table, "lower": NSNull(), "upper": NSNull(),
 +            "direction": "ascending", "after_base64": afterBase64 as Any? ?? NSNull(),
 +            "limit": 512, "include_values": true
-+        ], maximumResponse: 64 * 1024 * 1024)
++        ]
++        if table == "t7" { fields["include_plain_messages"] = true }
++        let reply = try perform("messaging_native_history_read_query", fields: fields, maximumResponse: 64 * 1024 * 1024)
 +        let (data, object) = try Self.readReply(reply, maximumBytes: 32 * 1024 * 1024)
 +        guard nexusHistoryFields(object, ["readID", "cursor", "table", "records", "nextBase64", "includesValues"]),
 +              nexusHistoryFields(object["cursor"], ["sourceID", "sourceEpoch", "lastSequence", "lastTransactionID", "lastFingerprint"]),
 +              let rows = object["records"] as? [Any],
-+              rows.allSatisfy({ nexusHistoryFields($0, ["keyBase64", "payloadBase64"]) }) else {
++              rows.allSatisfy({ row in
++                  nexusHistoryFields(row, ["keyBase64", "payloadBase64"])
++                      || (table == "t7" && nexusHistoryFields(row, ["keyBase64", "payloadBase64", "plainMessage"]))
++              }) else {
 +            throw NexusLiveHistoryTransportError(code: "invalid_response")
 +        }
 +        let page = try JSONDecoder().decode(NexusLiveHistoryReadPage.self, from: data)

@@ -1230,9 +1230,22 @@ impl NativeHistoryRepository {
     }
 
     pub fn read_query(&mut self, read_id: u64, table: &str, query: &ReadQuery) -> Result<Value> {
+        self.read_query_with_plain_messages(read_id, table, query, false)
+    }
+
+    pub fn read_query_with_plain_messages(
+        &mut self,
+        read_id: u64,
+        table: &str,
+        query: &ReadQuery,
+        include_plain_messages: bool,
+    ) -> Result<Value> {
         let result = (|| {
             let (read, policy) = self.pinned(read_id, table)?;
-            if !(1..=512).contains(&query.limit) {
+            if !(1..=512).contains(&query.limit)
+                || (include_plain_messages
+                    && (table != "t7" || !query.include_values || policy != ReadKeyPolicy::Blob))
+            {
                 return Err(Error::InvalidInput);
             }
             let (filter, mut parameters) = ordered_filter(
@@ -1280,10 +1293,14 @@ impl NativeHistoryRepository {
                 let value = if query.include_values {
                     let record = StoredRecord::from_row(row)?;
                     record.validate()?;
-                    if record.payload.is_none() {
-                        return Err(Error::InvalidDatabase);
+                    let payload = record.payload.as_deref().ok_or(Error::InvalidDatabase)?;
+                    let mut result = json!({"keyBase64":record.key,"payloadBase64":payload});
+                    if include_plain_messages {
+                        if let Some(plain) = record.plain_message(payload) {
+                            result["plainMessage"] = json!(plain);
+                        }
                     }
-                    json!({"keyBase64":record.key,"payloadBase64":record.payload})
+                    result
                 } else {
                     json!({"keyBase64":row.get::<_, String>(0)?,"payloadBase64":null})
                 };
@@ -1678,6 +1695,20 @@ struct StoredRecord {
     checksum: String,
 }
 impl StoredRecord {
+    fn plain_message(&self, payload: &str) -> Option<envelope::PlainMessage> {
+        const MAX_PLAIN_RECORD_BYTES: usize = 64 * 1024;
+        // A canonical 20-byte t7 composite key has 27 base64 digits and one padding byte.
+        if self.key.len() != 28
+            || !self.key.ends_with('=')
+            || self.key.ends_with("==")
+            || payload.len() > MAX_PLAIN_RECORD_BYTES.div_ceil(3) * 4
+        {
+            return None;
+        }
+        let bytes = decode_base64_bytes(payload, MAX_PLAIN_RECORD_BYTES).ok()?;
+        envelope::plain_message(&bytes)
+    }
+
     fn from_row(row: &rusqlite::Row<'_>) -> Result<Self> {
         Ok(Self {
             table: row.get(0)?,

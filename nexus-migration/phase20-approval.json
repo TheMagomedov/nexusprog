@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "ee297363660ddacbb8137ea1a03dfaa11443df6e",
+  "parentTree": "e795777260ec521200b92e9b8573463677be3b71",
+  "previousApprovalSHA256": "ee425b06c7b481bd67cce9b601d702a9df8afddb0554a303a836881f95631647",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "890c753ded50c894214ba9cf72082410465b59cc65b6aec6ebc10faa9f867359"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "890c753ded50c894214ba9cf72082410465b59cc65b6aec6ebc10faa9f867359"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7230240ed467f0c6207a38f1b692ec2475c26a9f59e1b2ffc79cfaededb99cd2"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "d80fb54f086a3ab8d5a51888842995bb42a0f19a49f322f539e1bf487bf5e6b1"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "d80fb54f086a3ab8d5a51888842995bb42a0f19a49f322f539e1bf487bf5e6b1"
+        },
+        {
+          "mode": "100644",
+          "sha256": "b967e6f0c75491828388e2184b3e9f5b11d98a3d028b917f06a00f753e496e10"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "890c753ded50c894214ba9cf72082410465b59cc65b6aec6ebc10faa9f867359",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/MessageHistoryTable.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "15a70d46930280128b01296c2a4c1e79b666aed9cad9650feb83fd874c340aaf"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "15a70d46930280128b01296c2a4c1e79b666aed9cad9650feb83fd874c340aaf"
+        },
+        {
+          "mode": "100644",
+          "sha256": "c53bc0b737744692972f0b4a1819046b1f9b55f547c2ac48cba9539960429927"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "7f59f58274832802259c5e94f1af4437626518f63fa5452c3c6c79f97ff433a8"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "7f59f58274832802259c5e94f1af4437626518f63fa5452c3c6c79f97ff433a8"
+        },
+        {
+          "mode": "100644",
+          "sha256": "aaa19938b698fba3ebc19216f75e4306079150026daabb2b26581e9da113ab79"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "617cc1aaa0054a84ff002e40af273edde24f891954f14aa3743a509217a43762"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "617cc1aaa0054a84ff002e40af273edde24f891954f14aa3743a509217a43762"
+        },
+        {
+          "mode": "100644",
+          "sha256": "a1deed57f63fcee788a68323ed8c06e97d6efd96b9feba50b437e07c19d182fb"
+        }
+      ]
+    },
+    "submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "473ef67cd8662ebc5d3dbf3d6bfc8e66f8a63715e325cdd0c9c88caf03ed8596"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "473ef67cd8662ebc5d3dbf3d6bfc8e66f8a63715e325cdd0c9c88caf03ed8596"
+        },
+        {
+          "mode": "100644",
+          "sha256": "759ce84d18b4b51d43ce8cd92ea59cfa8867b251240892ba3adb7423727d521b"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "committed-plain-history-read-with-native-fallback",
+  "serverActivation": false,
+  "scope": "Read committed plain messages from the Rust history envelope in the existing native history reader. Keep the source row and native fallback for attributes, attachments, forwarded and other unrepresented records. The native write path, account, transport, queue and server ownership are preserved. Forward selected-media preview hits through the existing item recognizers while preserving its separate selection button and accessibility actions."
+}

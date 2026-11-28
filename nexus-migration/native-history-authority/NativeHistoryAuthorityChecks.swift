@@ -193,6 +193,23 @@ private enum NativeHistoryAuthorityChecks {
     static func main() throws {
         let t4 = ValueBoxTable(id: 4, keyType: .binary, compactValuesOnCreation: true)
         let t7 = ValueBoxTable(id: 7, keyType: .binary, compactValuesOnCreation: false)
+        do {
+            let bytes = Data([1, 2, 3, 4]), key = Data(repeating: 2, count: 20)
+            let plain = NexusPlainHistoryMessage(stableId: 8, stableVersion: 3, flags: 0, tags: 0,
+                globalTags: 0, localTags: 0, authorId: nil, textOffset: 2, textLength: 2)
+            let cache = try NexusHistoryAuthorityCache(rows: [4: [:], 7: [key: bytes], 11: [:]], plainMessages: [key: plain])
+            let box = NexusHistoryAuthorityValueBox(base: SqliteValueBox())
+            box.install(cache)
+            func point(_ input: Data) -> UInt32? {
+                input.withUnsafeBytes { box.plainMessage(makeKey(key), matching: $0)?.stableId }
+            }
+            try expect(point(bytes) == 8 && point(Data([1, 2, 3, 5])) == nil, "plain message tied to exact bytes")
+            box.set(t7, key: makeKey(key), value: ReadBuffer(data: bytes))
+            try expect(point(bytes) == nil, "transaction overlay discards committed projection")
+            box.beginOverlay()
+            try expect(point(bytes) == 8, "new transaction reads committed projection")
+            try expect(!plain.fits(3) && !plain.fits(65537), "bounded optional text window")
+        }
         let keys = [Data([0, 0]), Data([0, 1]), Data([1]), Data([1, 0]), Data([127]), Data([128]), Data([255, 254])]
         let rows = Dictionary(uniqueKeysWithValues: keys.enumerated().map { ($1, Data([$0 == 0 ? 0 : UInt8($0)])) })
         let cache = try NexusHistoryAuthorityCache(rows: [4: rows, 7: [Data([10]): Data()], 11: [:]])

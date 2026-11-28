@@ -94,6 +94,8 @@ pub(super) enum Command {
         after_base64: Option<String>,
         limit: usize,
         include_values: bool,
+        #[serde(default)]
+        include_plain_messages: bool,
     },
     #[serde(rename = "messaging_native_history_read_count")]
     ReadCount {
@@ -215,8 +217,9 @@ pub(super) fn execute(
             after_base64,
             limit,
             include_values,
+            include_plain_messages,
             ..
-        } => repository.read_query(
+        } => repository.read_query_with_plain_messages(
             read_id,
             &table,
             &ReadQuery {
@@ -227,6 +230,7 @@ pub(super) fn execute(
                 limit,
                 include_values,
             },
+            include_plain_messages,
         ),
         Command::ReadCount {
             read_id,

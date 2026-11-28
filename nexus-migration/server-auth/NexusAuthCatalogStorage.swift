@@ -175,8 +175,8 @@ private struct WireResult: Decodable {
 /// state. A malformed successful reply must never become a Close target.
 private enum CatalogOwnerState {
     case live(UInt64), closed, failed(String)
-    init(_ result: WireResult) throws {
-        guard result.capability == "catalog_only", result.effect == nil,
+    init(_ result: WireResult, capability: String) throws {
+        guard result.capability == capability, result.effect == nil,
               result.publication == nil, result.closed == nil else {
             throw NexusCatalogStorageError.invalidResponse
         }
@@ -234,7 +234,22 @@ private func decodeCatalogEnvelope<R: Decodable>(_ bytes: Data, as: R.Type) thro
 /// owner is an idempotency nonce, never account authentication. Explicit close
 /// releases the exclusive cooperative lifetime lease; it does not delete data.
 public final class NexusAuthCatalogStorage: @unchecked Sendable {
-    public enum Mode: Sendable { case create, existing }
+    public enum Mode: String, Sendable {
+        case create, existing
+        case reserveInstallation = "reserve_installation"
+
+        fileprivate var openOperation: String {
+            switch self {
+            case .create: return "server_auth_storage_create"
+            case .existing: return "server_auth_storage_open"
+            case .reserveInstallation: return "server_auth_storage_reserve_installation"
+            }
+        }
+        fileprivate var capability: String {
+            self == .reserveInstallation ? "installation_reservation" : "catalog_only"
+        }
+    }
+    private let mode: Mode
     private let queue = DispatchQueue(label: "chat.nexus.auth-catalog-storage", qos: .userInitiated)
     private let transport: any NexusCatalogTransport
     private let objects: NexusImmutableAuthObjects
@@ -248,7 +263,8 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
     }
     init(path: String, instance: [UInt8], owner: [UInt8], mode: Mode, objects: NexusImmutableAuthObjects, transport: any NexusCatalogTransport) throws {
         guard path.utf8.count <= 4096, path.hasPrefix("/"), instance.count == 32, instance.contains(where:{$0 != 0}), owner.count == 16, owner.contains(where:{$0 != 0}) else { throw NexusCatalogStorageError.invalidInput }
-        opening = Command(op:mode == .create ? "server_auth_storage_create" : "server_auth_storage_open", owner:owner, path:path, instance:instance)
+        self.mode = mode
+        opening = Command(op:mode.openOperation, owner:owner, path:path, instance:instance)
         self.objects = objects; self.transport = transport
     }
     private func perform<T: Sendable>(readOnly: Bool = false, _ body: @escaping @Sendable () throws -> T) async throws -> T {
@@ -282,7 +298,7 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
         try invoke(command, decoding: WireResult.self)
     }
     private var lookupCommand: Command {
-        Command(op:"server_auth_storage_lookup", owner:opening.owner, path:opening.path, instance:opening.instance, mode:opening.op == "server_auth_storage_create" ? "create" : "existing")
+        Command(op:"server_auth_storage_lookup", owner:opening.owner, path:opening.path, instance:opening.instance, mode:mode.rawValue)
     }
     public func open() async throws {
         try await perform { [self] in
@@ -295,7 +311,7 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
             }
             if result == nil { didAttemptOpen = true; result = try invoke(opening) }
             guard let result else { throw NexusCatalogStorageError.invalidResponse }
-            switch try CatalogOwnerState(result) {
+            switch try CatalogOwnerState(result, capability: mode.capability) {
             case .closed: isClosed = true; throw NexusCatalogStorageError.closed
             case .failed(let code): throw NexusCatalogStorageError.rejected(code)
             case .live(let id): handle = id; needsReconciliation = false
@@ -388,7 +404,7 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
             if isClosed { return }
             if handle == nil, didAttemptOpen {
                 let lookup = try invoke(lookupCommand)
-                switch try CatalogOwnerState(lookup) {
+                switch try CatalogOwnerState(lookup, capability: mode.capability) {
                 case .live(let id): handle = id
                 case .closed, .failed: break // Rust owns no live session for this nonce.
                 }
@@ -404,14 +420,14 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
     }
     deinit {
         let transport = transport, lookup = lookupCommand, handle = handle
-        let attempted = didAttemptOpen, closed = isClosed
+        let attempted = didAttemptOpen, closed = isClosed, capability = mode.capability
         queue.async {
             guard !closed else { return }
             var target = handle
             if target == nil, attempted,
                let request = try? JSONEncoder().encode(Frame(command:lookup)),
                let bytes = try? transport.invoke(request), let reply = try? decodeCatalogEnvelope(bytes, as: WireResult.self), reply.ok,
-               let result = reply.result, let state = try? CatalogOwnerState(result),
+               let result = reply.result, let state = try? CatalogOwnerState(result, capability: capability),
                case .live(let session) = state { target = session }
             if let target, let request = try? JSONEncoder().encode(Frame(command:Command(op:"server_auth_storage_close",session:target))) { _ = try? transport.invoke(request) }
         }

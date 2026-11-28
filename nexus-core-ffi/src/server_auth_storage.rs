@@ -1,7 +1,7 @@
 //! Typed catalog-only storage handle over the existing caller-buffer ABI.
 //! No raw Executor, receipt deserialization, auth UI or Keychain invocation.
 use crate::engine::ApiError;
-use nexus_core::storage::auth_custody::CustodyError;
+use nexus_core::storage::auth_custody::{CustodyError, MaintenanceLease};
 use nexus_core::storage::auth_heads::StoreError;
 use nexus_core::storage::auth_path::PathError;
 use nexus_core::storage::auth_session::AuthStorageSession;
@@ -21,6 +21,12 @@ use std::path::Path;
 pub(super) enum Command {
     #[serde(rename = "server_auth_storage_create")]
     Create {
+        path: String,
+        instance: [u8; 32],
+        owner: [u8; 16],
+    },
+    #[serde(rename = "server_auth_storage_reserve_installation")]
+    ReserveInstallation {
         path: String,
         instance: [u8; 32],
         owner: [u8; 16],
@@ -46,9 +52,9 @@ pub(super) enum Command {
 impl Command {
     pub(super) fn needs_slot(&self, registry: &StorageRegistry) -> bool {
         match self {
-            Self::Create { owner, .. } | Self::Open { owner, .. } => {
-                !registry.owners.contains_key(owner)
-            }
+            Self::Create { owner, .. }
+            | Self::Open { owner, .. }
+            | Self::ReserveInstallation { owner, .. } => !registry.owners.contains_key(owner),
             _ => false,
         }
     }
@@ -106,6 +112,18 @@ pub(super) fn execute(
             instance,
             owner,
         } => opened(path, instance, owner, OpenKind::Existing, registry, id),
+        Command::ReserveInstallation {
+            path,
+            instance,
+            owner,
+        } => opened(
+            path,
+            instance,
+            owner,
+            OpenKind::ReserveInstallation,
+            registry,
+            id,
+        ),
         Command::Lookup {
             owner,
             path,
@@ -141,11 +159,14 @@ pub(super) fn execute(
             Ok(json!({"closed":true,"owner_state":"closed"}))
         }
         Command::Call { session, action } => {
-            let owner = &mut registry
+            let storage = &mut registry
                 .sessions
                 .get_mut(&session)
                 .ok_or(ApiError::new("session_closed"))?
                 .storage;
+            let Storage::Catalog(owner) = storage else {
+                return Err(ApiError::new("auth_storage_reservation_only"));
+            };
             let (effect, publication) = match action {
                 Action::CurrentCatalogReference {} => {
                     let (head, reference) = owner.current_catalog_reference().map_err(error)?;
@@ -224,6 +245,7 @@ const MAX_OWNER_RECORDS: usize = 64;
 pub(super) enum OpenKind {
     Create,
     Existing,
+    ReserveInstallation,
 }
 #[derive(PartialEq, Eq)]
 struct OpenBinding {
@@ -241,9 +263,13 @@ struct OwnerRecord {
     binding: OpenBinding,
     phase: OwnerPhase,
 }
+enum Storage {
+    Catalog(Box<AuthStorageSession>),
+    Reservation { _lease: Box<MaintenanceLease> },
+}
 struct OwnedStorage {
     owner: [u8; 16],
-    storage: AuthStorageSession,
+    storage: Storage,
 }
 #[derive(Default)]
 pub(super) struct StorageRegistry {
@@ -271,8 +297,12 @@ fn owner_result(registry: &StorageRegistry, owner: &[u8; 16]) -> Result<Value, A
         OwnerPhase::Closed => (None, "closed", None),
         OwnerPhase::Failed(code) => (None, "failed", Some(code)),
     };
+    let capability = match record.binding.kind {
+        OpenKind::ReserveInstallation => "installation_reservation",
+        _ => "catalog_only",
+    };
     Ok(
-        json!({"session":session,"owner_state":state,"failure_code":failure,"capability":"catalog_only","effect":null,"publication":null}),
+        json!({"session":session,"owner_state":state,"failure_code":failure,"capability":capability,"effect":null,"publication":null}),
     )
 }
 fn opened(
@@ -318,8 +348,17 @@ fn opened(
         .ok_or(ApiError::new("auth_storage_registry_inconsistent"))?
         .binding;
     let result = match kind {
-        OpenKind::Create => AuthStorageSession::create_new(Path::new(&binding.path), instance),
-        OpenKind::Existing => AuthStorageSession::open_existing(Path::new(&binding.path), instance),
+        OpenKind::Create => AuthStorageSession::create_new(Path::new(&binding.path), instance)
+            .map(|session| Storage::Catalog(Box::new(session))),
+        OpenKind::Existing => AuthStorageSession::open_existing(Path::new(&binding.path), instance)
+            .map(|session| Storage::Catalog(Box::new(session))),
+        OpenKind::ReserveInstallation => {
+            MaintenanceLease::reserve_new_installation(Path::new(&binding.path))
+                .map(|lease| Storage::Reservation {
+                    _lease: Box::new(lease),
+                })
+                .map_err(SessionError::from)
+        }
     };
     match result {
         Ok(storage) => {

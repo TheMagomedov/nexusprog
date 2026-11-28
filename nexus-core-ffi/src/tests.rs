@@ -42,6 +42,60 @@ fn auth_storage_call(session: u64, action: Value) -> Value {
 
 #[test]
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn new_installation_reservation_cannot_create_sql_or_impersonate_a_catalog_session() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let owner = auth_storage_owner();
+    let reserve = json!({"op":"server_auth_storage_reserve_installation", "owner":owner, "path":path, "instance":vec![77;32]});
+    let opened = invoke(reserve.clone());
+    assert_eq!(opened["result"]["capability"], "installation_reservation");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(invoke(reserve.clone()), opened);
+    let lookup = json!({"op":"server_auth_storage_lookup","owner":owner,"path":path,"instance":vec![77;32],"mode":"reserve_installation"});
+    assert_eq!(invoke(lookup.clone()), opened);
+    let mut wrong_kind = lookup.clone();
+    wrong_kind["mode"] = json!("create");
+    assert_eq!(
+        invoke(wrong_kind)["error"]["code"],
+        "auth_storage_owner_binding_mismatch"
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"prepare_catalog","operation_id":vec![88;16]})
+        )["error"]["code"],
+        "auth_storage_reservation_only"
+    );
+    let create = |owner| json!({"op":"server_auth_storage_create","owner":owner,"path":path,"instance":vec![77;32]});
+    assert_eq!(
+        invoke(create(auth_storage_owner()))["error"]["code"],
+        "auth_storage_busy"
+    );
+    assert!(!path.exists());
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    assert_eq!(invoke(lookup)["result"]["owner_state"], "closed");
+    let database = invoke(create(auth_storage_owner()))["result"]["session"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":database}))["ok"],
+        true
+    );
+    let before = fs::read(&path).unwrap();
+    let mut next = reserve;
+    next["owner"] = json!(auth_storage_owner());
+    assert_eq!(
+        invoke(next)["error"]["code"],
+        "auth_storage_unsafe_or_unavailable_path"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
 fn auth_storage_catalog_exact_readback_is_catalog_only_and_restart_is_idempotent() {
     let _guard = TEST_REGISTRY.lock().unwrap();
     let (_fixture, path) = auth_storage_fixture();

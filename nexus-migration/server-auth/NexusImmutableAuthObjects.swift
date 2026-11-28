@@ -195,30 +195,27 @@ private struct NexusSystemImmutableSecurity: NexusImmutableSecurityAPI {
     }
 }
 
-/// Construction is inert. Before real execution a signed fixture must prove its
-/// exact access group; passing a string here is not proof of entitlement.
-public struct NexusImmutableKeychainObjects: NexusImmutableObjectBacking {
-    private let accessGroup: String
-    private let security: any NexusImmutableSecurityAPI
+/// Exact, device-bound, add-only generic-password items. Both the catalog's
+/// immutable objects and its installation binding validate metadata with the
+/// returned bytes. A missing item is distinct from an unavailable Keychain.
+struct NexusDeviceKeychainItems: Sendable {
+    let accessGroup: String
+    let security: any NexusImmutableSecurityAPI
 
-    public init(accessGroup: String) throws {
-        try self.init(accessGroup: accessGroup, security: NexusSystemImmutableSecurity())
-    }
-
-    init(accessGroup: String, security: any NexusImmutableSecurityAPI) throws {
+    init(accessGroup: String, security: (any NexusImmutableSecurityAPI)? = nil) throws {
         guard !accessGroup.isEmpty, accessGroup.utf8.count <= 255,
               accessGroup.utf8.allSatisfy({ (0x21...0x7e).contains($0) && $0 != 0x2a }) else {
             throw NexusImmutableObjectError.invalidAccessGroup
         }
         self.accessGroup = accessGroup
-        self.security = security
+        self.security = security ?? NexusSystemImmutableSecurity()
     }
 
-    private func query(_ reference: NexusImmutableObjectReference) -> [String: Any] {
+    private func query(service: String, account: String) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: NexusImmutableObjectReference.service,
-            kSecAttrAccount as String: reference.selector,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
             kSecAttrAccessGroup as String: accessGroup,
             kSecAttrSynchronizable as String: false,
         ]
@@ -228,42 +225,60 @@ public struct NexusImmutableKeychainObjects: NexusImmutableObjectBacking {
         return query
     }
 
-    public func add(_ put: NexusImmutableObjectPut) throws -> NexusImmutableAddResult {
-        var attributes = query(put.reference)
-        attributes[kSecValueData as String] = put.bytes
+    func add(service: String, account: String, bytes: Data) throws -> NexusImmutableAddResult {
+        var attributes = query(service: service, account: account)
+        attributes[kSecValueData as String] = bytes
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = security.add(attributes)
-        switch status {
+        switch security.add(attributes) {
         case errSecSuccess: return .added
         case errSecDuplicateItem: return .duplicate
         default: throw NexusImmutableObjectError.writeOutcomeUnknown
         }
     }
 
-    public func read(_ reference: NexusImmutableObjectReference) throws -> Data? {
-        var request = query(reference)
-        // Do not filter on accessibility: a weaker existing item must fail
-        // integrity validation, rather than masquerade as a missing object.
-        // Bytes and metadata are returned by the same exact-item OS query.
+    func read(service: String, account: String) throws -> Data? {
+        var request = query(service: service, account: account)
+        // A weaker existing protection must fail validation, even when the
+        // selector matches. Read attributes and data in the same OS query.
         request[kSecReturnData as String] = true
         request[kSecReturnAttributes as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         switch security.copyMatching(request) {
         case let .item(item):
-            guard item.service == NexusImmutableObjectReference.service,
-                  item.account == reference.selector, item.accessGroup == accessGroup,
+            guard item.service == service, item.account == account, item.accessGroup == accessGroup,
                   item.accessibility == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String,
-                  item.synchronizable == false else {
-                throw NexusImmutableObjectError.objectMismatch
-            }
-            guard !item.bytes.isEmpty, UInt64(item.bytes.count) <= NexusImmutableObjectReference.maximumBytes else {
-                throw NexusImmutableObjectError.malformedReadback
-            }
+                  item.synchronizable == false else { throw NexusImmutableObjectError.objectMismatch }
             return item.bytes
         case .missing: return nil
         case let .failure(status): throw NexusImmutableObjectError.unavailable(status)
         case .malformed: throw NexusImmutableObjectError.malformedReadback
         }
+    }
+}
+
+/// Construction is inert. The signed host must be entitled to its access group.
+public struct NexusImmutableKeychainObjects: NexusImmutableObjectBacking {
+    private let items: NexusDeviceKeychainItems
+
+    public init(accessGroup: String) throws {
+        items = try NexusDeviceKeychainItems(accessGroup: accessGroup)
+    }
+    init(accessGroup: String, security: any NexusImmutableSecurityAPI) throws {
+        items = try NexusDeviceKeychainItems(accessGroup: accessGroup, security: security)
+    }
+    init(items: NexusDeviceKeychainItems) { self.items = items }
+
+    public func add(_ put: NexusImmutableObjectPut) throws -> NexusImmutableAddResult {
+        try items.add(service: NexusImmutableObjectReference.service, account: put.reference.selector, bytes: put.bytes)
+    }
+    public func read(_ reference: NexusImmutableObjectReference) throws -> Data? {
+        guard let bytes = try items.read(service: NexusImmutableObjectReference.service, account: reference.selector) else {
+            return nil
+        }
+        guard !bytes.isEmpty, UInt64(bytes.count) <= NexusImmutableObjectReference.maximumBytes else {
+            throw NexusImmutableObjectError.malformedReadback
+        }
+        return bytes
     }
 }
 

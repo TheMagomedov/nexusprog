@@ -3,7 +3,7 @@ import Security
 import Darwin
 
 private final class SyntheticSecurity: NexusImmutableSecurityAPI, @unchecked Sendable {
-    enum Behavior { case normal, commitThenError, delayed }
+    enum Behavior { case normal, commitThenError, delayed, otherWinner, wrongReadback }
     private let lock = NSLock()
     private var items: [String: [String: Any]] = [:]
     private var delayed: [String: Any]?
@@ -11,6 +11,11 @@ private final class SyntheticSecurity: NexusImmutableSecurityAPI, @unchecked Sen
     private var additions = 0
     func set(_ behavior: Behavior) { lock.withLock { self.behavior = behavior } }
     var addCount: Int { lock.withLock { additions } }
+    private var nextReadFailure: OSStatus?
+    func failNextRead(_ code: OSStatus) { lock.withLock { nextReadFailure = code } }
+    func editBinding(_ key: CFString, _ value: Any) {
+        lock.withLock { items["account-catalog"]?[key as String] = value }
+    }
     func completeDelayed() {
         lock.withLock { if let item = delayed, let key = item[kSecAttrAccount as String] as? String { items[key] = item; delayed = nil } }
     }
@@ -23,11 +28,20 @@ private final class SyntheticSecurity: NexusImmutableSecurityAPI, @unchecked Sen
             case .normal: items[key] = attributes; return errSecSuccess
             case .commitThenError: items[key] = attributes; return errSecNotAvailable
             case .delayed: delayed = attributes; return errSecNotAvailable
+            case .otherWinner, .wrongReadback:
+                var other = attributes
+                other[kSecValueData as String] = Data(repeating: 27, count: 32)
+                items[key] = other
+                return behavior == .otherWinner ? errSecDuplicateItem : errSecSuccess
             }
         }
     }
     func copyMatching(_ query: [String: Any]) -> NexusImmutableSecurityRead {
         lock.withLock {
+            if let failure = nextReadFailure {
+                nextReadFailure = nil
+                return .failure(failure)
+            }
             guard let key = query[kSecAttrAccount as String] as? String, let item = items[key] else { return .missing }
             return .decode(status:errSecSuccess, result:item as CFDictionary)
         }
@@ -137,7 +151,132 @@ private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws
         try await currentCatalogRead()
         try await inspectExistingInstallation()
         try launchRoutingPreservesAccountChoices()
-        print("PASS 11 catalog groups including launch routing and existing-store reads; injected Security only")
+        try await installationBinding()
+        try await installationAdmissionAndUnknowns()
+        try await installationConcurrentIssuers()
+        print("PASS 14 catalog groups including installation binding; injected Security only")
+    }
+    static func installationBinding() async throws {
+        let f = try Fixture()
+        defer { try? f.cleanup() }
+        let items = try NexusDeviceKeychainItems(accessGroup: "fixture.installation", security: f.security)
+        do {
+            _ = try NexusAccountInstallation.existing(path: f.path, items: items)
+            throw NSError(domain: "missing binding accepted", code: 1)
+        } catch NexusAccountInstallationError.missingBinding {}
+        try require(f.security.addCount == 0 && !FileManager.default.fileExists(atPath: f.path), "plain lookup is read-only")
+        let first = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+        let reopened = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+        try require(first.instance == reopened.instance && first.instance.count == 32 && f.security.addCount == 1,
+                    "repeated issuance changes no identity")
+        try require(!FileManager.default.fileExists(atPath: f.path), "issuance creates no database")
+        let objects = NexusImmutableAuthObjects(backing: NexusImmutableKeychainObjects(items: items))
+        let database = try NexusAuthCatalogStorage(path: f.path, instance: first.instance, owner: [UInt8](repeating: 118, count: 16),
+                                                   mode: .create, objects: objects)
+        try await database.open()
+        try await database.prepareCatalog(operationID: [UInt8](repeating: 91, count: 16))
+        _ = try await database.executeCurrentEffect()
+        try await database.close()
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: f.path))
+        let existing = try NexusAccountInstallation.existing(path: f.path, items: items)
+        let launch = try await NexusAccountCatalogRuntime.inspectExistingStore(path: existing.databasePath,
+                                                   expectedInstance: existing.instance, objects: objects)
+        try require(launch.nextStep == .inspectOtherAccountSources, "bound startup reads its catalog")
+        try await fails(.rejected("auth_storage_unsafe_or_unavailable_path")) {
+            _ = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+        }
+        f.security.editBinding(kSecValueData, Data(repeating: 31, count: 32))
+        let mismatched = try NexusAccountInstallation.existing(path: f.path, items: items)
+        try await fails(.rejected("auth_storage_binding_mismatch")) {
+            _ = try await NexusAccountCatalogRuntime.inspectExistingStore(path: f.path, expectedInstance: mismatched.instance, objects: objects)
+        }
+        try require(try Data(contentsOf: URL(fileURLWithPath: f.path)) == bytes && f.security.addCount == 2,
+                    "mismatch must preserve the old database and both items")
+    }
+
+    static func installationAdmissionAndUnknowns() async throws {
+        let f = try Fixture()
+        defer { try? f.cleanup() }
+        let items = try NexusDeviceKeychainItems(accessGroup: "fixture.installation", security: f.security)
+        let target = try Fixture()
+        defer { try? target.cleanup() }
+        let alias = f.root.appendingPathComponent("Application Support")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: target.root)
+        do {
+            _ = try NexusAccountInstallation.databasePath(applicationSupport: alias, createDirectory: true)
+            throw NSError(domain: "linked application support accepted", code: 1)
+        } catch let error as POSIXError where error.code == .ELOOP {}
+        try require(try FileManager.default.contentsOfDirectory(atPath: target.root.path).isEmpty,
+                    "linked support must not materialize a catalog outside the installation")
+        try FileManager.default.removeItem(at: alias)
+        let unknownFile = f.root.appendingPathComponent("prior-catalog.sqlite")
+        try Data("retained".utf8).write(to: unknownFile)
+        try await fails(.rejected("auth_storage_unsafe_or_unavailable_path")) {
+            _ = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+        }
+        let unknownDirectory = try FileManager.default.contentsOfDirectory(atPath: f.root.path)
+        try require(try Data(contentsOf: unknownFile) == Data("retained".utf8) && f.security.addCount == 0 &&
+                    unknownDirectory == [unknownFile.lastPathComponent], "unknown installation files are retained")
+        try FileManager.default.removeItem(at: unknownFile)
+        f.security.failNextRead(errSecInteractionNotAllowed)
+        do {
+            _ = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+            throw NSError(domain: "locked keychain accepted", code: 1)
+        } catch NexusImmutableObjectError.unavailable(errSecInteractionNotAllowed) {}
+        try require(f.security.addCount == 0, "unavailable keychain is not an empty binding")
+        f.security.set(.commitThenError)
+        do {
+            _ = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+            throw NSError(domain: "lost reply accepted", code: 1)
+        } catch NexusImmutableObjectError.writeOutcomeUnknown {}
+        let known = try NexusAccountInstallation.existing(path: f.path, items: items)
+        let fault = FaultTransport(drop: "server_auth_storage_close")
+        try await fails(.transportOutcomeUnknown) {
+            _ = try await NexusAccountInstallation.provisionNew(path: f.path, items: items, transport: fault)
+        }
+        let retry = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+        try require(known.instance == retry.instance && f.security.addCount == 1, "unknown Add and Close recover exact identity")
+        f.security.editBinding(kSecValueData, Data(repeating: 0, count: 32))
+        do {
+            _ = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+            throw NSError(domain: "zero binding accepted", code: 1)
+        } catch NexusAccountInstallationError.invalidBinding {}
+        f.security.editBinding(kSecAttrAccessible, kSecAttrAccessibleWhenUnlocked)
+        do {
+            _ = try await NexusAccountInstallation.provisionNew(path: f.path, items: items)
+            throw NSError(domain: "wrong protection accepted", code: 1)
+        } catch NexusImmutableObjectError.objectMismatch {}
+        try require(f.security.addCount == 1, "malformed bindings must never be replaced")
+    }
+
+    static func installationConcurrentIssuers() async throws {
+        let f = try Fixture()
+        defer { try? f.cleanup() }
+        let items = try NexusDeviceKeychainItems(accessGroup: "fixture.installation", security: f.security)
+        let path = f.path
+        f.security.set(.otherWinner)
+        let results = try await withThrowingTaskGroup(of: [UInt8]?.self) { group in
+            for _ in 0..<2 {
+                group.addTask {
+                    do { return try await NexusAccountInstallation.provisionNew(path: path, items: items).instance }
+                    catch NexusCatalogStorageError.rejected("auth_storage_busy") { return nil }
+                }
+            }
+            var successes: [[UInt8]] = []
+            for try await result in group { if let result { successes.append(result) } }
+            return successes
+        }
+        let first = try NexusAccountInstallation.existing(path: path, items: items)
+        try require(first.instance == [UInt8](repeating: 27, count: 32) && !results.isEmpty &&
+                    results.allSatisfy { $0 == first.instance } && f.security.addCount == 1, "concurrent winner must be read back")
+        let separate = try Fixture()
+        defer { try? separate.cleanup() }
+        separate.security.set(.wrongReadback)
+        let invalid = try NexusDeviceKeychainItems(accessGroup: "fixture.installation", security: separate.security)
+        do {
+            _ = try await NexusAccountInstallation.provisionNew(path: separate.path, items: invalid)
+            throw NSError(domain: "wrong acknowledgement accepted", code: 1)
+        } catch NexusAccountInstallationError.readbackMismatch {}
     }
     static func inspectExistingInstallation() async throws {
         let fixture = try Fixture()

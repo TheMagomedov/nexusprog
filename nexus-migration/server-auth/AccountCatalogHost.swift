@@ -7,13 +7,21 @@ import Foundation
 private struct AccountCatalogHost {
     static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
-        guard arguments.count == 3, let instance = instanceBytes(arguments[1]) else {
-            fail("Usage: nexus-account-catalog ABSOLUTE_DATABASE_PATH EXPECTED_INSTANCE_HEX KEYCHAIN_ACCESS_GROUP", EX_USAGE)
-        }
         do {
-            let launch = try await NexusAccountCatalogRuntime.inspectExistingStore(
-                path: arguments[0], expectedInstance: instance, accessGroup: arguments[2]
-            )
+            let launch: NexusAccountCatalogLaunch
+            if arguments.count == 1, arguments[0].first != "-" {
+                launch = try await NexusAccountCatalogRuntime.inspectExistingStore(accessGroup: arguments[0])
+            } else if arguments.count == 2, arguments[0] == "--provision-new-installation" {
+                _ = try await NexusAccountInstallation.provisionNew(accessGroup: arguments[1])
+                try FileHandle.standardOutput.write(contentsOf: Data("{\"bindingPresent\":true}\n".utf8))
+                return
+            } else if arguments.count == 3, let instance = instanceBytes(arguments[1]) {
+                launch = try await NexusAccountCatalogRuntime.inspectExistingStore(
+                    path: arguments[0], expectedInstance: instance, accessGroup: arguments[2]
+                )
+            } else {
+                fail("Usage: nexus-account-catalog KEYCHAIN_ACCESS_GROUP | --provision-new-installation KEYCHAIN_ACCESS_GROUP | ABSOLUTE_DATABASE_PATH EXPECTED_INSTANCE_HEX KEYCHAIN_ACCESS_GROUP", EX_USAGE)
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
             var data = try encoder.encode(launch)

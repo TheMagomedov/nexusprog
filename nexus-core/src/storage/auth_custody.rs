@@ -96,6 +96,31 @@ impl MaintenanceLease {
         Ok(Self(acquire(database, observed, false)?))
     }
 
+    /// Reserves an absent database while the platform provisions its separate
+    /// installation identity. Only the permanent cooperative lock can be created.
+    pub fn reserve_new_installation(database: &Path) -> Result<Self, CustodyError> {
+        let observed = PathObservation::for_creation(database)?;
+        let directory = database
+            .parent()
+            .ok_or(CustodyError::Path(PathError::InvalidPath))?;
+        let permitted = lock_path_for(database)?;
+        // Inspect before creating a permanent lock in an unfamiliar directory,
+        // then recheck under custody in case a cooperating writer won the race.
+        let check_directory = || {
+            for entry in fs::read_dir(directory).map_err(|_| CustodyError::Unavailable)? {
+                if entry.map_err(|_| CustodyError::Unavailable)?.path() != permitted {
+                    return Err(CustodyError::Path(PathError::AlreadyExists));
+                }
+            }
+            Ok(())
+        };
+        check_directory()?;
+        let lease = Self(acquire(database, observed, false)?);
+        lease.0.observed_path.revalidate()?;
+        check_directory()?;
+        Ok(lease)
+    }
+
     pub(super) fn bind_exclusive_creation(&mut self) -> Result<(), CustodyError> {
         self.0.observed_path = self.0.observed_path.after_exclusive_creation()?;
         self.0.verify_identity()
@@ -153,12 +178,7 @@ fn acquire(
     let owner = fs::symlink_metadata(parent)
         .map_err(|_| CustodyError::Unavailable)?
         .uid();
-    let mut name = database
-        .file_name()
-        .ok_or(CustodyError::Path(PathError::InvalidPath))?
-        .to_os_string();
-    name.push(".auth-custody.lock");
-    let lock_path = parent.join(name);
+    let lock_path = lock_path_for(database)?;
     let (file, identity) = open_lock(&lock_path, owner)?;
     let result = if shared {
         OwnershipLock::acquire_shared(file)
@@ -181,6 +201,15 @@ fn acquire(
     };
     lease.verify_identity()?;
     Ok(lease)
+}
+
+fn lock_path_for(database: &Path) -> Result<PathBuf, CustodyError> {
+    let mut name = database
+        .file_name()
+        .ok_or(CustodyError::Path(PathError::InvalidPath))?
+        .to_os_string();
+    name.push(".auth-custody.lock");
+    Ok(database.with_file_name(name))
 }
 
 fn open_lock(path: &Path, owner: u32) -> Result<(File, LockIdentity), CustodyError> {

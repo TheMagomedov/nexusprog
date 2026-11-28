@@ -35,6 +35,13 @@ public struct NexusAccountCatalogLaunch: Encodable, Equatable, Sendable {
 }
 
 public enum NexusAccountCatalogRuntime {
+    /// Normal startup obtains its expected instance from the installation Keychain.
+    public static func inspectExistingStore(accessGroup: String) async throws -> NexusAccountCatalogLaunch {
+        let installation = try await NexusAccountInstallation.existing(accessGroup: accessGroup)
+        return try await inspectExistingStore(path: installation.databasePath,
+                                              expectedInstance: installation.instance, accessGroup: accessGroup)
+    }
+
     /// One inspection during launch. The installation supplies its existing
     /// canonical database path, separately retained identity and signed access group.
     public static func inspectExistingStore(
@@ -50,13 +57,7 @@ public enum NexusAccountCatalogRuntime {
         transport: any NexusCatalogTransport = NexusCatalogCABI()
     ) async throws -> NexusAccountCatalogLaunch {
         try Task.checkCancellation()
-        var owner = [UInt8](repeating: 0, count: 16)
-        let status = owner.withUnsafeMutableBytes {
-            SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!)
-        }
-        guard status == errSecSuccess else {
-            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
-        }
+        let owner = try NexusAccountInstallation.randomBytes(16)
         let store = try NexusAuthCatalogStorage(path: path, instance: expectedInstance, owner: owner,
                                                 mode: .existing, objects: objects, transport: transport)
         do {

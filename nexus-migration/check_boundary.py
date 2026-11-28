@@ -1515,6 +1515,39 @@ def compare_snapshot(expected: dict, actual: dict, label: str, reviewed: set[str
     require(not changed, f"Protected {label} paths changed: " + ", ".join(changed[:30]))
 
 
+# The independent app entry follows a separate lineage from the retained native
+# patches. Verify its complete file generation before comparing older snapshots.
+APP_ENTRY_PARENT = "b3bd22fc3b79da9afb3d1f8f66840b8f43c59bd4"
+APP_ENTRY_SOURCES = {
+    "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj": "338d5484bb575760f615708bc0db9ce702e2d51979ebd8f3df06dc3e9ef50749",
+    "nexus-chat-swift/NexusApp/Info.plist": "14268c534d34a81ad130917ed9dc2972528d4ee6acd1ff796a44282ae0e8028c",
+    "nexus-chat-swift/NexusApp/NexusApp.swift": "11dfea8a4aa6434d9aaedef23a6dad21913ca4126b7a520bd68f58b30b4cfa0d",
+    "nexus-chat-swift/NexusApp/LocalAccountsView.swift": "0653e4114c94dc66ee519a145faab76182dc89c226933ea6220e925a7dbabeb0",
+}
+
+
+def verify_app_entry(root: Path, committed: dict, index: dict) -> None:
+    parent = tree(root, APP_ENTRY_PARENT)
+    generations = {"committed": set(), "staged": set(), "working-tree": set()}
+    for name, digest in APP_ENTRY_SOURCES.items():
+        origin = blob_state(root, parent.get(name))
+        expected = {"mode": "100644", "sha256": digest}
+        for label, current in (("committed", blob_state(root, committed.get(name))),
+                               ("staged", blob_state(root, index.get(name))),
+                               ("working-tree", working_state(root / name))):
+            require(current in (origin, expected), "Unreviewed independent app " + label + " source: " + name)
+            generations[label].add(current == expected)
+    require(all(len(values) == 1 for values in generations.values()), "Mixed independent app entry generation")
+    # Earlier native migration checkpoints compare their original app shell. All
+    # real values above have already been verified, including missing/new files.
+    for snapshot in (committed, index):
+        for name in APP_ENTRY_SOURCES:
+            if name in parent:
+                snapshot[name] = parent[name]
+            else:
+                snapshot.pop(name, None)
+
+
 def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     expected = tree(root, checkpoint)
     require(not any(allowed(path) for path in expected), "Migration paths already exist at checkpoint; baseline must precede this phase.")
@@ -1523,13 +1556,16 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     retired_count = check_retirement(root, approval4)
     reviewed = set(records) | set(phase6_approval()["reviewedFiles"]) | set(phase7_approval()["reviewedFiles"]) | set(phase8_approval()["reviewedFiles"]) | set(phase9_approval()["reviewedFiles"]) | set(phase10_approval()["reviewedFiles"]) | set(phase11_approval()["reviewedFiles"]) | set(phase12_approval()["reviewedFiles"]) | set(phase13_approval()["reviewedFiles"]) | set(phase14_approval()["reviewedFiles"]) | set(phase15_approval()["reviewedFiles"]) | set((phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files())))))
     committed = tree(root, "HEAD")
-    compare_snapshot(expected, committed, "committed", reviewed)
     index = {}
     for entry in nul_paths(git(root, "ls-files", "--stage", "-z")):
         header, path = entry.split("\t", 1)
         mode, object_id, stage = header.split()
         require(stage == "0", f"Unmerged index entry: {path}")
         index[path] = (mode, object_id)
+    independent_app = APP_ENTRY_SOURCES if checkpoint == CHECKPOINT else {}
+    if independent_app:
+        verify_app_entry(root, committed, index)
+    compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
     check_reviewed_files(root, expected, committed, index, records)
     documents = [path for path in REVIEWED_DOCUMENTS if path in expected and path not in reviewed]
@@ -1551,9 +1587,11 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
                 f"Protected path is hidden by assume-unchanged/skip-worktree: {path}")
     dirty = nul_paths(git(root, "-c", "core.filemode=true", "diff-files", "--name-only", "-z",
                           "--no-ext-diff", "--ignore-submodules=dirty", "--"))
+    dirty = [path for path in dirty if path not in independent_app]
     require(not any(not allowed(path) and path not in reviewed and not reviewed_document(path, expected) for path in dirty),
             "Protected working-tree paths changed: " + ", ".join(path for path in dirty if not allowed(path) and path not in reviewed and not reviewed_document(path, expected)))
     new = nul_paths(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+    new = [path for path in new if path not in independent_app]
     require(not any(not allowed(path) and path not in reviewed for path in new),
             "New paths outside migration boundary: " + ", ".join(path for path in new if not allowed(path) and path not in reviewed))
     check_phase5_protection(root, committed, index, dirty, new)

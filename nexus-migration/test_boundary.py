@@ -170,6 +170,28 @@ crate-type = ["rlib", "staticlib"]
         (core / "src/lib.rs").write_text("#![forbid(unsafe_code)]\npub fn identity(id: u64) -> u64 { id }\n")
         return core
 
+    def test_independent_app_entry_checks_real_generations_before_comparing_native_history(self):
+        existing, added = "app/source.swift", "app/view.swift"
+        contents = {existing: b"new entry\n", added: b"new view\n"}
+        approved = {key: hashlib.sha256(value).hexdigest() for key, value in contents.items()}
+        original = boundary.tree(self.root, self.checkpoint)
+        with patch.object(boundary, "APP_ENTRY_PARENT", self.checkpoint), patch.object(boundary, "APP_ENTRY_SOURCES", approved):
+            boundary.verify_app_entry(self.root, original.copy(), original.copy())
+            (self.root / existing).write_bytes(contents[existing])
+            with self.assertRaisesRegex(ValueError, "Mixed independent app"):
+                boundary.verify_app_entry(self.root, original.copy(), original.copy())
+            (self.root / added).write_bytes(contents[added])
+            self.git("add", "app")
+            self.git("commit", "-qm", "app entry")
+            committed = boundary.tree(self.root, "HEAD")
+            staged = committed.copy()
+            boundary.verify_app_entry(self.root, committed, staged)
+            self.assertEqual(original, committed)
+            self.assertEqual(original, staged)
+            (self.root / added).write_text("modified view")
+            with self.assertRaisesRegex(ValueError, "Unreviewed independent app"):
+                boundary.verify_app_entry(self.root, original.copy(), original.copy())
+
     def test_additive_untracked_staged_and_committed_paths_accept(self):
         core = self.core_fixture()
         self.check()

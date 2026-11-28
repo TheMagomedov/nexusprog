@@ -34,7 +34,24 @@ public struct NexusAccountCatalogLaunch: Encodable, Equatable, Sendable {
     }
 }
 
+struct NexusInstalledAccountCatalog: Sendable, Equatable {
+    // Opaque comparison only. Never render or serialize the installation binding.
+    let installation: [UInt8]
+    let catalog: NexusAccountCatalogLaunch
+}
+
 public enum NexusAccountCatalogRuntime {
+    /// Optional discovery for a client that also has existing accounts in other
+    /// stores. Rust verifies every present installation exactly as in the host.
+    static func discover(accessGroup: String) async throws -> NexusInstalledAccountCatalog? {
+        guard let installation = try await NexusAccountInstallation.discover(accessGroup: accessGroup) else {
+            return nil
+        }
+        let catalog = try await inspectExistingStore(path: installation.databasePath,
+                                                    expectedInstance: installation.instance, accessGroup: accessGroup)
+        return NexusInstalledAccountCatalog(installation: installation.instance, catalog: catalog)
+    }
+
     /// Normal startup obtains its expected instance from the installation Keychain.
     public static func inspectExistingStore(accessGroup: String) async throws -> NexusAccountCatalogLaunch {
         let installation = try await NexusAccountInstallation.existing(accessGroup: accessGroup)

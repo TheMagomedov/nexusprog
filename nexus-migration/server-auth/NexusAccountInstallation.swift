@@ -37,6 +37,33 @@ public struct NexusAccountInstallation: Sendable {
         return try await onWorker { try existing(path: databasePath(createDirectory: false), items: items) }
     }
 
+    /// Only an installation with neither a binding nor a reserved directory
+    /// belongs to the other startup path. An orphan on either side is recoverable.
+    static func discover(accessGroup: String) async throws -> Self? {
+        let items = try NexusDeviceKeychainItems(accessGroup: accessGroup)
+        return try await onWorker {
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                       appropriateFor: nil, create: false)
+            return try discover(applicationSupport: support, items: items)
+        }
+    }
+
+    static func discover(applicationSupport: URL, items: NexusDeviceKeychainItems) throws -> Self? {
+        let bytes = try boundInstance(items)
+        let path: String
+        do {
+            path = try databasePath(applicationSupport: applicationSupport, createDirectory: false)
+        } catch let error as POSIXError where error.code == .ENOENT && bytes == nil {
+            return nil
+        }
+        if let bytes { return Self(databasePath: path, instance: bytes) }
+        let directory = (path as NSString).deletingLastPathComponent
+        var info = stat()
+        guard lstat(directory, &info) == -1 else { throw NexusAccountInstallationError.missingBinding }
+        guard errno == ENOENT else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+        return nil
+    }
+
     static func existing(path: String, items: NexusDeviceKeychainItems) throws -> Self {
         guard let bytes = try boundInstance(items) else { throw NexusAccountInstallationError.missingBinding }
         return Self(databasePath: path, instance: bytes)
@@ -104,7 +131,12 @@ public struct NexusAccountInstallation: Sendable {
         let parent = applicationSupport.deletingLastPathComponent().path
         let base = parent.hasPrefix("/var/") ? "/private" + parent : parent
         func verifyCanonical(_ path: String) throws {
-            guard let pointer = realpath(path, nil) else { throw POSIXError(.init(rawValue: errno) ?? .EIO) }
+            guard let pointer = realpath(path, nil) else {
+                let code = errno
+                var entry = stat()
+                if code == ENOENT, lstat(path, &entry) == 0 { throw POSIXError(.ELOOP) }
+                throw POSIXError(.init(rawValue: code) ?? .EIO)
+            }
             defer { free(pointer) }
             guard String(cString: pointer) == path else { throw POSIXError(.ELOOP) }
         }

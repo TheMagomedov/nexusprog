@@ -48,7 +48,7 @@ def main():
         foundation = context + [str(HERE / name) for name in (
             "NexusServerAuth.swift", "NexusAuthHTTP.swift", "NexusAuthProfile.swift",
             "NexusAuthVault.swift", "NexusPendingAuthVault.swift", "NexusPendingAuthWire.swift",
-            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift", "NexusAccountInstallation.swift", "NexusAccountCatalogRuntime.swift")]
+            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift", "NexusAccountInstallation.swift", "NexusAccountCatalogRuntime.swift", "NexusAppAccountStartup.swift")]
         for sdk_name, target in (("iphoneos", "arm64-apple-ios17.0"),
                                  ("iphonesimulator", "arm64-apple-ios17.0-simulator")):
             sdk = subprocess.check_output(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], text=True).strip()
@@ -92,7 +92,7 @@ def main():
     if args.catalog_storage_probe or args.build_account_catalog_host:
         entry = "AccountCatalogHost.swift" if args.build_account_catalog_host else "CatalogStorageProbe.swift"
         command = common + [str(HERE / name) for name in (
-            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift", "NexusAccountInstallation.swift", "NexusAccountCatalogRuntime.swift", entry)]
+            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift", "NexusAccountInstallation.swift", "NexusAccountCatalogRuntime.swift", "NexusAppAccountStartup.swift", entry)]
     elif args.durable_probe:
         command = common + context + [str(HERE / name) for name in (
             "NexusServerAuth.swift", "NexusAuthHTTP.swift", "NexusAuthVault.swift", "NexusPendingAuthVault.swift",

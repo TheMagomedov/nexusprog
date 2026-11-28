@@ -154,7 +154,9 @@ private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws
         try await installationBinding()
         try await installationAdmissionAndUnknowns()
         try await installationConcurrentIssuers()
-        print("PASS 14 catalog groups including installation binding; injected Security only")
+        try await independentAppRouting()
+        try installationDiscovery()
+        print("PASS 16 catalog groups including independent app routing and installation discovery; injected Security only")
     }
     static func installationBinding() async throws {
         let f = try Fixture()
@@ -332,6 +334,68 @@ private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws
                         "selection and recovery preserve every stored account and its generation")
         }
     }
+    static func independentAppRouting() async throws {
+        let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        func entry(_ values: [String], active: String?, revision: Int = 4, pending: Bool = false,
+                   installation: UInt8 = 71) throws -> NexusInstalledAccountCatalog {
+            let data: [String: Any] = ["revision": revision, "switch_generation": 8, "accounts": values,
+                                       "has_reservation": pending, "active_account": active as Any? ?? NSNull()]
+            let stored = try JSONDecoder().decode(NexusStoredAccounts.self, from: JSONSerialization.data(withJSONObject: data))
+            return NexusInstalledAccountCatalog(installation: Array(repeating: installation, count: 32),
+                                               catalog: NexusAccountCatalogLaunch(stored))
+        }
+        let empty = try entry([], active: nil), ready = try entry([first, second], active: second)
+        let switched = try entry([first, second], active: first, revision: 5)
+        let other = try entry([first, second], active: second, installation: 87)
+        let pending = try entry([first, second], active: second, pending: true)
+        typealias Route = NexusAppAccountStartup
+        try require(try await Route.inspect { nil } == .otherAccountSources, "existing ordinary startup")
+        try require(try await Route.inspect { empty } == .otherAccountSources, "verified empty")
+        try require(try await Route.inspect { ready } == .accounts(ready, selected: nil), "accounts available before auth")
+        try require(try await Route.inspect(previous: ready, selecting: first) { ready } == .accounts(ready, selected: first),
+                    "locally inspecting inactive account preserves active account")
+        try require(try await Route.inspect(previous: ready, selecting: second) { switched } == .accounts(switched, selected: nil),
+                    "changed head clears selection")
+        try require(try await Route.inspect(previous: ready, selecting: first) { other } == .accounts(other, selected: nil),
+                    "selection cannot cross installations")
+        try require(try await Route.inspect(previous: ready, selecting: "unknown") { ready } == .accounts(ready, selected: nil),
+                    "unknown selection")
+        try require(try await Route.inspect(previous: ready, selecting: second) { pending } == .recovery, "pending has priority")
+        try require(try await Route.inspect(previous: ready, selecting: first) { nil } == .unavailable, "disappearance")
+        try require(try await Route.inspect(previouslyObserved: true) { empty } == .unavailable, "explicit recovery")
+        try require(try await Route.inspect { throw NexusAccountInstallationError.invalidBinding } == .unavailable, "unverified store")
+        do {
+            _ = try await Route.inspect { throw CancellationError() }
+            throw NSError(domain: "cancelled startup resumed", code: 1)
+        } catch is CancellationError {}
+    }
+
+    static func installationDiscovery() throws {
+        let f = try Fixture()
+        defer { try? f.cleanup() }
+        let items = try NexusDeviceKeychainItems(accessGroup: "fixture.discovery", security: f.security)
+        let support = f.root.appendingPathComponent("Application Support")
+        try require(try NexusAccountInstallation.discover(applicationSupport: support, items: items) == nil, "fresh install")
+        try require(!FileManager.default.fileExists(atPath: support.path), "normal launch created storage")
+        try FileManager.default.createSymbolicLink(atPath: support.path, withDestinationPath: f.root.appendingPathComponent("missing").path)
+        do {
+            _ = try NexusAccountInstallation.discover(applicationSupport: support, items: items)
+            throw NSError(domain: "dangling support link accepted", code: 1)
+        } catch let error as POSIXError where error.code == .ELOOP {}
+        try FileManager.default.removeItem(at: support)
+        let path = try NexusAccountInstallation.databasePath(applicationSupport: support, createDirectory: true)
+        do {
+            _ = try NexusAccountInstallation.discover(applicationSupport: support, items: items)
+            throw NSError(domain: "unbound catalog directory accepted", code: 1)
+        } catch NexusAccountInstallationError.missingBinding {}
+        f.security.failNextRead(errSecInteractionNotAllowed)
+        do {
+            _ = try NexusAccountInstallation.discover(applicationSupport: support, items: items)
+            throw NSError(domain: "locked Keychain accepted", code: 1)
+        } catch NexusImmutableObjectError.unavailable(errSecInteractionNotAllowed) {}
+        try require(!FileManager.default.fileExists(atPath: path) && f.security.addCount == 0, "discovery performed a write")
+    }
+
     static func currentCatalogRead() async throws {
         let fixture = try Fixture()
         let transport = FaultTransport()

@@ -500,6 +500,11 @@ public actor LiveAPIClient: NexusHTTPClient {
             basePath + requestPath
         )
         components.queryItems = query.isEmpty ? nil : query
+        // Form-style query parsers treat a literal plus as a space. Preserve
+        // URLQueryItem's actual value, including opaque operation identifiers.
+        if let encoded = components.percentEncodedQuery, encoded.contains("+") {
+            components.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let result = components.url else {
             throw NexusError.invalidInput(
                 field: "path",

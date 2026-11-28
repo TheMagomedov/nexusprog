@@ -1104,8 +1104,27 @@ def phase20_approval() -> dict:
     return approval
 
 
+def networking_query_approval() -> dict:
+    # The HTTP client and its transport regression must move together. The two
+    # states are immutable reviewed bytes for each file at normal source mode.
+    paths = {
+        "nexus-chat-swift/Sources/NexusNetworking/LiveAPIClient.swift": (
+            "6768edecd8fcdb139c60bd495024a25d0e11e976541ed321011cc3372bd3b0c4",
+            "3958081731d1b6d1d11ed580f77871d36253ccbb60fe5c027e5cdcf418d2330e"),
+        "nexus-chat-swift/Tests/NexusNetworkingTests/NexusNetworkingTests.swift": (
+            "8663a46287f9c7e98b79d8b5da956cda82743123b1456497e9ae6821a277d8d4",
+            "4c6be3a31de55011fb25b1ea48b4349eb5e10a8ae493e6a065d44c67eff46b2f"),
+    }
+    records = {}
+    for name, hashes in paths.items():
+        states = [{"mode": "100644", "sha256": digest} for digest in hashes]
+        records[name] = {"origin": states[0], "approved": states}
+    return {"parentCommit": "0432e7066047005e29e10b28a17237db7c970755",
+            "parentTree": "4d96d80e288bd021e41cb928f803639d298487cf", "reviewedFiles": records}
+
+
 def latest_native_reviewed_files():
-    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"]
+    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"]
 
 
 def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
@@ -1529,8 +1548,11 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_security_20261109_protection(root, committed, index, dirty, new)
     check_phase17_protection(root, committed, index, dirty, new)
     check_phase18_protection(root, committed, index, dirty, new)
-    check_native_transition(root, committed, index, dirty, new, phase19_approval(), "P19", phase20_approval()["reviewedFiles"])
-    check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", {})
+    client_review = networking_query_approval()
+    check_native_transition(root, committed, index, dirty, new, phase19_approval(), "P19",
+                            phase20_approval()["reviewedFiles"] | client_review["reviewedFiles"])
+    check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", client_review["reviewedFiles"])
+    check_native_transition(root, committed, index, dirty, new, client_review, "Networking query", latest_native_reviewed_files())
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
     for path, (mode, object_id) in expected.items():
@@ -1577,17 +1599,14 @@ def check_baseline(root: Path) -> dict:
             permitted = phase4["reviewedFiles"][path]["approved"] + phase6_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase7_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase8_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase9_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase10_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase11_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase12_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase13_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase14_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase15_approval()["reviewedFiles"].get(path, {}).get("approved", []) + (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files())))).get(path, {}).get("approved", [])
             require(working_state(root / path) in permitted,
                     f"Unreviewed current source/patch SHA256: {path}")
-        elif path in PHASE15_BASELINE_FILES:
-            # Only these two original Auth sources are newly reviewed. Preserve
-            # both the immutable initial bytes and the exact P14 parent origin.
-            latest = phase15_approval()
+        elif path in PHASE15_BASELINE_FILES or path in networking_query_approval()["reviewedFiles"]:
+            latest = phase15_approval() if path in PHASE15_BASELINE_FILES else networking_query_approval()
             record = latest["reviewedFiles"][path]
             require(record["origin"] == {"mode": "100644", "sha256": expected_hash},
-                    f"P15 baseline Auth origin differs from immutable source: {path}")
+                    f"Reviewed source origin differs from immutable baseline: {path}")
             require(blob_state(root, tree(root, latest["parentCommit"]).get(path)) == record["origin"],
-                    f"P15 baseline Auth parent origin differs: {path}")
-            require(working_state(root / path) in record["approved"],
-                    f"Unreviewed P15 baseline Auth source: {path}")
+                    f"Reviewed source origin differs from its parent: {path}")
+            require(working_state(root / path) in record["approved"], f"Unreviewed baseline source: {path}")
         else:
             require(sha256(root / path) == expected_hash, f"Protected source/patch SHA256 differs: {path}")
     # Receipts are private ignored historical evidence; require only safe paths

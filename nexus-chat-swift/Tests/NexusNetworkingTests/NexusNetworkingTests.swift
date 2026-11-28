@@ -974,7 +974,7 @@ struct NexusNetworkingTests {
         )
         let query = URLQueryItem(
             name: "cursor",
-            value: "a/b%2F ?"
+            value: "a/b%2F ?+%2B&Ж"
         )
 
         _ = try await client.send(
@@ -995,6 +995,10 @@ struct NexusNetworkingTests {
                 == "/api/resource/chat%2Funsafe/%D0%9F%D1%80%D0%B8%D0%B2%D0%B5%D1%82"
         )
         #expect(!url.absoluteString.contains("%252Funsafe"))
+        let encodedQuery = try #require(components.percentEncodedQuery)
+        #expect(!encodedQuery.contains("+"))
+        #expect(encodedQuery.contains("%2B%252B%26"))
+        #expect(encodedQuery.dropFirst("cursor=".count).removingPercentEncoding == query.value)
         #expect(components.queryItems?.count == 1)
         #expect(components.queryItems?.first?.name == query.name)
         #expect(components.queryItems?.first?.value == query.value)

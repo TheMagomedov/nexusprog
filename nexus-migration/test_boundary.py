@@ -128,6 +128,11 @@ class BoundaryTests(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+        client = patch.object(boundary, "networking_query_approval",
+                              return_value={"parentCommit": None, "reviewedFiles": {}})
+        client.start()
+        self.addCleanup(client.stop)
+
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
 

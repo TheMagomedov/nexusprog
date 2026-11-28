@@ -1625,13 +1625,14 @@ def check_baseline(root: Path) -> dict:
             require(working_state(root / path) in permitted,
                     f"Unreviewed current source/patch SHA256: {path}")
         elif path in PHASE15_BASELINE_FILES or path in networking_query_approval()["reviewedFiles"]:
-            latest = phase15_approval() if path in PHASE15_BASELINE_FILES else networking_query_approval()
+            label, latest = (("P15 baseline Auth", phase15_approval()) if path in PHASE15_BASELINE_FILES
+                             else ("Networking query", networking_query_approval()))
             record = latest["reviewedFiles"][path]
             require(record["origin"] == {"mode": "100644", "sha256": expected_hash},
-                    f"Reviewed source origin differs from immutable baseline: {path}")
+                    f"{label} origin differs from immutable source: {path}")
             require(blob_state(root, tree(root, latest["parentCommit"]).get(path)) == record["origin"],
-                    f"Reviewed source origin differs from its parent: {path}")
-            require(working_state(root / path) in record["approved"], f"Unreviewed baseline source: {path}")
+                    f"{label} parent origin differs: {path}")
+            require(working_state(root / path) in record["approved"], f"Unreviewed {label} source: {path}")
         else:
             require(sha256(root / path) == expected_hash, f"Protected source/patch SHA256 differs: {path}")
     # Receipts are private ignored historical evidence; require only safe paths

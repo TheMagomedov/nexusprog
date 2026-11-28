@@ -2173,6 +2173,11 @@ fn native_outbox_abi_fixture(dispatch: bool) {
         let read = store_result(json!({"op":"messaging_native_history_read_begin","session":history,"expected_cursor":cursor,"expected_draft_cursor":draft,
             "tables":[{"table":"t4","keyPolicy":"blob-v1"},{"table":"t7","keyPolicy":"blob-v1"}]}))["readID"].clone();
         let mut request = json!({"op":"messaging_native_history_read_message","session":history,"read_id":read,"id":{"peerID":2,"namespace":0,"id":1}});
+        // The fixture deliberately stores an opaque body. A failed preview must
+        // leave the same snapshot readable through the lossless default view.
+        let mut preview = request.clone();
+        preview["view"] = json!("preview");
+        assert_eq!(invoke(preview)["ok"], false);
         let found = store_result(request.clone());
         assert_eq!(found["id"], request["id"]);
         assert_eq!(found["cursor"], cursor);

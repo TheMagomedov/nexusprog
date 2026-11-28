@@ -2,6 +2,8 @@
 //! NXH1 is a separate compatibility store: it neither rewrites NXM1/NXJ1 nor sends.
 //! Chunk persistence is not an acknowledgement. Only a complete, verified native
 //! transaction advances the committed cursor and permits source-journal pruning.
+mod envelope;
+
 use super::messaging_drafts::private_file;
 use super::native_outbox::encode_base64;
 use crate::messaging::draft::{DraftContext, parse_command_json};
@@ -1062,6 +1064,15 @@ impl NativeHistoryRepository {
     /// Resolve a message by its stable scoped identity within an open read.
     /// Both the index and message bytes belong to the same committed transaction.
     pub fn read_message(&mut self, read_id: u64, id: NativeMessageId) -> Result<Value> {
+        self.read_message_view(read_id, id, NativeMessageView::Raw)
+    }
+
+    pub fn read_message_view(
+        &mut self,
+        read_id: u64,
+        id: NativeMessageId,
+        view: NativeMessageView,
+    ) -> Result<Value> {
         let result = (|| {
             let (snapshot, index_policy) = self.pinned(read_id, "t4")?;
             let history_policy = snapshot
@@ -1073,7 +1084,17 @@ impl NativeHistoryRepository {
             if (index_policy, history_policy) != (ReadKeyPolicy::Blob, ReadKeyPolicy::Blob) {
                 return Err(Error::InvalidInput);
             }
-            let message = resolve_message(&self.connection, id)?;
+            let message = match resolve_message(&self.connection, id)? {
+                None => Value::Null,
+                Some(row) => match view {
+                    NativeMessageView::Raw => json!(row),
+                    NativeMessageView::Preview => {
+                        let bytes = decode_base64_bytes(&row.history_payload_base64, MAX_VALUE)?;
+                        let body = envelope::decode(&bytes)?;
+                        json!({"timestamp": row.timestamp, "incoming": row.incoming, "body": body})
+                    }
+                },
+            };
             self.verify_identity()?;
             Ok(json!({"readID":read_id, "cursor":snapshot.cursor, "id":id, "message":message}))
         })();
@@ -1277,6 +1298,16 @@ impl NativeHistoryRepository {
     }
 }
 
+/// The default preserves source bytes. The preview decodes the historical message
+/// envelope without hydrating attached objects from other tables.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeMessageView {
+    #[default]
+    Raw,
+    Preview,
+}
+
 /// Composite identity stored in the native history index. The owning account
 /// is already bound to the repository and its read handle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1385,7 +1416,10 @@ fn order_column(policy: ReadKeyPolicy) -> &'static str {
     }
 }
 fn decoded_key(value: &str) -> Result<Vec<u8>> {
-    base64(value, MAX_KEY)?;
+    decode_base64_bytes(value, MAX_KEY)
+}
+fn decode_base64_bytes(value: &str, maximum: usize) -> Result<Vec<u8>> {
+    base64(value, maximum)?;
     let mut result = Vec::with_capacity(value.len() / 4 * 3);
     for part in value.as_bytes().chunks_exact(4) {
         let a = base64_digit(part[0]).ok_or(Error::InvalidInput)?;

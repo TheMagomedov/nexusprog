@@ -2,8 +2,8 @@
 use crate::engine::{ApiError, storage_error};
 use nexus_core::messaging::draft::DraftContext;
 use nexus_core::storage::native_history::{
-    CommittedCursor, DraftCursor, Error, NativeHistoryRepository, NativeMessageId, ReadBound,
-    ReadDirection, ReadQuery, ReadTable, RowKey,
+    CommittedCursor, DraftCursor, Error, NativeHistoryRepository, NativeMessageId,
+    NativeMessageView, ReadBound, ReadDirection, ReadQuery, ReadTable, RowKey,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -57,6 +57,8 @@ pub(super) enum Command {
         session: u64,
         read_id: u64,
         id: NativeMessageId,
+        #[serde(default)]
+        view: NativeMessageView,
     },
     #[serde(rename = "messaging_native_history_read_get")]
     ReadGet {
@@ -181,7 +183,9 @@ pub(super) fn execute(
             tables,
             ..
         } => repository.read_begin(&expected_cursor, expected_draft_cursor.as_ref(), &tables),
-        Command::ReadMessage { read_id, id, .. } => repository.read_message(read_id, id),
+        Command::ReadMessage {
+            read_id, id, view, ..
+        } => repository.read_message_view(read_id, id, view),
         Command::ReadGet {
             read_id,
             table,

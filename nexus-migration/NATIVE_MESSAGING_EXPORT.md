@@ -195,3 +195,28 @@ streams were byte-identical to the original export, confirming no Send action.
 The [reproducible XCTest harness](native-messaging-ui/README.md) also verified the
 native draft after export on the exact approved QA device. This adds one persisted
 text-draft case; rich media/recording and unsaved live editor coverage remain open.
+
+## Read a message by its stable identity
+
+Open a native history read with the committed cursor and blob-key tables t4 and
+t7, then pass its session and read ID to `messaging_native_history_read_message`.
+The identity has a signed 64-bit `peerID` and signed 32-bit `namespace` and
+`id`. Both index and history resolve in this pinned read. A missing ID returns
+a null message. A present message index with a missing history record reports
+an error. The outbox uses the same identity resolution.
+
+Omitting `view` returns the original keys and payloads in base64. With
+`"view":"preview"`, the response includes the index timestamp and incoming
+direction, message text, author, forward information, flags, tags, stable and
+group identifiers, thread, and counts of attributes, embedded media, referenced
+media and custom tags. Object bodies are available through the raw view. Unknown
+layouts and invalid lengths return an error. The same read can still retrieve the
+raw record. Clients must retain 64-bit fields as integers and account for JSON
+escaping when sizing a preview response.
+
+On 28 November 2026 the original Swift reader and the Rust preview returned
+equal projected fields on all 16 retained messages from five conversations,
+including seven incoming messages and nine outgoing messages. The separate app
+export also matched the 15 records shared with that export. The retained sample
+contained three attributes and no forwards or media. Binary test cases cover
+forwarded metadata, media sections, truncation and rows preceding custom tags.

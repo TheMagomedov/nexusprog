@@ -581794,10 +581794,83 @@ index 3ff0fbe0..0d1de2ea 100644
  
 -
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-index 5f4142c0..73626bab 100644
+index 5f4142c0..8527c746 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-@@ -2785,6 +2785,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -35,6 +35,29 @@ import GlassControls
+ import AlertComponent
+ import MultilineTextComponent
+ 
++// Accessibility activation follows the existing control action only while its
++// real UIKit hierarchy is available. This does not change touch hit testing.
++func mediaPickerCanActivateAccessibilityElement(_ view: UIView) -> Bool {
++    guard view.isAccessibilityElement, let window = view.window,
++          !view.bounds.isEmpty, window.bounds.intersects(view.convert(view.bounds, to: window)) else {
++        return false
++    }
++    var ancestor: UIView? = view
++    while let current = ancestor {
++        if current.isHidden || current.alpha <= 0.01 || current.accessibilityElementsHidden || !current.isUserInteractionEnabled {
++            return false
++        }
++        if let control = current as? UIControl, !control.isEnabled {
++            return false
++        }
++        if current.clipsToBounds && !current.bounds.intersects(view.convert(view.bounds, to: current)) {
++            return false
++        }
++        ancestor = current.superview
++    }
++    return true
++}
++
+ final class MediaPickerInteraction {
+     let downloadManager: AssetDownloadManager
+     let openMedia: (PHFetchResult<PHAsset>, Int, UIImage?) -> Void
+@@ -1184,6 +1207,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         
+         func updatePresentationData(_ presentationData: PresentationData) {
+             self.presentationData = presentationData
++            self.selectionNode?.updateAccessibility(strings: presentationData.strings)
+             
+             self.backgroundNode.backgroundColor = self.presentationData.theme.list.plainBackgroundColor
+             self.backgroundNode.updateColor(color: self.presentationData.theme.rootController.tabBar.backgroundColor, transition: .immediate)
+@@ -1215,6 +1239,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 selectionNode.alpha = animated ? 0.0 : 1.0
+                 selectionNode.layer.allowsGroupOpacity = true
+                 selectionNode.isUserInteractionEnabled = false
++                selectionNode.view.accessibilityIdentifier = "media-picker-selected-list"
++                selectionNode.view.accessibilityElementsHidden = true
+                 selectionNode.interaction = self.controller?.interaction
+                 selectionNode.getTransitionView = { [weak self] identifier in
+                     if let strongSelf = self {
+@@ -1244,6 +1270,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+             
+             self.gridNode.isUserInteractionEnabled = displayMode == .all
+             self.selectionNode?.isUserInteractionEnabled = displayMode == .selected
++            self.gridNode.view.accessibilityElementsHidden = displayMode != .all
++            self.selectionNode?.view.accessibilityElementsHidden = displayMode != .selected
+                         
+             var completion: () -> Void = {}
+             if updated && displayMode == .all {
+@@ -2127,7 +2155,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         self.moreButtonNode = MoreButtonNode(theme: self.presentationData.theme)
+         self.moreButtonNode.iconNode.enqueueState(.more, animated: false)
+         
+-        self.selectedButtonNode = SelectedButtonNode(theme: self.presentationData.theme, glass: self.style == .glass)
++        self.selectedButtonNode = SelectedButtonNode(theme: self.presentationData.theme, strings: self.presentationData.strings, glass: self.style == .glass)
+         self.selectedButtonNode.alpha = 0.0
+         self.selectedButtonNode.transform = CATransform3DMakeScale(0.01, 0.01, 1.0)
+         
+@@ -2593,6 +2621,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+     fileprivate var selectionCount: Int32 = 0
+     fileprivate func updateSelectionState(count: Int32, transition: ContainedViewLayoutTransition = .animated(duration: 0.25, curve: .easeInOut)) {
+         self.selectionCount = count
++        self.selectedButtonNode.updateAccessibilityVisibility(count > 0 && self.controllerNode.currentDisplayMode == .all)
+         guard let layout = self.validLayout else {
+             return
+         }
+@@ -2785,6 +2814,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                  containerSize: CGSize(width: layout.size.width - barButtonSideInset * 2.0 - layout.safeInsets.left - layout.safeInsets.right, height: 44.0)
              )
              let buttonsFrame = CGRect(origin: CGPoint(x: barButtonSideInset + layout.safeInsets.left, y: barButtonSideInset), size: buttonsSize)
@@ -581805,7 +581878,7 @@ index 5f4142c0..73626bab 100644
              if let view = buttons.view {
                  if view.superview == nil {
                      self.view.addSubview(view)
-@@ -2811,7 +2812,24 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -2811,7 +2841,24 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
          }
      }
      
@@ -581830,6 +581903,257 @@ index 5f4142c0..73626bab 100644
          var navigationBarPresentationData: NavigationBarPresentationData
          if case .glass = style {
              navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: true, hideBadge: true, hideSeparator: true)
+@@ -2822,6 +2869,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         self.titleView.theme = self.presentationData.theme
+         self.cancelButtonNode.theme = self.presentationData.theme
+         self.moreButtonNode.theme = self.presentationData.theme
++        self.selectedButtonNode.strings = self.presentationData.strings
+         self.selectedButtonNode.theme = self.presentationData.theme
+         self.controllerNode.updatePresentationData(self.presentationData)
+     }
+@@ -4162,15 +4210,41 @@ public func coverMediaPickerController(
+     return controller
+ }
+ 
++private final class SelectedMediaAccessibilityButton: HighlightTrackingButton {
++    override var isEnabled: Bool {
++        didSet {
++            if self.isEnabled {
++                self.accessibilityTraits.remove(.notEnabled)
++            } else {
++                self.accessibilityTraits.insert(.notEnabled)
++            }
++        }
++    }
++
++    override func accessibilityActivate() -> Bool {
++        guard mediaPickerCanActivateAccessibilityElement(self) else {
++            return false
++        }
++        self.sendActions(for: .touchUpInside)
++        return true
++    }
++}
++
+ private class SelectedButtonNode: ASDisplayNode {
+     private let containerView: UIView
+     private let backgroundView: GlassBackgroundView?
+     private let background: ASImageNode?
+     private let icon = ASImageNode()
+     private let label = ImmediateAnimatedCountLabelNode()
+-    private let button = HighlightTrackingButton()
++    private let button = SelectedMediaAccessibilityButton()
+     
+     private let glass: Bool
++    private var isAccessibilityAvailable = false
++    var strings: PresentationStrings {
++        didSet {
++            self.updateAccessibility()
++        }
++    }
+     
+     var theme: PresentationTheme {
+         didSet {
+@@ -4186,8 +4260,9 @@ private class SelectedButtonNode: ASDisplayNode {
+     
+     var action: () -> Void = {}
+     
+-    init(theme: PresentationTheme, glass: Bool) {
++    init(theme: PresentationTheme, strings: PresentationStrings, glass: Bool) {
+         self.theme = theme
++        self.strings = strings
+         self.glass = glass
+         
+         self.containerView = UIView()
+@@ -4206,6 +4281,11 @@ private class SelectedButtonNode: ASDisplayNode {
+ 
+         self.icon.displaysAsynchronously = false
+         self.label.displaysAsynchronously = false
++        self.icon.accessibilityElementsHidden = true
++        self.label.accessibilityElementsHidden = true
++        self.button.accessibilityIdentifier = "media-picker-show-selected"
++        self.button.accessibilityTraits = [.button]
++        self.updateAccessibility()
+         
+         self.icon.image = generateTintedImage(image: UIImage(bundleImageName: self.glass ? "Media Gallery/Check" : "Media Gallery/SelectedIcon"), color: self.theme.list.itemCheckColors.foregroundColor)
+         
+@@ -4230,8 +4310,22 @@ private class SelectedButtonNode: ASDisplayNode {
+         self.action()
+     }
+     
++    func updateAccessibilityVisibility(_ isVisible: Bool) {
++        self.isAccessibilityAvailable = isVisible
++        self.updateAccessibility()
++    }
++
++    private func updateAccessibility() {
++        let isAvailable = self.isAccessibilityAvailable && self.count > 0
++        self.button.isAccessibilityElement = isAvailable
++        self.containerView.accessibilityElementsHidden = !isAvailable
++        self.button.accessibilityLabel = self.strings.Attachment_SelectedMedia(self.count)
++        self.button.accessibilityHint = self.strings.VoiceOver_Chat_OpenHint
++    }
++
+     func update(count: Int32) -> CGSize {
+         self.count = count
++        self.updateAccessibility()
+         
+         let diameter: CGFloat = self.glass ? 44.0 : 21.0
+         let font = self.glass ? Font.with(size: 17.0, weight: .medium, traits: [.monospacedNumbers]) : Font.with(size: 15.0, design: .round, weight: .semibold, traits: [.monospacedNumbers])
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift b/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
+index 2f582751..f178d9b4 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
+@@ -25,6 +25,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     private let isExternalPreview: Bool
+     
+     private let imageNode: ImageNode
++    private let accessibilityAreaNode: AccessibilityAreaNode?
++    private var accessibilityStrings: PresentationStrings?
++    private var accessibilityHasSpoiler = false
+     private var checkNode: InteractiveCheckNode?
+     private var durationBackgroundNode: ASDisplayNode?
+     private var durationTextNode: ImmediateTextNode?
+@@ -62,12 +65,13 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     
+     private var videoDuration: Double?
+     
+-    init(asset: TGMediaEditableItem, interaction: MediaPickerInteraction?, enableAnimations: Bool, isExternalPreview: Bool) {
++    init(asset: TGMediaEditableItem, interaction: MediaPickerInteraction?, enableAnimations: Bool, isExternalPreview: Bool, enableAccessibility: Bool) {
+         self.asset = asset
+         self.interaction = interaction
+         self.enableAnimations = enableAnimations
+         self.isExternalPreview = isExternalPreview
+         
++        self.accessibilityAreaNode = enableAccessibility ? AccessibilityAreaNode() : nil
+         self.imageNode = ImageNode()
+         self.imageNode.contentMode = .scaleAspectFill
+         self.imageNode.clipsToBounds = true
+@@ -78,6 +82,25 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+         self.clipsToBounds = true
+         
+         self.addSubnode(self.imageNode)
++        if let accessibilityAreaNode = self.accessibilityAreaNode {
++            accessibilityAreaNode.isAccessibilityElement = false
++            if let identifier = self.asset.uniqueIdentifier {
++                accessibilityAreaNode.accessibilityIdentifier = "media-picker-selected-preview:\(identifier)"
++            }
++            accessibilityAreaNode.activate = { [weak self] in
++                guard let self, let area = self.accessibilityAreaNode,
++                      mediaPickerCanActivateAccessibilityElement(area.view),
++                      let asset = self.asset as? TGMediaSelectableItem,
++                      let interaction = self.interaction,
++                      interaction.selectionState?.isIdentifierSelected(asset.uniqueIdentifier) == true else {
++                    return false
++                }
++                interaction.openSelectedMedia(asset, self.imageNode.image)
++                return true
++            }
++            self.imageNode.accessibilityElementsHidden = true
++            self.addSubnode(accessibilityAreaNode)
++        }
+         
+         if let editingState = interaction?.editingState {
+             if asset.isVideo {
+@@ -180,6 +203,8 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     
+     private var didSetupSpoiler = false
+     private func updateHasSpoiler(_ hasSpoiler: Bool, price: Int64?) {
++        self.accessibilityHasSpoiler = hasSpoiler
++        self.updateAccessibility()
+         var animated = true
+         if !self.didSetupSpoiler {
+             animated = false
+@@ -273,6 +298,7 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     }
+     
+     func updateSelectionState() {
++        defer { self.updateAccessibility() }
+         if self.checkNode == nil, let _ = self.interaction?.selectionState, let theme = self.theme {
+             let checkNode = InteractiveCheckNode(theme: CheckNodeTheme(theme: theme, style: .overlay))
+             checkNode.valueChanged = { [weak self] value in
+@@ -326,6 +352,42 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+         }
+     }
+     
++    func updateAccessibility(strings: PresentationStrings) {
++        self.accessibilityStrings = strings
++        self.updateAccessibility()
++    }
++
++    private func updateAccessibility() {
++        guard let area = self.accessibilityAreaNode, let strings = self.accessibilityStrings else {
++            return
++        }
++        var label = self.asset.isVideo ? strings.Message_Video : strings.Message_Photo
++        if let asset = self.asset as? TGMediaAsset, let date = asset.backingAsset.creationDate {
++            let formatter = DateFormatter()
++            formatter.locale = localeWithStrings(strings)
++            formatter.dateStyle = .medium
++            formatter.timeStyle = .medium
++            label += ", " + formatter.string(from: date)
++        }
++        if self.accessibilityHasSpoiler {
++            label += ", " + strings.TextFormat_Spoiler
++        }
++        area.accessibilityLabel = label
++        area.accessibilityHint = strings.VoiceOver_Chat_OpenHint
++        area.accessibilityTraits = [.image, .button]
++        area.accessibilityValue = nil
++        area.isAccessibilityElement = false
++        if let item = self.asset as? TGMediaSelectableItem, let selection = self.interaction?.selectionState,
++           selection.isIdentifierSelected(item.uniqueIdentifier) {
++            let index = selection.index(of: item)
++            if index != NSNotFound && index > 0 {
++                area.accessibilityValue = strings.Items_NOfM(String(index), String(selection.count())).string
++                area.accessibilityTraits.insert(.selected)
++                area.isAccessibilityElement = true
++            }
++        }
++    }
++
+     func update(theme: PresentationTheme) {
+         var updatedTheme = false
+         if self.theme != theme {
+@@ -342,6 +404,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+         self.validLayout = size
+         
+         transition.updateFrame(node: self.imageNode, frame: CGRect(origin: CGPoint(), size: size))
++        if let accessibilityAreaNode = self.accessibilityAreaNode {
++            transition.updateFrame(node: accessibilityAreaNode, frame: CGRect(origin: .zero, size: size))
++        }
+         
+         if let spoilerNode = self.spoilerNode {
+             transition.updateFrame(node: spoilerNode, frame: CGRect(origin: CGPoint(), size: size))
+@@ -971,13 +1036,14 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
+             if let current = self.itemNodes[identifier] {
+                 itemNode = current
+             } else {
+-                itemNode = MediaPickerSelectedItemNode(asset: asset, interaction: self.interaction, enableAnimations: self.context.sharedContext.energyUsageSettings.fullTranslucency, isExternalPreview: self.isExternalPreview)
++                itemNode = MediaPickerSelectedItemNode(asset: asset, interaction: self.interaction, enableAnimations: self.context.sharedContext.energyUsageSettings.fullTranslucency, isExternalPreview: self.isExternalPreview, enableAccessibility: !self.isExternalPreview && !self.isObscuredExternalPreview)
+                 self.itemNodes[identifier] = itemNode
+                 self.scrollNode.addSubnode(itemNode)
+                 
+                 itemNode.setup(size: CGSize(width: boundingWidth, height: boundingWidth))
+             }
+             itemNode.update(theme: theme)
++            itemNode.updateAccessibility(strings: presentationData.strings)
+             itemNode.updateSelectionState()
+             if !self.isReordering {
+                 itemNode.updateHiddenMedia()
+@@ -1281,6 +1347,12 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
+         self.contentSize = CGSize(width: contentWidth, height: contentHeight)
+     }
+     
++    func updateAccessibility(strings: PresentationStrings) {
++        for (_, itemNode) in self.itemNodes {
++            itemNode.updateAccessibility(strings: strings)
++        }
++    }
++
+     func updateSelectionState() {
+         for (_, itemNode) in self.itemNodes {
+             itemNode.updateSelectionState()
 diff --git a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift b/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
 index 67004334..5b1a5d2d 100644
 --- a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift

@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "6df5da6d6e404e9388a1a053eec9daadd95a8be0",
+  "parentTree": "bfe2ea8b5b231b3e7c1c23dba5020722d2963888",
+  "previousApprovalSHA256": "96616ba2a2d215ca90aa8bae776d40e6a8c338ab6068d8323c68ea8444c812fb",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "50b1fdcfc91a5b79667dbd197354aa154aac59aef1b6871556e4cd7720b848d5"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "50b1fdcfc91a5b79667dbd197354aa154aac59aef1b6871556e4cd7720b848d5"
+        },
+        {
+          "mode": "100644",
+          "sha256": "890c753ded50c894214ba9cf72082410465b59cc65b6aec6ebc10faa9f867359"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "3aedee2bd9005ddab94e4bfe2ef3e483f06ee51bdbc1a8243df5a6ed6ab720e1"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "3aedee2bd9005ddab94e4bfe2ef3e483f06ee51bdbc1a8243df5a6ed6ab720e1"
+        },
+        {
+          "mode": "100644",
+          "sha256": "d80fb54f086a3ab8d5a51888842995bb42a0f19a49f322f539e1bf487bf5e6b1"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "50b1fdcfc91a5b79667dbd197354aa154aac59aef1b6871556e4cd7720b848d5",
+  "nativeReviewedFiles": {
+    "submodules/MediaPickerUI/Sources/MediaPickerScreen.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "25a25cefb13b27ebfe645efc1607f31c642287ae55477e23170e1a9dd17e9207"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "25a25cefb13b27ebfe645efc1607f31c642287ae55477e23170e1a9dd17e9207"
+        },
+        {
+          "mode": "100644",
+          "sha256": "3211fc48c071dcfe524e1c63c94467e95c4f2f9ca3638d677eb3091ab7cd0598"
+        }
+      ]
+    },
+    "submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "f87839fc345229b827f56262c62632cff1b132e894f58e02c089ff5504115921"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "f87839fc345229b827f56262c62632cff1b132e894f58e02c089ff5504115921"
+        },
+        {
+          "mode": "100644",
+          "sha256": "473ef67cd8662ebc5d3dbf3d6bfc8e66f8a63715e325cdd0c9c88caf03ed8596"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "unchanged-runtime-with-selected-media-accessibility",
+  "serverActivation": false,
+  "scope": "Exact selected-media accessibility only: localized count/header and selected photo/video metadata, authoritative selection value, existing open callbacks with availability gates, and mutually exclusive grid/list accessibility. Two exact native source files; no layout, rendering, touch, animation, selection mutation, send, auth, storage, history, queue, E2EE, dependency or server authority change. Private actual component before/after evidence does not replace full-app remote AX or VoiceOver qualification; historical failures remain preserved."
+}

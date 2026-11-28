@@ -23,6 +23,7 @@ on:
       - "nexus-migration/check_native_phase16.py"
       - "nexus-migration/check_native_phase17.py"
       - "nexus-migration/check_native_phase18.py"
+      - "nexus-migration/check_native_phase19.py"
       - "nexus-migration/check_boundary.py"
       - "nexus-migration/phase6-approval.json"
       - "nexus-migration/phase7-approval.json"
@@ -37,6 +38,7 @@ on:
       - "nexus-migration/phase16-approval.json"
       - "nexus-migration/phase17-approval.json"
       - "nexus-migration/phase18-approval.json"
+      - "nexus-migration/phase19-approval.json"
       - "nexus-migration/native_journal_sources.py"
       - "nexus-migration/test_native_journal_sources.py"
       - "nexus-migration/verify_live_history_snapshot.py"
@@ -64,7 +66,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # Exact historical P6-P17 and current P18 comparisons need preserved parents.
+          # Exact historical P6-P18 and current P19 comparisons need preserved parents.
           fetch-depth: 0
           # Nested dependencies are not needed: the validator rejects patches
           # inside them and verifies their gitlinks remain exactly upstream.
@@ -73,8 +75,8 @@ jobs:
       - name: Verify clean patch replay and shared-source snapshot
         run: python3 telegram-integration/scripts/verify_source_snapshot.py
 
-      - name: Verify historical phases and exact automatic-close container delta
-        run: python3 nexus-migration/check_native_phase18.py
+      - name: Verify historical phases and exact selected-media accessibility delta
+        run: python3 nexus-migration/check_native_phase19.py
 
       - name: Verify exact source extraction and read-only history parity rejection cases
         run: |

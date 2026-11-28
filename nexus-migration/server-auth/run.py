@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Typecheck, or link a supplied host Rust library to the isolated Swift auth probe.
+"""Typecheck or link the Swift auth probes and independent startup host.
 
 Never builds Rust, changes app/native sources, writes Keychain or performs HTTP.
 """
@@ -7,6 +7,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tempfile
 
@@ -18,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--library", type=Path, help="Exact existing host libnexus_core_ffi.a to link")
     parser.add_argument("--catalog-storage-probe", action="store_true", help="Typecheck or link the catalog-only Rust storage session with injected secure objects")
+    parser.add_argument("--build-account-catalog-host", type=Path, metavar="EXECUTABLE", help="Link the independent existing-account startup host at the given output path")
     parser.add_argument("--durable-probe", action="store_true", help="Typecheck or link the durable-flow and synthetic pending-vault ABI probe")
     parser.add_argument("--transport-faults", action="store_true", help="Run the synthetic fault ABI instead of Rust")
     parser.add_argument("--vault-checks", action="store_true", help="Run own vault checks with synthetic backing only")
@@ -29,6 +31,8 @@ def main():
     args = parser.parse_args()
     if sum((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks, args.immutable_object_checks, args.library is not None)) > 1:
         parser.error("Choose only one execution mode")
+    if args.build_account_catalog_host and (not args.library or args.catalog_storage_probe or args.durable_probe):
+        parser.error("--build-account-catalog-host requires --library and its own executable entry point")
     if args.catalog_storage_probe and args.durable_probe:
         parser.error("Choose only one ABI probe")
     if (args.durable_probe or args.catalog_storage_probe) and any((args.transport_faults, args.vault_checks, args.vault_locks, args.pending_vault_checks, args.http_checks, args.immutable_object_checks)):
@@ -44,7 +48,7 @@ def main():
         foundation = context + [str(HERE / name) for name in (
             "NexusServerAuth.swift", "NexusAuthHTTP.swift", "NexusAuthProfile.swift",
             "NexusAuthVault.swift", "NexusPendingAuthVault.swift", "NexusPendingAuthWire.swift",
-            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift")]
+            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift", "NexusAccountCatalogRuntime.swift")]
         for sdk_name, target in (("iphoneos", "arm64-apple-ios17.0"),
                                  ("iphonesimulator", "arm64-apple-ios17.0-simulator")):
             sdk = subprocess.check_output(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], text=True).strip()
@@ -85,9 +89,10 @@ def main():
             subprocess.run(command + [str(object_file), "-framework", "Security", "-o", str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
         return
-    if args.catalog_storage_probe:
+    if args.catalog_storage_probe or args.build_account_catalog_host:
+        entry = "AccountCatalogHost.swift" if args.build_account_catalog_host else "CatalogStorageProbe.swift"
         command = common + [str(HERE / name) for name in (
-            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift", "CatalogStorageProbe.swift")]
+            "NexusImmutableAuthObjects.swift", "NexusAuthCatalogStorage.swift", "NexusAccountCatalogRuntime.swift", entry)]
     elif args.durable_probe:
         command = common + context + [str(HERE / name) for name in (
             "NexusServerAuth.swift", "NexusAuthHTTP.swift", "NexusAuthVault.swift", "NexusPendingAuthVault.swift",
@@ -108,7 +113,10 @@ def main():
         subprocess.run(command + [str(library), "-framework", "Security", "-o", str(executable)], check=True)
         if hashlib.sha256(library.read_bytes()).hexdigest() != digest:
             raise RuntimeError("Supplied Rust archive changed while linking")
-        subprocess.run([str(executable)], check=True)
+        if args.build_account_catalog_host:
+            shutil.copy2(executable, args.build_account_catalog_host)
+        else:
+            subprocess.run([str(executable)], check=True)
     print("Linked host archive SHA-256:", digest)
 
 

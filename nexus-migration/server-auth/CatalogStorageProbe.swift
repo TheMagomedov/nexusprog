@@ -135,7 +135,63 @@ private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws
         try await closeRejectsMalformedOwnerWithoutClosingAnotherSession()
         try await closeAcceptsActualClosedAndFailedOwnerTombstones()
         try await currentCatalogRead()
-        print("PASS 9 Swift→C ABI→Rust SQLite catalog groups; injected Security only")
+        try await inspectExistingInstallation()
+        try launchRoutingPreservesAccountChoices()
+        print("PASS 11 catalog groups including launch routing and existing-store reads; injected Security only")
+    }
+    static func inspectExistingInstallation() async throws {
+        let fixture = try Fixture()
+        defer { try? fixture.cleanup() }
+        let backing = try NexusImmutableKeychainObjects(accessGroup: "fixture.nexus", security: fixture.security)
+        let objects = NexusImmutableAuthObjects(backing: backing)
+        let instance = [UInt8](repeating: 71, count: 32)
+        let transport = FaultTransport()
+        func inspect(_ expected: [UInt8]) async throws -> NexusAccountCatalogLaunch {
+            try await NexusAccountCatalogRuntime.inspectExistingStore(path: fixture.path, expectedInstance: expected,
+                                                                       objects: objects, transport: transport)
+        }
+        try await fails(.rejected("auth_storage_unsafe_or_unavailable_path")) { _ = try await inspect(instance) }
+        try require(!FileManager.default.fileExists(atPath: fixture.path), "startup must not create a missing DB")
+        let writer = try NexusAuthCatalogStorage(path: fixture.path, instance: instance, owner: [UInt8](repeating: 117, count: 16),
+                                                 mode: .create, objects: objects)
+        try await writer.open()
+        try await writer.prepareCatalog(operationID: [UInt8](repeating: 89, count: 16))
+        _ = try await writer.executeCurrentEffect()
+        try await fails(.rejected("auth_storage_busy")) { _ = try await inspect(instance) }
+        try await writer.close()
+
+        let original = try Data(contentsOf: URL(fileURLWithPath: fixture.path))
+        try await fails(.rejected("auth_storage_binding_mismatch")) { _ = try await inspect([UInt8](repeating: 72, count: 32)) }
+        let unavailable = try NexusImmutableKeychainObjects(accessGroup: "fixture.nexus", security: SyntheticSecurity())
+        try await fails(.objectMissing) {
+            _ = try await NexusAccountCatalogRuntime.inspectExistingStore(path: fixture.path, expectedInstance: instance,
+                                                                           objects: NexusImmutableAuthObjects(backing: unavailable))
+        }
+        transport.lose("current_catalog_readback")
+        try await fails(.transportOutcomeUnknown) { _ = try await inspect(instance) }
+        transport.lose("server_auth_storage_close")
+        try await fails(.transportOutcomeUnknown) { _ = try await inspect(instance) }
+        let launch = try await inspect(instance)
+        try require(launch.nextStep == .inspectOtherAccountSources && launch.accounts.isEmpty && launch.activeAccount == nil,
+                    "verified empty Rust catalog preserves other possible accounts")
+        try require(try Data(contentsOf: URL(fileURLWithPath: fixture.path)) == original && fixture.security.addCount == 1,
+                    "failed and successful inspections preserve SQLite and immutable objects")
+    }
+
+    static func launchRoutingPreservesAccountChoices() throws {
+        let first = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", second = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        for (active, reservation, expected): (String?, Bool, NexusAccountCatalogLaunch.NextStep) in [
+            (nil, false, .chooseAccount), (second, false, .verifyActiveCredential),
+            (second, true, .recoverPendingAdoption), (nil, true, .recoverPendingAdoption)
+        ] {
+            let payload: [String: Any] = ["revision": 7, "accounts": [first, second], "switch_generation": 3,
+                                          "active_account": active as Any? ?? NSNull(), "has_reservation": reservation]
+            let snapshot = try JSONDecoder().decode(NexusStoredAccounts.self, from: JSONSerialization.data(withJSONObject: payload))
+            let launch = NexusAccountCatalogLaunch(snapshot)
+            try require(launch.nextStep == expected && launch.accounts == [first, second] &&
+                        launch.activeAccount == active && launch.catalogRevision == 7 && launch.switchGeneration == 3,
+                        "selection and recovery preserve every stored account and its generation")
+        }
     }
     static func currentCatalogRead() async throws {
         let fixture = try Fixture()

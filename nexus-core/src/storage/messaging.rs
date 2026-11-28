@@ -94,6 +94,17 @@ impl From<std::io::Error> for Error {
         Self::Io(e)
     }
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OperationWindowEvidence {
+    pub operation_id: String,
+    pub request_account_id: String,
+    pub local_commit_id: String,
+    pub at_milliseconds: i64,
+    pub receipt: String,
+    pub window: String,
+}
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub struct MessagingRepository {
@@ -475,6 +486,115 @@ impl MessagingRepository {
         Ok(json!({"revision":revision,"records":result,"nextCursor":next}))
     }
 
+    /// Bounded queue discovery uses the stable message key, because confirming
+    /// an item advances the ordinary outbox snapshot revision between pages.
+    /// Rows inserted behind the cursor are picked up on the next pass.
+    pub fn recovery_page(&self, after: Option<&str>, limit: usize) -> Result<Value> {
+        self.ready()?;
+        let cursor = match after {
+            Some(key) => {
+                valid_id(key)?;
+                Some(
+                    json!({"context":self.context,"revision":revision(&self.connection)?,"messageKey":key}),
+                )
+            }
+            None => None,
+        };
+        let page = self.outbox_page(cursor.as_ref(), limit)?;
+        let rows = page["records"].as_array().ok_or(Error::InvalidDatabase)?;
+        let mut candidates = Vec::new();
+        for row in rows {
+            let scope = record_scope(row)?;
+            let record = OutboxRecord::from_document(&scope, row.clone())?;
+            if recovery_operation_id(&record).is_some() {
+                candidates.push(json!({"scope":scope,"messageKey":record.message_key()}));
+            }
+        }
+        self.verify_identity()?;
+        Ok(
+            json!({"candidates":candidates,"nextKey":page["nextCursor"]["messageKey"],"networkAuthorized":false}),
+        )
+    }
+
+    fn scoped_outbox(&self, scope: &MessageScope, message_key: &str) -> Result<OutboxRecord> {
+        self.ready()?;
+        scope.validate_owner(&self.context)?;
+        let bytes = read_payload(&self.connection, "outbox", message_key)?
+            .ok_or(Error::InvalidInput("unknown outbox record"))?;
+        let record = OutboxRecord::from_document(scope, parse(&bytes)?)?;
+        if record.message_key() != message_key {
+            return Err(Error::InvalidDatabase);
+        }
+        Ok(record)
+    }
+
+    /// Only ordinary unthreaded sends bearing an explicit WS ledger ID qualify.
+    /// The caller obtains the ID from the current durable row, even after restart.
+    pub fn recovery_operation(
+        &mut self,
+        scope: &MessageScope,
+        message_key: &str,
+    ) -> Result<Option<String>> {
+        let result = (|| {
+            let record = self.scoped_outbox(scope, message_key)?;
+            self.verify_identity()?;
+            Ok(recovery_operation_id(&record).map(str::to_owned))
+        })();
+        self.finish(result)
+    }
+
+    /// Re-check both server reads against the *current* owned row before using
+    /// the normal atomic outbox/history transaction. Neither body is persisted.
+    pub fn confirm_operation_window(
+        &mut self,
+        scope: &MessageScope,
+        message_key: &str,
+        evidence: &OperationWindowEvidence,
+    ) -> Result<bool> {
+        use crate::messaging::operation_receipt::{MessageLookup, classify, confirms_window};
+        let result = (|| {
+            if evidence.request_account_id != scope.account_id {
+                return Err(Error::WrongOwner);
+            }
+            let record = self.scoped_outbox(scope, message_key)?;
+            if recovery_operation_id(&record) != Some(evidence.operation_id.as_str()) {
+                return Ok(false);
+            }
+            let MessageLookup::RefetchMessage {
+                message_id,
+                expected_chat_id,
+            } = classify(
+                200,
+                evidence.receipt.as_bytes(),
+                &evidence.operation_id,
+                &scope.chat_id,
+            )
+            else {
+                return Ok(false);
+            };
+            let Some(client_id) = record.client_id() else {
+                return Ok(false);
+            };
+            if !confirms_window(
+                evidence.window.as_bytes(),
+                &message_id,
+                &expected_chat_id,
+                &scope.actor_id,
+                client_id,
+            ) {
+                return Ok(false);
+            }
+            let attempt = record.attempt().ok_or(Error::InvalidDatabase)?;
+            let command = json!({"op":"accepted","expectedRevision":record.revision(),
+                "generation":attempt.generation,"token":attempt.token,"clientID":client_id,
+                "atMilliseconds":evidence.at_milliseconds,"serverID":message_id,
+                "evidence":{"kind":"authorized_message_window","operationID":evidence.operation_id}});
+            self.outbox_execute(scope, message_key, &evidence.local_commit_id, command)?;
+            Ok(true)
+        })();
+        self.finish(result)
+    }
+
     /// Interpret a reply obtained using the specified authenticated account. Only
     /// the matching current attempt can consume it; this method never updates the row.
     pub fn read_operation_status(
@@ -489,20 +609,13 @@ impl MessagingRepository {
         use crate::messaging::history::OutboxState;
         use crate::messaging::operation_receipt::{classify, valid_operation_id};
         let result = (|| {
-            self.ready()?;
-            scope.validate_owner(&self.context)?;
             if request_account_id != scope.account_id {
                 return Err(Error::WrongOwner);
             }
             if !valid_operation_id(operation_id) {
                 return Err(Error::InvalidInput("invalid server operation ID"));
             }
-            let bytes = read_payload(&self.connection, "outbox", message_key)?
-                .ok_or(Error::InvalidInput("unknown outbox record"))?;
-            let record = OutboxRecord::from_document(scope, parse(&bytes)?)?;
-            if record.message_key() != message_key {
-                return Err(Error::InvalidDatabase);
-            }
+            let record = self.scoped_outbox(scope, message_key)?;
             if !matches!(
                 record.state(),
                 OutboxState::InFlight | OutboxState::AwaitingReconciliation
@@ -649,6 +762,25 @@ fn reject_special(path: &Path) -> Result<()> {
     }
     Ok(())
 }
+fn recovery_operation_id(record: &OutboxRecord) -> Option<&str> {
+    use crate::messaging::history::OutboxState;
+    use crate::messaging::operation_receipt::{canonical_uuid, valid_operation_id};
+    let scope = record.scope();
+    if record.state() != OutboxState::AwaitingReconciliation
+        || scope.lane != "regular"
+        || scope.thread_id.is_some()
+        || !canonical_uuid(&scope.chat_id)
+        || !canonical_uuid(&scope.actor_id)
+        || scope.actor_id != scope.account_id
+        || record.client_id().is_none()
+    {
+        return None;
+    }
+    record.document()["attempt"]["serverOperationID"]
+        .as_str()
+        .filter(|id| valid_operation_id(id))
+}
+
 fn valid_id(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > 4096 || value.contains('\0') {
         return Err(Error::InvalidInput("invalid identity"));

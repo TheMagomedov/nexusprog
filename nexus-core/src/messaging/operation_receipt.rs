@@ -48,7 +48,7 @@ pub(crate) fn valid_operation_id(value: &str) -> bool {
     !value.is_empty() && !value.contains('\0') && value.chars().count() <= 128
 }
 
-fn canonical_uuid(value: &str) -> bool {
+pub(crate) fn canonical_uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, c)| match i {
             8 | 13 | 18 | 23 => c == b'-',
@@ -103,6 +103,61 @@ pub(crate) fn classify(
         }
         _ => AwaitReconciliation,
     }
+}
+
+/// The normal authorized zero-neighbour message window. Only identity and
+/// visibility enter the outbox transaction; content is never retained as evidence.
+#[derive(Deserialize)]
+struct Window {
+    chat_id: String,
+    target_message_id: String,
+    messages: [WindowMessage; 1],
+    has_older: bool,
+    has_newer: bool,
+    older_cursor: Option<String>,
+    newer_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WindowMessage {
+    id: String,
+    chat_id: String,
+    sender_id: String,
+    client_temp_id: String,
+    status: String,
+    #[serde(default)]
+    is_e2ee: bool,
+    #[serde(default)]
+    is_deleted: bool,
+    deleted_at: Option<String>,
+}
+
+pub(crate) fn confirms_window(
+    body: &[u8],
+    message: &str,
+    chat: &str,
+    actor: &str,
+    client: &str,
+) -> bool {
+    if body.len() > 2 * 1024 * 1024 {
+        return false;
+    }
+    let Ok(window) = serde_json::from_slice::<Window>(body) else {
+        return false;
+    };
+    let [row] = window.messages;
+    window.chat_id == chat
+        && window.target_message_id == message
+        && window.older_cursor.as_deref() == window.has_older.then_some(message)
+        && window.newer_cursor.as_deref() == window.has_newer.then_some(message)
+        && row.id == message
+        && row.chat_id == chat
+        && row.sender_id == actor
+        && row.client_temp_id == client
+        && !row.is_e2ee
+        && !row.is_deleted
+        && row.deleted_at.is_none()
+        && matches!(row.status.as_str(), "sent" | "delivered" | "read" | "seen")
 }
 
 #[cfg(test)]

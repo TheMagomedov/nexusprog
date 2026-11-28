@@ -100,6 +100,7 @@ def main() -> None:
              str(isolated_archives / host_target / "libnexus_core_ffi.a"), "-o", str(executable)])
         run([str(executable)])
     messaging_store_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target)
+    messaging_operation_probe(isolated_archives / host_target / "libnexus_core_ffi.a", swift_target)
     run(["python3", str(ROOT / "nexus-migration/native-draft-journal/run.py")])
     run(["python3", str(ROOT / "nexus-migration/native-draft-authority/run.py")])
     run(["python3", str(ROOT / "nexus-migration/native-history-authority/run.py"), "--debug"])
@@ -193,6 +194,27 @@ def messaging_store_probe(archive: Path, swift_target: str, native: list[str] | 
              str(HERE / "MessagingStoreBridge.swift"), str(HERE / "MessagingStoreParity.swift"),
              str(archive), "-o", str(executable)])
         run([str(executable), *(["--import-native", *native] if native else [])])
+
+
+def messaging_operation_probe(archive: Path, swift_target: str) -> None:
+    # Build the actual HTTP client, vaults and DTOs used by account-scoped GETs.
+    with tempfile.TemporaryDirectory(prefix="nexus-operation-recovery-") as temporary:
+        output = Path(temporary)
+        modules = ("NexusCore", "NexusDomain", "NexusSecurity", "NexusNetworking")
+        base = ["xcrun", "swiftc", "-target", swift_target, "-swift-version", "6",
+                "-strict-concurrency=complete", "-parse-as-library", "-I", str(output), "-L", str(output)]
+        linked: list[str] = []
+        for module in modules:
+            sources = sorted((ROOT / "nexus-chat-swift/Sources" / module).glob("*.swift"))
+            run([*base, "-emit-library", "-emit-module", "-module-name", module, "-emit-module-path",
+                 str(output / f"{module}.swiftmodule"), *map(str, sources), *linked,
+                 "-o", str(output / f"lib{module}.dylib")])
+            linked.append(f"-l{module}")
+        executable = output / "messaging-operation-recovery"
+        run([*base, "-warnings-as-errors", "-I", str(HERE / "include"), *linked,
+             str(HERE / "MessagingStoreBridge.swift"), str(HERE / "MessagingOperationRecovery.swift"),
+             str(HERE / "MessagingOperationRecoveryChecks.swift"), str(archive), "-o", str(executable)])
+        run([str(executable)])
 
 
 if __name__ == "__main__":

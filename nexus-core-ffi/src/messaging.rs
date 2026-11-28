@@ -3,7 +3,7 @@
 use crate::engine::{ApiError, storage_error};
 use nexus_core::messaging::draft::{DraftContext, DraftError, DraftScope, parse_command_json};
 use nexus_core::messaging::history::{HistoryError, MessageScope, parse_record_json};
-use nexus_core::storage::messaging::{Error, MessagingRepository};
+use nexus_core::storage::messaging::{Error, MessagingRepository, OperationWindowEvidence};
 use nexus_core::storage::messaging_drafts;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -60,6 +60,25 @@ pub(super) enum Command {
         http_status: u16,
         body: String,
     },
+    #[serde(rename = "messaging_recovery_page")]
+    RecoveryPage {
+        session: u64,
+        after_key: Option<String>,
+        limit: usize,
+    },
+    #[serde(rename = "messaging_recovery_operation")]
+    RecoveryOperation {
+        session: u64,
+        scope: MessageScope,
+        message_key: String,
+    },
+    #[serde(rename = "messaging_confirm_operation_window")]
+    ConfirmOperationWindow {
+        session: u64,
+        scope: MessageScope,
+        message_key: String,
+        evidence: OperationWindowEvidence,
+    },
     #[serde(rename = "messaging_outbox_execute")]
     OutboxExecute {
         session: u64,
@@ -101,6 +120,9 @@ pub(super) fn execute(
         | Command::Enqueue { session, .. }
         | Command::History { session, .. }
         | Command::OutboxPage { session, .. }
+        | Command::RecoveryPage { session, .. }
+        | Command::RecoveryOperation { session, .. }
+        | Command::ConfirmOperationWindow { session, .. }
         | Command::ReadOperationStatus { session, .. }
         | Command::OutboxExecute { session, .. } => *session,
     };
@@ -195,6 +217,24 @@ fn dispatch(repository: &mut MessagingRepository, command: Command) -> Result<Va
                 body.as_bytes(),
             )?;
             Ok(json!({"decision": decision, "networkAuthorized":false}))
+        }
+        Command::RecoveryPage {
+            after_key, limit, ..
+        } => repository.recovery_page(after_key.as_deref(), limit),
+        Command::RecoveryOperation {
+            scope, message_key, ..
+        } => {
+            let operation = repository.recovery_operation(&scope, &message_key)?;
+            Ok(json!({"operationID": operation, "networkAuthorized":false}))
+        }
+        Command::ConfirmOperationWindow {
+            scope,
+            message_key,
+            evidence,
+            ..
+        } => {
+            let accepted = repository.confirm_operation_window(&scope, &message_key, &evidence)?;
+            Ok(json!({"accepted":accepted,"networkAuthorized":false}))
         }
         Command::OutboxExecute {
             scope,

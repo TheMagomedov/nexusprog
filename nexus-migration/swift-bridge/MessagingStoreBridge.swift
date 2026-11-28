@@ -1,4 +1,5 @@
 import Foundation
+import os
 import NexusRustC
 
 struct MessagingStoreContext: Codable, Sendable {
@@ -64,7 +65,7 @@ actor MessagingStoreBridge {
         let error: Failure?
     }
     private var session: UInt64?
-    private var uncertain = false
+    private let reloadRequired = OSAllocatedUnfairLock(initialState: false)
 
     static func open(path: String, context: MessagingStoreContext) throws -> MessagingStoreBridge {
         try Task.checkCancellation()
@@ -130,10 +131,60 @@ actor MessagingStoreBridge {
         guard !reply.networkAuthorized else { throw Self.failure("invalid_response", false) }
         return reply.decision
     }
+    struct RecoveryPage: Decodable, Sendable {
+        struct Candidate: Decodable, Sendable { let scope: MessagingStoreScope; let messageKey: String }
+        let candidates: [Candidate]
+        let nextKey: String?
+        let networkAuthorized: Bool
+    }
+    func recoveryPage(afterKey: String?, limit: Int) throws -> RecoveryPage {
+        let raw = try perform("messaging_recovery_page", fields: "\"after_key\":\(try Self.encoded(afterKey)),\"limit\":\(limit)")
+        let page = try JSONDecoder().decode(RecoveryPage.self, from: Data(raw.utf8))
+        guard !page.networkAuthorized else { throw Self.failure("invalid_response", false) }
+        return page
+    }
+
+    func recoveryOperation(scope: MessagingStoreScope, messageKey: String) throws -> String? {
+        struct Response: Decodable { let operationID: String?; let networkAuthorized: Bool }
+        let fields = "\"scope\":\(try Self.encoded(scope)),\"message_key\":\(try Self.encoded(messageKey))"
+        let raw = try perform("messaging_recovery_operation", fields: fields)
+        let response = try JSONDecoder().decode(Response.self, from: Data(raw.utf8))
+        guard !response.networkAuthorized else { throw Self.failure("invalid_response", false) }
+        return response.operationID
+    }
+
+    /// This single command can execute synchronously inside the credential actor.
+    /// Rust checks the same open session, committed attempt and both server reads
+    /// again while holding its store lock. A close, superseding attempt or
+    /// another confirmation therefore cannot apply this result to a newer row.
+    func prepareWindowConfirmation(scope: MessagingStoreScope, messageKey: String, operationID: String,
+                                   accountID: String, receipt: String, window: String) throws -> @Sendable () throws -> Bool {
+        struct Evidence: Encodable {
+            let operation_id: String
+            let request_account_id: String
+            let local_commit_id: String
+            let at_milliseconds: Int64
+            let receipt: String
+            let window: String
+        }
+        struct Reply: Decodable { let accepted: Bool; let networkAuthorized: Bool }
+        let evidence = Evidence(operation_id: operationID, request_account_id: accountID,
+                                local_commit_id: UUID().uuidString, at_milliseconds: Int64(Date().timeIntervalSince1970 * 1000),
+                                receipt: receipt, window: window)
+        let fields = "\"scope\":\(try Self.encoded(scope)),\"message_key\":\(try Self.encoded(messageKey))," +
+            "\"evidence\":\(try Self.encoded(evidence))"
+        return try prepareCall("messaging_confirm_operation_window", fields: fields) { raw in
+            let reply = try JSONDecoder().decode(Reply.self, from: Data(raw.utf8))
+            guard !reply.networkAuthorized else { throw Self.failure("invalid_response", true) }
+            return reply.accepted
+        }
+    }
+
     func reload() throws {
         try Task.checkCancellation()
         guard let session else { throw Self.failure("session_closed", false) }
-        do {
+        try reloadRequired.withLock { uncertain in
+            uncertain = true
             let value = try Self.call("{\"op\":\"messaging_reload\",\"session\":\(session)}")
             struct Reload: Decodable { let reloaded: Bool }
             guard let raw = value.result_json,
@@ -141,29 +192,43 @@ actor MessagingStoreBridge {
                 throw Self.failure("invalid_response", true)
             }
             uncertain = false
-        } catch { uncertain = true; throw error }
+        }
     }
     func close() throws {
         guard let session else { return }
-        do {
-            let value = try Self.call("{\"op\":\"messaging_close\",\"session\":\(session)}")
-            guard value.closed == true else { throw Self.failure("invalid_response", true) }
-            self.session = nil
-        } catch let error as MessagingStoreBridgeError where error.code == "session_closed" {
-            self.session = nil
-        } catch { uncertain = true; throw error }
+        try reloadRequired.withLock { uncertain in
+            do {
+                let value = try Self.call("{\"op\":\"messaging_close\",\"session\":\(session)}")
+                guard value.closed == true else { throw Self.failure("invalid_response", true) }
+            } catch let error as MessagingStoreBridgeError where error.code == "session_closed" {
+                // The Rust session has already been retired.
+            } catch {
+                uncertain = true
+                throw error
+            }
+        }
+        self.session = nil
     }
     private func perform(_ op: String, fields: String) throws -> String {
-        try Task.checkCancellation()
+        try prepareCall(op, fields: fields) { $0 }()
+    }
+    private func prepareCall<T: Sendable>(_ op: String, fields: String,
+                                         decode: @escaping @Sendable (String) throws -> T) throws -> @Sendable () throws -> T {
         guard let session else { throw Self.failure("session_closed", false) }
-        guard !uncertain else { throw Self.failure("reload_required", true) }
-        do {
-            let reply = try Self.call("{\"op\":\"\(op)\",\"session\":\(session),\(fields)}")
-            guard let raw = reply.result_json else { throw Self.failure("invalid_response", true) }
-            return raw
-        } catch {
-            uncertain = (error as? MessagingStoreBridgeError)?.reloadRequired ?? true
-            throw error
+        let command = "{\"op\":\"\(op)\",\"session\":\(session),\(fields)}"
+        return { [self, reloadRequired] in
+            defer { withExtendedLifetime(self) {} }
+            try Task.checkCancellation()
+            return try reloadRequired.withLock { uncertain in
+                guard !uncertain else { throw Self.failure("reload_required", true) }
+                do {
+                    guard let raw = try Self.call(command).result_json else { throw Self.failure("invalid_response", true) }
+                    return try decode(raw)
+                } catch {
+                    uncertain = (error as? MessagingStoreBridgeError)?.reloadRequired ?? true
+                    throw error
+                }
+            }
         }
     }
     static func encoded<T: Encodable>(_ value: T) throws -> String {

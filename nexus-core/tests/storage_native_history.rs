@@ -1,7 +1,8 @@
 use nexus_core::messaging::draft::DraftContext;
 use nexus_core::storage::native_history::{
     Change, Chunk, CommittedCursor, DraftCursor, Error, MAX_CHUNK_BYTES, Manifest,
-    NativeHistoryRepository, ReadBound, ReadDirection, ReadKeyPolicy, ReadQuery, ReadTable, RowKey,
+    NativeHistoryRepository, NativeMessageId, ReadBound, ReadDirection, ReadKeyPolicy, ReadQuery,
+    ReadTable, RowKey,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -93,6 +94,16 @@ fn chunks(
     after: DraftCursor,
     parts: Vec<Vec<Change>>,
 ) -> Vec<Chunk> {
+    chunks_for_tables(tables(), previous, before, after, parts)
+}
+
+fn chunks_for_tables(
+    tables: Vec<String>,
+    previous: Option<&CommittedCursor>,
+    before: DraftCursor,
+    after: DraftCursor,
+    parts: Vec<Vec<Change>>,
+) -> Vec<Chunk> {
     let sequence = previous.map_or(1, |p| p.last_sequence + 1);
     let manifest = Manifest {
         source_id: SOURCE.into(),
@@ -103,7 +114,7 @@ fn chunks(
         previous_sequence: sequence - 1,
         previous_transaction_id: previous.and_then(|p| p.last_transaction_id.clone()),
         previous_fingerprint: previous.and_then(|p| p.last_fingerprint.clone()),
-        tables: tables(),
+        tables,
         draft_before: before,
         draft_after: after,
         chunk_count: parts.len() as i64,
@@ -1055,4 +1066,135 @@ fn pinned_reads_fail_on_replaced_storage_and_end_releases_the_original_lock() {
         assert_eq!(repo.read_exists(id, "t2", "AA==").unwrap()["exists"], true);
         repo.read_end(id).unwrap();
     }
+}
+
+#[test]
+fn typed_message_lookup_pins_both_tables_and_preserves_payloads() {
+    const FIRST_INDEX: &str = "/////////53////9////7w==";
+    const FIRST_ROW: &str = "/////////53////9////T////+8=";
+    const OTHER_INDEX: &str = "f//////////////9////7w==";
+    const OTHER_ROW: &str = "f//////////////9f////////+8=";
+    let sandbox = Sandbox::new();
+    let tables = vec!["t4".to_owned(), "t7".to_owned()];
+    let mut repo = NativeHistoryRepository::open(
+        sandbox.path(),
+        context(),
+        SOURCE.into(),
+        EPOCH.into(),
+        tables.clone(),
+        None,
+    )
+    .unwrap();
+    let read_tables = tables
+        .iter()
+        .map(|name| ReadTable {
+            table: name.clone(),
+            key_policy: ReadKeyPolicy::Blob,
+        })
+        .collect::<Vec<_>>();
+    let apply_changes =
+        |repo: &mut NativeHistoryRepository, prev: Option<&CommittedCursor>, changes| {
+            let chunk = chunks_for_tables(tables.clone(), prev, draft(9), draft(9), vec![changes]);
+            cursor(&apply(repo, &chunk[0]).unwrap())
+        };
+    let begin =
+        |repo: &mut NativeHistoryRepository, head: &CommittedCursor, permitted: &[ReadTable]| {
+            repo.read_begin(head, Some(&draft(9)), permitted).unwrap()["readID"]
+                .as_u64()
+                .unwrap()
+        };
+    // Independent bytes. IDs collide across peers, signed timestamps have
+    // opposite signs, and both index values contain an unknown trailing byte.
+    let head = apply_changes(
+        &mut repo,
+        None,
+        vec![
+            change("t4", FIRST_INDEX, None, Some("Ak/////6")),
+            change("t7", FIRST_ROW, None, Some("AP8AZmlyc3QA")),
+            change("t4", OTHER_INDEX, None, Some("AP///3/6")),
+            change("t7", OTHER_ROW, None, Some("b3RoZXI=")),
+        ],
+    );
+    let id = NativeMessageId {
+        peer_id: -99,
+        namespace: -3,
+        id: -17,
+    };
+    let other = NativeMessageId {
+        peer_id: i64::MAX,
+        ..id
+    };
+    let read = begin(&mut repo, &head, &read_tables[..1]);
+    assert!(matches!(
+        repo.read_message(read, id),
+        Err(Error::InvalidInput)
+    ));
+    repo.read_end(read).unwrap();
+    let read = begin(&mut repo, &head, &read_tables);
+    let row = repo.read_message(read, id).unwrap();
+    assert_eq!(row["cursor"], json!(head));
+    assert_eq!(
+        row["message"],
+        json!({"timestamp":-177,"incoming":true,"indexKeyBase64":FIRST_INDEX,"indexPayloadBase64":"Ak/////6","historyKeyBase64":FIRST_ROW,"historyPayloadBase64":"AP8AZmlyc3QA"})
+    );
+    let other_row = repo.read_message(read, other).unwrap();
+    assert_eq!(other_row["message"]["incoming"], false);
+    assert_eq!(other_row["message"]["timestamp"], i32::MAX);
+    assert_eq!(other_row["message"]["historyPayloadBase64"], "b3RoZXI=");
+    assert_eq!(
+        repo.read_message(read, NativeMessageId { namespace: 0, ..id })
+            .unwrap()["message"],
+        Value::Null
+    );
+    repo.read_end(read).unwrap();
+    assert!(matches!(
+        repo.read_message(read, id),
+        Err(Error::ReadClosed)
+    ));
+
+    let head = apply_changes(
+        &mut repo,
+        Some(&head),
+        vec![
+            change("t4", FIRST_INDEX, Some("Ak/////6"), None),
+            change("t7", FIRST_ROW, Some("AP8AZmlyc3QA"), None),
+            change("t7", OTHER_ROW, Some("b3RoZXI="), None),
+        ],
+    );
+    drop(repo);
+    let mut repo = NativeHistoryRepository::open(
+        sandbox.path(),
+        context(),
+        SOURCE.into(),
+        EPOCH.into(),
+        tables.clone(),
+        Some(head.clone()),
+    )
+    .unwrap();
+    let read = begin(&mut repo, &head, &read_tables);
+    assert_eq!(repo.read_message(read, id).unwrap()["message"], Value::Null);
+    // Dangling index must not masquerade as a deleted message.
+    assert!(matches!(
+        repo.read_message(read, other),
+        Err(Error::Conflict)
+    ));
+    repo.read_end(read).unwrap();
+
+    // Historical non-message discriminators carry no message. A truncated
+    // message header instead signals an inconsistent source.
+    let head = apply_changes(
+        &mut repo,
+        Some(&head),
+        vec![
+            change("t4", FIRST_INDEX, None, Some("AQ==")),
+            change("t4", OTHER_INDEX, Some("AP///3/6"), Some("AA==")),
+        ],
+    );
+    let read = begin(&mut repo, &head, &read_tables);
+    assert_eq!(repo.read_message(read, id).unwrap()["message"], Value::Null);
+    assert!(matches!(
+        repo.read_message(read, other),
+        Err(Error::Conflict)
+    ));
+    repo.read_end(read).unwrap();
 }

@@ -2169,6 +2169,26 @@ fn native_outbox_abi_fixture(dispatch: bool) {
         .manifest
         .fingerprint(&[chunk.chunk_fingerprint.clone()]);
     let cursor=store_result(json!({"op":"messaging_native_history_apply_chunk","session":history,"chunk_json":chunk.to_value().to_string()}))["cursor"].clone();
+    if !dispatch {
+        let read = store_result(json!({"op":"messaging_native_history_read_begin","session":history,"expected_cursor":cursor,"expected_draft_cursor":draft,
+            "tables":[{"table":"t4","keyPolicy":"blob-v1"},{"table":"t7","keyPolicy":"blob-v1"}]}))["readID"].clone();
+        let mut request = json!({"op":"messaging_native_history_read_message","session":history,"read_id":read,"id":{"peerID":2,"namespace":0,"id":1}});
+        let found = store_result(request.clone());
+        assert_eq!(found["id"], request["id"]);
+        assert_eq!(found["cursor"], cursor);
+        assert_eq!(found["message"]["timestamp"], 3);
+        assert_eq!(
+            found["message"]["historyPayloadBase64"],
+            chunk.changes[2].after_base64.as_ref().unwrap().as_str()
+        );
+        request["id"]["peerID"] = json!(3);
+        assert!(store_result(request.clone())["message"].is_null());
+        request["id"]["namespace"] = json!(i64::MAX);
+        assert_eq!(invoke(request)["ok"], false);
+        store_result(
+            json!({"op":"messaging_native_history_read_end","session":history,"read_id":read}),
+        );
+    }
     let prepare = json!({"op":"messaging_native_outbox_prepare","session":outbox,"history_session":history,"expected_cursor":cursor,"expected_draft_cursor":draft});
     let receipt = store_result(prepare.clone())["receipt"].clone();
     assert_eq!(receipt["candidateCount"], 1);

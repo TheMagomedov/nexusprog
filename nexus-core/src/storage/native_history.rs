@@ -3,6 +3,7 @@
 //! Chunk persistence is not an acknowledgement. Only a complete, verified native
 //! transaction advances the committed cursor and permits source-journal pruning.
 use super::messaging_drafts::private_file;
+use super::native_outbox::encode_base64;
 use crate::messaging::draft::{DraftContext, parse_command_json};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -1024,39 +1025,18 @@ impl NativeHistoryRepository {
                     }
                     let queue = StoredRecord::from_row(row)?;
                     queue.validate()?;
-                    let raw = decoded_key(&queue.key)?;
-                    if raw.len() != 16 || queue.payload.as_deref() != Some("") {
+                    if queue.payload.as_deref() != Some("") {
                         return Err(Error::Conflict);
                     }
-                    let mut index_key = raw[8..16].to_vec();
-                    index_key.extend_from_slice(&raw[..8]);
-                    let index_key = super::native_outbox::encode_base64(&index_key);
-                    let index = read_record(&tx, "t4", &index_key)?
-                        .and_then(|r| r.payload)
-                        .ok_or(Error::Conflict)?;
-                    let index_bytes = decoded_key(&index)?;
-                    if index_bytes.len() < 5 || index_bytes[0] & 1 != 0 {
-                        return Err(Error::Conflict);
-                    }
-                    let timestamp = i32::from_le_bytes(
-                        index_bytes[1..5].try_into().map_err(|_| Error::Conflict)?,
-                    );
-                    let mut history_key = raw[8..16].to_vec();
-                    history_key.extend_from_slice(&raw[..4]);
-                    history_key.extend_from_slice(&timestamp.to_be_bytes());
-                    history_key.extend_from_slice(&raw[4..8]);
-                    let history_key = super::native_outbox::encode_base64(&history_key);
-                    let history = read_record(&tx, "t7", &history_key)?
-                        .and_then(|r| r.payload)
-                        .filter(|p| !p.is_empty())
-                        .ok_or(Error::Conflict)?;
+                    let id = NativeMessageId::from_queue_key(&decoded_key(&queue.key)?)?;
+                    let message = resolve_message(&tx, id)?.ok_or(Error::Conflict)?;
                     let candidate = super::native_outbox::SourceCandidate {
                         queue_key_base64: queue.key,
                         queue_payload_base64: queue.payload.ok_or(Error::Conflict)?,
-                        index_key_base64: index_key,
-                        index_payload_base64: index,
-                        history_key_base64: history_key,
-                        history_payload_base64: history,
+                        index_key_base64: message.index_key_base64,
+                        index_payload_base64: message.index_payload_base64,
+                        history_key_base64: message.history_key_base64,
+                        history_payload_base64: message.history_payload_base64,
                     };
                     bytes = bytes
                         .checked_add(encode(&candidate)?.len())
@@ -1075,6 +1055,27 @@ impl NativeHistoryRepository {
                 draft_cursor: draft,
                 candidates,
             })
+        })();
+        self.finish(result)
+    }
+
+    /// Resolve a message by its stable scoped identity within an open read.
+    /// Both the index and message bytes belong to the same committed transaction.
+    pub fn read_message(&mut self, read_id: u64, id: NativeMessageId) -> Result<Value> {
+        let result = (|| {
+            let (snapshot, index_policy) = self.pinned(read_id, "t4")?;
+            let history_policy = snapshot
+                .tables
+                .iter()
+                .find(|table| table.table == "t7")
+                .ok_or(Error::InvalidInput)?
+                .key_policy;
+            if (index_policy, history_policy) != (ReadKeyPolicy::Blob, ReadKeyPolicy::Blob) {
+                return Err(Error::InvalidInput);
+            }
+            let message = resolve_message(&self.connection, id)?;
+            self.verify_identity()?;
+            Ok(json!({"readID":read_id, "cursor":snapshot.cursor, "id":id, "message":message}))
         })();
         self.finish(result)
     }
@@ -1274,6 +1275,92 @@ impl NativeHistoryRepository {
         })();
         self.finish(result)
     }
+}
+
+/// Composite identity stored in the native history index. The owning account
+/// is already bound to the repository and its read handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeMessageId {
+    #[serde(rename = "peerID")]
+    pub peer_id: i64,
+    pub namespace: i32,
+    pub id: i32,
+}
+
+impl NativeMessageId {
+    fn from_queue_key(bytes: &[u8]) -> Result<Self> {
+        let (namespace, rest) = bytes.split_first_chunk::<4>().ok_or(Error::Conflict)?;
+        let (id, peer) = rest.split_first_chunk::<4>().ok_or(Error::Conflict)?;
+        Ok(Self {
+            namespace: i32::from_be_bytes(*namespace),
+            id: i32::from_be_bytes(*id),
+            peer_id: i64::from_be_bytes(peer.try_into().map_err(|_| Error::Conflict)?),
+        })
+    }
+
+    fn index_key(self) -> String {
+        let mut key = [0; 16];
+        key[..8].copy_from_slice(&self.peer_id.to_be_bytes());
+        key[8..12].copy_from_slice(&self.namespace.to_be_bytes());
+        key[12..].copy_from_slice(&self.id.to_be_bytes());
+        encode_base64(&key)
+    }
+
+    fn history_key(self, timestamp: i32) -> String {
+        let mut key = [0; 20];
+        key[..8].copy_from_slice(&self.peer_id.to_be_bytes());
+        key[8..12].copy_from_slice(&self.namespace.to_be_bytes());
+        key[12..16].copy_from_slice(&timestamp.to_be_bytes());
+        key[16..].copy_from_slice(&self.id.to_be_bytes());
+        encode_base64(&key)
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResolvedMessage {
+    timestamp: i32,
+    incoming: bool,
+    index_key_base64: String,
+    index_payload_base64: String,
+    history_key_base64: String,
+    history_payload_base64: String,
+}
+
+fn resolve_message(
+    connection: &Connection,
+    id: NativeMessageId,
+) -> Result<Option<ResolvedMessage>> {
+    let index_key_base64 = id.index_key();
+    let Some(index_payload_base64) =
+        read_record(connection, "t4", &index_key_base64)?.and_then(|r| r.payload)
+    else {
+        return Ok(None);
+    };
+    // read_record validated the entire base64 string. Decode just the header,
+    // retaining any extension bytes verbatim in the result and outbox receipt.
+    let header = decoded_key(&index_payload_base64[..index_payload_base64.len().min(8)])?;
+    let (&flags, tail) = header.split_first().ok_or(Error::Conflict)?;
+    if flags & 1 != 0 {
+        // Historical non-message index entries have no message to return.
+        // A queue reference to one is rejected by outbox_snapshot.
+        return Ok(None);
+    }
+    let timestamp = i32::from_le_bytes(*tail.first_chunk::<4>().ok_or(Error::Conflict)?);
+    let history_key_base64 = id.history_key(timestamp);
+    let history_payload_base64 = read_record(connection, "t7", &history_key_base64)?
+        .and_then(|r| r.payload)
+        .filter(|v| !v.is_empty())
+        .ok_or(Error::Conflict)?;
+    Ok(Some(ResolvedMessage {
+        timestamp,
+        incoming: flags & 2 != 0,
+        index_key_base64,
+        index_payload_base64,
+        history_key_base64,
+        history_payload_base64,
+    }))
 }
 
 fn validate_read_tables(tables: &[ReadTable], manifest: &[String]) -> Result<()> {

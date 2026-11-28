@@ -46,10 +46,30 @@ the E2EE correction and the native gitlink remain unchanged.
 
 ## Application qualification
 
-In progress. The prior signed P18 app was preserved and verified before building.
-The new full app build, retained-installation upgrade and frozen selected-media
-UI case must each complete before this section can report success. No existing
-account or fixture is reseeded. No message or call is sent by this UI scenario.
+The full simulator build completed on 28 November. All 54 frozen Rust files and
+six native source files matched the reviewed inputs. The 891-file signed bundle
+passed strict verification and has content SHA256
+`f3ac168d36f22edc8d69c807b98cefb50d578dae8b7ac02624601bc6bc20aec1`.
+The P19 application includes the frozen Rust inputs from its build. Later Rust
+history and account-catalog work has separate test evidence.
+
+The existing P18 installation upgraded in place. All shared-container files and
+all app files outside the OS launch-screen cache matched byte for byte. The
+installer relocated the app data container. The retained store had 16 history
+rows, 16 index rows, three editors with ru-RU input, seven local media files and
+five feed files.
+
+The full application UI case failed on its first visit to the selected preview.
+The single exposed button matched the selected photo, its date and its ordinal
+`1 of 1`. The underlying grid was absent from accessibility. The button occupied
+the visible photo frame (312 × 207.7 points). XCTest found it could not be hit.
+The screenshot and the accessibility tree agree on the position. The accessibility
+node and the view handling the photo's tap are separate. Selection continuity
+after Back and the second visit still require a run with a corrected hit target.
+
+The post-test preservation check passed, including the retained media and feed.
+No send or call occurred. The original failed xcresult and its attachments are
+retained in the runtime evidence directory.
 
 Evidence directories: `.local/phase19-media-accessibility-20261109/`,
 `.local/phase19-integration-proposal-20261109/`, and

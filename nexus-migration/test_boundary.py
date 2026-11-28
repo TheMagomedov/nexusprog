@@ -133,6 +133,11 @@ class BoundaryTests(unittest.TestCase):
         client.start()
         self.addCleanup(client.stop)
 
+        package_review = patch.object(boundary, "app_package_approval",
+                                      return_value={"parentCommit": None, "reviewedFiles": {}})
+        package_review.start()
+        self.addCleanup(package_review.stop)
+
         self.phase21 = {"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []}
         self.real_phase21_approval = boundary.phase21_approval
         mock = patch.object(boundary, "phase21_approval", return_value=self.phase21)

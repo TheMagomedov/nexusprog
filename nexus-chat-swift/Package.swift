@@ -81,14 +81,14 @@ let package = Package(
             name: "NexusChatList",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusPersistence", "NexusDesignSystem", "NexusMascot",
+                "NexusPersistence", "NexusDesignSystem",
             ]
         ),
         .target(
             name: "NexusMessaging",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusPersistence", "NexusDesignSystem", "NexusMascot",
+                "NexusPersistence", "NexusDesignSystem",
             ]
         ),
         .binaryTarget(
@@ -120,7 +120,7 @@ let package = Package(
             name: "NexusCalls",
             dependencies: [
                 "NexusCore", "NexusDomain", "NexusNetworking",
-                "NexusSecurity", "NexusDesignSystem", "NexusMascot",
+                "NexusSecurity", "NexusDesignSystem",
                 .target(
                     name: "WebRTC",
                     condition: .when(platforms: [.iOS])
@@ -131,7 +131,6 @@ let package = Package(
             name: "NexusCommunities",
             dependencies: [
                 "NexusCore", "NexusNetworking", "NexusDesignSystem",
-                "NexusMascot",
             ]
         ),
         .target(

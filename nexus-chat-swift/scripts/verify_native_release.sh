@@ -678,7 +678,7 @@ run_swift_checks() {
     COMPILER_INDEX_STORE_ENABLE=NO \
     build
 
-  log "Release artifact Flutter-runtime exclusion"
+  log "Release application bundle"
 
   local release_app="$xcode_derived_data/Build/Products/Release-iphonesimulator/Nexus.app"
   [[ -d "$release_app" ]] || fail \
@@ -721,18 +721,19 @@ run_swift_checks() {
       "Invalid Release localization catalog: $localization_language"
   done
 
-  local forbidden_flutter_artifact
-  forbidden_flutter_artifact="$(
+  local excluded_resource
+  excluded_resource="$(
     find "$release_app" \
       \( \
         -name Flutter.framework -o \
         -name App.framework -o \
-        -name flutter_assets \
+        -name flutter_assets -o \
+        -iname '*NexusMascot*.bundle' \
       \) \
       -print -quit
   )"
-  [[ -z "$forbidden_flutter_artifact" ]] || fail \
-    "Release artifact embeds frozen Flutter content at $forbidden_flutter_artifact"
+  [[ -z "$excluded_resource" ]] || fail \
+    "Release application embeds an excluded resource at $excluded_resource"
 
   require_command otool
   local app_executable_name

@@ -1135,6 +1135,18 @@ def networking_query_approval() -> dict:
             "parentTree": "4d96d80e288bd021e41cb928f803639d298487cf", "reviewedFiles": records}
 
 
+def app_package_approval() -> dict:
+    # Keep the packaging transition independent from the HTTP client generation.
+    before = {"mode": "100644", "sha256": "e6caf2ddcc8772da7551ecbdce645632952d8830b0dd2afee4115be0c399def8"}
+    after = {"mode": "100644", "sha256": "ed83f2f1ea3d2bcff86183b65b7f468ad80456c0b3a71ad3c300db7f04c92c03"}
+    gate_before = {"mode": "100755", "sha256": "f5bbba434916c568ade74c5cdca02dd61f0705a6842f62c351ea4ca79f2bccf1"}
+    gate_after = {"mode": "100755", "sha256": "b308b7ac408f0dfb6ad4643278aa613054603a46da625a013d2a30f62644a7ae"}
+    return {"parentCommit": "87414b39045e52e451bde3d44c8e4927adbbd01f",
+            "parentTree": "71c802a75e63206c6f4ab475da14359e1c51b2d3",
+            "reviewedFiles": {"nexus-chat-swift/Package.swift": {"origin": before, "approved": [before, after]},
+                              "nexus-chat-swift/scripts/verify_native_release.sh": {"origin": gate_before, "approved": [gate_before, gate_after]}}}
+
+
 def phase21_approval() -> dict:
     path = Path(__file__).resolve().with_name("phase21-approval.json")
     require(not path.is_symlink() and sha256(path) == PHASE21_SHA256, "P21 approval changed")
@@ -1147,7 +1159,7 @@ def phase21_approval() -> dict:
 
 
 def latest_native_reviewed_files():
-    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"]
+    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
 
 
 def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
@@ -1517,7 +1529,7 @@ def compare_snapshot(expected: dict, actual: dict, label: str, reviewed: set[str
 
 # The independent app entry follows a separate lineage from the retained native
 # patches. Verify its complete file generation before comparing older snapshots.
-APP_ENTRY_PARENT = "b3bd22fc3b79da9afb3d1f8f66840b8f43c59bd4"
+APP_ENTRY_PARENT = "b068941a4df7a25693d26b2d7a2b2664bb8175be"
 APP_ENTRY_SOURCES = {
     "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj": "338d5484bb575760f615708bc0db9ce702e2d51979ebd8f3df06dc3e9ef50749",
     "nexus-chat-swift/NexusApp/Info.plist": "14268c534d34a81ad130917ed9dc2972528d4ee6acd1ff796a44282ae0e8028c",
@@ -1610,12 +1622,15 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_phase17_protection(root, committed, index, dirty, new)
     check_phase18_protection(root, committed, index, dirty, new)
     client_review = networking_query_approval()
-    later = phase21_approval()["reviewedFiles"] | client_review["reviewedFiles"]
+    package_review = app_package_approval()
+    app_changes = client_review["reviewedFiles"] | package_review["reviewedFiles"]
+    later = phase21_approval()["reviewedFiles"] | app_changes
     check_native_transition(root, committed, index, dirty, new, phase19_approval(), "P19",
                             phase20_approval()["reviewedFiles"] | later)
     check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", later)
-    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", client_review["reviewedFiles"])
+    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", app_changes)
     check_native_transition(root, committed, index, dirty, new, client_review, "Networking query", latest_native_reviewed_files())
+    check_native_transition(root, committed, index, dirty, new, package_review, "App package", latest_native_reviewed_files())
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
     for path, (mode, object_id) in expected.items():

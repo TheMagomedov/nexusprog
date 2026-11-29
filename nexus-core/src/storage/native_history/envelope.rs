@@ -1,5 +1,7 @@
 //! Read-side projection of the persisted iOS history record. Variable-size object
 //! lists stay in the original record; no object deserialization is needed for a preview.
+mod outgoing;
+
 use super::{Error, NativeMediaId, NativeMessageId, NativeMessageObjectSection, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -385,6 +387,8 @@ pub(super) struct MessageLayout {
     thread_id: Option<i64>,
     forward: Option<ForwardLayout>,
     attributes: ByteWindow,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outgoing_attribute: Option<outgoing::OutgoingAttribute>,
     embedded_media: ByteWindow,
     referenced_media: Vec<NativeMediaId>,
     custom_tags: Vec<ByteWindow>,
@@ -430,6 +434,7 @@ pub(super) fn message_layout(bytes: &[u8]) -> Option<MessageLayout> {
         thread_id: body.thread_id,
         forward,
         attributes: ByteWindow::of(bytes, sections.attributes.framed)?,
+        outgoing_attribute: outgoing::first(&sections.attributes),
         embedded_media: ByteWindow::of(bytes, sections.embedded.framed)?,
         referenced_media,
         custom_tags,

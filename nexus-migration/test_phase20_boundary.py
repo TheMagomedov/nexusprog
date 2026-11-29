@@ -42,7 +42,8 @@ class Phase20BoundaryTests(unittest.TestCase):
                 source = previous_native if group == "nativeReviewedFiles" else previous[group]
                 self.assertEqual(change["origin"], source[name]["approved"][-1], name)
         for name, change in current["reviewedFiles"].items():
-            self.assertEqual(boundary.working_state(ROOT / name), change["approved"][-1], name)
+            self.assertEqual(boundary.blob_state(ROOT, boundary.tree(ROOT, boundary.PHASE22_PARENT)[name]),
+                             change["approved"][-1], name)
 
     def test_stale_unrelated_or_privileged_states_are_refused(self):
         phase = boundary.phase20_approval()

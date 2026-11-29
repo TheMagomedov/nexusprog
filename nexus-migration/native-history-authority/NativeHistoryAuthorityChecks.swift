@@ -194,10 +194,19 @@ private enum NativeHistoryAuthorityChecks {
         let t4 = ValueBoxTable(id: 4, keyType: .binary, compactValuesOnCreation: true)
         let t7 = ValueBoxTable(id: 7, keyType: .binary, compactValuesOnCreation: false)
         do {
+            let outgoing = try JSONDecoder().decode(NexusOutgoingMessageInfo.self, from: Data(#"{"index":1,"uniqueId":-9223372036854775808,"flags":-2147483648,"acknowledged":true,"correlationId":9223372036854775807,"collections":[{"namespace":-1,"id":-9223372036854775808}]}"#.utf8))
+            try expect(outgoing.uniqueId == Int64.min && outgoing.correlationId == Int64.max && outgoing.flags == Int32.min
+                && outgoing.acknowledged && outgoing.collections.first?.id == Int64.min, "outgoing signed fields survive JSON")
+            let root = Data([1, 95, 5, 0xdc, 0x89, 0xeb, 0xc0, 0, 0, 0, 0])
+            func matches(_ bytes: Data, index: Int32 = 1) -> Bool { bytes.withUnsafeBytes { outgoing.matches(at: index, object: $0) } }
+            var other = root
+            other[3] ^= 1
+            try expect(matches(root) && !matches(root, index: 0) && !matches(other)
+                && !matches(root.dropLast()) && !matches(root + Data([0])), "only the matching outgoing object slot and frame qualify")
             let bytes = Data([1, 2, 0, 0, 0, 0, 0, 0, 0, 0]), key = Data(repeating: 2, count: 20)
             let layout = NexusHistoryMessageLayout(stableId: 8, stableVersion: 3, flags: 0, tags: 0, globalTags: 0, localTags: 0,
                 authorId: nil, globalId: 37, groupingKey: nil, threadId: nil, groupStableId: nil, textOffset: 0, textLength: 2,
-                forward: nil, attributes: .init(offset: 2, length: 4), embeddedMedia: .init(offset: 6, length: 4),
+                forward: nil, outgoingAttribute: nil, attributes: .init(offset: 2, length: 4), embeddedMedia: .init(offset: 6, length: 4),
                 referencedMedia: [], customTags: [])
             let cache = try NexusHistoryAuthorityCache(rows: [4: [:], 7: [key: bytes], 11: [:]], messageLayouts: [key: layout])
             let box = NexusHistoryAuthorityValueBox(base: SqliteValueBox())

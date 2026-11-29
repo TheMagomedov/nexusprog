@@ -12,6 +12,7 @@ import check_native_phase20 as history
 def verify(root: Path, *, working_tree: bool = False) -> dict:
     return history.verify(root, working_tree=working_tree, later_phases=(
         (boundary.phase21_approval, partial(history.compare, phase=21)),
+        (boundary.phase22_approval, partial(history.compare, phase=22)),
     ))
 
 

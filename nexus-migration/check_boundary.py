@@ -347,6 +347,18 @@ PHASE21_NATIVE_FILES = {
 }
 PHASE21_AUTHORITY = "committed-history-envelope-with-native-object-materialization"
 
+PHASE22_PARENT = "b068941a4df7a25693d26b2d7a2b2664bb8175be"
+PHASE22_PARENT_TREE = "9179ba97e0c0bcec05f6ea874e6260c5db99b7eb"
+PHASE22_SHA256 = "dd05c13695493cdec38f963b9a58d2065565255cc0a8d716367adfc86858d3da"
+PHASE22_NATIVE_FILES = {
+    "submodules/Postbox/Sources/IntermediateMessage.swift",
+    "submodules/Postbox/Sources/MessageHistoryTable.swift",
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift",
+    "submodules/Postbox/Sources/SeedConfiguration.swift",
+    "submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift",
+}
+PHASE22_AUTHORITY = "committed-outgoing-message-attribute-with-native-fallback"
+
 
 
 def git(root: Path, *arguments: str) -> bytes:
@@ -1158,8 +1170,23 @@ def phase21_approval() -> dict:
     return approval
 
 
+def validate_phase22_approval(approval: dict) -> None:
+    validate_native_transition(approval, phase="P22", checkpoint=(PHASE22_PARENT, PHASE22_PARENT_TREE),
+                               previous_sha=PHASE21_SHA256, native_files=PHASE22_NATIVE_FILES,
+                               baseline_patch="125166b6d0bac4838d5a44e9f7fc87e5e18b1861e8c75e590b7e53488c42d606",
+                               authority=PHASE22_AUTHORITY)
+
+
+def phase22_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase22-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE22_SHA256, "P22 approval changed")
+    approval = json.loads(path.read_text())
+    validate_phase22_approval(approval)
+    return approval
+
+
 def latest_native_reviewed_files():
-    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
+    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
 
 
 def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
@@ -1624,11 +1651,13 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     client_review = networking_query_approval()
     package_review = app_package_approval()
     app_changes = client_review["reviewedFiles"] | package_review["reviewedFiles"]
-    later = phase21_approval()["reviewedFiles"] | app_changes
+    latest = phase22_approval()["reviewedFiles"] | app_changes
+    later = phase21_approval()["reviewedFiles"] | latest
     check_native_transition(root, committed, index, dirty, new, phase19_approval(), "P19",
                             phase20_approval()["reviewedFiles"] | later)
     check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", later)
-    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", app_changes)
+    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", latest)
+    check_native_transition(root, committed, index, dirty, new, phase22_approval(), "P22", app_changes)
     check_native_transition(root, committed, index, dirty, new, client_review, "Networking query", latest_native_reviewed_files())
     check_native_transition(root, committed, index, dirty, new, package_review, "App package", latest_native_reviewed_files())
     # A removed, initialized submodule must not be treated like an intentionally
@@ -2021,8 +2050,8 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P21 " + phase21_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase21_approval()["parentCommit"],
+                      "activePhase": "P22 " + phase22_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase22_approval()["parentCommit"],
                       "securityUpdate": {"advisory": security_20261109_approval()["advisory"],
                                          "dependency": "vodozemac 0.10.0 -> 0.11.2",
                                          "protectedCheckpoint": SECURITY_20261109_PARENT,

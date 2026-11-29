@@ -582221,6 +582221,73 @@ index 072d6e03..473986b6 100644
      
      entries.append(.methodsHeader("PAYMENT METHOD"))
      entries.append(.addMethod("Add Payment Method"))
+diff --git a/submodules/Postbox/Sources/IntermediateMessage.swift b/submodules/Postbox/Sources/IntermediateMessage.swift
+index f68f9012..08cc6fd4 100644
+--- a/submodules/Postbox/Sources/IntermediateMessage.swift
++++ b/submodules/Postbox/Sources/IntermediateMessage.swift
+@@ -30,6 +30,16 @@ struct IntermediateMessageForwardInfo {
+     }
+ }
+ 
++struct NexusProjectedOutgoingAttribute {
++    let info: NexusOutgoingMessageInfo
++    let make: (NexusOutgoingMessageInfo) -> MessageAttribute
++
++    func render(at index: Int32, object: UnsafeRawBufferPointer) -> MessageAttribute? {
++        guard info.matches(at: index, object: object) else { return nil }
++        return make(info)
++    }
++}
++
+ class IntermediateMessage {
+     let stableId: UInt32
+     let stableVersion: UInt32
+@@ -47,6 +57,7 @@ class IntermediateMessage {
+     let forwardInfo: IntermediateMessageForwardInfo?
+     let authorId: PeerId?
+     let text: String
++    let projectedOutgoing: NexusProjectedOutgoingAttribute?
+     let attributesData: ReadBuffer
+     let embeddedMediaData: ReadBuffer
+     let referencedMedia: [MediaId]
+@@ -55,7 +66,7 @@ class IntermediateMessage {
+         return MessageIndex(id: self.id, timestamp: self.timestamp)
+     }
+     
+-    init(stableId: UInt32, stableVersion: UInt32, id: MessageId, globallyUniqueId: Int64?, groupingKey: Int64?, groupInfo: MessageGroupInfo?, threadId: Int64?, timestamp: Int32, flags: MessageFlags, tags: MessageTags, globalTags: GlobalMessageTags, localTags: LocalMessageTags, customTags: [MemoryBuffer], forwardInfo: IntermediateMessageForwardInfo?, authorId: PeerId?, text: String, attributesData: ReadBuffer, embeddedMediaData: ReadBuffer, referencedMedia: [MediaId]) {
++    init(stableId: UInt32, stableVersion: UInt32, id: MessageId, globallyUniqueId: Int64?, groupingKey: Int64?, groupInfo: MessageGroupInfo?, threadId: Int64?, timestamp: Int32, flags: MessageFlags, tags: MessageTags, globalTags: GlobalMessageTags, localTags: LocalMessageTags, customTags: [MemoryBuffer], forwardInfo: IntermediateMessageForwardInfo?, authorId: PeerId?, text: String, attributesData: ReadBuffer, projectedOutgoing: NexusProjectedOutgoingAttribute? = nil, embeddedMediaData: ReadBuffer, referencedMedia: [MediaId]) {
+         self.stableId = stableId
+         self.stableVersion = stableVersion
+         self.id = id
+@@ -73,23 +84,24 @@ class IntermediateMessage {
+         self.authorId = authorId
+         self.text = text
+         self.attributesData = attributesData
++        self.projectedOutgoing = projectedOutgoing
+         self.embeddedMediaData = embeddedMediaData
+         self.referencedMedia = referencedMedia
+     }
+     
+     func withUpdatedTimestamp(_ timestamp: Int32) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
+     }
+     
+     func withUpdatedGroupingKey(_ groupingKey: Int64?) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
+     }
+     
+     func withUpdatedGroupInfo(_ groupInfo: MessageGroupInfo?) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
+     }
+     
+     func withUpdatedEmbeddedMedia(_ embeddedMedia: ReadBuffer) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: embeddedMedia, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: embeddedMedia, referencedMedia: self.referencedMedia)
+     }
+ }
 diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
 index d8c7d510..8a5773a5 100644
 --- a/submodules/Postbox/Sources/MediaBox.swift
@@ -582314,10 +582381,59 @@ index aafeb87f..7e185e1f 100644
 +    func nexusWithLocalSourcePaths(_ paths: [String]) -> MediaResource? { nil }
 +}
 diff --git a/submodules/Postbox/Sources/MessageHistoryTable.swift b/submodules/Postbox/Sources/MessageHistoryTable.swift
-index 35722793..80bceda8 100644
+index 35722793..d7580721 100644
 --- a/submodules/Postbox/Sources/MessageHistoryTable.swift
 +++ b/submodules/Postbox/Sources/MessageHistoryTable.swift
-@@ -2411,9 +2411,44 @@ final class MessageHistoryTable: Table {
+@@ -1592,21 +1592,7 @@ final class MessageHistoryTable: Table {
+                 }
+             }
+             
+-            var previousAttributes: [MessageAttribute] = []
+-            let attributesData = previousMessage.attributesData.sharedBufferNoCopy()
+-            if attributesData.length > 4 {
+-                var attributeCount: Int32 = 0
+-                attributesData.read(&attributeCount, offset: 0, length: 4)
+-                for _ in 0 ..< attributeCount {
+-                    var attributeLength: Int32 = 0
+-                    attributesData.read(&attributeLength, offset: 0, length: 4)
+-                    if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+-                        previousAttributes.append(attribute)
+-                    }
+-                    attributesData.skip(Int(attributeLength))
+-                }
+-            }
+-            
++            let previousAttributes = MessageHistoryTable.renderMessageAttributes(previousMessage)
+             var updatedAttributes = message.attributes
+             self.seedConfiguration.mergeMessageAttributes(previousAttributes, &updatedAttributes)
+             
+@@ -2077,23 +2063,9 @@ final class MessageHistoryTable: Table {
+                 storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.authorId, sourceId: forwardInfo.sourceId, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+             }
+             
+-            var parsedAttributes: [MessageAttribute] = []
++            let parsedAttributes = MessageHistoryTable.renderMessageAttributes(previousMessage)
+             var parsedMedia: [Media] = []
+-            
+-            let attributesData = previousMessage.attributesData.sharedBufferNoCopy()
+-            if attributesData.length > 4 {
+-                var attributeCount: Int32 = 0
+-                attributesData.read(&attributeCount, offset: 0, length: 4)
+-                for _ in 0 ..< attributeCount {
+-                    var attributeLength: Int32 = 0
+-                    attributesData.read(&attributeLength, offset: 0, length: 4)
+-                    if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+-                        parsedAttributes.append(attribute)
+-                    }
+-                    attributesData.skip(Int(attributeLength))
+-                }
+-            }
+-            
++
+             let embeddedMediaData = previousMessage.embeddedMediaData.sharedBufferNoCopy()
+             if embeddedMediaData.length > 4 {
+                 var embeddedMediaCount: Int32 = 0
+@@ -2411,9 +2383,47 @@ final class MessageHistoryTable: Table {
          return nil
      }
      
@@ -582340,12 +582456,15 @@ index 35722793..80bceda8 100644
 +                sourceMessageId: sourceMessage, date: f.date, authorSignature: signature, psaType: psaType,
 +                flags: MessageForwardInfo.Flags(rawValue: f.flags))
 +        }
++        let outgoing = layout.outgoingAttribute.flatMap { info in
++            self.seedConfiguration.makeOutgoingMessageAttribute.map { NexusProjectedOutgoingAttribute(info: info, make: $0) }
++        }
 +        return IntermediateMessage(stableId: layout.stableId, stableVersion: layout.stableVersion, id: index.id,
 +            globallyUniqueId: layout.globalId, groupingKey: layout.groupingKey, groupInfo: layout.groupStableId.map { MessageGroupInfo(stableId: $0) },
 +            threadId: layout.threadId, timestamp: index.timestamp, flags: MessageFlags(rawValue: layout.flags), tags: MessageTags(rawValue: layout.tags),
 +            globalTags: GlobalMessageTags(rawValue: layout.globalTags), localTags: LocalMessageTags(rawValue: layout.localTags),
 +            customTags: layout.customTags.map { MemoryBuffer(data: data($0)) }, forwardInfo: forwardInfo, authorId: layout.authorId.map { PeerId($0) },
-+            text: messageText, attributesData: ReadBuffer(data: data(layout.attributes)), embeddedMediaData: ReadBuffer(data: data(layout.embeddedMedia)),
++            text: messageText, attributesData: ReadBuffer(data: data(layout.attributes)), projectedOutgoing: outgoing, embeddedMediaData: ReadBuffer(data: data(layout.embeddedMedia)),
 +            referencedMedia: layout.referencedMedia.map { MediaId(namespace: $0.namespace, id: $0.id) })
 +    }
 +
@@ -582363,6 +582482,49 @@ index 35722793..80bceda8 100644
          var type: Int8 = 0
          value.read(&type, offset: 0, length: 1)
          if type == 0 {
+@@ -2606,10 +2616,14 @@ final class MessageHistoryTable: Table {
+         if attributesData.length > 4 {
+             var attributeCount: Int32 = 0
+             attributesData.read(&attributeCount, offset: 0, length: 4)
+-            for _ in 0 ..< attributeCount {
++            for index in 0 ..< attributeCount {
+                 var attributeLength: Int32 = 0
+                 attributesData.read(&attributeLength, offset: 0, length: 4)
+-                if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
++                let memory = attributesData.memory + attributesData.offset
++                if let attribute = message.projectedOutgoing?.render(at: index,
++                    object: UnsafeRawBufferPointer(start: memory, count: Int(attributeLength))) {
++                    parsedAttributes.append(attribute)
++                } else if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: memory, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+                     parsedAttributes.append(attribute)
+                 }
+                 attributesData.skip(Int(attributeLength))
+@@ -2648,23 +2662,9 @@ final class MessageHistoryTable: Table {
+     }
+     
+     func renderMessage(_ message: IntermediateMessage, peerTable: PeerTable, threadIndexTable: MessageHistoryThreadIndexTable, storyTable: StoryTable, addAssociatedMessages: Bool = true) -> Message {
+-        var parsedAttributes: [MessageAttribute] = []
++        let parsedAttributes = MessageHistoryTable.renderMessageAttributes(message)
+         var parsedMedia: [Media] = []
+-        
+-        let attributesData = message.attributesData.sharedBufferNoCopy()
+-        if attributesData.length > 4 {
+-            var attributeCount: Int32 = 0
+-            attributesData.read(&attributeCount, offset: 0, length: 4)
+-            for _ in 0 ..< attributeCount {
+-                var attributeLength: Int32 = 0
+-                attributesData.read(&attributeLength, offset: 0, length: 4)
+-                if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+-                    parsedAttributes.append(attribute)
+-                }
+-                attributesData.skip(Int(attributeLength))
+-            }
+-        }
+-        
++
+         let embeddedMediaData = message.embeddedMediaData.sharedBufferNoCopy()
+         if embeddedMediaData.length > 4 {
+             var embeddedMediaCount: Int32 = 0
 diff --git a/submodules/Postbox/Sources/NexusDraftAuthority.swift b/submodules/Postbox/Sources/NexusDraftAuthority.swift
 new file mode 100644
 index 00000000..041d79dc
@@ -583041,10 +583203,10 @@ index 00000000..f9ec035d
 +}
 diff --git a/submodules/Postbox/Sources/NexusHistoryAuthority.swift b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
 new file mode 100644
-index 00000000..dcbfc2b6
+index 00000000..b346ccfb
 --- /dev/null
 +++ b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
-@@ -0,0 +1,993 @@
+@@ -0,0 +1,1017 @@
 +import Foundation
 +
 +/// The native journal remains write ingress. These methods run only before a
@@ -583169,6 +583331,29 @@ index 00000000..dcbfc2b6
 +    }
 +}
 +
++/// Decoded delivery metadata for a known outgoing attribute. Unsupported objects
++/// keep their native representation and are decoded at their original position.
++public struct NexusOutgoingMessageInfo: Decodable {
++    public struct Collection: Decodable {
++        public let namespace: Int32
++        public let id: Int64
++    }
++    let index: Int32
++    public let uniqueId: Int64
++    public let flags: Int32
++    public let acknowledged: Bool
++    public let correlationId: Int64?
++    public let collections: [Collection]
++
++    func matches(at index: Int32, object: UnsafeRawBufferPointer) -> Bool {
++        guard index == self.index, collections.count <= 32, object.count >= 11,
++              object[0] == 1, object[1] == 95, object[2] == 5 else { return false }
++        let type = UInt32(littleEndian: object.loadUnaligned(fromByteOffset: 3, as: UInt32.self))
++        let length = Int(Int32(littleEndian: object.loadUnaligned(fromByteOffset: 7, as: Int32.self)))
++        return type == 0xc0eb89dc && length == object.count - 11
++    }
++}
++
 +/// The layout and its byte windows belong to a single immutable t7 record.
 +struct NexusHistoryMessageLayout: Decodable {
 +    struct Window: Decodable {
@@ -583211,6 +583396,7 @@ index 00000000..dcbfc2b6
 +    let groupStableId: UInt32?
 +    let textOffset, textLength: Int
 +    let forward: Forward?
++    let outgoingAttribute: NexusOutgoingMessageInfo?
 +    let attributes, embeddedMedia: Window
 +    let referencedMedia: [MediaReference]
 +    let customTags: [Window]
@@ -585865,6 +586051,34 @@ index 8cb9d078..a152453d 100644
      func refreshDueToExternalTransaction(postbox: PostboxImpl) -> Bool {
          return false
      }
+diff --git a/submodules/Postbox/Sources/SeedConfiguration.swift b/submodules/Postbox/Sources/SeedConfiguration.swift
+index 076d23db..c332888e 100644
+--- a/submodules/Postbox/Sources/SeedConfiguration.swift
++++ b/submodules/Postbox/Sources/SeedConfiguration.swift
+@@ -73,6 +73,7 @@ public final class SeedConfiguration {
+     public let chatMessagesNamespaces: Set<MessageId.Namespace>
+     public let getGlobalNotificationSettings: (Transaction) -> PostboxGlobalNotificationSettings?
+     public let defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings
++    let makeOutgoingMessageAttribute: ((NexusOutgoingMessageInfo) -> MessageAttribute)?
+     public let mergeMessageAttributes: ([MessageAttribute], inout [MessageAttribute]) -> Void
+     public let decodeMessageThreadInfo: (CodableEntry) -> Message.AssociatedThreadInfo?
+     public let decodeAutoremoveTimeout: (CachedPeerData) -> Int32?
+@@ -104,6 +105,7 @@ public final class SeedConfiguration {
+         chatMessagesNamespaces: Set<MessageId.Namespace>,
+         getGlobalNotificationSettings: @escaping (Transaction) -> PostboxGlobalNotificationSettings?,
+         defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings,
++        makeOutgoingMessageAttribute: ((NexusOutgoingMessageInfo) -> MessageAttribute)? = nil,
+         mergeMessageAttributes: @escaping ([MessageAttribute], inout [MessageAttribute]) -> Void,
+         decodeMessageThreadInfo: @escaping (CodableEntry) -> Message.AssociatedThreadInfo?,
+         decodeAutoremoveTimeout: @escaping (CachedPeerData) -> Int32?,
+@@ -130,6 +132,7 @@ public final class SeedConfiguration {
+         self.chatMessagesNamespaces = chatMessagesNamespaces
+         self.getGlobalNotificationSettings = getGlobalNotificationSettings
+         self.defaultGlobalNotificationSettings = defaultGlobalNotificationSettings
++        self.makeOutgoingMessageAttribute = makeOutgoingMessageAttribute
+         self.mergeMessageAttributes = mergeMessageAttributes
+         self.decodeMessageThreadInfo = decodeMessageThreadInfo
+         self.decodeAutoremoveTimeout = decodeAutoremoveTimeout
 diff --git a/submodules/Postbox/Sources/SqliteValueBox.swift b/submodules/Postbox/Sources/SqliteValueBox.swift
 index a89f8f21..aee5ebdc 100644
 --- a/submodules/Postbox/Sources/SqliteValueBox.swift
@@ -589303,6 +589517,23 @@ index f0b84c42..36362469 100644
      public let localFilePath: String
      public let randomId: Int64
      public let isUniquelyReferencedTemporaryFile: Bool
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+index 5610fbbd..17cfe770 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+@@ -113,6 +113,12 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
+         defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings(defaultIncludePeer: { peer in
+             return GlobalNotificationSettings.defaultSettings.defaultIncludePeer(peer: peer)
+         }),
++        makeOutgoingMessageAttribute: { info in
++            return OutgoingMessageInfoAttribute(uniqueId: info.uniqueId, flags: OutgoingMessageInfoFlags(rawValue: info.flags),
++                acknowledged: info.acknowledged, correlationId: info.correlationId,
++                bubbleUpEmojiOrStickersets: info.collections.map { ItemCollectionId(namespace: $0.namespace, id: $0.id) },
++                partialReference: nil)
++        },
+         mergeMessageAttributes: { previous, updated in
+             if previous.isEmpty {
+                 return
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
 index cb645478..673b6059 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift

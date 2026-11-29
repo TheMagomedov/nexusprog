@@ -43,6 +43,8 @@ on:
       - "nexus-migration/phase19-approval.json"
       - "nexus-migration/phase20-approval.json"
       - "nexus-migration/phase21-approval.json"
+      - "nexus-migration/phase22-approval.json"
+      - "nexus-migration/test_phase22_boundary.py"
       - "nexus-migration/native_journal_sources.py"
       - "nexus-migration/test_native_journal_sources.py"
       - "nexus-migration/verify_live_history_snapshot.py"
@@ -70,7 +72,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # Exact historical P6-P20 and current P21 comparisons need preserved parents.
+          # Exact historical P6-P21 and current P22 comparisons need preserved parents.
           fetch-depth: 0
           # Nested dependencies are not needed: the validator rejects patches
           # inside them and verifies their gitlinks remain exactly upstream.
@@ -79,11 +81,12 @@ jobs:
       - name: Verify clean patch replay and shared-source snapshot
         run: python3 telegram-integration/scripts/verify_source_snapshot.py
 
-      - name: Verify historical phases and plain-message history and selected-media preview hit testing
+      - name: Verify historical phases and outgoing history attribute parity boundaries
         run: python3 nexus-migration/check_current_native.py
 
       - name: Verify exact source extraction and read-only history parity rejection cases
         run: |
+          python3 -m unittest discover -s nexus-migration -p test_phase22_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_native_journal_sources.py
           python3 -m unittest discover -s nexus-migration -p test_live_history_snapshot.py
 

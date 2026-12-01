@@ -1665,22 +1665,30 @@ def project_paths(snapshot: dict, parent: dict, names) -> None:
             snapshot.pop(name, None)
 
 
-def verify_app_entry(root: Path, committed: dict, index: dict) -> None:
-    parent = tree(root, APP_ENTRY_PARENT)
+CHAT_LIST_SOURCES = {
+    "nexus-chat-swift/Sources/NexusChatList/ChatListRepository.swift": "29ce7b1343221cfc9790a26d00a1faae4005d781dcb2238c2d92151e2ce025a3",
+    "nexus-chat-swift/Tests/NexusChatListTests/ChatCachePrivacyTests.swift": "56d9f18bc2c0d4d461bb64a9f81be8f70e698ba2e36a73585a50b6c2c8a95313",
+}
+
+
+def verify_source_generation(root: Path, committed: dict, index: dict, parent: dict, sources: dict, label: str) -> None:
     generations = {"committed": set(), "staged": set(), "working-tree": set()}
-    for name, digest in APP_ENTRY_SOURCES.items():
+    for name, digest in sources.items():
         origin = blob_state(root, parent.get(name))
         expected = {"mode": "100644", "sha256": digest}
-        for label, current in (("committed", blob_state(root, committed.get(name))),
-                               ("staged", blob_state(root, index.get(name))),
-                               ("working-tree", working_state(root / name))):
-            require(current in (origin, expected), "Unreviewed independent app " + label + " source: " + name)
-            generations[label].add(current == expected)
-    require(all(len(values) == 1 for values in generations.values()), "Mixed independent app entry generation")
-    # Earlier native migration checkpoints compare their original app shell. All
-    # real values above have already been verified, including missing/new files.
+        for view, current in (("committed", blob_state(root, committed.get(name))),
+                              ("staged", blob_state(root, index.get(name))),
+                              ("working-tree", working_state(root / name))):
+            require(current in (origin, expected), f"Unreviewed {label} {view} source: {name}")
+            generations[view].add(current == expected)
+    for view, values in generations.items():
+        require(len(values) == 1, f"Mixed {label} generation in {view}")
     for snapshot in (committed, index):
-        project_paths(snapshot, parent, APP_ENTRY_SOURCES)
+        project_paths(snapshot, parent, sources)
+
+
+def verify_app_entry(root: Path, committed: dict, index: dict) -> None:
+    verify_source_generation(root, committed, index, tree(root, APP_ENTRY_PARENT), APP_ENTRY_SOURCES, "independent app entry")
 
 
 def check_tree_boundary(root: Path, checkpoint: str) -> dict:
@@ -1704,6 +1712,8 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     if checkpoint == CHECKPOINT:
         if independent_app:
             verify_app_entry(root, committed, index)
+        verify_source_generation(root, committed, index, expected, CHAT_LIST_SOURCES, "authenticated chat list")
+        verified_app_paths.update(CHAT_LIST_SOURCES)
         parent = rest_text_parent(root)
         rest_working = rest_text_projection(root, parent, "working-tree")
         rest_generations["working-tree"] = bool(rest_working)

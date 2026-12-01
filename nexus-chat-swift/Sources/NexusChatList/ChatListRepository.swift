@@ -175,7 +175,8 @@ public actor HTTPChatListRemoteSource: ChatListRemoteSource {
             APIRequest(
                 method: .get,
                 path: "/chats/",
-                expectedAccountID: accountID
+                expectedAccountID: accountID,
+                requiresCurrentCredentialOnResponse: true
             )
         )
         try response.requireSuccess()
@@ -295,6 +296,7 @@ public struct ChatListWireDecoder: Sendable {
 
         var chats: [ChatSummary] = []
         chats.reserveCapacity(rawItems.count)
+        var serverIDs = Set<UUID>()
         for item in rawItems {
             guard let object = item as? [String: Any],
                   let decoded = chat(from: object, accountID: accountID)
@@ -303,6 +305,15 @@ public struct ChatListWireDecoder: Sendable {
                 // dropping one malformed row could therefore delete that chat
                 // from the durable cache during atomic replacement.
                 throw NexusError.decoding
+            }
+            // The independent client uses the server UUID itself as ChatID.
+            // Two spellings in an authoritative list cannot identify separate chats.
+            if let uuid = UUID(uuidString: decoded.chatID.rawValue) {
+                guard let raw = object["id"] as? String,
+                      raw == decoded.chatID.rawValue,
+                      serverIDs.insert(uuid).inserted else {
+                    throw NexusError.decoding
+                }
             }
             chats.append(decoded)
         }

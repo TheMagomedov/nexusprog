@@ -106,6 +106,52 @@ struct ChatCachePrivacyTests {
         }
     }
 
+    @Test("Live chat UUIDs survive replay and reopen only in the receiving account cache")
+    func serverUUIDIsScopedToTheReceivingCache() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appending(path: "installed.sqlite").path
+        let db = try NexusDatabase(path: path)
+        let a = AccountID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+        let b = AccountID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+        let id = ChatID("e799fc27-ca90-4314-a6be-95805d69aa20")
+        try await db.upsert([cachedChat(accountID: b, id: "17")])
+        let source = HTTPChatListRemoteSource(client: GuardedListClient(owner: a, body: Data(
+            #"[{"id":"e799fc27-ca90-4314-a6be-95805d69aa20","title":"17","type":"personal"}]"#.utf8
+        )))
+        let repository = OfflineFirstChatListRepository(cache: db, remote: source)
+        for _ in 0..<2 {
+            let rows = try await repository.refreshChats(accountID: a, scope: .inbox, limit: 50)
+            #expect(rows.map(\.chatID) == [id])
+        }
+        let reopened = try NexusDatabase(path: path)
+        #expect(try await reopened.chats(accountID: a, archived: false, limit: 50).map(\.chatID) == [id])
+        #expect(try await reopened.chat(accountID: a, chatID: ChatID("17")) == nil)
+        #expect(try await reopened.chat(accountID: b, chatID: id) == nil)
+        #expect(try await reopened.chat(accountID: b, chatID: ChatID("17")) != nil)
+        let otherInstall = try NexusDatabase(path: directory.appending(path: "other.sqlite").path)
+        #expect(try await otherInstall.chat(accountID: a, chatID: id) == nil)
+    }
+
+    @Test("An ambiguous server UUID never replaces a previously cached chat")
+    func ambiguousAuthoritativeIDsPreserveCache() async throws {
+        let db = try NexusDatabase(path: ":memory:")
+        let owner = AccountID("owner")
+        let cached = cachedChat(accountID: owner, id: "cached")
+        try await db.upsert([cached])
+        let id = "e799fc27-ca90-4314-a6be-95805d69aa20"
+        for ids in [[id, id], [id, id.uppercased()], [" " + id]] {
+            let body = try JSONSerialization.data(withJSONObject: ids.map { ["id": $0] })
+            let source = HTTPChatListRemoteSource(client: GuardedListClient(owner: owner, body: body))
+            let repository = OfflineFirstChatListRepository(cache: db, remote: source)
+            await #expect(throws: NexusError.decoding) {
+                _ = try await repository.refreshChats(accountID: owner, scope: .inbox, limit: 50)
+            }
+            #expect(try await db.chats(accountID: owner, archived: false, limit: 50) == [cached])
+        }
+    }
+
     @Test("Successful hide cannot reappear from SQLite after offline relaunch")
     @MainActor
     func hideEvictsBeforeOfflineRelaunch() async throws {
@@ -194,6 +240,19 @@ private actor SnapshotChatRemote: ChatListRemoteSource {
     ) -> ChatSummary {
         _ = mutation
         return chat
+    }
+}
+
+private struct GuardedListClient: NexusHTTPClient {
+    let owner: AccountID
+    let body: Data
+
+    func send(_ request: APIRequest) async throws -> HTTPResponse {
+        guard request.path == "/chats/", request.method == .get, request.requiresAuthentication,
+              request.expectedAccountID == owner, request.requiresCurrentCredentialOnResponse else {
+            throw NexusError.unauthenticated
+        }
+        return HTTPResponse(statusCode: 200, headers: [:], body: body)
     }
 }
 

@@ -29,10 +29,14 @@ class FeedAccessibilityTests(unittest.TestCase):
         self.assertEqual(self.approval["nativeReviewedFiles"]["NexusBridge/source-manifest.json"]["origin"],
                          boundary.phase25_approval()["nativeReviewedFiles"]["NexusBridge/source-manifest.json"]["approved"][-1])
         self.assertFalse(current(ROOT, self.parent, self.approval, "previous", self.parent))
+        release = boundary.tree(ROOT, boundary.PHASE26_PARENT)
+        self.assertEqual(set(current(ROOT, self.parent, self.approval, "release", release)), self.paths)
+        # Each actual view must project all later operations before the historical proof.
         committed = boundary.tree(ROOT, "HEAD")
         staged = boundary.tree(ROOT, boundary.git(ROOT, "write-tree").decode().strip())
-        for label, snapshot in (("committed", committed), ("staged", staged), ("working-tree", None)):
-            self.assertEqual(set(current(ROOT, self.parent, self.approval, label, snapshot)), self.paths)
+        projected = boundary.project_feed_history(ROOT, (("committed", committed), ("staged", staged)))
+        self.assertTrue(self.paths <= projected.keys())
+
 
     def test_typed_replay_rejects_an_extra_mirror_hash_or_changed_module_membership(self):
         picker = boundary.FEED_PICKER.removeprefix("nexus-chat-swift/Sources/")
@@ -42,7 +46,7 @@ class FeedAccessibilityTests(unittest.TestCase):
         native.verify_feed_accessibility_manifest(encode(old), encode(good))
         for bad in (old, good | {"modules": ["NexusFeed", "NexusAppFeature"]},
                     good | {"files": good["files"] | {"NexusFeed/Other.swift": "different"}}):
-            with self.assertRaisesRegex(ValueError, "must advance only the mode picker hash"):
+            with self.assertRaisesRegex(ValueError, "must advance only its reviewed mirror hashes|requires an existing mirror file"):
                 native.verify_feed_accessibility_manifest(encode(old), encode(bad))
 
     def test_a_real_index_cannot_mix_either_source_patch_or_ci_from_different_generations(self):
@@ -56,7 +60,7 @@ class FeedAccessibilityTests(unittest.TestCase):
             boundary.git(repo, "add", ".")
             parent = boundary.tree(repo, boundary.git(repo, "write-tree").decode().strip())
             for path in self.paths:
-                (repo / path).write_bytes((ROOT / path).read_bytes())
+                (repo / path).write_bytes(boundary.git(ROOT, "show", boundary.PHASE26_PARENT + ":" + path))
             boundary.git(repo, "add", ".")
             boundary.git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "approved")
             approved = boundary.tree(repo, "HEAD")
@@ -74,7 +78,7 @@ class FeedAccessibilityTests(unittest.TestCase):
                     path.write_bytes(boundary.git(repo, "cat-file", "blob", blob))
                     with self.assertRaisesRegex(ValueError, "Mixed P25 accessibility generation in working-tree"):
                         current(repo, parent, self.approval, "working-tree")
-                    path.write_bytes((ROOT / changed).read_bytes())
+                    path.write_bytes(boundary.git(ROOT, "show", boundary.PHASE26_PARENT + ":" + changed))
             (repo / PATCH).chmod(0o755)
             with self.assertRaisesRegex(ValueError, "Unreviewed P25 accessibility working-tree"):
                 current(repo, parent, self.approval, "working-tree")

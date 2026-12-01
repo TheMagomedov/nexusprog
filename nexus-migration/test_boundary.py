@@ -160,6 +160,10 @@ class BoundaryTests(unittest.TestCase):
                                      return_value={"parentCommit": None, "reviewedFiles": {}, "sourceSHA256": {}})
         accessibility.start()
         self.addCleanup(accessibility.stop)
+        commands = patch.object(boundary, "phase26_approval",
+                                return_value={"parentCommit": None, "reviewedFiles": {}, "sourceSHA256": {}})
+        commands.start()
+        self.addCleanup(commands.stop)
 
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()

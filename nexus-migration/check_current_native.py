@@ -9,21 +9,33 @@ import check_boundary as boundary
 import check_native_phase20 as history
 
 
-def compare_feed_accessibility(before, after, records, before_root, after_root):
-    changed = history.compare(before, after, records, before_root, after_root, phase=25.1)
-    manifest = "NexusBridge/source-manifest.json"
-    boundary.require(changed == [manifest], "Only the retained source manifest may change for P25 accessibility")
-    verify_feed_accessibility_manifest((before_root / manifest).read_bytes(), (after_root / manifest).read_bytes())
-    return changed
+def verify_manifest_hashes(before: bytes, after: bytes, changes: dict, label: str):
+    expected = json.loads(before)
+    for source, digest in changes.items():
+        name = source.removeprefix("nexus-chat-swift/Sources/")
+        boundary.require(name in expected["files"] and expected["files"][name] != digest,
+                         f"{label} requires an existing mirror file to advance: {name}")
+        expected["files"][name] = digest
+    boundary.require(json.loads(after) == expected, label + " must advance only its reviewed mirror hashes")
 
 
 def verify_feed_accessibility_manifest(before: bytes, after: bytes):
-    expected = json.loads(before)
-    picker = boundary.FEED_PICKER.removeprefix("nexus-chat-swift/Sources/")
     approval = boundary.phase25_accessibility_approval()
-    boundary.require(picker in expected["files"], "The P25 source manifest must already contain the mode picker")
-    expected["files"][picker] = approval["sourceSHA256"][boundary.FEED_PICKER]
-    boundary.require(json.loads(after) == expected, "The P25 accessibility manifest must advance only the mode picker hash")
+    verify_manifest_hashes(before, after, {boundary.FEED_PICKER: approval["sourceSHA256"][boundary.FEED_PICKER]},
+                           "P25 accessibility")
+
+
+def compare_feed_manifest(before, after, records, before_root, after_root, *, phase, verify):
+    changed = history.compare(before, after, records, before_root, after_root, phase=phase)
+    manifest = "NexusBridge/source-manifest.json"
+    boundary.require(changed == [manifest], f"Only the retained source manifest may change for P{phase}")
+    verify((before_root / manifest).read_bytes(), (after_root / manifest).read_bytes())
+    return changed
+
+
+def verify_commands_manifest(before: bytes, after: bytes):
+    sources = boundary.phase26_approval()["sourceSHA256"]
+    verify_manifest_hashes(before, after, {name: sources[name] for name in boundary.PHASE26_MIRROR}, "P26")
 
 
 def verify(root: Path, *, working_tree: bool = False) -> dict:
@@ -32,8 +44,9 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
         (boundary.phase22_approval, partial(history.compare, phase=22)),
         (boundary.phase23_approval, partial(history.compare, phase=23)),
         (boundary.phase25_approval, partial(history.compare, phase=25)),
-        (boundary.phase25_accessibility_approval, compare_feed_accessibility),
-    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1))
+        (boundary.phase25_accessibility_approval, partial(compare_feed_manifest, phase=25.1, verify=verify_feed_accessibility_manifest)),
+        (boundary.phase26_approval, partial(compare_feed_manifest, phase=26, verify=verify_commands_manifest)),
+    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1, 26))
 
 
 if __name__ == "__main__":

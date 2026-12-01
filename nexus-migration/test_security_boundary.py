@@ -63,6 +63,44 @@ class SecurityBoundaryTests(unittest.TestCase):
         # self.root belongs exclusively to the TemporaryDirectory from setUp.
         self.git("reset", "--hard", self.security["parentCommit"])
 
+    def test_december_rebuild_requires_one_generation_in_each_git_view(self):
+        names = [name for name in EXPECTED_FILES if name.endswith((".lock", "simulator.a"))]
+        self.assertEqual(len(names), 2)
+        for name in names:
+            (self.root / name).write_bytes(self.after[name])
+        self.git("add", *names)
+        self.git("commit", "-qm", "November libraries")
+        previous = self.git("rev-parse", "HEAD").strip()
+        updated = {name: b"December reviewed " + self.after[name] for name in names}
+        digests = {name: hashlib.sha256(data).hexdigest() for name, data in updated.items()}
+
+        def verify():
+            committed = boundary.tree(self.root, "HEAD")
+            staged = boundary.tree(self.root, self.git("write-tree").strip())
+            return boundary.project_e2ee_update(self.root, committed, staged)
+
+        with patch.object(boundary, "E2EE_DECEMBER_ARTIFACTS", digests), patch.object(
+            boundary, "E2EE_DECEMBER_PARENT", previous
+        ):
+            self.assertEqual(verify(), {})
+            (self.root / names[0]).write_bytes(updated[names[0]])
+            with self.assertRaisesRegex(ValueError, "Mixed December.*working-tree"):
+                verify()
+            (self.root / names[1]).write_bytes(updated[names[1]])
+            self.assertEqual(set(verify()), set(names))
+            self.git("add", names[0])
+            with self.assertRaisesRegex(ValueError, "Mixed December.*staged"):
+                verify()
+            self.git("commit", "-qm", "one mixed artifact")
+            self.git("add", names[1])
+            with self.assertRaisesRegex(ValueError, "Mixed December.*committed"):
+                verify()
+            self.git("commit", "-qm", "all rebuilt artifacts")
+            self.assertEqual(set(verify()), set(names))
+            (self.root / names[0]).write_bytes(b"unreviewed")
+            with self.assertRaisesRegex(ValueError, "Unreviewed December E2EE working-tree"):
+                verify()
+
     def test_exact_six_transitions_accept_worktree_index_and_head(self):
         self.check()
         for name in EXPECTED_FILES:

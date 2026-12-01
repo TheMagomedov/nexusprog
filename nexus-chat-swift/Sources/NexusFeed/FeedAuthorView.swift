@@ -15,7 +15,7 @@ struct FeedAuthorView: View {
     private var following: Bool { store.preferences.followedAuthorIDs.contains(post.author.id) }
     private var visiblePosts: [FeedPost] {
         loadedPosts.compactMap { store.visiblePost(id: $0.id) }.filter { candidate in
-            if let community = post.community { return candidate.community?.id == community.id }
+            if store.storageMode == .local, let community = post.community { return candidate.community?.id == community.id }
             return candidate.author.id == post.author.id
         }
     }
@@ -27,11 +27,11 @@ struct FeedAuthorView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         VStack(spacing: 14) {
-                            FeedAvatarView(name: post.community?.name ?? post.author.name, size: 72, accent: post.category.feedAccent)
-                            Text(post.community?.name ?? post.author.name).font(.title2.bold())
-                            Text(post.community == nil ? (post.author.subtitle ?? copy("Автор в Nexus")) : copy("Сообщество") + " · " + copy("Автор") + " " + post.author.name)
+                            FeedAvatarView(name: (store.storageMode == .serverReadOnly ? post.author.name : post.sourceName), size: 72, accent: post.category.feedAccent)
+                            Text((store.storageMode == .serverReadOnly ? post.author.name : post.sourceName)).font(.title2.bold())
+                            Text(store.storageMode == .serverReadOnly || post.community == nil ? (post.author.subtitle ?? copy("Автор в Nexus")) : copy("Сообщество") + " · " + copy("Автор") + " " + post.author.name)
                                 .font(.subheadline).foregroundStyle(.secondary)
-                            if let community = post.community {
+                            if store.storageMode == .local, let community = post.community {
                                 let followingCommunity = store.preferences.followedCommunityIDs.contains(community.id)
                                 FeedPillButton(title: followingCommunity ? copy("Вы подписаны на сообщество") : copy("Подписаться на сообщество"),
                                                symbol: "person.3", isSelected: followingCommunity, isProminent: !followingCommunity,
@@ -39,7 +39,7 @@ struct FeedAuthorView: View {
                                     Task { await store.perform(.setFollowingCommunity(communityID: community.id, value: !followingCommunity)) }
                                 }.disabled(store.isWorking)
                             }
-                            if post.author.id != store.context.userID {
+                            if store.storageMode == .local, post.author.id != store.context.userID {
                                 FeedPillButton(title: following ? copy("Вы подписаны на автора") : copy("Подписаться на автора"),
                                                symbol: following ? "checkmark" : "person.badge.plus", isSelected: following, isProminent: !following) {
                                     Task { await store.perform(.setFollowing(authorID: post.author.id, value: !following)) }
@@ -48,6 +48,7 @@ struct FeedAuthorView: View {
                             }
                         }.frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 16)
                         FeedSectionHeading(title: copy("Публикации"), subtitle: String(visiblePosts.count))
+                        if store.storageMode == .serverReadOnly, !visiblePosts.isEmpty { Text(copy("Показана первая страница.")).font(.caption).foregroundStyle(.secondary) }
                         if loading && visiblePosts.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(24) }
                         if !loading && visiblePosts.isEmpty {
                             FeedEmptyView(title: (locale.language.languageCode?.identifier == "ru" ? "Публикаций пока нет" : "No posts yet"), message: copy("Попробуйте открыть её позже."), symbol: "text.bubble")
@@ -61,13 +62,13 @@ struct FeedAuthorView: View {
                     }.frame(maxWidth: 680).frame(maxWidth: .infinity).padding(16)
                 }
             }
-            .navigationTitle(post.community == nil ? copy("Автор") : copy("Сообщество"))
+            .navigationTitle(store.storageMode == .serverReadOnly || post.community == nil ? copy("Автор") : copy("Сообщество"))
             .feedInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(copy("Закрыть")) { dismiss() }.accessibilityIdentifier("feed-author-close")
                 }
-                if post.author.id != store.context.userID {
+                if store.storageMode == .local, post.author.id != store.context.userID {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             Button(copy("Заблокировать автора"), systemImage: "hand.raised", role: .destructive) { confirmsBlock = true }
@@ -86,7 +87,7 @@ struct FeedAuthorView: View {
                 Button(copy("Отмена"), role: .cancel) {}
             }
             .task(id: store.contentRevision) {
-                let values = await store.loadPosts(query: FeedQuery(authorID: post.community == nil ? post.author.id : nil), limit: Int.max)
+                let values = await store.loadPosts(query: FeedQuery(authorID: store.storageMode == .serverReadOnly || post.community == nil ? post.author.id : nil), limit: Int.max)
                 guard !Task.isCancelled else { return }
                 loadedPosts = values; loading = false
             }

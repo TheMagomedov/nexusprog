@@ -20,6 +20,8 @@ struct FeedPostDetailView: View {
     @State private var editingComment: FeedComment?
     @State private var deletingComment: FeedComment?
     @State private var commentBusy = false
+    @State private var discussionTask: Task<Void, Never>?
+    @State private var failedPage: UUID?
     @State private var isLeaving = false
     @State private var showsSaveFailure = false
     @State private var pendingLeave: LeaveAction?
@@ -46,7 +48,7 @@ struct FeedPostDetailView: View {
                                 if let post {
                                     parentPost(post).padding(.horizontal, 6).padding(.bottom, 14).id("feed-post-preview")
                                     discussionNotice(post)
-                                    if post.comments.isEmpty {
+                                    if post.comments.isEmpty && post.commentCount == 0 && post.serverDiscussionUnavailable != true {
                                         Text(copy.text("Начните разговор — здесь ещё нет комментариев.", "Start the conversation — there are no comments yet."))
                                             .font(.subheadline).foregroundStyle(serviceText)
                                             .multilineTextAlignment(.center).padding(14)
@@ -59,7 +61,7 @@ struct FeedPostDetailView: View {
                                         if position.startsDay { dateSeparator(comment.createdAt) }
                                         FeedCommentRowView(store: store, comment: comment, post: post,
                                                            position: position,
-                                                           isLocked: commentBusy || isLeaving,
+                                                           isLocked: store.storageMode == .serverReadOnly || commentBusy || isLeaving,
                                                            isHighlighted: highlightedCommentID == comment.id,
                                                            reply: { beginReply(comment) },
                                                            source: { id in jump(to: id, reader: reader) },
@@ -68,6 +70,7 @@ struct FeedPostDetailView: View {
                                                            delete: { commentFocused = false; deletingComment = comment })
                                             .id(comment.id)
                                     }
+                                    discussionPageControl(post)
                                 } else if store.isLoading {
                                     ProgressView().frame(maxWidth: .infinity).padding(40)
                                 } else {
@@ -103,7 +106,7 @@ struct FeedPostDetailView: View {
                                 }.padding(.bottom, 8).accessibilityIdentifier("feed-new-comments")
                             }
                         }
-                        if post != nil, let draft = commentDraft {
+                        if store.storageMode == .local, post != nil, let draft = commentDraft {
                             FeedCommentComposerView(store: store, draft: Binding(get: { commentDraft ?? draft }, set: { commentDraft = $0 }),
                                                     isBusy: $commentBusy, focused: $commentFocused, inputLocked: isLeaving,
                                                     onWillSubmit: { submittedCommentID = $0 })
@@ -113,7 +116,7 @@ struct FeedPostDetailView: View {
                         guard restoredPosition else { return }
                         let added = ids.filter { !knownCommentIDs.contains($0) }
                         knownCommentIDs = Set(ids)
-                        guard !added.isEmpty else { return }
+                        guard !added.isEmpty, store.storageMode != .serverReadOnly else { return }
                         // Only the comment just sent by this composer moves the reader.
                         // Lazy-stack prefetch is not proof that the bottom is visible.
                         // Keep the submitted ID independently: a successful save
@@ -126,9 +129,8 @@ struct FeedPostDetailView: View {
                     }
                     .task(id: postID) {
                         _ = await store.loadPost(id: postID)
-                        let draft = await store.loadCommentDraft(postID: postID)
+                        if store.storageMode == .local { commentDraft = await store.loadCommentDraft(postID: postID) }
                         guard !Task.isCancelled else { return }
-                        commentDraft = draft
                         knownCommentIDs = Set(post?.comments.map(\.id) ?? [])
                         let anchor = initialCommentID ?? store.commentAnchor(postID: postID)
                         await Task.yield()
@@ -191,6 +193,7 @@ struct FeedPostDetailView: View {
         }
         // Nested author sheets and the expanded parent card share this preflight.
         // Their rich forward must preserve the outer comment draft as well.
+        .onDisappear { discussionTask?.cancel(); discussionTask = nil }
         .environment(\.nexusFeedForward, guardedForward)
     }
 
@@ -226,12 +229,47 @@ struct FeedPostDetailView: View {
                 .font(.footnote.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 5)
                 .background(serviceBackground, in: Capsule())
                 .accessibilityAddTraits(.isHeader)
+            if store.storageMode == .serverReadOnly, post.serverDiscussionUnavailable == true {
+                Text(copy.text("Не удалось загрузить обсуждение.", "The discussion could not be loaded.")).font(.caption)
+            }
             if post.kind == .question {
                 Text(copy.text("Автор вопроса может отметить ответ, который ему помог.", "The author can accept the answer that helped them."))
                     .font(.caption).multilineTextAlignment(.center).padding(.horizontal, 14).padding(.vertical, 6)
                     .background(serviceBackground, in: RoundedRectangle(cornerRadius: 10))
             }
         }.foregroundStyle(serviceText).frame(maxWidth: .infinity).padding(.bottom, 6)
+    }
+
+    @ViewBuilder private func discussionPageControl(_ post: FeedPost) -> some View {
+        if store.storageMode == .serverReadOnly {
+            if let cursor = post.commentContinuation {
+                let loading = store.isLoadingComments(postID: postID)
+                Button {
+                    discussionTask = Task {
+                        let loaded = await store.loadMoreComments(postID: postID)
+                        if !Task.isCancelled { failedPage = loaded ? nil : cursor.token }
+                    }
+                } label: {
+                    Text(loading ? copy.text("Загрузка…", "Loading…") : failedPage == cursor.token
+                         ? copy.text("Повторить загрузку комментариев", "Retry loading comments")
+                         : copy.text("Ещё комментарии", "More comments"))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .disabled(loading)
+                .accessibilityIdentifier("feed-comments-load-more")
+            } else if post.serverDiscussionUnavailable == true {
+                Button(copy.text("Обновить обсуждение", "Reload discussion")) {
+                    discussionTask?.cancel()
+                    discussionTask = Task { _ = await store.loadPost(id: postID) }
+                }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("feed-comments-reload")
+            } else if post.commentWindowLimitReached {
+                Text(copy.text("Достигнут предел этой выборки.", "You’ve reached the end of this comment window."))
+                    .font(.caption).foregroundStyle(serviceText)
+            }
+        }
     }
 
     private func dateSeparator(_ date: Date) -> some View {

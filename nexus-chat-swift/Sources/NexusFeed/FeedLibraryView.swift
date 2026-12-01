@@ -35,12 +35,16 @@ struct FeedLibraryView: View {
                 FeedFormBackground()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        FeedSectionHeading(title: copy("То, к чему хочется вернуться", "Worth coming back to"), subtitle: copy("Сохраняйте публикации и собирайте свои подборки.", "Save posts and organize your own collections."))
+                        if store.storageMode == .local {
+                            FeedSectionHeading(title: copy("То, к чему хочется вернуться", "Worth coming back to"), subtitle: copy("Сохраняйте публикации и собирайте свои подборки.", "Save posts and organize your own collections."))
+                        }
                         collectionSelector
+                        if store.storageMode == .serverReadOnly, !posts.isEmpty { Text(copy("Показана первая страница.", "Showing the first page.")).font(.caption).foregroundStyle(.secondary) }
                         if let collection = store.collections.first(where: { $0.id == collectionID }) {
                             HStack {
                                 Text(collection.name).font(.headline)
                                 Spacer()
+                                if store.storageMode == .local {
                                 Menu {
                                     Button(copy("Переименовать", "Rename"), systemImage: "pencil") {
                                         collectionName = collection.name; renaming = collection
@@ -48,11 +52,12 @@ struct FeedLibraryView: View {
                                     Button(copy("Удалить подборку", "Delete collection"), systemImage: "trash", role: .destructive) { deleting = collection }
                                 } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).frame(width: 48, height: 48) }
                                 .accessibilityLabel(copy("Настройки подборки", "Collection settings"))
+                                }
                             }
                         }
                         if loading { ProgressView().frame(maxWidth: .infinity).padding(28) }
                         if !loading && posts.isEmpty {
-                            FeedEmptyView(title: copy("Здесь пока пусто", "Nothing here yet"), message: copy("Нажмите закладку под публикацией или добавьте её в подборку через меню.", "Tap the bookmark below a post or add it to a collection from its menu."), symbol: "bookmark")
+                            FeedEmptyView(title: copy("Здесь пока пусто", "Nothing here yet"), message: store.storageMode == .serverReadOnly ? copy("Нет доступных сохранённых публикаций.", "No saved posts are available.") : copy("Нажмите закладку под публикацией или добавьте её в подборку через меню.", "Tap the bookmark below a post or add it to a collection from its menu."), symbol: "bookmark")
                                 .accessibilityIdentifier("feed-library-empty")
                         }
                         ForEach(posts) { post in
@@ -60,7 +65,7 @@ struct FeedLibraryView: View {
                                              open: { sheet = .post(post.id) }, author: { sheet = .author(post) }, share: onShare,
                                              report: { sheet = .report(post) }, collect: { sheet = .collect(post) },
                                              edit: { sheet = .edit(post) })
-                            if let collectionID {
+                            if store.storageMode == .local, let collectionID {
                                 Button(copy("Убрать из подборки", "Remove from collection"), systemImage: "folder.badge.minus") {
                                     Task {
                                         await store.perform(.setCollectionPost(collectionID: collectionID, postID: post.id, included: false))
@@ -81,23 +86,26 @@ struct FeedLibraryView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(copy("Закрыть", "Close")) { dismiss() }.accessibilityIdentifier("feed-library-close")
                 }
+                if store.storageMode == .local {
                 ToolbarItem(placement: .primaryAction) {
                     Button { collectionName = ""; showsCreate = true } label: { Image(systemName: "folder.badge.plus") }
                         .accessibilityLabel(copy("Создать подборку", "Create collection"))
                         .accessibilityIdentifier("feed-library-create")
+                }
                 }
             }
             .task(id: loadID) {
                 loading = true
                 // A single saved catalogue supplies both collection covers and
                 // the selected timeline; changing folders never starts N queries.
-                let loaded = await store.collectionPosts(nil)
+                let loaded = await store.collectionPosts(store.storageMode == .serverReadOnly ? collectionID : nil)
                 guard !Task.isCancelled else { return }
                 savedPosts = loaded; loading = false
                 if let collectionID, !store.collections.contains(where: { $0.id == collectionID }) {
                     self.collectionID = nil
                 }
             }
+            .onChange(of: collectionID) { _, _ in if store.storageMode == .serverReadOnly { savedPosts = []; loadID = UUID() } }
             .onChange(of: store.contentRevision) { _, _ in loadID = UUID() }
             .onChange(of: store.isRevoked) { _, revoked in
                 if revoked { savedPosts = []; collectionID = nil; loading = false }
@@ -163,15 +171,16 @@ struct FeedLibraryView: View {
                     }
                 Text(name).font(.subheadline.weight(selected ? .semibold : .medium))
                     .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                Text(copy("Публикаций: \(count)", "Posts: \(count)"))
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if store.storageMode == .local {
+                    Text(copy("Публикаций: \(count)", "Posts: \(count)")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
             }
             .frame(width: 148, alignment: .topLeading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue(copy("Публикаций: \(count)", "Posts: \(count)"))
+        .accessibilityValue(store.storageMode == .local ? copy("Публикаций: \(count)", "Posts: \(count)") : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(id.map { "feed-library-collection-" + $0 } ?? "feed-library-all")
     }

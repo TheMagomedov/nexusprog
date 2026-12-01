@@ -65,7 +65,7 @@ public struct NexusFeedView: View {
     public var body: some View {
         ZStack {
             canvasColor.ignoresSafeArea()
-            if store.storageMode == .unavailable {
+            if store.storageMode == .unavailable || store.isRevoked {
                 ContentUnavailableView(FeedInterfaceCopy.text("Лента пока недоступна", locale: locale), systemImage: "text.bubble",
                                        description: Text(FeedInterfaceCopy.text("Попробуйте открыть её позже.", locale: locale)))
                     .accessibilityIdentifier("feed-unavailable")
@@ -142,7 +142,7 @@ public struct NexusFeedView: View {
                         } else if store.posts.isEmpty {
                             FeedEmptyView(
                                 title: store.mode == .subscriptions ? FeedInterfaceCopy.text("Здесь будут ваши авторы", locale: locale) : FeedInterfaceCopy.text("Пока ничего не найдено", locale: locale),
-                                message: store.mode == .subscriptions
+                                message: store.mode == .subscriptions && store.storageMode == .local
                                     ? FeedInterfaceCopy.text("Подпишитесь на автора или сообщество в ленте «Для вас» — их публикации появятся здесь.", locale: locale)
                                     : FeedInterfaceCopy.text("Попробуйте другую тему или поисковый запрос.", locale: locale),
                                 symbol: "text.bubble", actionTitle: FeedInterfaceCopy.text("Показать всё", locale: locale)
@@ -156,7 +156,7 @@ public struct NexusFeedView: View {
                             ForEach(store.posts) { post in
                                 FeedPostCardView(store: store, post: post, isTimeline: true,
                                                  open: {
-                                                     if onCloseSearch != nil { Task { await store.rememberSearch(store.searchText) } }
+                                                     if onCloseSearch != nil && store.storageMode == .local { Task { await store.rememberSearch(store.searchText) } }
                                                      sheet = .post(post.id)
                                                  },
                                                  author: { sheet = .author(post) },
@@ -171,6 +171,9 @@ public struct NexusFeedView: View {
                                         }
                                     }
                             }
+                        }
+                        if store.windowLimitReached, !store.hasMore {
+                            Text(copy("Достигнут предел этой выборки.", "This browsing window has reached its limit.")).font(.footnote).foregroundStyle(.secondary)
                         }
                         if store.isLoadingMore { ProgressView().padding(16) }
                     }
@@ -300,9 +303,9 @@ public struct NexusFeedView: View {
             ForEach(discoveryAuthors) { post in
                 Button { sheet = .author(post) } label: {
                     HStack(spacing: 12) {
-                        FeedAvatarView(name: post.community?.name ?? post.author.name, accent: post.category.feedAccent)
+                        FeedAvatarView(name: post.sourceName, accent: post.category.feedAccent)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(post.community?.name ?? post.author.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            Text(post.sourceName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             Text(post.author.subtitle ?? post.author.name).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -359,13 +362,17 @@ public struct NexusFeedView: View {
 
     private var settingsMenu: some View {
         Menu {
+            if store.storageMode == .local {
             Button(copy("Мои интересы", "My interests"), systemImage: "slider.horizontal.3") { sheet = .interests }
                 .accessibilityIdentifier("feed-menu-interests")
             Button(copy("Мой черновик", "My draft"), systemImage: "square.and.pencil") { sheet = .compose }
                 .accessibilityIdentifier("feed-menu-draft")
+            }
             Button(copy("Обновить ленту", "Refresh Feed"), systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
+            if store.storageMode == .local {
             Button(copy("Обращения и управление", "Workspace"), systemImage: "checkmark.shield") { sheet = .dashboard }
                 .accessibilityIdentifier("feed-menu-dashboard")
+            }
         } label: {
             NexusLiquidOrb(isInteractive: !reduceMotion) {
                 Image(systemName: "ellipsis")
@@ -402,6 +409,7 @@ public struct NexusFeedView: View {
                     .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 Spacer(minLength: 0)
+                if store.storageMode == .local {
                 Button { sheet = .compose } label: {
                     NexusLiquidOrb(isInteractive: true) {
                         Image(systemName: "plus")
@@ -414,7 +422,7 @@ public struct NexusFeedView: View {
                 .buttonStyle(NexusLiquidPressStyle())
                 .accessibilityLabel(copy("Новая публикация", "New post"))
                 .accessibilityIdentifier("feed-compose")
-                .disabled(store.storageMode != .local)
+                }
             }
         }
         .animation(NexusMotion.resolved(.quick, reduceMotion: reduceMotion), value: store.newPostsCount > 0)

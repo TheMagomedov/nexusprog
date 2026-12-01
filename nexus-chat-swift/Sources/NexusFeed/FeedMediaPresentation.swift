@@ -86,7 +86,7 @@ struct FeedMediaPreviewTile: View {
     let media: FeedMedia
     var body: some View {
         switch media.kind {
-        case .photo: FeedMediaTileView(store: store, media: media)
+        case .photo, .sticker: FeedMediaTileView(store: store, media: media)
         case .video: FeedVideoThumbnail(store: store, media: media)
         case .audio:
             ZStack {

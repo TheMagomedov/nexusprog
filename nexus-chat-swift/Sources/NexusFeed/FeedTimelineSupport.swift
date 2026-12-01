@@ -83,6 +83,7 @@ struct FeedFilteredPostsView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 14) {
+                    if store.storageMode == .serverReadOnly, !posts.isEmpty { Text(copy("Показана первая страница.", "Showing the first page.")).font(.caption).foregroundStyle(.secondary) }
                     if loading && posts.isEmpty { ProgressView().padding(40) }
                     else if posts.isEmpty {
                         FeedEmptyView(title: copy("Публикаций пока нет", "No posts yet"),

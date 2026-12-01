@@ -8,12 +8,14 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
+mod comments;
 mod projection;
 
 #[derive(Debug, PartialEq)]
 pub enum ReadError {
     Invalid,
     Unavailable,
+    Stale,
 }
 
 impl ReadError {
@@ -21,6 +23,7 @@ impl ReadError {
         match self {
             Self::Invalid => "feed_invalid",
             Self::Unavailable => "feed_unavailable",
+            Self::Stale => "feed_stale",
         }
     }
 }
@@ -42,6 +45,13 @@ pub enum Command {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Read {
     Preferences,
+    Comments {
+        post_id: String,
+        post_revision: String,
+        limit: u8,
+        requested_cursor: Option<String>,
+        previous: Option<Binding>,
+    },
     Post {
         id: String,
     },
@@ -64,6 +74,24 @@ pub struct Binding {
     next_cursor: Option<String>,
 }
 
+impl Binding {
+    fn follows(&self, cursor: Option<&str>, previous: Option<&Self>) -> bool {
+        match (cursor, previous) {
+            (None, None) => true,
+            (Some(cursor), Some(p)) => {
+                p.next_cursor.as_deref() == Some(cursor)
+                    && self.next_cursor.as_deref() != Some(cursor)
+                    && self.account == p.account
+                    && self.query_sha256 == p.query_sha256
+                    && self.session == p.session
+                    && self.fingerprint == p.fingerprint
+                    && self.watermark == p.watermark
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Command {
     pub fn validate(self) -> Result<Value> {
         let Self::Read {
@@ -73,6 +101,23 @@ impl Command {
         } = self;
         require(uuid(&account))?;
         let binding = match read {
+            Read::Comments {
+                post_id,
+                post_revision,
+                limit,
+                requested_cursor,
+                previous,
+            } => {
+                return comments::page(
+                    &account,
+                    &post_id,
+                    &post_revision,
+                    limit,
+                    requested_cursor.as_deref(),
+                    previous.as_ref(),
+                    body,
+                );
+            }
             Read::Preferences => {
                 projection::preferences(&body)?;
                 None
@@ -257,22 +302,10 @@ fn page(
         next_cursor: if v["next_cursor"].is_null() {
             None
         } else {
-            Some(bounded_token(&v["next_cursor"], 16384)?.into())
+            Some(bounded_token(&v["next_cursor"], 2048)?.into())
         },
     };
-    match (cursor, previous) {
-        (None, None) => {}
-        (Some(c), Some(p)) => require(
-            p.next_cursor.as_deref() == Some(c)
-                && binding.next_cursor.as_deref() != Some(c)
-                && p.account == binding.account
-                && p.query_sha256 == binding.query_sha256
-                && p.session == binding.session
-                && p.fingerprint == binding.fingerprint
-                && p.watermark == binding.watermark,
-        )?,
-        _ => return Err(ReadError::Invalid),
-    }
+    require(binding.follows(cursor, previous))?;
     let mut ids = BTreeSet::new();
     for item in items {
         require(ids.insert(projection::post(item)?.to_ascii_lowercase()))?;

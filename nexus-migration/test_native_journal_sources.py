@@ -110,7 +110,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         prior = (check_boundary.phase13_approval()["nativeReviewedFiles"] |
                  check_boundary.phase14_approval()["nativeReviewedFiles"] | previous["nativeReviewedFiles"])
         later = [check_boundary.phase17_approval(), check_boundary.phase18_approval(),
-                 check_boundary.phase19_approval(), check_boundary.phase20_approval(), check_boundary.phase21_approval(), check_boundary.phase22_approval(), check_boundary.phase23_approval(), check_boundary.phase25_approval(), check_boundary.phase25_accessibility_approval(), self.approval]
+                 check_boundary.phase19_approval(), check_boundary.phase20_approval(), check_boundary.phase21_approval(), check_boundary.phase22_approval(), check_boundary.phase23_approval(), check_boundary.phase25_approval(), check_boundary.phase25_accessibility_approval(), check_boundary.phase26_approval(), self.approval]
         for name, record in prior.items():
             expected = record["approved"][-1]
             for phase in [current, *later]:

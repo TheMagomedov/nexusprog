@@ -22,6 +22,17 @@ final class AccountStartupUITests: XCTestCase {
         add(attachment)
     }
 
+    private func assertDetails(_ index: Int, current: Bool, in app: XCUIApplication,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(app.buttons["local-accounts-back"].waitForExistence(timeout: 8), file: file, line: line)
+        let expected = ["Account \(index + 1)", "Аккаунт \(index + 1)"]
+        let status = current ? ["Current", "Текущий"] : ["Saved", "Сохранён"]
+        for labels in [expected, status] {
+            let match = NSPredicate(format: "label ENDSWITH %@ OR label ENDSWITH %@", labels[0], labels[1])
+            XCTAssertTrue(app.descendants(matching: .any).matching(match).firstMatch.exists, file: file, line: line)
+        }
+    }
+
     func testFreshInstallationOpensOrdinarySignIn() throws {
         let app = try preparedApp()
         XCTAssertTrue(app.buttons["auth-welcome-sign-in"].waitForExistence(timeout: 25))
@@ -49,18 +60,46 @@ final class AccountStartupUITests: XCTestCase {
         XCTAssertFalse(app.buttons["auth-welcome-sign-in"].exists)
         capture("verified-account-list", in: app)
         first.tap()
-        XCTAssertTrue(app.buttons["local-accounts-back"].waitForExistence(timeout: 8))
+        assertDetails(0, current: false, in: app)
         capture("first-account-details", in: app)
         app.buttons["local-accounts-back"].tap()
         XCTAssertTrue(second.waitForExistence(timeout: 8))
         second.tap()
-        XCTAssertTrue(app.buttons["local-accounts-back"].waitForExistence(timeout: 8))
+        assertDetails(1, current: true, in: app)
         capture("second-account-details", in: app)
         app.terminate()
         app.launch()
         XCTAssertTrue(first.waitForExistence(timeout: 20))
         XCTAssertTrue(second.exists)
+        second.tap()
+        assertDetails(1, current: true, in: app)
+        app.buttons["local-accounts-back"].tap()
+        first.tap()
+        assertDetails(0, current: false, in: app)
         app.buttons["local-accounts-other-sources"].tap()
         XCTAssertTrue(app.buttons["auth-welcome-sign-in"].waitForExistence(timeout: 25))
+    }
+
+    func testRevokedAccountIsUnavailableWhileOtherAccountStillOpens() throws {
+        let app = try preparedApp()
+        for attempt in 0..<2 {
+            let revoked = app.buttons["local-account-1"]
+            XCTAssertTrue(revoked.waitForExistence(timeout: 20))
+            revoked.tap()
+            let retry = app.buttons["local-accounts-retry"]
+            XCTAssertTrue(retry.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["local-accounts-back"].exists)
+            XCTAssertFalse(app.buttons["auth-welcome-sign-in"].exists)
+            if attempt == 0 { capture("revoked-account-unavailable", in: app) }
+            retry.tap()
+            let other = app.buttons["local-account-0"]
+            XCTAssertTrue(other.waitForExistence(timeout: 8))
+            other.tap()
+            assertDetails(0, current: false, in: app)
+            if attempt == 0 {
+                app.terminate()
+                app.launch()
+            }
+        }
     }
 }

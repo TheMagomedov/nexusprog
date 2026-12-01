@@ -28,7 +28,7 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
-    RestText(RestTextCommand),
+    RestDispatch(RestDispatchCommand),
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
     AuthStorage(crate::server_auth_storage::Command),
     ServerDurableAuth(crate::server_durable_auth::Command),
@@ -45,7 +45,14 @@ enum RequestCommand {
 
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
-enum RestTextCommand {
+enum RestDispatchCommand {
+    #[serde(rename = "rest_attachment_dispatch")]
+    Attachment {
+        intent: nexus_core::messaging::rest_attachment::Intent,
+        previous: Option<String>,
+        token: String,
+        action: nexus_core::messaging::rest_attachment::Action,
+    },
     #[serde(rename = "rest_text_dispatch")]
     Dispatch {
         intent: nexus_core::messaging::rest_text::Intent,
@@ -160,7 +167,20 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
-            RequestCommand::RestText(RestTextCommand::Dispatch {
+            RequestCommand::RestDispatch(RestDispatchCommand::Attachment {
+                intent,
+                previous,
+                token,
+                action,
+            }) => nexus_core::messaging::rest_attachment::apply(
+                &intent,
+                previous.as_deref(),
+                &token,
+                action,
+            )
+            .map(|decision| json!(decision))
+            .ok_or_else(|| ApiError::new("invalid_rest_attachment_transition")),
+            RequestCommand::RestDispatch(RestDispatchCommand::Dispatch {
                 intent,
                 previous,
                 action,

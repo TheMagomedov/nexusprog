@@ -211,7 +211,7 @@ crate-type = ["rlib", "staticlib"]
         query = ("app/HTTP.swift", "app/HTTPTests.swift")
         package = ("app/Package.swift", "app/verify.sh")
         startup = ("app/Entry.swift", "app/LocalView.swift")
-        before = {name: b"original " + name.encode() for name in query + package + startup + ("app/Storage.swift",)}
+        before = {name: b"original " + name.encode() for name in query + package + startup + ("app/Storage.swift", "app/AuthTests.swift")}
         def write(files):
             for name, contents in files.items():
                 path = self.root / name
@@ -250,6 +250,8 @@ crate-type = ["rlib", "staticlib"]
         pin("ATTACHMENT_SOURCES", {})
         pin("CHECKPOINT", self.checkpoint)
         pin("APP_ENTRY_PARENT", self.checkpoint)
+        pin("PHASE16_PARENT", parent)
+        pin("AUTH_PRESENTATION_TEST_SOURCES", {"app/AuthTests.swift": hashlib.sha256(b"observed completion").hexdigest()})
         pin("APP_ENTRY_SOURCES", {name: hashlib.sha256(earlier[name]).hexdigest() for name in startup})
         pin("REST_TEXT_PARENT", parent)
         pin("REST_TEXT_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
@@ -271,6 +273,26 @@ crate-type = ["rlib", "staticlib"]
         self.check()
         write(after)
         self.check()
+
+    def test_authenticated_presentation_test_transition_checks_all_three_views(self):
+        write, *_ = self.rest_text_fixture()
+        name = "app/AuthTests.swift"
+        reviewed = {name: b"observed completion"}
+        write(reviewed)
+        self.check()
+        (self.root / name).chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "Unreviewed auth presentation test working-tree"):
+            self.check()
+        (self.root / name).chmod(0o644)
+        write({name: b"unreviewed"})
+        self.git("add", name)
+        write(reviewed)
+        with self.assertRaisesRegex(ValueError, "Unreviewed auth presentation test staged"):
+            self.check()
+        self.git("commit", "-qm", "unreviewed test")
+        self.git("add", name)
+        with self.assertRaisesRegex(ValueError, "Unreviewed auth presentation test committed"):
+            self.check()
 
     def test_partial_rest_text_merge_in_index_and_commit_cannot_hide_behind_worktree(self):
         write, _, _, previous, after = self.rest_text_fixture()

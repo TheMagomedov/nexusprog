@@ -148,6 +148,10 @@ class BoundaryTests(unittest.TestCase):
                                return_value={"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []})
         phase22.start()
         self.addCleanup(phase22.stop)
+        phase23 = patch.object(boundary, "phase23_approval",
+                               return_value={"parentCommit": None, "reviewedFiles": {}, "ffiSourceModules": []})
+        phase23.start()
+        self.addCleanup(phase23.stop)
 
     def git(self, *arguments):
         return subprocess.check_output(["git", *arguments], cwd=self.root, stderr=subprocess.PIPE).decode()
@@ -201,6 +205,124 @@ crate-type = ["rlib", "staticlib"]
             (self.root / added).write_text("modified view")
             with self.assertRaisesRegex(ValueError, "Unreviewed independent app"):
                 boundary.verify_app_entry(self.root, original.copy(), original.copy())
+
+    def rest_text_fixture(self):
+        # Include both previous atomic pairs and an independent startup pair.
+        query = ("app/HTTP.swift", "app/HTTPTests.swift")
+        package = ("app/Package.swift", "app/verify.sh")
+        startup = ("app/Entry.swift", "app/LocalView.swift")
+        before = {name: b"original " + name.encode() for name in query + package + startup + ("app/Storage.swift",)}
+        def write(files):
+            for name, contents in files.items():
+                path = self.root / name
+                if contents is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.write_bytes(contents)
+        write(before)
+        (self.root / package[1]).chmod(0o755)
+        self.git("add", "app")
+        self.git("commit", "-qm", "historical Swift source baseline")
+        self.checkpoint = self.git("rev-parse", "HEAD").strip()
+        before_tree = boundary.tree(self.root, self.checkpoint)
+        earlier = {name: b"reviewed " + name.encode() for name in query + package + startup}
+        write(earlier)
+        self.git("add", "app")
+        self.git("commit", "-qm", "reviewed query, package and startup")
+        parent = self.git("rev-parse", "HEAD").strip()
+        parent_tree = boundary.tree(self.root, parent)
+        def pair(names):
+            reviewed = {}
+            for name in names:
+                origin = boundary.blob_state(self.root, before_tree[name])
+                reviewed[name] = {"origin": origin, "approved": [origin, boundary.blob_state(self.root, parent_tree[name])]}
+            return {"parentCommit": self.checkpoint, "parentTree": self.git("rev-parse", self.checkpoint + "^{tree}").strip(),
+                    "reviewedFiles": reviewed}
+        additional = "app/Dispatch.swift"
+        after = {name: b"durable " + name.encode() for name in query + (package[0], "app/Storage.swift", additional)}
+        previous = {name: earlier.get(name, before.get(name)) for name in after}
+        def pin(name, value):
+            overlay = patch.object(boundary, name, value)
+            overlay.start()
+            self.addCleanup(overlay.stop)
+        pin("CHECKPOINT", self.checkpoint)
+        pin("APP_ENTRY_PARENT", self.checkpoint)
+        pin("APP_ENTRY_SOURCES", {name: hashlib.sha256(earlier[name]).hexdigest() for name in startup})
+        pin("REST_TEXT_PARENT", parent)
+        pin("REST_TEXT_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
+        pin("REST_TEXT_SOURCES", {name: hashlib.sha256(body).hexdigest() for name, body in after.items()})
+        query_review, package_review = pair(query), pair(package)
+        pin("networking_query_approval", lambda: query_review)
+        pin("app_package_approval", lambda: package_review)
+        return write, before, earlier, previous, after
+
+    def test_complete_rest_text_generations_can_be_in_different_git_views(self):
+        write, _, _, previous, after = self.rest_text_fixture()
+        self.check()
+        write(after)
+        self.check()
+        self.git("add", "app")
+        write(previous)
+        self.check()
+        self.git("commit", "-qm", "complete reviewed REST source")
+        self.check()
+        write(after)
+        self.check()
+
+    def test_partial_rest_text_merge_in_index_and_commit_cannot_hide_behind_worktree(self):
+        write, _, _, previous, after = self.rest_text_fixture()
+        write(after)
+        self.git("add", "app")
+        name = "app/Package.swift"
+        write({name: previous[name]})
+        with self.assertRaisesRegex(ValueError, "Mixed REST text generation in working-tree"):
+            self.check()
+        self.git("add", name)
+        write({name: after[name]})
+        with self.assertRaisesRegex(ValueError, "Mixed REST text generation in staged"):
+            self.check()
+        self.git("commit", "-qm", "incomplete simulated merge")
+        self.git("add", name)
+        with self.assertRaisesRegex(ValueError, "Mixed REST text generation in committed"):
+            self.check()
+
+    def test_exact_rest_text_modes_and_adjacent_files_remain_protected(self):
+        write, _, _, _, after = self.rest_text_fixture()
+        write(after)
+        added = self.root / "app/Dispatch.swift"
+        added.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "Unreviewed REST text working-tree"):
+            self.check()
+        self.git("add", "app")
+        added.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "Unreviewed REST text staged"):
+            self.check()
+        self.git("add", str(added))
+        (self.root / "LICENSE").write_text("unreviewed neighbor")
+        with self.assertRaisesRegex(ValueError, "working-tree"):
+            self.check()
+        self.git("restore", "LICENSE")
+        write({"app/DispatchExtra.swift": b"unapproved sibling"})
+        with self.assertRaisesRegex(ValueError, "outside migration"):
+            self.check()
+
+    def test_rest_text_projection_preserves_previous_package_query_and_startup_pairs(self):
+        write, before, earlier, previous, after = self.rest_text_fixture()
+        write(after)
+        self.git("add", "app")
+        self.git("commit", "-qm", "reviewed whole REST generation")
+        self.check()
+        write({"app/verify.sh": before["app/verify.sh"]})
+        with self.assertRaisesRegex(ValueError, "Mixed App package .*working-tree"):
+            self.check()
+        write({"app/verify.sh": earlier["app/verify.sh"], "app/Entry.swift": before["app/Entry.swift"]})
+        with self.assertRaisesRegex(ValueError, "Mixed independent app"):
+            self.check()
+        write({"app/Entry.swift": earlier["app/Entry.swift"]})
+        write(previous)
+        write({"app/HTTPTests.swift": before["app/HTTPTests.swift"]})
+        with self.assertRaisesRegex(ValueError, "Mixed Networking query .*working-tree"):
+            self.check()
 
     def test_additive_untracked_staged_and_committed_paths_accept(self):
         core = self.core_fixture()

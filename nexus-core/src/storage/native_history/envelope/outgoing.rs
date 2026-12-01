@@ -86,6 +86,13 @@ impl OutgoingAttribute {
     }
 }
 
+pub(super) fn sole_nonce(list: &Blocks<'_>) -> Option<i64> {
+    if list.count != 1 {
+        return None;
+    }
+    Some(first(list)?.unique_id)
+}
+
 // An outgoing message normally has one delivery attribute. Project at most one
 // and preserve the order and source bytes of all other attributes, including duplicates.
 pub(super) fn first(list: &Blocks<'_>) -> Option<OutgoingAttribute> {

@@ -186,6 +186,31 @@ pub struct Member {
     pub media_references: Vec<MediaReference>,
     pub extensions: Vec<NativeExtension>,
 }
+impl Member {
+    fn is_plain_text(&self) -> bool {
+        self.kind == MemberKind::Message
+            && !self.text.is_empty()
+            && self.destination_thread_id.is_none()
+            && self.forward_source.is_none()
+            && self.group_key.is_none()
+            && self.reply.is_none()
+            && self.story_reply.is_none()
+            && self.entities.is_empty()
+            && self.media_references.is_empty()
+            && !self.options.silent
+            && self.options.schedule_time.is_none()
+            && self.options.send_as_peer_id.is_none()
+            && self.options.effect_id.is_none()
+            && !self.options.forward_hide_names
+            && !self.options.forward_hide_captions
+            && self.extensions.len() <= 1
+            && self.extensions.iter().all(|ext| {
+                ext.codec == "postbox.attribute.v1"
+                    && ext.type_name.rsplit('.').next() == Some("OutgoingMessageInfoAttribute")
+            })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Entity {
@@ -834,6 +859,14 @@ impl LiveCommandRepository {
     /// Called by the native authority before P12's separate dispatch admission.
     /// This only gates producer identity/cancellation; it never grants transport.
     pub fn dispatch_check(&mut self, native_id: &str) -> Result<Value> {
+        self.dispatch_check_with_record(native_id, None)
+    }
+
+    pub fn dispatch_check_with_record(
+        &mut self,
+        native_id: &str,
+        record: Option<&super::native_history::DispatchHistoryRecord>,
+    ) -> Result<Value> {
         let result = (|| {
             self.ready()?;
             identifier(native_id)?;
@@ -862,8 +895,50 @@ impl LiveCommandRepository {
             let command = read_command(&self.connection, &op)?.ok_or(Error::InvalidDatabase)?;
             verify_leases(&self.media_path, &command.leases)?;
             let reconciled = resend_lineage_eligible(&self.connection, &command)?;
-            let eligible =
-                cancelled.is_none() && reconciled && read_receipt(&self.connection, &op)?.is_some();
+            let receipt = read_receipt(&self.connection, &op)?;
+            let eligible = cancelled.is_none() && reconciled && receipt.is_some();
+            if let (true, Some(record), Some(receipt)) = (eligible, record, &receipt) {
+                let index = command
+                    .client_ids
+                    .iter()
+                    .position(|id| id == &client)
+                    .ok_or(Error::InvalidDatabase)?;
+                if receipt.native_ids.get(index).map(String::as_str) != Some(native_id)
+                    || command.context != self.context
+                    || command.source_id != self.source
+                    || command.source_epoch != self.epoch
+                {
+                    return Err(Error::InvalidDatabase);
+                }
+                let member = command
+                    .request
+                    .payload
+                    .messages
+                    .get(index)
+                    .ok_or(Error::InvalidDatabase)?;
+                let identity = if member.is_plain_text() && command.leases.is_empty() {
+                    record
+                        .pending_text_nonces(native_id)
+                        .map_err(|_| Error::InvalidInput)?
+                } else {
+                    None
+                };
+                if let Some(identity) = identity {
+                    let nonce = command
+                        .random_ids
+                        .get(index)
+                        .ok_or(Error::InvalidDatabase)?;
+                    let matched = identity
+                        .matches(canonical_i64(nonce).map_err(|_| Error::InvalidDatabase)?)
+                        && native_id
+                            .split_once(':')
+                            .is_some_and(|(peer, _)| peer == command.request.scope.peer_id);
+                    return Ok(
+                        json!({"owned":true,"eligible":matched,"operationID":op,"clientID":client,
+                        "reason":if matched {"projected_text_identity"} else {"projection_identity_mismatch"}}),
+                    );
+                }
+            }
             Ok(
                 json!({"owned":true,"eligible":eligible,"operationID":op,"clientID":client,"reason":if cancelled.is_some() { "cancelled" } else if !reconciled { "requires_reconciliation" } else if eligible { "projected" } else { "projection_pending" }}),
             )

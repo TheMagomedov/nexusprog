@@ -958,6 +958,55 @@ struct NexusNetworkingTests {
         ])
     }
 
+    @Test("A guarded REST lookup rechecks the account for 404, including after token refresh", arguments: [false, true])
+    func guardedRESTReadChecksCredentialAfterHTTP(refreshFirst: Bool) async throws {
+        let owner = AccountID("original")
+        let vault = InMemoryCredentialVault(tokens: [
+            owner: TokenPair(accessToken: "access", refreshToken: "refresh")
+        ])
+        let host = testHost()
+        let calls = LockedRequestCounts()
+        let release = DispatchSemaphore(value: 0)
+        TestURLProtocol.install(host: host) { request in
+            if request.url?.path.hasSuffix("/refresh-token") == true {
+                calls.incrementRefresh()
+                return StubHTTPResponse(
+                    statusCode: 200,
+                    body: Data(#"{"access_token":"new-access","refresh_token":"new-refresh"}"#.utf8)
+                )
+            }
+            calls.incrementResource()
+            if refreshFirst && request.value(forHTTPHeaderField: "Authorization") == "Bearer access" {
+                return StubHTTPResponse(statusCode: 401)
+            }
+            _ = release.wait(timeout: .now() + 5)
+            return StubHTTPResponse(statusCode: 404)
+        }
+        defer {
+            release.signal()
+            TestURLProtocol.remove(host: host)
+        }
+        let live = try makeClient(host: host, vault: vault, relay: AuthSessionInvalidationRelay())
+        let client = AccountScopedHTTPClient(base: live, accountID: owner)
+        let request = APIRequest(
+            method: .get, path: "/messages/by-client-temp-id", requiresCurrentCredentialOnResponse: true
+        )
+        await #expect(throws: NexusError.unauthenticated) { _ = try await client.send(request) }
+        #expect(calls.resource == 0)
+        await vault.setActiveAccountID(owner)
+        let lookup = Task { try await client.send(request) }
+        let expected = refreshFirst ? 2 : 1
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while calls.resource != expected && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(calls.resource == expected)
+        #expect(calls.refresh == (refreshFirst ? 1 : 0))
+        await vault.setActiveAccountID(AccountID("replacement"))
+        release.signal()
+        await #expect(throws: NexusError.cancelled) { _ = try await lookup.value }
+    }
+
     @Test("Pre-encoded path IDs stay encoded once and query encoding is isolated")
     func requestURLPreservesValidatedPercentEncodedPath() async throws {
         let host = testHost()

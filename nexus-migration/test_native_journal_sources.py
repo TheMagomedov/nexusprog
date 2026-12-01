@@ -17,9 +17,9 @@ class NativeJournalSourceTests(unittest.TestCase):
     def setUpClass(cls):
         cls.repository = Path(__file__).resolve().parents[1]
         cls.patch_bytes = (cls.repository / sources.PATCH).read_bytes()
-        cls.approval = check_boundary.phase22_approval()
+        cls.approval = check_boundary.phase23_approval()
         cls.records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
-                       check_boundary.phase8_approval()["nativeReviewedFiles"] | check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"] | check_boundary.phase11_approval()["nativeReviewedFiles"] | check_boundary.phase12_approval()["nativeReviewedFiles"] | check_boundary.phase13_approval()["nativeReviewedFiles"] | check_boundary.phase14_approval()["nativeReviewedFiles"] | check_boundary.phase15_approval()["nativeReviewedFiles"] | check_boundary.phase16_approval()["nativeReviewedFiles"] | check_boundary.phase17_approval()["nativeReviewedFiles"] | check_boundary.phase18_approval()["nativeReviewedFiles"] | check_boundary.phase19_approval()["nativeReviewedFiles"] | check_boundary.phase20_approval()["nativeReviewedFiles"] | check_boundary.phase21_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"])
+                       check_boundary.phase8_approval()["nativeReviewedFiles"] | check_boundary.phase9_approval()["nativeReviewedFiles"] | check_boundary.phase10_approval()["nativeReviewedFiles"] | check_boundary.phase11_approval()["nativeReviewedFiles"] | check_boundary.phase12_approval()["nativeReviewedFiles"] | check_boundary.phase13_approval()["nativeReviewedFiles"] | check_boundary.phase14_approval()["nativeReviewedFiles"] | check_boundary.phase15_approval()["nativeReviewedFiles"] | check_boundary.phase16_approval()["nativeReviewedFiles"] | check_boundary.phase17_approval()["nativeReviewedFiles"] | check_boundary.phase18_approval()["nativeReviewedFiles"] | check_boundary.phase19_approval()["nativeReviewedFiles"] | check_boundary.phase20_approval()["nativeReviewedFiles"] | check_boundary.phase21_approval()["nativeReviewedFiles"] | check_boundary.phase22_approval()["nativeReviewedFiles"] | cls.approval["nativeReviewedFiles"])
         cls.expected = {}
         for name in (sources.JOURNAL, sources.TRANSPORT, sources.MIRROR, sources.AUTHORITY,
                      sources.HISTORY_JOURNAL, sources.HISTORY_TRANSPORT, sources.HISTORY_MIRROR,
@@ -58,7 +58,7 @@ class NativeJournalSourceTests(unittest.TestCase):
     def assert_source_lineage(self, name, record, first_change):
         # An unchanged path keeps its bytes. Each later replacement must begin
         # at the previous reviewed bytes, including changes outside the latest phase.
-        for number in range(first_change, 23):
+        for number in range(first_change, 24):
             transition = getattr(check_boundary, f"phase{number}_approval")()["nativeReviewedFiles"]
             if name in transition:
                 next_record = transition[name]
@@ -109,7 +109,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         prior = (check_boundary.phase13_approval()["nativeReviewedFiles"] |
                  check_boundary.phase14_approval()["nativeReviewedFiles"] | previous["nativeReviewedFiles"])
         later = [check_boundary.phase17_approval(), check_boundary.phase18_approval(),
-                 check_boundary.phase19_approval(), check_boundary.phase20_approval(), check_boundary.phase21_approval(), self.approval]
+                 check_boundary.phase19_approval(), check_boundary.phase20_approval(), check_boundary.phase21_approval(), check_boundary.phase22_approval(), self.approval]
         for name, record in prior.items():
             expected = record["approved"][-1]
             for phase in [current, *later]:
@@ -187,11 +187,11 @@ class NativeJournalSourceTests(unittest.TestCase):
         wrong.unlink()
         shutil.rmtree(self.output)
         self.output.mkdir()
-        altered = copy.deepcopy(check_boundary.phase13_approval())
+        altered = copy.deepcopy(check_boundary.phase23_approval())
         original = self.records[sources.PRODUCER_TRANSPORT]["approved"][-1]
         altered["nativeReviewedFiles"][sources.PRODUCER_TRANSPORT]["approved"] = [
             original, {"mode": "100644", "sha256": "0" * 64}]
-        with patch.object(check_boundary, "phase13_approval", return_value=altered):
+        with patch.object(check_boundary, "phase23_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
                 sources.materialize_producer(self.root, self.output)
 
@@ -310,9 +310,7 @@ class NativeJournalSourceTests(unittest.TestCase):
     def test_current_history_transport_and_authority_match_the_new_patch(self):
         paths = sources.materialize_history(self.root, self.output, include_authority=True)
         for name in (sources.HISTORY_AUTHORITY, sources.HISTORY_TRANSPORT):
-            # Rust changed the authority adapter in P22. The transport still uses its exact P21 bytes.
-            owner = self.approval if name == sources.HISTORY_AUTHORITY else check_boundary.phase21_approval()
-            current = owner["nativeReviewedFiles"][name]
+            current = self.records[name]
             self.assertIn(self.output / name, paths)
             self.assertEqual(check_boundary.working_state(self.output / name), current["approved"][-1])
             self.assertNotEqual(current["origin"], current["approved"][-1])
@@ -335,7 +333,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         original = check_boundary.working_state(self.patch_path)
         altered["reviewedFiles"][sources.PATCH]["approved"] = [
             original, {"mode": "100644", "sha256": "0" * 64}]
-        with patch.object(check_boundary, "phase22_approval", return_value=altered):
+        with patch.object(check_boundary, "phase23_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Native patch is not reviewed"):
                 sources.materialize(self.root, self.output)
         self.assertEqual(list(self.output.iterdir()), [])
@@ -345,7 +343,7 @@ class NativeJournalSourceTests(unittest.TestCase):
         original = self.records[sources.TRANSPORT]["approved"][-1]
         altered["nativeReviewedFiles"][sources.TRANSPORT] = {
             "origin": original, "approved": [original, {"mode": "100644", "sha256": "0" * 64}]}
-        with patch.object(check_boundary, "phase22_approval", return_value=altered):
+        with patch.object(check_boundary, "phase23_approval", return_value=altered):
             with self.assertRaisesRegex(ValueError, "Extracted native source differs"):
                 sources.materialize(self.root, self.output)
         shutil.rmtree(self.output)

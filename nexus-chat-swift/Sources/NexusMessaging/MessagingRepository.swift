@@ -422,6 +422,12 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             replyToMessageID: replyToMessageID,
             isOutgoing: true
         )
+        if remote is LiveMessagingRemoteAPI, let database = cache as? NexusDatabase {
+            let revision = (drafts as? NexusDatabase) === database
+                ? try await database.sentDraftRevision(accountID: context.accountID, chatID: context.chatID, text: text) : nil
+            try await database.enqueueRESTText(message, sentDraft: text, draftRevision: revision)
+            return message
+        }
         try await cache.upsert([message])
         // The message is already durable. A draft-clear failure must not make
         // the UI enqueue a duplicate message.
@@ -516,6 +522,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
         }
         guard message.accountID == context.accountID,
               message.chatID == context.chatID,
+              message.senderID == context.currentUserID,
               message.isOutgoing,
               case let .text(text) = message.content,
               (try? MessageTextGuard.normalizedAndValidated(text)) != nil,
@@ -527,6 +534,10 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                 failed,
                 reason: .invariantViolation("Некорректное исходящее сообщение")
             )
+        }
+
+        if let live = remote as? LiveMessagingRemoteAPI, let database = cache as? NexusDatabase {
+            return await submitRESTText(message, text: text, remote: live, database: database)
         }
 
         let submitting = withState(message, .submitting)
@@ -589,6 +600,47 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             let failed = withState(message, .failed)
             try? await cache.upsert([failed])
             return .rejected(failed, reason: reason)
+        }
+    }
+
+    private func submitRESTText(
+        _ message: Message, text: String, remote: LiveMessagingRemoteAPI,
+        database: NexusDatabase
+    ) async -> MessageSubmissionResult {
+        var ownerToken: String?
+        do {
+            let ticket = try await database.inspectRESTText(message)
+            if let accepted = ticket.accepted { return .accepted(accepted) }
+            ownerToken = ticket.token
+            var receipt = try await remote.sendTextDocument(
+                context: context, text: text,
+                replyToMessageID: message.replyToMessageID, clientMessageID: message.clientMessageID,
+                claimFirstPost: { try await database.claimRESTText(message, token: ticket.token) },
+                onRefusedPost: {
+                    try await database.releaseRefusedRESTPost(message, token: ticket.token, status: $0)
+                })
+            try Task.checkCancellation()
+            if [.preparing, .queued, .submitting, .failed].contains(receipt.deliveryState) {
+                receipt.deliveryState = .accepted
+            }
+            if receipt.replyToMessageID == nil { receipt.replyToMessageID = message.replyToMessageID }
+            if receipt.threadRootID == nil { receipt.threadRootID = message.threadRootID }
+            return .accepted(try await database.confirmRESTText(message, receipt: receipt, token: ticket.token))
+        } catch {
+            let reason = normalized(error)
+            // Timeout, missing projection, malformed evidence and owner change
+            // leave the durable row eligible for a later account-scoped GET.
+            if reason == .decoding || reason == .cancelled || reason == .unauthenticated || reason == .forbidden
+                || isRetryable(reason)
+            {
+                return .queued(withState(message, .queued), reason: reason)
+            }
+            guard let ownerToken, !Task.isCancelled,
+                let saved = try? await database.rejectRESTText(message, token: ownerToken)
+            else {
+                return .queued(withState(message, .queued), reason: reason)
+            }
+            return saved.messageID == nil ? .rejected(saved, reason: reason) : .accepted(saved)
         }
     }
 

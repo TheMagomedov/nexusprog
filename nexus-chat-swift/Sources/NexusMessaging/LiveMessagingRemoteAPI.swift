@@ -212,11 +212,13 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         )
     }
 
-    private func sendTextDocument(
+    func sendTextDocument(
         context: MessagingContext,
         text: String,
         replyToMessageID: MessageID?,
-        clientMessageID: ClientMessageID
+        clientMessageID: ClientMessageID,
+        claimFirstPost: (@Sendable () async throws -> Bool)? = nil,
+        onRefusedPost: (@Sendable (Int) async throws -> Void)? = nil
     ) async throws -> Message {
         try MessageTextGuard.requirePlaintextAllowed(in: context)
         let text = try MessageTextGuard.normalizedAndValidated(text)
@@ -236,7 +238,8 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         let clientTempID = try validatedClientTempID(clientMessageID.rawValue)
         if let reconciled = try await commitReconciler.reconciledMessage(
             context: context,
-            clientMessageID: clientMessageID
+            clientMessageID: clientMessageID,
+            requireCanonicalWindow: claimFirstPost != nil
         ) {
             switch reconciled.content {
             case .text, .deleted:
@@ -260,6 +263,10 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 message: "Не удалось подготовить сообщение"
             )
         }
+        // A receipt lookup returning 404 cannot release a previous uncertain
+        // POST. Only a new durable reservation owns the initial transport.
+        if let claimFirstPost, !(try await claimFirstPost()) { throw NexusError.transport }
+        try Task.checkCancellation()
         let response = try await client.send(
             APIRequest(
                 method: .post,
@@ -269,10 +276,19 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                     "Idempotency-Key": clientTempID,
                 ],
                 body: encoded,
-                expectedAccountID: context.accountID
+                expectedAccountID: context.accountID,
+                requiresCurrentCredentialOnResponse: true
             )
         )
+        // These explicit POST responses allow reauthentication or the normal
+        // Retry-After policy. A missing GET, timeout or 5xx cannot release it.
+        if response.statusCode == 401 || response.statusCode == 429 {
+            try await onRefusedPost?(response.statusCode)
+        }
         try response.requireSuccess()
+        if claimFirstPost != nil {
+            try LegacyMessageCodec.requireOwnTextReceipt(response.body, context: context, client: clientMessageID)
+        }
         let message = try LegacyMessageCodec.decodeReceipt(
             response.body,
             context: context,
@@ -1250,6 +1266,27 @@ enum LegacyMessageCodec {
             if result.count >= max(1, min(limit, 200)) { break }
         }
         return result
+    }
+
+    static func requireOwnTextReceipt(
+        _ data: Data, context: MessagingContext, client: ClientMessageID, window: Bool = false
+    ) throws {
+        let root = try json(data)
+        let value: [String: Any]?
+        if window {
+            let rows = (root as? [String: Any])?["messages"] as? [[String: Any]]
+            value = rows?.count == 1 ? rows?.first : nil
+        } else {
+            value = unwrapReceipt(root)
+        }
+        guard let value,
+            let id = string(value, ["id", "message_id", "messageId"]), UUID(uuidString: id) != nil,
+            string(value, ["chat_id", "chatId", "conversation_id"]) == context.chatID.rawValue,
+            let clientID = string(value, ["client_message_id", "clientMessageId", "client_temp_id", "temp_id"]),
+            clientID.utf8.elementsEqual(client.rawValue.utf8),
+            ((value["sender"] as? [String: Any]).flatMap { string($0, ["id", "user_id"]) }
+                ?? string(value, ["sender_id", "user_id", "from"])) == context.currentUserID.rawValue
+        else { throw NexusError.decoding }
     }
 
     static func decodeReceipt(

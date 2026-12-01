@@ -1443,6 +1443,48 @@ impl NativeMessageId {
     }
 }
 
+/// Exact committed t7 bytes presented to the initial dispatch coordinator.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DispatchHistoryRecord {
+    pub key_base64: String,
+    pub payload_base64: String,
+}
+
+pub(super) struct TextDeliveryIdentity {
+    global: Option<i64>,
+    attribute: Option<i64>,
+}
+impl TextDeliveryIdentity {
+    pub(super) fn matches(&self, nonce: i64) -> bool {
+        self.global == Some(nonce) && self.attribute == Some(nonce)
+    }
+}
+
+impl DispatchHistoryRecord {
+    pub(super) fn pending_text_nonces(
+        &self,
+        native_id: &str,
+    ) -> Result<Option<TextDeliveryIdentity>> {
+        let bytes = decode_base64_bytes(&self.key_base64, 20)?;
+        let key: &[u8; 20] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::InvalidInput)?;
+        let (peer, tail) = key.split_first_chunk::<8>().ok_or(Error::InvalidInput)?;
+        let (namespace, tail) = tail.split_first_chunk::<4>().ok_or(Error::InvalidInput)?;
+        let (_, id) = tail.split_first_chunk::<4>().ok_or(Error::InvalidInput)?;
+        let peer = i64::from_be_bytes(*peer);
+        let namespace = i32::from_be_bytes(*namespace);
+        let id = i32::from_be_bytes(id.try_into().map_err(|_| Error::InvalidInput)?);
+        if native_id != format!("{peer}:{namespace}:{id}") {
+            return Err(Error::InvalidInput);
+        }
+        let payload = decode_base64_bytes(&self.payload_base64, 64 * 1024)?;
+        Ok(envelope::pending_text_nonces(&payload))
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedMessage {

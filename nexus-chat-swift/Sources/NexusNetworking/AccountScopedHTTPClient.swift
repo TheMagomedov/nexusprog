@@ -41,6 +41,7 @@ public struct AccountScopedHTTPClient: NexusHTTPClient, Sendable {
                 requiresAuthentication: request.requiresAuthentication,
                 allowsAuthenticationRetry: request.allowsAuthenticationRetry,
                 expectedAccountID: accountID,
+                requiresCurrentCredentialOnResponse: request.requiresCurrentCredentialOnResponse,
                 timeout: request.timeout,
                 traceID: request.traceID
             )

@@ -435,6 +435,8 @@ private enum NativeHistoryAuthorityChecks {
             && backend.producerAnchorRevision == 7 && backend.producerAnchorSequence == 3 && backend.producerAnchorPreparationCount == 5,
             "producer dispatch check binds exact native identity and durable owner anchor")
         let proof = backend.dispatchNative!
+        try expect(backend.producerHistoryRecord == ["keyBase64": proof["historyKeyBase64"]!, "payloadBase64": proof["historyPayloadBase64"]!],
+            "producer nonce witness and outbox admission reference the same committed key and bytes")
         try expect(proof["queueKeyBase64"] == q.bytes.base64EncodedString() && proof["queuePayloadBase64"] == "", "exact queue proof from verified cache")
         try expect(proof["indexKeyBase64"] == i.bytes.base64EncodedString() && proof["indexPayloadBase64"] == Data([0, 99, 0, 0, 0]).base64EncodedString(), "exact index proof")
         try expect(proof["historyKeyBase64"] == h.bytes.base64EncodedString() && proof["historyPayloadBase64"] == Data([1, 9, 4, 7]).base64EncodedString(), "exact history proof without physical reread")
@@ -453,6 +455,9 @@ private enum NativeHistoryAuthorityChecks {
         backend.fault = "producer_cancelled"
         try expect(try coordinator.admitDispatch(message) == nil && backend.dispatchAdmissions == admittedBeforeCancel,
             "cancelled producer member must not reach initial dispatch admission")
+        backend.fault = "projection_identity_mismatch"
+        try expect(try coordinator.admitDispatch(message) == nil && backend.dispatchAdmissions == admittedBeforeCancel,
+            "a changed outgoing identity cannot consume an outbox attempt")
         for fault in ["producer_io", "producer_malformed", "producer_projection_pending"] {
             backend.fault = fault
             try reject("producer check must fail closed: \(fault)") { _ = try coordinator.admitDispatch(message) }
@@ -483,6 +488,7 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
     var fault: String?, queries = 0, ends = 0
     var dispatchNative: [String: String]?
     var dispatchAdmissions = 0
+    var producerHistoryRecord: [String: String]?
     var producerNativeID: String?, producerRequireExisting: Bool?
     var producerAnchorRevision: Int?, producerAnchorSequence: Int?, producerAnchorPreparationCount: Int?
     init(_ source: PostboxImpl) { self.source = source }
@@ -544,16 +550,17 @@ private final class FixtureBackend: NexusHistoryAuthorityBackend {
         if operation == "admit" { return Data("{}".utf8) }
         guard operation == "dispatch_check", let fields = try JSONSerialization.jsonObject(with: fieldsJSON) as? [String: Any],
               let anchor = fields["anchor"] as? [String: Any] else { throw CheckFailure(message: "unexpected producer operation") }
+        producerHistoryRecord = fields["history_record"] as? [String: String]
         producerNativeID = fields["native_id"] as? String
         producerRequireExisting = fields["require_existing"] as? Bool
         producerAnchorRevision = anchor["revision"] as? Int
         producerAnchorSequence = anchor["sequence"] as? Int
         producerAnchorPreparationCount = anchor["preparationCount"] as? Int
         if fault == "producer_malformed" { return Data("{\"owned\":true}".utf8) }
-        if fault == "producer_cancelled" || fault == "producer_projection_pending" {
+        if fault == "producer_cancelled" || fault == "producer_projection_pending" || fault == "projection_identity_mismatch" {
             return try JSONSerialization.data(withJSONObject: ["owned": true, "eligible": false,
                 "operationID": "cancelled-operation", "clientID": String(repeating: "c", count: 64),
-                "reason": fault == "producer_cancelled" ? "cancelled" : "projection_pending"])
+                "reason": fault == "projection_identity_mismatch" ? "projection_identity_mismatch" : (fault == "producer_cancelled" ? "cancelled" : "projection_pending")])
         }
         return try JSONSerialization.data(withJSONObject: ["owned": false, "eligible": true,
             "operationID": NSNull(), "clientID": NSNull(), "reason": "legacy"])

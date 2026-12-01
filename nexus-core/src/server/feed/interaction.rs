@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod forward;
 mod post_publication;
 mod publication;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub struct Intent {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Change {
+    Forward(forward::Forward),
     PublishPost(post_publication::PostPublication),
     PublishComment(publication::Publication),
     PostReaction {
@@ -84,6 +86,7 @@ impl Intent {
                 .strip_prefix("feed:")
                 .is_some_and(canonical_uuid)
             && match &self.change {
+                Change::Forward(forward) => forward.valid(),
                 Change::PublishPost(draft) => draft.valid(),
                 Change::PublishComment(draft) => draft.valid(),
                 Change::CommentReaction { comment, .. } => canonical_uuid(comment),
@@ -91,8 +94,11 @@ impl Intent {
             }
     }
 
-    fn body(&self) -> Value {
+    fn body(&self) -> Option<Value> {
         let mut body = match &self.change {
+            Change::Forward(forward) => {
+                return Some(forward.body(self.post.as_deref()?, &self.operation));
+            }
             Change::PublishPost(draft) => draft.command(),
             Change::PublishComment(draft) => draft.command(),
             Change::PostReaction { reaction } => {
@@ -107,10 +113,13 @@ impl Intent {
             body["post_id"] = json!(post);
         }
         body["operation_id"] = json!(self.operation);
-        body
+        Some(body)
     }
 
     fn receipt_result(&self, result: &MutationResult) -> Option<Phase> {
+        if let Change::Forward(forward) = &self.change {
+            return forward.accepted(self.post.as_deref()?, result);
+        }
         if result.chat_id.is_some()
             || !result.refetch_required
             || super::decimal(&json!(result.revision), false).is_err()
@@ -132,6 +141,7 @@ impl Intent {
         let targets_existing_post =
             result.record_type == "post" && self.post.as_ref() == Some(&result.id);
         let matches = match &self.change {
+            Change::Forward(_) => unreachable!(),
             Change::PublishPost(_) => return post_publication::PostPublication::accepted(result),
             Change::PublishComment(draft) => return draft.accepted(result),
             Change::PostReaction { .. } => targets_existing_post,
@@ -188,7 +198,7 @@ impl Intent {
                 Some(value["viewer"]["saved"].as_bool().unwrap_or(false) == *enabled)
             }
             Change::CommentReaction { .. } => unreachable!(),
-            Change::PublishComment(_) | Change::PublishPost(_) => None,
+            Change::Forward(_) | Change::PublishComment(_) | Change::PublishPost(_) => None,
         }
     }
 
@@ -251,6 +261,12 @@ struct CommandError {
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
 enum Phase {
+    RefetchForward {
+        message: String,
+    },
+    SettledForward {
+        message: String,
+    },
     Ready,
     Unknown {
         attempt: String,
@@ -296,6 +312,7 @@ struct Saved {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Activity {
+    ConfirmForward(forward::MessageRead),
     Stage,
     Inspect,
     Claim {
@@ -334,9 +351,34 @@ pub struct Decision {
     effect: Effect,
 }
 
+impl Decision {
+    pub(crate) fn ready_for_dispatch(&self) -> bool {
+        matches!(self.effect, Effect::Ready)
+    }
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Effect {
+    PostForward {
+        body: Value,
+    },
+    RefetchForward {
+        chat: String,
+        message: String,
+    },
+    ForwardAccessDenied {
+        chat: String,
+        message: String,
+    },
+    ForwardNotFound {
+        chat: String,
+        message: String,
+    },
+    SettledForward {
+        chat: String,
+        message: String,
+    },
     Ready,
     Post {
         body: Value,
@@ -382,12 +424,18 @@ enum Effect {
 
 fn valid_phase(intent: &Intent, phase: &Phase) -> bool {
     let publishing = intent.change.is_publication();
+    let forwarding = matches!(intent.change, Change::Forward(_));
     let comment_publication = matches!(intent.change, Change::PublishComment(_));
     let post_publication = matches!(intent.change, Change::PublishPost(_));
     match phase {
         Phase::Ready | Phase::Rejected => true,
         Phase::Unknown { attempt } => canonical_uuid(attempt),
-        Phase::AcceptedUnlocated { attempt } => publishing && canonical_uuid(attempt),
+        Phase::AcceptedUnlocated { attempt } => {
+            (publishing || forwarding) && canonical_uuid(attempt)
+        }
+        Phase::RefetchForward { message } | Phase::SettledForward { message } => {
+            forwarding && canonical_uuid(message)
+        }
         Phase::RefetchPost {
             post,
             minimum_revision,
@@ -408,11 +456,12 @@ fn valid_phase(intent: &Intent, phase: &Phase) -> bool {
         Phase::SettledComment { comment, .. } => comment_publication && canonical_uuid(comment),
         Phase::Refetch { minimum_revision } => {
             !publishing
+                && !forwarding
                 && minimum_revision
                     .as_ref()
                     .is_none_or(|v| super::decimal(&json!(v), false).is_ok())
         }
-        Phase::Settled { .. } => !publishing,
+        Phase::Settled { .. } => !publishing && !forwarding,
     }
 }
 
@@ -455,8 +504,11 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
             {
                 saved.retry_not_before_ms = None;
                 saved.state = Phase::Unknown { attempt };
-                immediate = Some(Effect::Post {
-                    body: intent.body(),
+                let body = intent.body()?;
+                immediate = Some(if matches!(intent.change, Change::Forward(_)) {
+                    Effect::PostForward { body }
+                } else {
+                    Effect::Post { body }
                 });
             }
         }
@@ -480,12 +532,26 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
                 if !accepted
                     || matches!(
                         next,
-                        Phase::RefetchComment { .. } | Phase::RefetchPost { .. }
+                        Phase::RefetchComment { .. }
+                            | Phase::RefetchPost { .. }
+                            | Phase::RefetchForward { .. }
                     )
                 {
                     saved.state = next;
                 }
             }
+        }
+        Activity::ConfirmForward(read) => {
+            let (Change::Forward(forward), Phase::RefetchForward { message }) =
+                (&intent.change, &saved.state)
+            else {
+                return None;
+            };
+            let (next, effect) = forward.confirm(&intent.account, message, read)?;
+            if let Some(next) = next {
+                saved.state = next;
+            }
+            immediate = effect;
         }
         Activity::ConfirmPost { post, status, body } => {
             let Change::PublishPost(draft) = &intent.change else {
@@ -558,7 +624,21 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
             }
         }
         Activity::Lookup { status, body } => {
-            if let Phase::Unknown { attempt } = &saved.state {
+            if let Change::Forward(forward) = &intent.change {
+                if let Phase::Unknown { attempt } | Phase::AcceptedUnlocated { attempt } =
+                    &saved.state
+                {
+                    if let Some(next) = forward.lookup(
+                        &intent.operation,
+                        attempt,
+                        matches!(saved.state, Phase::AcceptedUnlocated { .. }),
+                        status,
+                        &body,
+                    ) {
+                        saved.state = next;
+                    }
+                }
+            } else if let Phase::Unknown { attempt } = &saved.state {
                 match retained_feed_outcome(status, body.as_bytes(), &intent.operation) {
                     Some(true) if intent.change.is_publication() => {
                         saved.state = Phase::AcceptedUnlocated {
@@ -580,6 +660,23 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
         effect
     } else {
         match saved.state {
+            Phase::RefetchForward { ref message } | Phase::SettledForward { ref message } => {
+                let Change::Forward(forward) = &intent.change else {
+                    return None;
+                };
+                let chat = forward.chat.clone();
+                if matches!(saved.state, Phase::SettledForward { .. }) {
+                    Effect::SettledForward {
+                        chat,
+                        message: message.clone(),
+                    }
+                } else {
+                    Effect::RefetchForward {
+                        chat,
+                        message: message.clone(),
+                    }
+                }
+            }
             Phase::Ready => Effect::Ready,
             Phase::Unknown { .. } => Effect::Lookup,
             Phase::AcceptedUnlocated { .. } => Effect::AcceptedUnlocated,

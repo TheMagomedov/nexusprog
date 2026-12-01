@@ -47,6 +47,12 @@ enum RequestCommand {
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum RestDispatchCommand {
+    #[serde(rename = "feed_forward_journal")]
+    ForwardJournal {
+        path: String,
+        account: String,
+        action: nexus_core::storage::feed_forward_journal::Command,
+    },
     #[serde(rename = "feed_post_journal")]
     PostJournal {
         path: String,
@@ -183,6 +189,22 @@ impl Registry {
             RequestCommand::FeedRead(command) => command
                 .validate()
                 .map_err(|error| ApiError::new(error.code())),
+            RequestCommand::RestDispatch(RestDispatchCommand::ForwardJournal {
+                path,
+                account,
+                action,
+            }) => {
+                use nexus_core::storage::feed_forward_journal::{self, Error};
+                feed_forward_journal::execute(Path::new(&path), &account, action).map_err(|error| {
+                    match error {
+                        Error::Storage(error) => storage_error(error),
+                        Error::Invalid => ApiError::new("invalid_input"),
+                        Error::Conflict => ApiError::new("stale_feed_forward"),
+                        Error::WrongAccount => ApiError::new("permission_denied"),
+                        Error::Corrupt => ApiError::new("invalid_database"),
+                    }
+                })
+            }
             RequestCommand::RestDispatch(RestDispatchCommand::PostJournal {
                 path,
                 account,

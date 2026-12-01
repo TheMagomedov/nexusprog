@@ -5010,6 +5010,16 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             try execute(db, "BEGIN IMMEDIATE")
             do {
                 try execute(db, ServerCommentDraft.createTable)
+                if tableHasColumn(db, table: "feed_command_outbox", column: "comment_id") {
+                    try execute(db, "ALTER TABLE feed_command_outbox RENAME TO feed_command_outbox_v16")
+                    try execute(db, FeedCommandRecord.createTable)
+                    try execute(db, """
+                        INSERT INTO feed_command_outbox(account_id, post_id, kind, target_id, operation_id, owner, generation, intent, state)
+                        SELECT account_id, post_id, kind, comment_id, operation_id, owner, generation, intent, state
+                        FROM feed_command_outbox_v16
+                        """)
+                    try execute(db, "DROP TABLE feed_command_outbox_v16")
+                }
                 try execute(db, "PRAGMA user_version = 17")
                 try execute(db, "COMMIT")
             } catch {
@@ -5113,6 +5123,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         guard (table == "realtime_state" && column == "reconciliation_revision")
                 || (table == "messages" && ["outbox_pending", "rest_text_dispatch"].contains(column))
                 || (table == "ordinary_attachment_outbox" && column == "rest_attachment_dispatch")
+                || (table == "feed_command_outbox" && column == "comment_id")
         else { return false }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(

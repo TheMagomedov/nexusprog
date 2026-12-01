@@ -48,6 +48,8 @@ public protocol FeedRepository: Sendable {
     func nextComments(postID: String, after: FeedCommentContinuation) async throws -> FeedCommentPage
     func revokeReadAccess() async
     func perform(_ action: FeedAction) async throws -> FeedAccountSnapshot
+    func openPostDraft() async throws -> FeedDraft
+    func discardPostDraft(_ draft: FeedDraft) async throws
     func saveDraft(_ draft: FeedDraft) async throws
     func loadCommentDraft(postID: String) async throws -> FeedCommentDraft
     func saveCommentDraft(_ draft: FeedCommentDraft) async throws
@@ -84,6 +86,8 @@ public extension ReadOnlyFeedRepository {
 
 public extension FeedRepository {
     nonisolated var supportsServerInteractions: Bool { false }
+    func openPostDraft() async throws -> FeedDraft { throw FeedError.unavailable }
+    func discardPostDraft(_ draft: FeedDraft) async throws { throw FeedError.unavailable }
 
     func nextComments(postID: String, after: FeedCommentContinuation) async throws -> FeedCommentPage {
         throw FeedError.staleCursor

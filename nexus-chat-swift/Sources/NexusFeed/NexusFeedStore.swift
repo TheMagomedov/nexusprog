@@ -237,7 +237,7 @@ public final class NexusFeedStore {
                 cachedPosts = cachedPosts.filter { allowsReading($0.value, preferences: snapshot.preferences) }
                 if let selectedPost, !allowsReading(selectedPost, preferences: snapshot.preferences) { self.selectedPost = nil }
             }
-            if !hasStarted || draft.isEmpty { draft = snapshot.draft }
+            if draft.serverEditor == nil && (!hasStarted || draft.isEmpty) { draft = snapshot.draft }
             hasStarted = true
             posts = values
             cache(values); cursor = next; newPostsCount = 0
@@ -734,7 +734,27 @@ public final class NexusFeedStore {
 
     public func acceptAnswer(postID: String, commentID: String?) async { await perform(.acceptAnswer(postID: postID, commentID: commentID)) }
 
+    @discardableResult public func preparePostComposer() async -> Bool {
+        guard storageMode != .local else { return isActive }
+        return await mutate(postComposer: true) { [self] in
+            let saved = try await repository.openPostDraft()
+            guard isActive, !Task.isCancelled else { return }
+            draft = saved
+        }
+    }
+
+    @discardableResult public func discardPostDraft(_ value: FeedDraft) async -> Bool {
+        if storageMode == .local { return await saveDraft(FeedDraft()) }
+        return await mutate(postComposer: true) { [self] in
+            try await repository.discardPostDraft(value)
+            if isActive, draft == value { draft = FeedDraft() }
+        }
+    }
+
     @discardableResult public func saveDraft(_ value: FeedDraft) async -> Bool {
+        if storageMode == .serverReadOnly {
+            return await mutate(postComposer: true) { [self] in try await repository.saveDraft(value) }
+        }
         let saveID = UUID(); draftSaveID = saveID
         let liveDraft = draft
         return await mutate { [self] in
@@ -752,7 +772,33 @@ public final class NexusFeedStore {
     }
 
     @discardableResult public func publish(_ value: FeedDraft) async -> Bool {
-        await mutate { [self] in
+        if storageMode == .serverReadOnly {
+            return await mutate(postComposer: true) { [self] in
+                let post: FeedPost
+                do { post = try await repository.publish(value) }
+                catch FeedError.sessionChanged { throw FeedError.sessionChanged }
+                catch let error {
+                    if draft == value, isActive {
+                        do {
+                            let restored = try await repository.openPostDraft()
+                            if isActive, draft == value,
+                               restored.body.utf8.elementsEqual(value.body.utf8), restored.title.utf8.elementsEqual(value.title.utf8),
+                               restored.kind == value.kind, restored.category == value.category,
+                               restored.tags.elementsEqual(value.tags, by: { $0.utf8.elementsEqual($1.utf8) }),
+                               value.media.isEmpty, value.poll == nil, value.community == nil { draft = restored }
+                        } catch FeedError.sessionChanged { throw FeedError.sessionChanged }
+                        catch { /* Keep unsaved input when the saved editor is unavailable. */ }
+                    }
+                    throw error
+                }
+                guard isActive, !Task.isCancelled else { return }
+                if draft == value { draft = FeedDraft() }
+                updateExactPost(post)
+                noticeMessage = "Опубликовано."
+                await refresh(maintainingCount: posts.count)
+            }
+        }
+        return await mutate { [self] in
             let post = try await repository.publish(value)
             guard isActive, !Task.isCancelled else { return }
             stateRevision += 1; linkedProjection?.stateRevision += 1
@@ -886,7 +932,11 @@ public final class NexusFeedStore {
         storageMode == .local && post.kind == .question && (post.author.id == context.userID || canModerate(post))
     }
     public func canPublish(to community: FeedCommunity?, category: FeedCategory? = nil) -> Bool {
-        guard storageMode == .local, isActive else { return false }
+        guard isActive else { return false }
+        if storageMode == .serverReadOnly {
+            return community == nil && repository.supportsServerInteractions && snapshot.serverPostPublicationEnabled
+        }
+        guard storageMode == .local else { return false }
         guard let community else { return true }
         return permits(.editor, communityID: community.id, category: category)
     }
@@ -968,8 +1018,9 @@ public final class NexusFeedStore {
         }
     }
 
-    private func mutate(serverAction: FeedAction? = nil, _ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
-        guard isActive, storageMode == .local || (storageMode == .serverReadOnly && repository.supportsServerInteractions && serverAction.map(permitsServerInteraction) == true)
+    private func mutate(serverAction: FeedAction? = nil, postComposer: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
+        guard isActive, storageMode == .local || (storageMode == .serverReadOnly && repository.supportsServerInteractions
+            && (serverAction.map(permitsServerInteraction) == true || (postComposer && canPublish(to: nil))))
         else { errorMessage = FeedError.unavailable.localizedDescription; return false }
         // Both projections write the same account catalogue. Use one queue so
         // cross-projection completions cannot replay older canonical snapshots.

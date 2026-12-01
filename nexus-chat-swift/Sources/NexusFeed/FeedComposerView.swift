@@ -33,7 +33,7 @@ struct FeedComposerView: View {
             && (store.draft.kind != .photoCarousel || !store.draft.media.isEmpty)
             && (store.draft.kind != .question || !store.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && store.canPublish(to: store.draft.community, category: store.draft.category)
-            && !isSaving && !isImporting
+            && store.draft.publicationStatus == nil && !isSaving && !isImporting
     }
 
     private var validationMessage: String? {
@@ -84,7 +84,7 @@ struct FeedComposerView: View {
                         get: { store.draft.kind },
                         set: { FeedDraftEditing.selectKind($0, in: &store.draft) }
                     )) {
-                        ForEach(FeedPostKind.allCases) { kind in
+                        ForEach(store.storageMode == .local ? FeedPostKind.allCases : [.text, .question]) { kind in
                             Text(kindTitle(kind)).tag(kind)
                         }
                     }
@@ -117,6 +117,12 @@ struct FeedComposerView: View {
                                     .filter { !$0.isEmpty }
                             }
                         if !communities.isEmpty { communityPicker }
+                    }
+                }
+                if let status = store.draft.publicationStatus {
+                    Section {
+                        Text(publicationMessage(status)).font(.subheadline)
+                            .accessibilityIdentifier("feed-compose-publication-status")
                     }
                 }
                 if let message = validationMessage ?? importError ?? store.errorMessage {
@@ -180,7 +186,7 @@ struct FeedComposerView: View {
                 Button(copy("Удалить", "Delete"), role: .destructive) {
                     isSaving = true
                     Task {
-                        if await store.saveDraft(FeedDraft()) { dismiss() }
+                        if await store.discardPostDraft(store.draft) { dismiss() }
                         isSaving = false
                     }
                 }
@@ -223,7 +229,7 @@ struct FeedComposerView: View {
                 }.buttonStyle(.borderless)
             } footer: {
                 HStack(alignment: .top) {
-                    if store.draft.kind == .question {
+                    if store.draft.kind == .question && store.storageMode == .local {
                         Label(copy("Можно будет принять ответ", "You can accept an answer"), systemImage: "checkmark.seal")
                     }
                     Spacer(minLength: 4)
@@ -231,6 +237,15 @@ struct FeedComposerView: View {
                         .foregroundStyle(store.draft.body.count > 8_000 ? NexusColor.danger : Color.secondary)
                 }
             }
+        }
+    }
+
+    private func publicationMessage(_ status: FeedPublicationStatus) -> String {
+        switch status {
+        case .awaitingReceipt: copy("Ожидаем подтверждение публикации.", "Waiting for publication confirmation.")
+        case .acceptedUnlocated: copy("Сервер принял публикацию. Её идентификатор пока недоступен.", "The server accepted the post. Its identifier is still unavailable.")
+        case .edited: copy("Публикация изменена. Исходный черновик сохранён.", "The published post has changed. Your original draft is saved.")
+        case .unavailable: copy("Публикация недоступна. Исходный черновик сохранён.", "The post is unavailable. Your original draft is saved.")
         }
     }
 

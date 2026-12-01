@@ -360,12 +360,19 @@ public struct NexusFeedView: View {
         locale.language.languageCode?.identifier == "en" ? en : ru
     }
 
+    private func openComposer() {
+        if store.storageMode == .local { sheet = .compose }
+        else { Task { if await store.preparePostComposer() { sheet = .compose } } }
+    }
+
     private var settingsMenu: some View {
         Menu {
             if store.storageMode == .local {
             Button(copy("Мои интересы", "My interests"), systemImage: "slider.horizontal.3") { sheet = .interests }
                 .accessibilityIdentifier("feed-menu-interests")
-            Button(copy("Мой черновик", "My draft"), systemImage: "square.and.pencil") { sheet = .compose }
+            }
+            if store.canPublish(to: nil) {
+            Button(copy("Мой черновик", "My draft"), systemImage: "square.and.pencil", action: openComposer)
                 .accessibilityIdentifier("feed-menu-draft")
             }
             Button(copy("Обновить ленту", "Refresh Feed"), systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
@@ -409,8 +416,8 @@ public struct NexusFeedView: View {
                     .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 Spacer(minLength: 0)
-                if store.storageMode == .local {
-                Button { sheet = .compose } label: {
+                if store.canPublish(to: nil) {
+                Button(action: openComposer) {
                     NexusLiquidOrb(isInteractive: true) {
                         Image(systemName: "plus")
                             .font(.system(size: 23, weight: .medium))

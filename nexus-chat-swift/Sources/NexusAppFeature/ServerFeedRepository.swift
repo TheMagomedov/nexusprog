@@ -15,6 +15,8 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     var recoveringInteractions = false
     var nextInteractionOperation: String?
     var nextPublicationOperation: String?
+    var nextPostPublicationOperation: String?
+    var postEditors: [UUID: ServerPostEditor] = [:]
     var commentEditors: [UUID: ServerCommentEditor] = [:]
     private(set) var commandsEnabled = false
     let client: any NexusHTTPClient
@@ -52,6 +54,7 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         revoked = true
         openedPosts.removeAll()
         commentEditors.removeAll()
+        postEditors.removeAll()
         continuations.removeAll()
         discussions.removeAll()
         enabled = false
@@ -70,7 +73,9 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     func preferenceSnapshot() async throws -> FeedAccountSnapshot {
         let response = try await request(.get, path: "/feed/preferences")
         let validated: CheckedFeed<ServerPreferences> = try checked(response, read: .preferences)
-        return validated.body.snapshot
+        var snapshot = validated.body.snapshot
+        snapshot.serverPostPublicationEnabled = commandsEnabled && supportsServerInteractions
+        return snapshot
     }
 
     func page(query: FeedQuery, cursor: FeedCursor?, limit: Int) async throws -> FeedPage {
@@ -134,6 +139,11 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         try requireActive()
         guard openedPosts[id] == opening else { throw CancellationError() }
         return post
+    }
+
+    func publishedProjection(_ body: Data, id: String) throws -> FeedPost {
+        let verified: CheckedFeed<ServerPost> = try checked(body, read: .post(id))
+        return try verified.body.post()
     }
 
     func nextComments(postID: String, after handle: FeedCommentContinuation) async throws -> FeedCommentPage {

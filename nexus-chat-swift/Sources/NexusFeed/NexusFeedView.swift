@@ -371,7 +371,7 @@ public struct NexusFeedView: View {
             Button(copy("Мои интересы", "My interests"), systemImage: "slider.horizontal.3") { sheet = .interests }
                 .accessibilityIdentifier("feed-menu-interests")
             }
-            if store.canPublish(to: nil) {
+            if store.canEditPostDraft {
             Button(copy("Мой черновик", "My draft"), systemImage: "square.and.pencil", action: openComposer)
                 .accessibilityIdentifier("feed-menu-draft")
             }
@@ -416,7 +416,7 @@ public struct NexusFeedView: View {
                     .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 Spacer(minLength: 0)
-                if store.canPublish(to: nil) {
+                if store.canEditPostDraft {
                 Button(action: openComposer) {
                     NexusLiquidOrb(isInteractive: true) {
                         Image(systemName: "plus")

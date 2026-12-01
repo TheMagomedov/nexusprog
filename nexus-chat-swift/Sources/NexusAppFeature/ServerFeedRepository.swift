@@ -11,6 +11,8 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     nonisolated let context: FeedContext
     nonisolated let storageMode: FeedStorageMode = .serverReadOnly
     nonisolated let supportsServerInteractions: Bool
+    nonisolated let supportsLocalPostDrafts: Bool
+    let localDraftOwner: ServerPostDraftOwner?
     let interactionDatabase: NexusDatabase?
     var recoveringInteractions = false
     var nextInteractionOperation: String?
@@ -41,8 +43,11 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     private var discussions: [Discussion] = []
     private var openedPosts: [String: UUID] = [:]
 
-    init(context: FeedContext, client: any NexusHTTPClient, database: NexusDatabase? = nil) {
+    init(context: FeedContext, client: any NexusHTTPClient, database: NexusDatabase? = nil,
+         localDraftOwner: ServerPostDraftOwner? = nil) {
         supportsServerInteractions = database != nil
+        supportsLocalPostDrafts = database != nil && localDraftOwner != nil
+        self.localDraftOwner = localDraftOwner
         interactionDatabase = database
         self.context = context
         self.client = client

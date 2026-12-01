@@ -42,6 +42,7 @@ public protocol FeedRepository: Sendable {
     var context: FeedContext { get }
     var storageMode: FeedStorageMode { get }
     nonisolated var supportsServerInteractions: Bool { get }
+    nonisolated var supportsLocalPostDrafts: Bool { get }
     func loadSnapshot() async throws -> FeedAccountSnapshot
     func page(query: FeedQuery, cursor: FeedCursor?, limit: Int) async throws -> FeedPage
     func post(id: String) async throws -> FeedPost
@@ -86,6 +87,7 @@ public extension ReadOnlyFeedRepository {
 
 public extension FeedRepository {
     nonisolated var supportsServerInteractions: Bool { false }
+    nonisolated var supportsLocalPostDrafts: Bool { false }
     func openPostDraft() async throws -> FeedDraft { throw FeedError.unavailable }
     func discardPostDraft(_ draft: FeedDraft) async throws { throw FeedError.unavailable }
 

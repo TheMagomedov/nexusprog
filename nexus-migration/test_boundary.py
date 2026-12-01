@@ -248,6 +248,7 @@ crate-type = ["rlib", "staticlib"]
         pin("ATTACHMENT_PARENT", parent)
         pin("ATTACHMENT_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
         pin("ATTACHMENT_SOURCES", {})
+        pin("E2EE_DECEMBER_ARTIFACTS", {})
         pin("CHECKPOINT", self.checkpoint)
         pin("APP_ENTRY_PARENT", self.checkpoint)
         pin("PHASE16_PARENT", parent)

@@ -169,7 +169,7 @@ public final class NexusFeedStore {
     private func refresh(maintainingCount: Int) async {
         guard isActive else { return }
         let token = UUID(); generation = token
-        let revision = stateRevision
+        var revision = stateRevision
         let query = query
         let liveAnchor = hasLoadedSnapshot && !isLoading ? scrollAnchorID : nil
         isLoading = true; isLoadingMore = false; errorMessage = nil
@@ -184,16 +184,19 @@ public final class NexusFeedStore {
                 do {
                     let target = try await repository.post(id: anchor)
                     let preferences = snapshot.preferences
-                    let belongs = !target.isRemoved
-                        && !preferences.hiddenPostIDs.contains(target.id)
-                        && !preferences.notInterestedPostIDs.contains(target.id)
-                        && !preferences.blockedAuthorIDs.contains(target.author.id)
+                    let belongs = allowsReading(target, preferences: preferences)
                         && (query.mode != .subscriptions || preferences.followedAuthorIDs.contains(target.author.id)
                             || target.community.map { preferences.followedCommunityIDs.contains($0.id) } == true)
                     if !belongs { savedAnchor = nil; invalidatedAnchor = true }
-                } catch FeedError.notFound {
-                    savedAnchor = nil; invalidatedAnchor = true
-                } catch FeedError.permissionDenied {
+                    if (target.isRemoved || target.deletedAt != nil), current(token), revision == stateRevision {
+                        removeFromReadingViews(id: anchor, tombstone: target)
+                        revision = stateRevision
+                    }
+                } catch let error as FeedError where error == .notFound || error == .permissionDenied {
+                    if current(token), revision == stateRevision {
+                        removeFromReadingViews(id: anchor)
+                        revision = stateRevision
+                    }
                     savedAnchor = nil; invalidatedAnchor = true
                 }
             }
@@ -272,7 +275,60 @@ public final class NexusFeedStore {
     public func applyNewPosts() async { await refresh() }
 
     public func post(id: String) -> FeedPost? { cachedPosts[id] ?? posts.first { $0.id == id } }
-    public func comments(postID: String) -> [FeedComment] { post(id: postID)?.comments ?? [] }
+    func visiblePost(id: String) -> FeedPost? {
+        guard let post = post(id: id), allowsReading(post, preferences: preferences) else { return nil }
+        return post
+    }
+    public func comments(postID: String) -> [FeedComment] { visiblePost(id: postID)?.comments ?? [] }
+
+    func forwardContent(for source: FeedForwardPayload.Source, locale: Locale) -> (payload: FeedForwardPayload, excerpt: String)? {
+        guard isActive, source.belongs(to: context.accountID) else { return nil }
+        // A detached search can find a post outside the timeline's window.
+        let projection = post(id: source.postID) == nil ? linkedProjection : self
+        guard let post = projection?.visiblePost(id: source.postID) else { return nil }
+        if let id = source.commentID {
+            guard let comment = post.comments.first(where: { $0.id == id && !$0.isDeleted }) else { return nil }
+            return (.comment(comment, in: post, context: context, locale: locale), comment.shareExcerpt(in: post, locale: locale))
+        }
+        return (.post(post, context: context, locale: locale), post.shareExcerpt)
+    }
+
+    private func removeFromReadingViews(id: String, tombstone: FeedPost? = nil) {
+        for store in [self, linkedProjection].compactMap({ $0 }) {
+            // Fence list, library and detail reads already in flight, even if
+            // this projection has not yet populated its first visible page.
+            store.stateRevision += 1
+            let changed = store.post(id: id) != tombstone || store.selectedPost?.id == id
+                || store.posts.contains { $0.id == id }
+            // Successful local tombstones retain scope for moderation/appeals.
+            // A denied exact read retains no record, including for moderators.
+            store.cachedPosts[id] = tombstone
+            store.posts.removeAll { $0.id == id }
+            if store.selectedPost?.id == id { store.selectedPost = nil }
+            if changed { store.contentRevision += 1 }
+        }
+    }
+
+    private func updateExactPost(_ value: FeedPost) {
+        let id = value.id
+        let linked = linkedProjection
+        let prior = post(id: id)
+        let linkedPrior = linked?.post(id: id)
+        guard prior != value || (linkedPrior != nil && linkedPrior != value) else { return }
+        // A confirmed edit/deletion of a comment can complete while the other
+        // projection has a page in flight or an open share confirmation.
+        for projection in [self, linked].compactMap({ $0 }) {
+            projection.stateRevision += 1
+            let existing = projection.post(id: id)
+            guard projection === self || existing != nil else { continue }
+            projection.cachedPosts[id] = value
+            if let index = projection.posts.firstIndex(where: { $0.id == id }) {
+                projection.posts[index] = value
+            }
+            if projection.selectedPost?.id == id { projection.selectedPost = value }
+            if let existing, existing != value { projection.contentRevision += 1 }
+        }
+    }
 
     @discardableResult public func loadPost(id: String) async -> FeedPost? {
         while isActive, !Task.isCancelled {
@@ -283,11 +339,20 @@ public final class NexusFeedStore {
                 // A remote adapter may complete an older read after a local
                 // reaction/comment. Read again before replacing canonical data.
                 guard revision == stateRevision else { continue }
-                cachedPosts[id] = value; selectedPost = value
+                guard value.id == id else { throw FeedError.storage }
+                if value.isRemoved || value.deletedAt != nil {
+                    removeFromReadingViews(id: id, tombstone: value)
+                    return value
+                }
+                updateExactPost(value)
+                selectedPost = value
                 return value
             } catch {
                 guard isActive, !Task.isCancelled else { return nil }
                 if revision != stateRevision { continue }
+                if let failure = error as? FeedError, failure == .notFound || failure == .permissionDenied {
+                    removeFromReadingViews(id: id)
+                }
                 errorMessage = message(error)
                 return nil
             }
@@ -308,7 +373,11 @@ public final class NexusFeedStore {
             // previously visited detail made each reaction grow with history.
             var changedPost: FeedPost?
             if let id = affectedPostID(action, snapshot: result) {
-                changedPost = try await repository.post(id: id)
+                do { changedPost = try await repository.post(id: id) }
+                catch let error as FeedError where error == .notFound || error == .permissionDenied {
+                    if isActive, !Task.isCancelled { removeFromReadingViews(id: id) }
+                    throw error
+                }
                 guard isActive, !Task.isCancelled else { return }
             }
             await receiveMutation(action, snapshot: result, post: changedPost)
@@ -340,7 +409,7 @@ public final class NexusFeedStore {
             }
         default: break
         }
-        if let id = selectedPost?.id { selectedPost = cachedPosts[id] }
+        if let id = selectedPost?.id { selectedPost = visiblePost(id: id) }
         let retainedCount = posts.count
         posts = posts.compactMap { cachedPosts[$0.id] }.filter { visible($0) }
         if hasStarted, needsMembershipReload(action) {
@@ -612,11 +681,13 @@ public final class NexusFeedStore {
     private func deduplicated(_ values: [FeedPost]) -> [FeedPost] {
         var ids = Set<String>(); return values.filter { ids.insert($0.id).inserted }
     }
-    private func visible(_ post: FeedPost) -> Bool {
-        !post.isRemoved && !preferences.hiddenPostIDs.contains(post.id)
-            && !preferences.notInterestedPostIDs.contains(post.id)
+    private func allowsReading(_ post: FeedPost, preferences: FeedPreferences) -> Bool {
+        !post.isRemoved && post.deletedAt == nil && !preferences.hiddenPostIDs.contains(post.id)
             && !preferences.blockedAuthorIDs.contains(post.author.id)
-            && (mode != .subscriptions || preferences.followedAuthorIDs.contains(post.author.id)
+            && (storageMode != .local || !preferences.notInterestedPostIDs.contains(post.id))
+    }
+    private func visible(_ post: FeedPost) -> Bool {
+        allowsReading(post, preferences: preferences) && (mode != .subscriptions || preferences.followedAuthorIDs.contains(post.author.id)
                 || post.community.map { preferences.followedCommunityIDs.contains($0.id) } == true)
     }
     private func mediaOperation<Value: Sendable>(

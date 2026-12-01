@@ -46,8 +46,7 @@ public struct NexusFeedView: View {
     private let onShare: @MainActor (String) -> Void
     private let onForward: (@MainActor (FeedForwardPayload) -> Void)?
     @State private var sheet: FeedSheetRoute?
-    @State private var pendingShare: String?
-    @State private var pendingForward: FeedForwardPayload?
+    @State private var pendingForward: FeedForwardPayload.Source?
     @State private var showsLocalSearch = false
 
     public init(store: NexusFeedStore, onCloseSearch: (() -> Void)? = nil,
@@ -79,50 +78,44 @@ public struct NexusFeedView: View {
             finishPendingForward()
         }) {
             NavigationStack {
-                NexusFeedView(store: store.searchProjection(), onCloseSearch: { showsLocalSearch = false }, onShare: { text in
-                    pendingShare = text
-                    showsLocalSearch = false
-                }, onForward: forwardFromSearch)
+                NexusFeedView(store: store.searchProjection(), onCloseSearch: { showsLocalSearch = false }, onShare: onShare, onForward: forwardFromSearch)
             }
         }
         .sheet(item: $sheet, onDismiss: {
             finishPendingForward()
         }) { route in
-            FeedSheetView(route: route, store: store) { text in
-                pendingShare = text
-                sheet = nil
-            }
+            FeedSheetView(route: route, store: store, onShare: onShare)
         }
         .environment(\.nexusFeedForward, forwardFromFeed)
     }
 
     private var forwardFromSearch: (@MainActor (FeedForwardPayload) -> Void)? {
-        guard onForward != nil else { return nil }
-        return { payload in
-            pendingForward = payload
+        { payload in
+            pendingForward = payload.source
             showsLocalSearch = false
         }
     }
 
     private var forwardFromFeed: (@MainActor (FeedForwardPayload) -> Void)? {
-        guard let onForward else { return nil }
-        return { payload in
+        { payload in
             if sheet != nil || showsLocalSearch {
-                pendingForward = payload
+                pendingForward = payload.source
                 sheet = nil
                 showsLocalSearch = false
-            } else { onForward(payload) }
+            } else { deliverForward(payload.source) }
         }
     }
 
     private func finishPendingForward() {
-        if let payload = pendingForward {
-            pendingForward = nil
-            onForward?(payload)
-        } else if let text = pendingShare {
-            pendingShare = nil
-            onShare(text)
-        }
+        guard let source = pendingForward else { return }
+        pendingForward = nil
+        deliverForward(source)
+    }
+
+    private func deliverForward(_ source: FeedForwardPayload.Source) {
+        guard let content = store.forwardContent(for: source, locale: locale) else { return }
+        if let onForward { onForward(content.payload) }
+        else { onShare(content.excerpt) }
     }
 
     private var feedContent: some View {

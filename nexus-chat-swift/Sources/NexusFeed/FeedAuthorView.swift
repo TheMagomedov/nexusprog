@@ -14,7 +14,7 @@ struct FeedAuthorView: View {
 
     private var following: Bool { store.preferences.followedAuthorIDs.contains(post.author.id) }
     private var visiblePosts: [FeedPost] {
-        loadedPosts.compactMap { store.post(id: $0.id) ?? $0 }.filter { candidate in
+        loadedPosts.compactMap { store.visiblePost(id: $0.id) }.filter { candidate in
             if let community = post.community { return candidate.community?.id == community.id }
             return candidate.author.id == post.author.id
         }

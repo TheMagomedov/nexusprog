@@ -682,8 +682,11 @@ impl Executor {
         actual_selector: &str,
         bytes: &[u8],
     ) -> Result<AdmissionPublication, StoreError> {
-        self.validate_meta()?;
-        let op = load(&self.connection, id)?.ok_or(StoreError::Unavailable)?;
+        #[cfg(test)]
+        let probe = self.test_probe;
+        let tx = publication_transaction(&mut self.connection)?;
+        validate_database(&tx, self.instance)?;
+        let op = load(&tx, id)?.ok_or(StoreError::Unavailable)?;
         validate(self.instance, id, &op)?;
         let r = op.desired.object.as_ref().ok_or(StoreError::Corrupt)?;
         if r.selector != actual_selector {
@@ -716,16 +719,6 @@ impl Executor {
             }
             _ => return Err(StoreError::Corrupt),
         };
-        #[cfg(test)]
-        let probe = self.test_probe;
-        let lose_reply = self.take_commit_reply_fault();
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        validate_database(&tx, self.instance)?;
-        if load(&tx, id)?.as_ref() != Some(&op) {
-            return Err(StoreError::Stale);
-        }
         let heads = current_heads(&tx, self.instance, &op.expected)?;
         if op.state == 1 {
             let committed = op.committed.ok_or(StoreError::Corrupt)?;
@@ -780,6 +773,10 @@ impl Executor {
             CommitPhase::Before,
             Some(id),
         );
+        #[cfg(test)]
+        let lose_reply = std::mem::take(&mut self.lose_next_commit_reply);
+        #[cfg(not(test))]
+        let lose_reply = false;
         commit_write(tx, lose_reply)?;
         #[cfg(test)]
         probe_checkpoint(

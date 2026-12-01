@@ -533,27 +533,33 @@ impl Executor {
         actual_selector: &str,
         actual_object_bytes: &[u8],
     ) -> Result<Publication, StoreError> {
-        self.validate_meta()?;
-        let op = load_operation(&self.connection, operation)?.ok_or(StoreError::Unavailable)?;
-        validate_operation(self.instance, operation, &op)?;
-        if op.desired.object.as_ref().map(|r| r.selector.as_str()) != Some(actual_selector) {
-            return Err(StoreError::WrongStore);
-        }
-        verify_object(
-            op.desired.object.as_ref().ok_or(StoreError::Corrupt)?,
-            actual_object_bytes,
-        )?;
+        self.publish_checked(operation, actual_selector, actual_object_bytes, None)
+    }
+
+    fn publish_checked(
+        &mut self,
+        operation: [u8; 16],
+        actual_selector: &str,
+        actual_object_bytes: &[u8],
+        prepared: Option<&ObjectPut>,
+    ) -> Result<Publication, StoreError> {
+        // With a rollback journal, even a reader can block promotion at COMMIT.
+        // Take the final lock before observing any heads or changing the operation.
         #[cfg(test)]
         let probe = self.test_probe;
-        let lose_reply = self.take_commit_reply_fault();
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = publication_transaction(&mut self.connection)?;
         validate_database(&tx, self.instance)?;
-        let current = load_operation(&tx, operation)?.ok_or(StoreError::Unavailable)?;
-        if current != op {
-            return Err(StoreError::Stale);
+        let op = load_operation(&tx, operation)?.ok_or(StoreError::Unavailable)?;
+        validate_operation(self.instance, operation, &op)?;
+        let reference = op.desired.object.as_ref().ok_or(StoreError::Corrupt)?;
+        if reference.selector != actual_selector
+            || prepared.is_some_and(|put| {
+                put.descriptor_id != op.descriptor_id || &put.reference != reference
+            })
+        {
+            return Err(StoreError::WrongStore);
         }
+        verify_object(reference, actual_object_bytes)?;
         let heads = read_heads_from_stored(&tx, self.instance, &op.expected)?;
         if op.state == 1 {
             let committed = op.committed_heads.ok_or(StoreError::Corrupt)?;
@@ -606,6 +612,10 @@ impl Executor {
             CommitPhase::Before,
             Some(operation),
         );
+        #[cfg(test)]
+        let lose_reply = std::mem::take(&mut self.lose_next_commit_reply);
+        #[cfg(not(test))]
+        let lose_reply = false;
         commit_write(tx, lose_reply)?;
         #[cfg(test)]
         probe_checkpoint(
@@ -631,13 +641,7 @@ impl Executor {
         if put.instance != self.instance {
             return Err(StoreError::WrongStore);
         }
-        let op = load_operation(&self.connection, put.operation)?.ok_or(StoreError::Unavailable)?;
-        if op.descriptor_id != put.descriptor_id
-            || op.desired.object.as_ref() != Some(&put.reference)
-        {
-            return Err(StoreError::WrongStore);
-        }
-        self.publish(put.operation, actual_selector, actual)
+        self.publish_checked(put.operation, actual_selector, actual, Some(put))
     }
     pub fn validate_snapshot(&mut self, snapshot: &SnapshotToken) -> Result<(), StoreError> {
         if snapshot.instance != self.instance {
@@ -1111,6 +1115,15 @@ fn logical_head_key(service: &str, selector: &str) -> String {
         selector.as_bytes(),
     ]))
 }
+fn publication_transaction(connection: &mut Connection) -> Result<Transaction<'_>, StoreError> {
+    // Two rollback-journal writers can both briefly hold a shared lock while
+    // acquiring EXCLUSIVE. Allow SQLite to wait only at BEGIN, before any work.
+    connection.busy_timeout(std::time::Duration::from_millis(100))?;
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Exclusive);
+    connection.busy_timeout(std::time::Duration::ZERO)?;
+    Ok(transaction?)
+}
+
 fn commit_write(tx: Transaction<'_>, lose_reply: bool) -> Result<(), StoreError> {
     tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
     if lose_reply {

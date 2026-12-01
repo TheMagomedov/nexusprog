@@ -484,6 +484,31 @@ fn sqlite_busy_keeps_prepared_operations_and_all_heads_unchanged() {
 }
 
 #[test]
+fn open_reader_blocks_publication_before_any_commit_attempt() {
+    let (mut f, _, effect) = Fixture::new("reader-during-publish");
+    let put = f.prepare(effect);
+    f.append(&put).unwrap();
+    let before = f.snapshot();
+    let mut reader = Executor::open_existing(&f.directory.join("auth.sqlite"), [3; 32]).unwrap();
+    let read = reader.connection.transaction().unwrap();
+    validate_database(&read, reader.instance).unwrap();
+
+    let actual = &f.objects[put.reference.selector()];
+    expect_error(
+        f.executor
+            .publish_put(&put, put.reference.selector(), actual),
+        StoreError::Busy,
+    );
+    read.commit().unwrap();
+    assert_eq!(f.snapshot().heads, before.heads);
+    assert_eq!(f.operation_counts(), (1, 0));
+    let Publication::Committed(receipt) = f.publish(&put) else {
+        panic!("expected the prepared operation to commit")
+    };
+    assert_eq!(receipt.commit_sequence(), 1);
+}
+
+#[test]
 fn foreign_db_instance_scope_and_corrupt_operation_metadata_fail_without_head_change() {
     let (mut f, _, effect) = Fixture::new("corrupt");
     let put = f.prepare(effect);
@@ -509,6 +534,26 @@ fn foreign_db_instance_scope_and_corrupt_operation_metadata_fail_without_head_ch
         StoreError::Corrupt,
     );
     assert_eq!(f.snapshot().heads, before.heads);
+}
+
+#[test]
+fn open_reader_blocks_catalog_publication_before_any_commit_attempt() {
+    let mut f = PreauthFixture::fresh("reader-during-catalog-publish");
+    let put = f.executor.prepare_initial_catalog([50; 16]).unwrap();
+    f.add(&put);
+    let mut reader = Executor::open_existing(&f.directory.join("auth.sqlite"), [3; 32]).unwrap();
+    let read = reader.connection.transaction().unwrap();
+    validate_database(&read, reader.instance).unwrap();
+    expect_error(f.publish(&put), StoreError::Busy);
+    read.commit().unwrap();
+    assert_eq!(
+        f.executor.inspect_admission(put.operation).unwrap(),
+        OperationState::Prepared
+    );
+    let AdmissionPublication::Committed(receipt) = f.publish(&put).unwrap() else {
+        panic!("expected the prepared catalog to commit")
+    };
+    assert_eq!(receipt.commit_sequence(), 1);
 }
 
 #[test]

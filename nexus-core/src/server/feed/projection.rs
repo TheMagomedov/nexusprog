@@ -8,31 +8,31 @@ use std::collections::BTreeSet;
 #[cfg(test)]
 mod tests;
 
-fn revision(value: &Value) -> Result<()> {
+pub(super) fn revision(value: &Value) -> Result<()> {
     decimal(value, false)
 }
 
-fn count(value: &Value) -> Result<i64> {
+pub(super) fn count(value: &Value) -> Result<i64> {
     decimal(value, true)?;
     text(value)?.parse().map_err(|_| ReadError::Invalid)
 }
 
-fn string_array(value: &Value) -> Result<()> {
+pub(super) fn string_array(value: &Value) -> Result<()> {
     require(array(value)?.iter().all(Value::is_string))
 }
 
-fn optional_constant(object: &Value, key: &str, value: &str) -> Result<()> {
+pub(super) fn optional_constant(object: &Value, key: &str, value: &str) -> Result<()> {
     if let Some(entry) = object.get(key) {
         one_of(entry, value)?;
     }
     Ok(())
 }
 
-fn nullable_id(value: &Value) -> Result<()> {
+pub(super) fn nullable_id(value: &Value) -> Result<()> {
     nullable(value, |id| uuid_field(id).map(|_| ()))
 }
 
-fn media(value: &Value) -> Result<()> {
+pub(super) fn media(value: &Value) -> Result<()> {
     fields(
         value,
         "document_id revision kind mime_type byte_size download_path",
@@ -58,7 +58,7 @@ fn media(value: &Value) -> Result<()> {
     Ok(())
 }
 
-fn author(value: &Value) -> Result<()> {
+pub(super) fn author(value: &Value) -> Result<()> {
     fields(value, "actor_id display_name", "kind avatar verification")?;
     uuid_field(&value["actor_id"])?;
     text(&value["display_name"])?;
@@ -90,7 +90,7 @@ fn entity_url(value: &Value) -> Result<()> {
     )
 }
 
-fn rich_text(value: &Value) -> Result<u64> {
+pub(super) fn rich_text(value: &Value) -> Result<u64> {
     fields(value, "text", "encoding_version entities")?;
     require(
         value

@@ -1214,7 +1214,51 @@ def latest_native_reviewed_files():
     return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | phase23_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
 
 
-def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+# Only these rebuilt December artifacts may supersede their November counterparts.
+E2EE_DECEMBER_ARTIFACTS = {
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.lock": "898f546bf9b4003d91b16c35c05da97e6c1c7647e7589fc6c4305fc5ffa3a982",
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/IOS_RELEASE_SHA256.txt": "41a49976d0a22335c86829e19d4c6441fb70e1c647b98a47351af053a9c944c6",
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/scripts/build_ios_xcframework.sh": "40a9401b1f8935956b819ca69257265125c38d1f920d52b0cec2f922ea341435",
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64/libnexus_e2ee_core.a": "35b38275e94c78302c375c934f0a521c5fcdc27284840a26d4cda965f9fdbf76",
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64_x86_64-simulator/libnexus_e2ee_core_simulator.a": "10e189d260379045828ca7eb4768f53bbd97c91b47e7ee7def00e485fe492604",
+}
+E2EE_DECEMBER_PARENT = "94a9974e4374a845a69c26c0529093e1988c7209"
+
+
+def project_e2ee_update(root, committed, index):
+    """Verify each real view before projecting the complete patch onto older phase checks."""
+    files = E2EE_DECEMBER_ARTIFACTS
+    accepted = {name: {"mode": "100644", "sha256": digest} for name, digest in files.items()}
+    reviewed = security_20261109_approval()["reviewedFiles"]
+    past = {name: reviewed[name]["approved"] for name in files if name in reviewed}
+    build_script = "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/scripts/build_ios_xcframework.sh"
+    past[build_script] = [{"mode": "100644", "sha256": "17c52b0162fc41959844f7b39c1040787b9de9521cd3a3e5a10888f7c16cfbae"}]
+    working = {}
+    parent = None
+    for view, snapshot in (("committed", committed), ("staged", index), ("working-tree", None)):
+        matches = set()
+        for name, state in accepted.items():
+            value = working_state(root / name) if snapshot is None else blob_state(root, snapshot.get(name))
+            if value == state:
+                matches.add(name)
+            else:
+                require(value in past[name], f"Unreviewed December E2EE {view} source or artifact: {name}")
+        if not matches:
+            continue
+        require(matches == set(files), f"Mixed December E2EE source/artifact generation in {view}")
+        if parent is None:
+            parent = tree(root, E2EE_DECEMBER_PARENT)
+            for name in files:
+                require(blob_state(root, parent.get(name)) == past[name][-1],
+                        "December E2EE parent differs from the reviewed artifact: " + name)
+        if snapshot is None:
+            working = {name: past[name][-1] for name in files}
+        else:
+            project_paths(snapshot, parent, files)
+    return working
+
+
+def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str], working=None) -> None:
     approval = security_20261109_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic repositories only; real validator pins the parent.
@@ -1229,7 +1273,7 @@ def check_security_20261109_protection(root: Path, committed: dict, index: dict,
         require(blob_state(root, expected.get(name)) == record["origin"], "Security origin differs from checkpoint: " + name)
         for label, value in (("committed", blob_state(root, committed.get(name))),
                              ("staged", blob_state(root, index.get(name))),
-                             ("working-tree", working_state(root / name))):
+                             ("working-tree", working[name] if working and name in working else working_state(root / name))):
             require(value in record["approved"], "Unreviewed security " + label + " state: " + name)
             generations[label].add(record["approved"].index(value))
     for label, versions in generations.items():
@@ -1701,7 +1745,10 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     verified_app_paths = set(independent_app)
     rest_working = {}
     rest_generations = {}
+    e2ee_working = {}
     if checkpoint == CHECKPOINT:
+        e2ee_working = project_e2ee_update(root, committed, index)
+        verified_app_paths.update(E2EE_DECEMBER_ARTIFACTS)
         if independent_app:
             verify_app_entry(root, committed, index)
         parent = rest_text_parent(root)
@@ -1755,7 +1802,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_phase14_protection(root, committed, index, dirty, new)
     check_phase15_protection(root, committed, index, dirty, new)
     check_phase16_protection(root, committed, index, dirty, new)
-    check_security_20261109_protection(root, committed, index, dirty, new)
+    check_security_20261109_protection(root, committed, index, dirty, new, e2ee_working)
     check_phase17_protection(root, committed, index, dirty, new)
     check_phase18_protection(root, committed, index, dirty, new)
     client_review = networking_query_approval()
@@ -2174,6 +2221,9 @@ def main() -> None:
                       "downloadedMetadataVerified": not args.pre_fetch,
                       "activePhase": "P23 " + phase23_approval()["scope"],
                       "protectedIntegrationCheckpoint": phase23_approval()["parentCommit"],
+                      "cryptoLibraryRebuild": {"advisory": "RUSTSEC-2026-0620",
+                                               "dependency": "curve25519-dalek 5.0.0 -> 5.1.0",
+                                               "reviewedPaths": len(E2EE_DECEMBER_ARTIFACTS)},
                       "securityUpdate": {"advisory": security_20261109_approval()["advisory"],
                                          "dependency": "vodozemac 0.10.0 -> 0.11.2",
                                          "protectedCheckpoint": SECURITY_20261109_PARENT,

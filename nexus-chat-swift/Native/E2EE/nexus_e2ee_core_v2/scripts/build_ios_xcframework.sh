@@ -6,7 +6,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-for command in cargo rustup xcrun xcodebuild lipo shasum find sort awk; do
+for command in cargo rustup xcrun xcodebuild lipo shasum find sort awk python3; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "Missing required command: $command" >&2
     exit 1
@@ -130,6 +130,19 @@ xcodebuild -create-xcframework \
   -library "$UNIVERSAL_SIMULATOR_LIBRARY" \
   -headers "$HEADER_DIR" \
   -output "$STAGED_OUTPUT"
+
+# Xcode may emit the same slices in either order. Canonicalize the array
+# before pinning the packaging manifest so identical builds have stable hashes.
+python3 - "$STAGED_OUTPUT/Info.plist" <<'PYTHON'
+import plistlib
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+info["AvailableLibraries"].sort(key=lambda entry: entry["LibraryIdentifier"])
+path.write_bytes(plistlib.dumps(info))
+PYTHON
 
 # SwiftPM binary targets require an explicit Clang module name matching
 # Package.swift; xcodebuild only copies the public header by itself.

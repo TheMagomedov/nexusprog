@@ -7,10 +7,8 @@ server is started. Only the small client probe is compiled and linked.
 """
 import argparse
 import base64
-import hashlib
 import json
 import os
-import platform
 import secrets
 import subprocess
 import tempfile
@@ -19,6 +17,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+from build_probe import compile_probe
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -175,25 +175,6 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_DELETE = do_PATCH = do_PUT = do_HEAD = do_OPTIONS = process
 
 
-def compile_probe(build, binary):
-    modules = ["NexusCore", "NexusDomain", "NexusSecurity", "NexusNetworking", "NexusPersistence", "NexusDesignSystem",
-               "NexusLocalization", "NexusMessaging", "NexusFeed"]
-    objects = []
-    for module in modules:
-        files = sorted((build / (module + ".build")).glob("*.o"))
-        require(files, "missing debug target " + module)
-        objects.extend(files)
-    objects += [build / "NexusAppFeature.build" / (name + ".swift.o") for name in ("ServerFeedRepository", "ServerFeedComments", "ServerFeedMediaResources")]
-    archive = build / "libnexus_core_ffi.a"
-    require(archive.is_file() and all(path.is_file() for path in objects), "build the matching NexusAppFeature target and host Rust archive")
-    target = f"{platform.machine()}-apple-macos{platform.mac_ver()[0]}"
-    subprocess.run(["xcrun", "swiftc", "-target", target, "-parse-as-library", "-swift-version", "6", "-I", build / "Modules",
-                    "-I", ROOT / "nexus-migration/swift-bridge/include", HERE / "FeedLoopbackProbe.swift", *objects,
-                    archive, "-lsqlite3", "-o", binary], check=True)
-    with archive.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def exercise(binary, directory, scenario):
     directory.mkdir()
     (directory / "expected.png").write_bytes(PNG)
@@ -231,7 +212,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="nexus-feed-loopback-") as temp:
         root = Path(temp); binary = root / "feed-probe"
-        archive = compile_probe(args.build_dir.resolve(), binary)
+        archive = compile_probe(args.build_dir.resolve(), binary, HERE / "FeedLoopbackProbe.swift")
         cases = [exercise(binary, root / scenario, scenario) for scenario in ("reads", "switch", "disabled")]
         print(json.dumps({"result": "PASS", "hostRustSHA256": archive, "cases": cases}, ensure_ascii=False, indent=2))
 

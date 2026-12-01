@@ -4,7 +4,7 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const OWNER: &str = "10000000-0000-4000-8000-000000000001";
 const OTHER: &str = "10000000-0000-4000-8000-000000000002";
@@ -20,16 +20,16 @@ impl Fixture {
     fn new() -> Self {
         let base = PathBuf::from("target/feed-forward-fixtures");
         fs::create_dir_all(&base).unwrap();
-        let dir = base.join(format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir(&dir).unwrap();
-        Self(fs::canonicalize(dir).unwrap())
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = base.join(format!("{}-{number}", std::process::id()));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Self(fs::canonicalize(dir).unwrap()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("Could not create forwarding fixture: {error}"),
+            }
+        }
     }
     fn run(&self, user: &str, action: Value) -> Result<Value, Error> {
         execute(
@@ -321,5 +321,43 @@ fn two_sheets_sending_the_same_source_commit_one_set_of_recipient_identifiers() 
             .unwrap()
             .len(),
         1
+    );
+}
+
+#[test]
+fn cancel_during_rate_limit_closes_only_definitely_unsent_chats_and_keeps_results_until_seen() {
+    let file = Fixture::new();
+    let staged = file.ok(stage(BATCH, &[intent(1), intent(2), intent(3)]));
+    let rows = &staged["rows"];
+    let tried = file.advance(&rows[0], claim());
+    let refused = file.advance(
+        &tried["row"],
+        json!({"kind":"reply","attempt":ATTEMPT,"status":429,"body":"","retry_not_before_ms":2000}),
+    );
+    assert_eq!(refused["effect"]["kind"], "ready");
+    let uncertain = file.advance(&rows[2], claim());
+    let action = json!({"op":"cancel_ready","batch":BATCH});
+    let cancelled = file.ok(action.clone());
+    assert_eq!(file.ok(action), cancelled);
+    let after = &cancelled["batch"]["rows"];
+    for i in [0, 1] {
+        assert_eq!(after[i]["outcome"], json!({"kind":"cancelled"}));
+        assert!(matches!(
+            file.run(OWNER, advance(&after[i], claim())),
+            Err(Error::Conflict)
+        ));
+    }
+    assert_eq!(after[2], uncertain["row"]);
+    let pending = file.ok(pending(&Value::Null, 10));
+    assert_eq!(pending["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(pending["rows"][0]["row"]["operation"], rows[2]["operation"]);
+    assert_eq!(file.advance(&after[2], claim())["effect"]["kind"], "lookup");
+    file.advance(&after[2],reply(json!({"operation_id":rows[2]["operation"],"status":"rejected","error":{"code":"access_denied"}})));
+    let compact = file.ok(json!({"op":"acknowledge","batch":BATCH}));
+    assert_eq!(compact["rows"][0]["outcome"], json!({"kind":"cancelled"}));
+    assert!(compact["rows"][0]["intent"].is_null());
+    assert_eq!(
+        file.ok(json!({"op":"source","post":POST,"comment":null}))["batch_id"],
+        Value::Null
     );
 }

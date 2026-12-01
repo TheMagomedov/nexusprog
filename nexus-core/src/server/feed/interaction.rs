@@ -351,6 +351,12 @@ pub struct Decision {
     effect: Effect,
 }
 
+impl Decision {
+    pub(crate) fn ready_for_dispatch(&self) -> bool {
+        matches!(self.effect, Effect::Ready)
+    }
+}
+
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Effect {

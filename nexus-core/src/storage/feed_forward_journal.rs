@@ -55,6 +55,9 @@ pub enum Command {
         expected_state: String,
         activity: Activity,
     },
+    CancelReady {
+        batch: String,
+    },
     Acknowledge {
         batch: String,
     },
@@ -63,6 +66,7 @@ pub enum Command {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Outcome {
+    Cancelled,
     Rejected,
     Created { message: String },
 }
@@ -185,7 +189,8 @@ impl Batch {
                 (Some(Outcome::Created { message }), Some("settled_forward")) => {
                     effect["message"] == *message
                 }
-                (Some(Outcome::Rejected), Some("rejected")) => true,
+                (Some(Outcome::Rejected), Some("rejected"))
+                | (Some(Outcome::Cancelled), Some("ready")) => true,
                 (None, Some(name)) => !matches!(name, "settled_forward" | "rejected"),
                 _ => false,
             };
@@ -262,6 +267,33 @@ fn remove_index(db: &Connection, key: &str, expected_batch: &str) -> Result<()> 
         Err(Error::Corrupt)
     }
 }
+fn remove_pending(db: &Connection, operation: &str, id: &str) -> Result<()> {
+    let suffix = operation.strip_prefix("feed:").ok_or(Error::Corrupt)?;
+    remove_index(db, &format!("pending.{suffix}"), id)
+}
+
+fn cancel_ready(db: &Connection, account: &str, id: &str) -> Result<Value> {
+    let mut b = batch(db, account, id)?.ok_or(Error::Conflict)?;
+    let mut changed = false;
+    for row in &mut b.rows {
+        if row.outcome.is_some() {
+            continue;
+        }
+        let intent = typed(row.intent.as_ref().ok_or(Error::Corrupt)?, account)?;
+        let decision = interaction::apply(&intent, row.state.as_deref(), Activity::Inspect)
+            .ok_or(Error::Corrupt)?;
+        if decision.ready_for_dispatch() {
+            remove_pending(db, &row.operation, id)?;
+            row.outcome = Some(Outcome::Cancelled);
+            changed = true;
+        }
+    }
+    if changed {
+        put(db, &format!("batch.{id}"), &json!(b), false)?;
+    }
+    Ok(json!({"batch":b}))
+}
+
 fn stage(db: &Connection, account: &str, id: String, intents: Vec<Value>) -> Result<Value> {
     if !(1..=200).contains(&intents.len()) {
         return Err(Error::Invalid);
@@ -488,11 +520,7 @@ pub fn execute(path: &Path, account: &str, command: Command) -> Result<Value> {
                 _ => None,
             };
             if row.outcome.is_some() {
-                let key = format!(
-                    "pending.{}",
-                    op.strip_prefix("feed:").ok_or(Error::Corrupt)?
-                );
-                remove_index(&tx, &key, &id)?;
+                remove_pending(&tx, &op, &id)?;
             }
             let result = json!({"row":row,"effect":effect});
             if changed {
@@ -500,6 +528,7 @@ pub fn execute(path: &Path, account: &str, command: Command) -> Result<Value> {
             }
             result
         }
+        Command::CancelReady { batch: id } => cancel_ready(&tx, account, &id)?,
         Command::Acknowledge { batch: id } => {
             let mut b = batch(&tx, account, &id)?.ok_or(Error::Conflict)?;
             if !b.acknowledged {

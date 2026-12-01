@@ -35,6 +35,17 @@ enum FeedDraftEditing {
     }
 }
 
+private func feedEditorRange(_ requested: NSRange, in text: String) -> NSRange {
+    let source = text as NSString
+    let location = min(max(0, requested.location), source.length)
+    let length = min(max(0, requested.length), source.length - location)
+    let bounded = NSRange(location: location, length: length)
+    if length > 0 { return source.rangeOfComposedCharacterSequences(for: bounded) }
+    guard location < source.length else { return bounded }
+    let cluster = source.rangeOfComposedCharacterSequence(at: location)
+    return cluster.location == location ? bounded : NSRange(location: NSMaxRange(cluster), length: 0)
+}
+
 enum FeedFormattingAction: String, CaseIterable, Identifiable {
     case bold, italic, strike, quote, bullet, code, link
     var id: String { rawValue }
@@ -66,10 +77,9 @@ enum FeedFormattingAction: String, CaseIterable, Identifiable {
     /// UTF-16 ranges match UITextView, including emoji and composed characters.
     func applying(to text: String, selection: NSRange, placeholder: String) -> (text: String, selection: NSRange) {
         let source = text as NSString
-        let location = min(max(0, selection.location), source.length)
-        let length = min(max(0, selection.length), source.length - location)
-        let range = NSRange(location: location, length: length)
-        let selected = length == 0 ? placeholder : source.substring(with: range)
+        let range = feedEditorRange(selection, in: text)
+        let location = range.location
+        let selected = range.length == 0 ? placeholder : source.substring(with: range)
         let prefix: String
         let suffix: String
         switch self {
@@ -87,19 +97,54 @@ enum FeedFormattingAction: String, CaseIterable, Identifiable {
     }
 }
 
+/// Native caret moves are observations. Only a formatting command asks UIKit
+/// to select a range in a new string.
+@MainActor @Observable final class FeedEditorSelection {
+    struct Request {
+        let id = UUID()
+        let text: String
+        let range: NSRange
+    }
+
+    @ObservationIgnored var range = NSRange(location: 0, length: 0)
+    private(set) var request: Request?
+
+    #if canImport(UIKit)
+    @ObservationIgnored weak var field: UITextView?
+    #endif
+
+    func observedEdit(_ text: String, selection: NSRange?) {
+        if let request, !request.text.utf8.elementsEqual(text.utf8) { self.request = nil }
+        if let selection { range = selection }
+    }
+
+    func formatted(_ action: FeedFormattingAction, in text: String, placeholder: String) -> String {
+        var source = text
+        #if canImport(UIKit)
+        if let field, field.markedTextRange != nil {
+            field.unmarkText()
+            source = field.text
+            range = field.selectedRange
+        }
+        #endif
+        let result = action.applying(to: source, selection: range, placeholder: placeholder)
+        range = result.selection
+        request = Request(text: result.text, range: result.selection)
+        return result.text
+    }
+}
+
 struct FeedFormattingMenu: View {
     @Environment(\.locale) private var locale
     @Binding var text: String
-    @Binding var selection: NSRange
+    let selection: FeedEditorSelection
     private var russian: Bool { locale.language.languageCode?.identifier == "ru" }
 
     var body: some View {
         Menu {
             ForEach(FeedFormattingAction.allCases) { action in
                 Button(action.title(russian: russian), systemImage: action.symbol) {
-                    let result = action.applying(to: text, selection: selection, placeholder: russian ? "Текст" : "Text")
-                    text = result.text
-                    selection = result.selection
+                    text = selection.formatted(action, in: text, placeholder: russian ? "Текст" : "Text")
                 }
             }
         } label: {
@@ -125,8 +170,10 @@ struct FeedFormattedText: View {
 }
 
 struct FeedDraftTextEditor: View {
-    @Binding var text: String
-    @Binding var selection: NSRange
+    let text: String
+    let currentText: () -> String
+    let didEdit: (String) -> Void
+    let selection: FeedEditorSelection
     let placeholder: String
     let identifier: String
 
@@ -136,12 +183,13 @@ struct FeedDraftTextEditor: View {
                 Text(placeholder).foregroundStyle(.secondary).padding(.top, 8).allowsHitTesting(false)
             }
             #if canImport(UIKit)
-            FeedNativeTextEditor(text: $text, selection: $selection, identifier: identifier)
+            FeedNativeTextEditor(text: text, currentText: currentText, didEdit: didEdit,
+                                 selection: selection, request: selection.request, identifier: identifier)
             #else
-            TextEditor(text: $text)
+            TextEditor(text: Binding(get: currentText, set: didEdit))
                 .scrollContentBackground(.hidden)
                 .accessibilityIdentifier(identifier)
-                .onChange(of: text) { _, value in selection = NSRange(location: (value as NSString).length, length: 0) }
+                .onChange(of: text) { _, value in selection.range = NSRange(location: (value as NSString).length, length: 0) }
             #endif
         }
         .frame(minHeight: 160, maxHeight: 280)
@@ -149,9 +197,12 @@ struct FeedDraftTextEditor: View {
 }
 
 #if canImport(UIKit)
-private struct FeedNativeTextEditor: UIViewRepresentable {
-    @Binding var text: String
-    @Binding var selection: NSRange
+struct FeedNativeTextEditor: UIViewRepresentable {
+    let text: String
+    let currentText: () -> String
+    let didEdit: (String) -> Void
+    let selection: FeedEditorSelection
+    let request: FeedEditorSelection.Request?
     let identifier: String
 
     func makeUIView(context: Context) -> UITextView {
@@ -163,6 +214,7 @@ private struct FeedNativeTextEditor: UIViewRepresentable {
         view.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
         view.textContainer.lineFragmentPadding = 0
         view.delegate = context.coordinator
+        selection.field = view
         view.accessibilityIdentifier = identifier
         return view
     }
@@ -171,26 +223,43 @@ private struct FeedNativeTextEditor: UIViewRepresentable {
         context.coordinator.parent = self
         context.coordinator.isUpdating = true
         defer { context.coordinator.isUpdating = false }
-        guard view.markedTextRange == nil else { return }
-        if view.text != text { view.text = text }
-        let count = (text as NSString).length
-        let bounded = NSRange(location: min(selection.location, count), length: min(selection.length, max(0, count - selection.location)))
-        if view.selectedRange != bounded { view.selectedRange = bounded }
+        context.coordinator.reconcile(view)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: FeedNativeTextEditor
         var isUpdating = false
+        private var isPublishing = false
+        private var appliedRequest: UUID?
         init(_ parent: FeedNativeTextEditor) { self.parent = parent }
+
+        func reconcile(_ view: UITextView) {
+            guard !isPublishing, view.markedTextRange == nil,
+                  parent.text.utf8.elementsEqual(parent.currentText().utf8) else { return }
+            let replacesText = !view.text.utf8.elementsEqual(parent.text.utf8)
+            if replacesText { view.text = parent.text }
+            if let request = parent.request, request.id == parent.selection.request?.id,
+               request.id != appliedRequest, request.text.utf8.elementsEqual(parent.text.utf8) {
+                view.selectedRange = feedEditorRange(request.range, in: parent.text)
+                appliedRequest = request.id
+            } else if replacesText {
+                view.selectedRange = feedEditorRange(parent.selection.range, in: parent.text)
+            }
+        }
+
         func textViewDidChange(_ textView: UITextView) {
             guard !isUpdating else { return }
-            parent.text = textView.text
-            parent.selection = textView.selectedRange
+            isPublishing = true
+            defer { isPublishing = false }
+            let text = textView.text ?? ""
+            let selection = textView.markedTextRange == nil ? textView.selectedRange : nil
+            parent.selection.observedEdit(text, selection: selection)
+            parent.didEdit(text)
         }
         func textViewDidChangeSelection(_ textView: UITextView) {
-            guard !isUpdating else { return }
-            if parent.selection != textView.selectedRange { parent.selection = textView.selectedRange }
+            guard !isUpdating, !isPublishing, textView.markedTextRange == nil else { return }
+            parent.selection.range = textView.selectedRange
         }
     }
 }

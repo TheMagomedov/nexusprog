@@ -166,6 +166,27 @@ struct ServerFeedForwardJournalTests {
         #expect(try await fresh.pendingForwards(after: nil, limit: 10).isEmpty)
     }
 
+    @Test("Cancelling a share locally preserves a recipient whose network request may have arrived")
+    func cancelReadyOnly() async throws {
+        let f = try Fixture(); defer { f.remove() }
+        let repo = try f.repository()
+        let batch = UUID()
+        let targets = (0..<2).map { _ in ServerFeedForwardTarget(chat: UUID().uuidString.lowercased()) }
+        let initial = try await repo.stageForward(batch: batch, post: f.post, comment: nil,
+                                                 revision: "5", targets: targets, commentary: nil)
+        let attempt = UUID().uuidString.lowercased()
+        _ = try #require(try await claim(repo, batch, initial.rows[0], attempt))
+        let fresh = try f.repository()
+        let cancelled = try await fresh.cancelReadyForwards(batch)
+        #expect(cancelled.rows[0].outcome == nil)
+        #expect(cancelled.rows[1].outcome?.kind == "cancelled")
+        let remaining = try await fresh.pendingForwards(after: nil, limit: 10)
+        #expect(remaining.map(\.row.operation) == [targets[0].operation])
+        let retry = try await fresh.advanceForward(batch: batch, row: cancelled.rows[0],
+                                                  activity: ["kind": "claim", "attempt": UUID().uuidString.lowercased()])
+        #expect(retry.kind == "lookup" && retry.body == nil)
+    }
+
     @Test("An account switch during storage completion suppresses the result, and logout removes only the old journal")
     func accountChanges() async throws {
         actor Credentials {

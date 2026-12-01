@@ -164,6 +164,12 @@ extension ServerFeedRepository {
                                          chat: reply.effect.chat, message: reply.effect.message)
     }
 
+    func cancelReadyForwards(_ batch: UUID) async throws -> ServerFeedForwardBatch {
+        struct Reply: Decodable { let batch: ServerFeedForwardBatch }
+        let data = try await forwardJournal(["op": "cancel_ready", "batch": batch.uuidString.lowercased()])
+        return try JSONDecoder().decode(Reply.self, from: data).batch
+    }
+
     func acknowledgeForward(_ batch: UUID) async throws -> ServerFeedForwardBatch {
         let data = try await forwardJournal(["op": "acknowledge", "batch": batch.uuidString.lowercased()])
         return try JSONDecoder().decode(ServerFeedForwardBatch.self, from: data)

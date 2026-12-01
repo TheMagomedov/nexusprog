@@ -15,13 +15,17 @@ const TEXT: &str = "  👩‍🚀 e\u{301}  ";
 struct File(PathBuf);
 impl File {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "nexus-app-posts-{}-{}",
-            std::process::id(),
-            SERIAL.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
+        let fixtures = Path::new("target/feed-post-journal-fixtures");
+        std::fs::create_dir_all(fixtures).unwrap();
+        let base = std::fs::canonicalize(fixtures).unwrap();
+        loop {
+            let path = base.join(SERIAL.fetch_add(1, Ordering::Relaxed).to_string());
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("Could not create journal test directory: {error}"),
+            }
+        }
     }
     fn run(&self, account: &str, action: Value) -> Result<Value> {
         execute(

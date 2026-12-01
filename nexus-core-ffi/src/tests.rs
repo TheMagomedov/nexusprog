@@ -475,6 +475,42 @@ fn invoke_bytes(request: &[u8]) -> Value {
 fn invoke(command: Value) -> Value {
     invoke_bytes(&serde_json::to_vec(&json!({"version": 1, "command": command})).unwrap())
 }
+#[test]
+fn forward_journal_cancellation_keeps_the_claimed_operation_through_the_exported_abi() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let account = "10000000-0000-4000-8000-000000000001";
+    let post = "20000000-0000-4000-8000-000000000001";
+    let batch = "30000000-0000-4000-8000-000000000001";
+    let attempt = "40000000-0000-4000-8000-000000000001";
+    let targets: Vec<_> = (1..=2).map(|n| json!({"operation":format!("feed:50000000-0000-4000-8000-{n:012x}"),
+        "account":account,"post":post,"change":{"kind":"forward","chat":format!("60000000-0000-4000-8000-{n:012x}"),
+        "client":format!("70000000-0000-4000-8000-{n:012x}"),"source":{"kind":"feed_post","expected_revision":"1"}}})).collect();
+    let run = |action| {
+        crate::abi_test_support::call(
+            json!({"op":"feed_forward_journal","path":fixture.database(),"account":account,"action":action}),
+        )
+    };
+    let staged = run(json!({"op":"stage","batch":batch,"intents":targets}));
+    assert_eq!(staged["ok"], true);
+    let rows = &staged["result"]["rows"];
+    let claim = |row: &Value| json!({"op":"advance","batch":batch,"operation":row["operation"],"expected_state":row["state"],"activity":{"kind":"claim","attempt":attempt}});
+    let held = run(claim(&rows[0]));
+    assert_eq!(held["result"]["effect"]["kind"], "post_forward");
+    let cancelled = run(json!({"op":"cancel_ready","batch":batch}));
+    let after = &cancelled["result"]["batch"]["rows"];
+    assert_eq!(after[0]["outcome"], Value::Null);
+    assert_eq!(after[1]["outcome"], json!({"kind":"cancelled"}));
+    assert_eq!(run(claim(&after[1]))["error"]["code"], "stale_feed_forward");
+    assert_eq!(run(claim(&after[0]))["result"]["effect"]["kind"], "lookup");
+    let pending = run(json!({"op":"pending","limit":100}));
+    assert_eq!(pending["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        run(json!({"op":"acknowledge","batch":batch}))["error"]["code"],
+        "stale_feed_forward"
+    );
+}
+
 fn invoke_draft(session: u64, scope: Value, command: Value) -> Value {
     invoke(
         json!({"op":"messaging_draft_execute","session":session,"scope":scope,"command_json":command.to_string()}),
@@ -2705,5 +2741,81 @@ fn comment_publication_recovers_the_server_id_and_only_then_returns_a_draft_guar
         settled["effect"],
         json!({"kind":"settled_comment","comment":comment,"outcome":"published",
         "clear_draft_if":{"account":account,"post":post,"draft_id":draft,"draft_revision":revision}})
+    );
+}
+
+#[test]
+fn personal_post_publication_reconciles_via_the_c_abi_and_keeps_unlocated_drafts() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let account = "10000000-0000-4000-8000-000000000001";
+    let operation = "feed:30000000-0000-4000-8000-000000000003";
+    let attempt = "40000000-0000-4000-8000-000000000004";
+    let draft = "50000000-0000-4000-8000-000000000005";
+    let revision = "60000000-0000-4000-8000-000000000006";
+    let allocated = "70000000-0000-4000-8000-000000000007";
+    let title = "Заголовок 👋";
+    let intent = json!({"account":account,"operation":operation,"change":{
+        "kind":"publish_post","draft_id":draft,"draft_revision":revision,"post_kind":"text","category":"life",
+        "title":title,"body":{"text":""},"tags":["место"]}});
+    let run = |previous: &Value, activity: Value| {
+        let reply = crate::abi_test_support::call(
+            json!({"op":"feed_server_interaction","intent":intent,"previous":previous,"activity":activity}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"].clone()
+    };
+    let staged = run(&Value::Null, json!({"kind":"stage"}));
+    let claimed = run(&staged["state"], json!({"kind":"claim","attempt":attempt}));
+    let wire = json!({"operation_id":operation,"command":"post.publish","kind":"text","category":"life",
+                    "title":title,"body":{"text":"","encoding_version":1,"entities":[]},"tags":["место"]});
+    assert_eq!(claimed["effect"], json!({"kind":"post","body":wire}));
+    assert_eq!(
+        run(&claimed["state"], json!({"kind":"inspect"}))["effect"],
+        json!({"kind":"lookup"})
+    );
+    let ledger = json!({"schema_version":2,"operation_id":operation,"status":"accepted",
+        "terminal_receipt_found":true,"refetch_required":true,"reason":"retained_receipt","references":{}});
+    let unlocated = run(
+        &claimed["state"],
+        json!({"kind":"lookup","status":200,"body":ledger.to_string()}),
+    );
+    assert_eq!(
+        run(
+            &unlocated["state"],
+            json!({"kind":"claim","attempt":attempt})
+        )["effect"],
+        json!({"kind":"accepted_unlocated"})
+    );
+    let receipt = json!({"operation_id":operation,"status":"accepted","result":{"record_type":"post",
+        "id":allocated,"post_id":allocated,"revision":"1"}});
+    let found = run(
+        &unlocated["state"],
+        json!({"kind":"reply","attempt":attempt,"status":200,"body":receipt.to_string()}),
+    );
+    assert_eq!(
+        found["effect"],
+        json!({"kind":"refetch_post","post":allocated})
+    );
+    let denied = run(
+        &found["state"],
+        json!({"kind":"confirm_post","post":allocated,"status":403,"body":""}),
+    );
+    assert_eq!(denied["state"], found["state"]);
+    assert_eq!(
+        denied["effect"],
+        json!({"kind":"post_access_denied","post":allocated})
+    );
+    let row = json!({"post_id":allocated,"revision":"1","kind":"text","category":"life","author":{"actor_id":account,"display_name":"Author"},
+                    "community_id":null,"title":title,"body":{"text":""},"tags":["место"],"media":[],"poll":null,
+                    "created_at":"2026-10-28T15:00:00Z","edited_at":null,"deleted_at":null,"moderation_state":"visible",
+                    "accepted_answer_id":null,"is_curator_pick":false,"counters":{"revision":"1","comments":"0","reactions":{}},"viewer":{}});
+    let done = run(
+        &denied["state"],
+        json!({"kind":"confirm_post","post":allocated,"status":200,"body":row.to_string()}),
+    );
+    assert_eq!(
+        done["effect"],
+        json!({"kind":"settled_post","post":allocated,"outcome":"published",
+        "clear_draft_if":{"account":account,"draft_id":draft,"draft_revision":revision}})
     );
 }

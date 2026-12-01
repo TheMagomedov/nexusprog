@@ -14,7 +14,7 @@ struct FeedComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
     @State private var tags = ""
-    @State private var selection = NSRange(location: 0, length: 0)
+    @State private var selection = FeedEditorSelection()
     @State private var showsTitle = false
     @State private var showsDetails = false
     @State private var showsPreview = false
@@ -228,10 +228,14 @@ struct FeedComposerView: View {
                 }
             }
             Section {
-                FeedDraftTextEditor(text: $store.draft.body, selection: $selection,
-                    placeholder: copy("Поделитесь тем, что вас вдохновляет…", "Share what inspires you…"), identifier: "feed-compose-body")
+                FeedDraftTextEditor(
+                    text: store.draft.body, currentText: { store.draft.body },
+                    didEdit: { store.draft.body = $0 }, selection: selection,
+                    placeholder: copy("Поделитесь тем, что вас вдохновляет…", "Share what inspires you…"),
+                    identifier: "feed-compose-body"
+                )
                 HStack {
-                    FeedFormattingMenu(text: $store.draft.body, selection: $selection)
+                    FeedFormattingMenu(text: $store.draft.body, selection: selection)
                     Spacer(minLength: 4)
                     Button { showsPreview = true } label: {
                         Label(copy("Предпросмотр", "Preview"), systemImage: "eye").font(.subheadline).frame(minHeight: 44)

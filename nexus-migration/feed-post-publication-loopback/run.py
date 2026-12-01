@@ -65,7 +65,10 @@ class Fixture(ThreadingHTTPServer):
         method, path, owner = row["method"], row["path"], row["account"]
         if path == CAP:
             require((method, owner, body, query) == ("GET", "public", None, {}), "public capability request")
+            if self.scenario == "offline":
+                return 503, {"detail": "fixture_unavailable"}
             return 200, {"feed": {"enabled": True, "command_path": "/feed/commands"}}
+        require(self.scenario != "offline", "local draft access attempted a protected network request")
         expected_owner = "B" if self.phase == "other-owner" else "A"
         require(owner == expected_owner, "missing or wrong active account credential")
         if path == STATUS:
@@ -196,6 +199,17 @@ def exercise(binary, temporary, scenario):
                     require(not snap["rows"] and snap["draft"]["payload"] is None and snap["draft"]["id"] == result["freshDraft"],
                             "confirmed publication did not rotate matching draft")
                 require(outputs[0]["freshDraft"] == outputs[1]["openedDraft"], "settled editor was not reopened after restart")
+            elif scenario == "offline":
+                saved = run("offline-save")
+                snap = checkpoint("offline-save")
+                value = json.loads(snap["draft"]["payload"])
+                require(not snap["rows"] and value["title"] == "T" * 141 and value["body"] == "👩🏽‍🚀" * 8001 + server.nonce
+                        and len(value["body"].encode()) == saved["savedBodyBytes"], "over-limit offline content lost")
+                reopened = run("offline-reopen")
+                require(reopened["openedDraft"] == saved["openedDraft"] and reopened["refusedStaleOwner"]
+                        and checkpoint("offline-reopen") == snap, "offline restart or stale owner modified draft")
+                require(all(r["method"] == "GET" and r["path"] == CAP and r["status"] == 503 for r in server.trace),
+                        "offline editing authorized an outbound write")
             else:
                 run("interrupt-post")
                 before = checkpoint("killed")
@@ -253,7 +267,7 @@ def main():
         temporary = Path(name)
         binary = temporary / "probe"
         digest = compile_probe(args.build_dir.resolve(), binary, HERE / "Probe.swift")
-        cases = [exercise(binary, temporary, scenario) for scenario in ("known", "lost")]
+        cases = [exercise(binary, temporary, scenario) for scenario in ("known", "lost", "offline")]
         inputs = [HERE / "Probe.swift", HERE / "run.py", source, MIGRATION / "feed-loopback/run.py",
                   MIGRATION / "feed-loopback/build_probe.py"]
         hashes = {str(f.relative_to(MIGRATION)): hashlib.sha256(f.read_bytes()).hexdigest() for f in inputs}

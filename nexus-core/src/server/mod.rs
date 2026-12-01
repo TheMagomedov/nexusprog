@@ -9,6 +9,7 @@
 pub mod adoption;
 pub mod auth;
 pub mod durable_flow;
+pub mod feed;
 pub mod pending_flow;
 pub mod profile;
 

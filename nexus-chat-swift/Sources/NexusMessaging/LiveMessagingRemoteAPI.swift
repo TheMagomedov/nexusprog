@@ -1,7 +1,15 @@
+import CryptoKit
 import Foundation
 import NexusCore
 import NexusDomain
 import NexusNetworking
+import NexusPersistence
+
+/// Produced only by a decoded, account-owned deletion at the stable client-id lookup.
+struct RESTAttachmentDeletedCommit: Error {
+    let attempt: UInt64
+    let server: String
+}
 
 /// Native implementation of the verified legacy text and file-backed media
 /// contracts. Contact/location/poll/checklist documents are strict
@@ -557,28 +565,111 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
     }
 
     public func sendAttachment(
-        context: MessagingContext,
-        draft: MessagingAttachmentDraft,
-        clientMessageID: ClientMessageID
+        context: MessagingContext, draft: MessagingAttachmentDraft, clientMessageID: ClientMessageID
+    ) async throws -> Message {
+        try await sendAttachment(context: context, draft: draft, clientMessageID: clientMessageID, session: nil)
+    }
+
+    public func sendAttachment(
+        context: MessagingContext, draft: MessagingAttachmentDraft, clientMessageID: ClientMessageID,
+        dispatch: RESTAttachmentDispatchSession
+    ) async throws -> Message {
+        try await sendAttachment(context: context, draft: draft, clientMessageID: clientMessageID, session: dispatch)
+    }
+
+    private typealias AttachmentStep = (session: RESTAttachmentDispatchSession, decision: RESTAttachmentDecision)
+
+    private func sendAttachment(
+        context: MessagingContext, draft: MessagingAttachmentDraft, clientMessageID: ClientMessageID,
+        session: RESTAttachmentDispatchSession?
     ) async throws -> Message {
         try MessagingAttachmentGuard.requireAllowed(in: context)
         let clientTempID = try validatedClientTempID(
             clientMessageID.rawValue
         )
-        let maximumUploadBytes = try await
-            MessagingAttachmentUploadLimitPolicy.requireConfirmed(
-                from: attachmentUploadLimitProvider,
-                transportCeiling: attachmentTransportCeiling
-            )
-        let metadata = try MessagingAttachmentGuard.validate(
-            draft,
-            maximumBytes: maximumUploadBytes
-        )
-        let localAttachment = metadata.mediaAttachment(assetID: AssetID(clientMessageID.rawValue))
-        if let receipt = try await commitReconciler.receipt(context: context, clientMessageID: clientMessageID) {
-            return try await commitReconciler.projection(context: context, receipt: receipt,
-                attachment: localAttachment, caption: metadata.caption)
+        let startingDecision: RESTAttachmentDecision?
+        let ownedDraft: MessagingAttachmentDraft
+        if let session {
+            guard session.matches(accountID: context.accountID, chatID: context.chatID, senderID: context.currentUserID,
+                                  clientMessageID: clientMessageID) else { throw NexusError.decoding }
+            ownedDraft = try DurableOrdinaryAttachmentEnvelope.decode(session.record, context: context).draft
+            guard ownedDraft == draft else { throw NexusError.decoding }
+            let decision = try await session.inspect()
+            // The backend has no readback route for a possibly completed file upload.
+            guard decision.phase != "upload_uncertain" else { throw NexusError.transport }
+            startingDecision = decision
+        } else {
+            ownedDraft = draft
+            startingDecision = nil
         }
+        let maximumUploadBytes: Int64
+        if startingDecision == nil || startingDecision?.phase == "upload_ready" {
+            maximumUploadBytes = try await MessagingAttachmentUploadLimitPolicy.requireConfirmed(
+                from: attachmentUploadLimitProvider, transportCeiling: attachmentTransportCeiling)
+        } else {
+            // Looking up a commit or posting a known URL requires no new upload allowance.
+            maximumUploadBytes = attachmentTransportCeiling
+        }
+        let metadata = try MessagingAttachmentGuard.validate(ownedDraft, maximumBytes: maximumUploadBytes)
+        let assetID = AssetID(clientTempID)
+        if let session, var decision = startingDecision {
+            switch decision.phase {
+            case "upload_ready":
+                let url = try await uploadAttachment(context: context, metadata: metadata, clientTempID: clientTempID,
+                                                     step: (session, decision))
+                decision = try await session.uploaded(decision.attempt, url: url.absoluteString)
+            case "message_ready":
+                break
+            case "message_uncertain", "legacy_uncertain", "accepted":
+                if decision.phase != "accepted", !(try await session.reconcile(decision.attempt)) {
+                    throw NexusError.transport
+                }
+                let uploadedURL = try decision.url.map { try absoluteUploadURL($0) }
+                let expectedServer = decision.server.map { MessageID($0) }
+                guard decision.phase != "accepted" || expectedServer != nil else { throw NexusError.decoding }
+                guard let message = try await recoveredAttachment(context: context, clientID: clientMessageID,
+                    metadata: metadata, assetID: assetID, url: uploadedURL, attempt: decision.attempt,
+                    expectedServer: expectedServer), let serverID = message.messageID
+                else { throw NexusError.transport }
+                try await session.confirmed(decision.attempt, server: serverID.rawValue)
+                return message
+            default:
+                throw NexusError.storage
+            }
+            guard decision.phase == "message_ready", let raw = decision.url else { throw NexusError.storage }
+            let url = try absoluteUploadURL(raw)
+            let message = try await postAttachment(context: context, metadata: metadata, clientID: clientMessageID,
+                                                   assetID: assetID, uploadedURL: url, step: (session, decision))
+            guard let serverID = message.messageID else { throw NexusError.decoding }
+            try await session.confirmed(decision.attempt, server: serverID.rawValue)
+            return message
+        }
+        if let message = try await recoveredAttachment(context: context, clientID: clientMessageID,
+            metadata: metadata, assetID: assetID, url: nil) {
+            return message
+        }
+        let url = try await uploadAttachment(context: context, metadata: metadata, clientTempID: clientTempID, step: nil)
+        return try await postAttachment(context: context, metadata: metadata, clientID: clientMessageID,
+                                        assetID: assetID, uploadedURL: url, step: nil)
+    }
+
+    private func recoveredAttachment(
+        context: MessagingContext, clientID: ClientMessageID, metadata: ValidatedAttachmentMetadata,
+        assetID: AssetID, url: URL?, attempt: UInt64? = nil, expectedServer: MessageID? = nil
+    ) async throws -> Message? {
+        guard let receipt = try await commitReconciler.receipt(context: context, clientMessageID: clientID)
+        else { return nil }
+        guard expectedServer == nil || receipt.messageID == expectedServer else { throw NexusError.decoding }
+        if let attempt, receipt.deleted {
+            throw RESTAttachmentDeletedCommit(attempt: attempt, server: receipt.messageID.rawValue)
+        }
+        return try await commitReconciler.projection(context: context, receipt: receipt,
+            attachment: metadata.mediaAttachment(assetID: assetID, remoteURL: url), caption: metadata.caption)
+    }
+
+    private func uploadAttachment(
+        context: MessagingContext, metadata: ValidatedAttachmentMetadata, clientTempID: String, step: AttachmentStep?
+    ) async throws -> URL {
         let scoped = metadata.fileURL.startAccessingSecurityScopedResource()
         defer {
             if scoped { metadata.fileURL.stopAccessingSecurityScopedResource() }
@@ -590,8 +681,10 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 fileName: metadata.fileName,
                 mimeType: metadata.mimeType,
                 fileURL: metadata.fileURL,
-                expectedByteCount: metadata.byteCount
+                expectedByteCount: metadata.byteCount, expectedResourceSHA256: step?.decision.resourceSHA256
             )
+        } catch MultipartFileBodyError.resourceMismatch {
+            throw NexusError.decoding
         } catch {
             throw NexusError.invalidInput(
                 field: "file",
@@ -605,6 +698,14 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 message: "Не удалось подготовить файл к отправке"
             )
         }
+        try Task.checkCancellation()
+        if let step {
+            // An existing server operation cannot authorize this newly staged upload.
+            guard try await commitReconciler.receipt(context: context, clientMessageID: ClientMessageID(clientTempID)) == nil
+            else { throw NexusError.decoding }
+            try Task.checkCancellation()
+            guard try await step.session.claimUpload(step.decision.attempt) else { throw NexusError.transport }
+        }
         let uploadResponse = try await client.send(
             APIRequest(
                 method: .post,
@@ -614,15 +715,21 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                     "Idempotency-Key": "attachment-upload-\(clientTempID)",
                 ],
                 fileBody: requestBody,
-                allowsAuthenticationRetry: true,
+                allowsAuthenticationRetry: step == nil,
                 expectedAccountID: context.accountID,
                 requiresCurrentCredentialOnResponse: true,
                 timeout: .seconds(120)
             )
         )
-        try uploadResponse.requireSuccess()
-        let uploadedURL = try decodeUploadedURL(uploadResponse.body)
+        try await requireAttachmentSuccess(uploadResponse, step: step, upload: true)
+        return try decodeUploadedURL(uploadResponse.body)
+    }
 
+    private func postAttachment(
+        context: MessagingContext, metadata: ValidatedAttachmentMetadata, clientID: ClientMessageID,
+        assetID: AssetID, uploadedURL: URL, step: AttachmentStep?
+    ) async throws -> Message {
+        let clientTempID = clientID.rawValue
         let attachment = OutgoingAttachmentBody(
             url: uploadedURL.absoluteString,
             type: metadata.kind.wireType,
@@ -648,13 +755,17 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         )
         let encoded: Data
         do {
-            encoded = try NexusJSON.encoder().encode(body)
+            let encoder = NexusJSON.encoder()
+            encoder.outputFormatting.insert(.sortedKeys)
+            encoded = try encoder.encode(body)
         } catch {
             throw NexusError.invalidInput(
                 field: "attachment",
                 message: "Не удалось подготовить вложение"
             )
         }
+        try Task.checkCancellation()
+        if let step, !(try await step.session.claimMessage(step.decision.attempt)) { throw NexusError.transport }
         let messageResponse = try await client.send(
             APIRequest(
                 method: .post,
@@ -664,16 +775,35 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                     "Idempotency-Key": clientTempID,
                 ],
                 body: encoded,
-                allowsAuthenticationRetry: true,
+                allowsAuthenticationRetry: step == nil,
                 expectedAccountID: context.accountID,
                 requiresCurrentCredentialOnResponse: true
             )
         )
-        try messageResponse.requireSuccess()
-        return try LegacyMessageCodec.decodeAttachmentReceipt(messageResponse.body, context: context,
-            client: clientMessageID, mediaBaseURL: mediaBaseURL,
-            sent: metadata.mediaAttachment(assetID: localAttachment.assetID, remoteURL: uploadedURL),
+        try await requireAttachmentSuccess(messageResponse, step: step, upload: false)
+        let message = try LegacyMessageCodec.decodeAttachmentReceipt(messageResponse.body, context: context,
+            client: clientID, mediaBaseURL: mediaBaseURL, sent: metadata.mediaAttachment(assetID: assetID, remoteURL: uploadedURL),
             caption: metadata.caption, window: false)
+        if let step {
+            guard let server = message.messageID, UUID(uuidString: server.rawValue) != nil else { throw NexusError.decoding }
+            if !LegacyMessageCodec.hasOwnedReceiptIdentity(messageResponse.body, context: context, client: clientID) {
+                // Older responses omit request fields. Corroborate that sparse acknowledgement against the
+                // stable client lookup and exact owned projection before releasing the staged resource.
+                guard try await step.session.reconcile(step.decision.attempt),
+                      let projected = try await recoveredAttachment(context: context, clientID: clientID,
+                        metadata: metadata, assetID: assetID, url: uploadedURL, attempt: step.decision.attempt,
+                        expectedServer: server) else { throw NexusError.transport }
+                return projected
+            }
+        }
+        return message
+    }
+
+    private func requireAttachmentSuccess(_ response: HTTPResponse, step: AttachmentStep?, upload: Bool) async throws {
+        if let step, response.statusCode == 401 || response.statusCode == 429 {
+            try await step.session.refused(step.decision.attempt, upload: upload, status: response.statusCode)
+        }
+        try response.requireSuccess()
     }
 
     private func decodeUploadedURL(_ body: Data) throws -> URL {
@@ -685,6 +815,10 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
         } catch {
             throw NexusError.decoding
         }
+        return try absoluteUploadURL(raw)
+    }
+
+    private func absoluteUploadURL(_ raw: String) throws -> URL {
         guard !raw.isEmpty else { throw NexusError.decoding }
         let candidate: URL?
         if let absolute = URL(string: raw), absolute.scheme != nil {
@@ -834,6 +968,7 @@ struct MultipartFileBody: Sendable {
         mimeType: String,
         fileURL: URL,
         expectedByteCount: Int64,
+        expectedResourceSHA256: String? = nil,
         boundary: String = "NexusBoundary-\(UUID().uuidString)"
     ) throws {
         guard fileURL.isFileURL, expectedByteCount > 0,
@@ -890,6 +1025,7 @@ struct MultipartFileBody: Sendable {
                 try? output.close()
             }
             try output.write(contentsOf: header)
+            var fileHash = expectedResourceSHA256.map { _ in SHA256() }
             var remaining = expectedByteCount
             while remaining > 0 {
                 let requested = Int(min(Int64(256 * 1_024), remaining))
@@ -897,11 +1033,16 @@ struct MultipartFileBody: Sendable {
                       !chunk.isEmpty,
                       Int64(chunk.count) <= remaining
                 else { throw MultipartFileBodyError.changedDuringRead }
+                fileHash?.update(data: chunk)
                 try output.write(contentsOf: chunk)
                 remaining -= Int64(chunk.count)
             }
             if let extra = try input.read(upToCount: 1), !extra.isEmpty {
                 throw MultipartFileBodyError.changedDuringRead
+            }
+            if let fileHash, let expectedResourceSHA256 {
+                let actual = fileHash.finalize().map { String(format: "%02x", $0) }.joined()
+                guard actual == expectedResourceSHA256 else { throw MultipartFileBodyError.resourceMismatch }
             }
             try output.write(contentsOf: footer)
             try output.synchronize()
@@ -1068,6 +1209,7 @@ struct MultipartFileBody: Sendable {
 }
 
 private enum MultipartFileBodyError: Error {
+    case resourceMismatch
     case invalidFile
     case changedDuringRead
 }
@@ -1187,6 +1329,10 @@ enum LegacyMessageCodec {
             if result.count >= max(1, min(limit, 200)) { break }
         }
         return result
+    }
+
+    static func hasOwnedReceiptIdentity(_ data: Data, context: MessagingContext, client: ClientMessageID) -> Bool {
+        (try? requireOwnTextReceipt(data, context: context, client: client)) != nil
     }
 
     static func requireOwnTextReceipt(

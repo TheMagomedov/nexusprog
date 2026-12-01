@@ -49,6 +49,7 @@ enum ServerFeedComments {
         let media: [ServerFeedMedia]?
         let voice, sticker: ServerFeedMedia?
         let selectedReaction: FeedReactionKind?
+        let allowedActions: [String]?
         let reactions: [String: String]?
 
         func presentation() throws -> FeedComment? {
@@ -82,9 +83,11 @@ enum ServerFeedComments {
                 return count > 0 || kind == selectedReaction
                     ? FeedReaction(kind: kind, count: count, isSelected: kind == selectedReaction) : nil
             }
-            return FeedComment(id: commentId.lowercased(), postID: postId.lowercased(), author: author.author, body: body.text,
+            var result = FeedComment(id: commentId.lowercased(), postID: postId.lowercased(), author: author.author, body: body.text,
                 createdAt: created, media: attachments, voice: recording, reply: quoted, reactions: totals,
                 editedAt: try editedAt.map(ServerFeedValues.date))
+            result.serverAllowedActions = allowedActions.map(Set.init)
+            return result
         }
     }
 

@@ -61,7 +61,7 @@ struct FeedPostDetailView: View {
                                         if position.startsDay { dateSeparator(comment.createdAt) }
                                         FeedCommentRowView(store: store, comment: comment, post: post,
                                                            position: position,
-                                                           isLocked: store.storageMode == .serverReadOnly || commentBusy || isLeaving,
+                                                           isLocked: commentBusy || isLeaving,
                                                            isHighlighted: highlightedCommentID == comment.id,
                                                            reply: { beginReply(comment) },
                                                            source: { id in jump(to: id, reader: reader) },

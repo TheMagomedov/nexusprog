@@ -2203,10 +2203,10 @@ public final class NexusAppCoordinator {
                 repository = FeedUnavailableRepository(context: context)
             }
         } else {
-            repository = ServerFeedRepository(context: context, client: client)
+            repository = ServerFeedRepository(context: context, client: client, database: database)
         }
         #else
-        repository = ServerFeedRepository(context: context, client: client)
+        repository = ServerFeedRepository(context: context, client: client, database: database)
         #endif
         let store = NexusFeedStore(repository: repository)
         feedStores[accountID] = store

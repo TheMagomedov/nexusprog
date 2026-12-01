@@ -100,6 +100,19 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
         return try operation()
     }
 
+    func withPermittedFeedAccount<Result>(_ accountID: AccountID, scope: String,
+                                          denied: () -> Result, _ operation: () throws -> Result) rethrows -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        // Feed routes use canonical UUIDs, whereas authenticated credentials preserve their wire casing.
+        let key = accountID.rawValue.lowercased()
+        guard !fullyPurgedScopes.contains(scope),
+              accountIDsByScope[scope]?.contains(where: { $0.rawValue.lowercased() == key }) != true,
+              quarantinedAccountIDsByScope[scope]?.contains(where: { $0.rawValue.lowercased() == key }) != true
+        else { return denied() }
+        return try operation()
+    }
+
     func withPermittedAccounts<Result>(
         _ accountIDs: Set<AccountID>,
         scope: String,
@@ -125,7 +138,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
     OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache
 {
-    static let currentSchemaVersion: Int32 = 15
+    static let currentSchemaVersion: Int32 = 16
 
     private struct StoredRealtimeCheckpoint {
         let appliedCursor: Int64?
@@ -388,6 +401,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 "DELETE FROM special_media_contexts WHERE account_id = ?",
                 bindings: binding
             )
+            try execute("DELETE FROM feed_command_outbox WHERE account_id = ?", bindings: [.text(accountID.rawValue.lowercased())])
             try execute("DELETE FROM drafts WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM messages WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM chats WHERE account_id = ?", bindings: binding)
@@ -444,6 +458,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             try execute("DELETE FROM ordinary_attachment_accounts")
             try execute("DELETE FROM special_media_snapshots")
             try execute("DELETE FROM special_media_contexts")
+            try execute("DELETE FROM feed_command_outbox")
             try execute("DELETE FROM drafts")
             try execute("DELETE FROM messages")
             try execute("DELETE FROM chats")
@@ -464,6 +479,11 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         -> SQLitePrivacyConfigurationSnapshot
     {
         try Self.privacyConfigurationSnapshot(try database())
+    }
+
+    func withFeedAccountPermit<Result>(_ accountID: AccountID, denied: @autoclosure () -> Result,
+                                       _ operation: () throws -> Result) rethrows -> Result {
+        try Self.accountWriteTombstones.withPermittedFeedAccount(accountID, scope: tombstoneScope, denied: denied, operation)
     }
 
     private func withAccountWritePermit<Result>(
@@ -4973,6 +4993,17 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 throw error
             }
         }
+        if version < 16 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(db, FeedCommandRecord.createTable)
+                try execute(db, "PRAGMA user_version = 16")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
     }
 
     private static func backfillPendingOutbox(_ db: OpaquePointer) throws {
@@ -5222,7 +5253,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         return connection
     }
 
-    private func transaction<T>(_ body: () throws -> T) throws -> T {
+    func transaction<T>(_ body: () throws -> T) throws -> T {
         try execute("BEGIN IMMEDIATE")
         do {
             let result = try body()
@@ -5238,6 +5269,23 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         _ sql: String,
         bindings: [DatabaseValue] = []
     ) throws {
+        try withBoundStatement(sql, bindings: bindings) { statement in
+            let step = sqlite3_step(statement)
+            guard step == SQLITE_DONE || step == SQLITE_ROW else {
+                throw DatabaseError.execute(
+                    code: step,
+                    message: String(cString: sqlite3_errmsg(sqlite3_db_handle(statement))),
+                    sql: sql
+                )
+            }
+        }
+    }
+
+    func withBoundStatement<T>(
+        _ sql: String,
+        bindings: [DatabaseValue],
+        _ operation: (OpaquePointer) throws -> T
+    ) throws -> T {
         let db = try database()
         var statement: OpaquePointer?
         let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
@@ -5249,14 +5297,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         }
         defer { sqlite3_finalize(statement) }
         try bind(bindings, to: statement)
-        let step = sqlite3_step(statement)
-        guard step == SQLITE_DONE || step == SQLITE_ROW else {
-            throw DatabaseError.execute(
-                code: step,
-                message: String(cString: sqlite3_errmsg(db)),
-                sql: sql
-            )
-        }
+        return try operation(statement)
     }
 
     private static func execute(_ db: OpaquePointer, _ sql: String) throws {
@@ -5456,7 +5497,7 @@ private final class SQLiteHandle: @unchecked Sendable {
     deinit { close() }
 }
 
-private enum DatabaseValue {
+enum DatabaseValue {
     case null
     case integer(Int64)
     case double(Double)

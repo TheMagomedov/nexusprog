@@ -88,5 +88,53 @@ class FeedCommandBoundaryTests(unittest.TestCase):
                 native.verify_commands_manifest(encode(original), encode(accepted | {key: value}))
 
 
+class LoopbackCIBoundaryTests(unittest.TestCase):
+    def test_only_the_new_step_is_present_and_the_existing_filters_cover_all_probe_sources(self):
+        before = boundary.git(ROOT, "show", boundary.LOOPBACK_CI_PARENT + ":" + boundary.SWIFT_CI_WORKFLOW)
+        self.assertEqual((ROOT / boundary.SWIFT_CI_WORKFLOW).read_bytes(), boundary.swift_ci_with_loopbacks(before))
+        self.assertIn(b'      - "nexus-migration/**"', before)
+        self.assertIn(b"  pull_request:\n  merge_group:", before)
+        for directory in ("attachment", "feed", "feed-interaction"):
+            self.assertTrue((ROOT / "nexus-migration" / (directory + "-loopback") / "run.py").is_file())
+        script = (ROOT / "nexus-chat-swift/scripts/verify_native_release.sh").read_text()
+        self.assertIn('NEXUS_SWIFT_SCRATCH_PATH:-$swift_root/.build/ci-scratch', script)
+        self.assertIn('--scratch-path "$scratch_path"', script)
+
+    def test_real_git_views_reject_removing_or_softening_the_step_and_represent_its_exact_predecessor(self):
+        records = boundary.phase4_approval()["reviewedFiles"]
+        head = boundary.git(ROOT, "rev-parse", "HEAD").decode().strip()
+        historical = boundary.tree(ROOT, boundary.LOOPBACK_CI_PARENT)
+        committed = boundary.tree(ROOT, head)
+        with tempfile.TemporaryDirectory() as name:
+            repo = Path(name)
+            boundary.git(repo, "init", "-q")
+            objects = boundary.git(ROOT, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip()
+            (repo / ".git/objects/info/alternates").write_text(objects + "\n")
+            boundary.git(repo, "update-ref", "HEAD", head)
+            f = repo / boundary.SWIFT_CI_WORKFLOW
+            f.parent.mkdir(parents=True)
+            new = (ROOT / boundary.SWIFT_CI_WORKFLOW).read_bytes()
+            f.write_bytes(new)
+            old = boundary.git(repo, "cat-file", "blob", historical[boundary.SWIFT_CI_WORKFLOW][1])
+            actual = {boundary.SWIFT_CI_WORKFLOW: committed[boundary.SWIFT_CI_WORKFLOW]}
+            staged = actual.copy()
+            projected = boundary.project_loopback_ci(repo, actual, staged, records)
+            self.assertEqual(actual[boundary.SWIFT_CI_WORKFLOW], historical[boundary.SWIFT_CI_WORKFLOW])
+            self.assertEqual(staged[boundary.SWIFT_CI_WORKFLOW], historical[boundary.SWIFT_CI_WORKFLOW])
+            self.assertEqual(projected[boundary.SWIFT_CI_WORKFLOW], records[boundary.SWIFT_CI_WORKFLOW]["approved"][-1])
+            for bad in (old, new.replace(b"feed-interaction-loopback/run.py", b"feed-loopback/run.py"),
+                        new.replace(b"      - name: Verify attachment", b"      - continue-on-error: true\n        name: Verify attachment")):
+                f.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "Unreviewed Swift loopback CI in working-tree"):
+                    boundary.project_loopback_ci(repo, committed.copy(), committed.copy(), records)
+                boundary.git(repo, "add", boundary.SWIFT_CI_WORKFLOW)
+                invalid = boundary.tree(repo, boundary.git(repo, "write-tree").decode().strip())
+                f.write_bytes(new)
+                with self.assertRaisesRegex(ValueError, "Unreviewed Swift loopback CI in staged"):
+                    boundary.project_loopback_ci(repo, committed.copy(), invalid.copy(), records)
+                with self.assertRaisesRegex(ValueError, "Unreviewed Swift loopback CI in committed"):
+                    boundary.project_loopback_ci(repo, invalid.copy(), committed.copy(), records)
+
+
 if __name__ == "__main__":
     unittest.main()

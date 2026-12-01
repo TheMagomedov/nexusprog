@@ -26,7 +26,7 @@ def compare(before, after, records, before_root, after_root, *, phase=20):
     return changed
 
 
-def verify(root: Path, *, working_tree: bool = False, later_phases=()) -> dict:
+def verify(root: Path, *, working_tree: bool = False, later_phases=(), phase_numbers=None) -> dict:
     native = root / "telegram-ios"
     boundary.require(boundary.git(native, "rev-parse", "HEAD").decode().strip() == boundary.NATIVE_PIN,
                      "Native source is not at the preserved upstream pin")
@@ -48,7 +48,9 @@ def verify(root: Path, *, working_tree: bool = False, later_phases=()) -> dict:
         (boundary.phase20_approval, compare),
     )
     phases += later_phases
-    current_phase = 5 + len(phases)
+    numbers = phase_numbers or tuple(range(6, 6 + len(phases)))
+    boundary.require(len(numbers) == len(phases) and list(numbers) == sorted(set(numbers)), "Invalid replay phases")
+    current_phase = numbers[-1]
     approvals = [load() for load, _ in phases]
 
     def baseline(approval):
@@ -67,7 +69,7 @@ def verify(root: Path, *, working_tree: bool = False, later_phases=()) -> dict:
         before_root.mkdir()
         before, _ = previous.replay(root, baseline(approvals[0]), before_root)
         for index, (approval, (_, comparator)) in enumerate(zip(approvals, phases)):
-            number = index + 6
+            number = numbers[index]
             is_current = number == current_phase
             payload = current_path.read_bytes() if is_current else baseline(approvals[index + 1])
             after_root = Path(name) / f"p{number}"

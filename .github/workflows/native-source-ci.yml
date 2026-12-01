@@ -10,6 +10,10 @@ on:
       - "telegram-ios"
       - "telegram-integration/**"
       - "nexus-chat-swift/Sources/**"
+      - "nexus-chat-swift/Tests/NexusFeedTests/**"
+      - "nexus-chat-swift/Tests/NexusAppFeatureTests/**"
+      - "nexus-core/src/server/**"
+      - "nexus-core-ffi/src/**"
       - "nexus-migration/check_native_phase6.py"
       - "nexus-migration/check_native_phase7.py"
       - "nexus-migration/check_native_phase8.py"
@@ -45,6 +49,8 @@ on:
       - "nexus-migration/phase21-approval.json"
       - "nexus-migration/phase22-approval.json"
       - "nexus-migration/test_phase22_boundary.py"
+      - "nexus-migration/phase25-approval.json"
+      - "nexus-migration/test_phase25_boundary.py"
       - "nexus-migration/phase23-approval.json"
       - "nexus-migration/test_phase23_boundary.py"
       - "nexus-migration/native_journal_sources.py"
@@ -74,7 +80,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # Exact historical P6-P22 and current P23 comparisons need preserved parents.
+          # Exact historical native P6–P23 and current P25 comparisons need preserved parents.
           fetch-depth: 0
           # Nested dependencies are not needed: the validator rejects patches
           # inside them and verifies their gitlinks remain exactly upstream.
@@ -83,13 +89,14 @@ jobs:
       - name: Verify clean patch replay and shared-source snapshot
         run: python3 telegram-integration/scripts/verify_source_snapshot.py
 
-      - name: Verify historical phases, owned text dispatch identity and shared source changes
+      - name: Verify historical native phases and the shared Feed source manifest
         run: python3 nexus-migration/check_current_native.py
 
       - name: Verify exact source extraction and read-only history parity rejection cases
         run: |
           python3 -m unittest discover -s nexus-migration -p test_phase22_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase23_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase25_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_native_journal_sources.py
           python3 -m unittest discover -s nexus-migration -p test_live_history_snapshot.py
 

@@ -1210,8 +1210,40 @@ def phase23_approval() -> dict:
     return approval
 
 
+PHASE25_PARENT = "7eff593dacf9be8316be4816175be5def2444c29"
+PHASE25_PARENT_TREE = "d9ce6f827fac82cb85127e2d4d5b11610081129a"
+PHASE25_SHA256 = "22e8104a4de3aa7563d9cef674a88c0998575c934fbbe9aa65eb8ed6012f5163"
+
+
+def phase25_approval() -> dict:
+    path = Path(__file__).with_name("phase25-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE25_SHA256, "P25 approval changed")
+    result = json.loads(path.read_text())
+    sources = result.get("sourceSHA256")
+    require(isinstance(sources, dict) and bool(sources) and all(
+        re.fullmatch(r"(?:nexus-chat-swift/(?:Sources|Tests)/[\w/]+\.swift|nexus-core(?:-ffi)?/src/[\w/]+\.rs)", name)
+        and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+        for name, digest in sources.items()), "Invalid P25 source inventory")
+    validate_native_transition({k: v for k, v in result.items() if k != "sourceSHA256"}, phase="P25",
+                               checkpoint=(PHASE25_PARENT, PHASE25_PARENT_TREE), previous_sha=PHASE23_SHA256,
+                               native_files={"NexusBridge/source-manifest.json"},
+                               baseline_patch="a16527d4f9f473bec8d2c567b4167e05ffc8159559af1317f4e7aa0cd46529f9",
+                               authority="independent-account-scoped-server-feed-read-only")
+    return result
+
+
+def feed_release_generation(root, parent, approval, label, snapshot=None):
+    # The patch and CI must advance in the same Git view as every Swift/Rust
+    # caller and test. A newly added source has an absent origin.
+    sources = dict(approval["sourceSHA256"])
+    for name, record in approval["reviewedFiles"].items():
+        require(blob_state(root, parent.get(name)) == record["origin"], "P25 artifact origin differs: " + name)
+        sources[name] = record["approved"][-1]["sha256"]
+    return source_projection(root, parent, sources, "P25 Feed", label, snapshot, {})
+
+
 def latest_native_reviewed_files():
-    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | phase23_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
+    return phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | phase23_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"] | phase25_approval()["reviewedFiles"]
 
 
 # Only these rebuilt December artifacts may supersede their November counterparts.
@@ -1812,11 +1844,11 @@ PERSONAL_PEER_SOURCES = {
 }
 
 
-def project_personal_peers(root, committed, index, reviewed):
+def project_personal_peers(root, committed, index, reviewed, working_projection=None):
     parent = source_parent(root, PERSONAL_PEER_PARENT, PERSONAL_PEER_PARENT_TREE, "Personal chat participants")
     previous = {name: reviewed[name]["approved"] for name in PERSONAL_PEER_SOURCES.keys() & reviewed.keys()}
     working = source_projection(root, parent, PERSONAL_PEER_SOURCES, "personal chat participants",
-                                "working-tree", None, previous)
+                                "working-tree", None, previous, working_projection)
     for label, snapshot in (("committed", committed), ("staged", index)):
         origins = source_projection(root, parent, PERSONAL_PEER_SOURCES, "personal chat participants",
                                     label, snapshot, previous)
@@ -1869,11 +1901,19 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     verified_app_paths = set(independent_app)
     rest_working = {}
     peer_working = {}
+    feed_working = {}
     auth_test_origins = {}
     rest_generations = {}
     e2ee_working = {}
     if checkpoint == CHECKPOINT:
-        peer_working = project_personal_peers(root, committed, index, records)
+        feed = phase25_approval()
+        if feed["parentCommit"] is not None:  # Tests can supply an empty phase for a synthetic repository.
+            parent = source_parent(root, PHASE25_PARENT, PHASE25_PARENT_TREE, "P25 Feed")
+            feed_working = feed_release_generation(root, parent, feed, "working-tree")
+            for view, snapshot in (("committed", committed), ("staged", index)):
+                project_paths(snapshot, parent, feed_release_generation(root, parent, feed, view, snapshot))
+            verified_app_paths.update(feed_working)
+        peer_working = project_personal_peers(root, committed, index, records, feed_working)
         verified_app_paths.update(PERSONAL_PEER_SOURCES)
         e2ee_working = project_e2ee_update(root, committed, index)
         verified_app_paths.update(E2EE_DECEMBER_ARTIFACTS)
@@ -1902,7 +1942,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         verified_app_paths.update(ATTACHMENT_DISPATCH_SOURCES)
     compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
-    check_reviewed_files(root, expected, committed, index, records, rest_working | peer_working)
+    check_reviewed_files(root, expected, committed, index, records, feed_working | rest_working | peer_working)
     documents = [path for path in REVIEWED_DOCUMENTS if path in expected and path not in reviewed]
     if documents:
         approval = phase3_approval()
@@ -1952,16 +1992,16 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     latest = phase22_approval()["reviewedFiles"] | p23_files
     later = phase21_approval()["reviewedFiles"] | latest
     check_native_transition(root, committed, index, dirty, new, phase19_approval(), "P19",
-                            phase20_approval()["reviewedFiles"] | later)
-    check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", later)
-    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", latest)
-    check_native_transition(root, committed, index, dirty, new, phase22_approval(), "P22", p23_files)
-    check_native_transition(root, committed, index, dirty, new, p23, "P23", app_changes,
+                            phase20_approval()["reviewedFiles"] | later, feed_working)
+    check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", later, feed_working)
+    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", latest, feed_working)
+    check_native_transition(root, committed, index, dirty, new, phase22_approval(), "P22", p23_files, feed_working)
+    check_native_transition(root, committed, index, dirty, new, p23, "P23", app_changes, feed_working,
                             rest_generations=rest_generations or None)
     check_native_transition(root, committed, index, dirty, new, client_review, "Networking query",
-                            latest_native_reviewed_files(), rest_working)
+                            latest_native_reviewed_files(), feed_working | rest_working)
     check_native_transition(root, committed, index, dirty, new, package_review, "App package",
-                            latest_native_reviewed_files(), rest_working)
+                            latest_native_reviewed_files(), feed_working | rest_working)
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
     for path, (mode, object_id) in expected.items():
@@ -2001,6 +2041,11 @@ def check_baseline(root: Path) -> dict:
     require(native["gitlinkPath"] == "telegram-ios" and native["upstreamCommit"] == NATIVE_PIN, "Native pin changed")
     require(tree(root, CHECKPOINT)["telegram-ios"] == ("160000", NATIVE_PIN), "Checkpoint native gitlink differs")
     protected = native["patches"] | native["sourceManifest"]["files"]
+    feed_working = {}
+    feed = phase25_approval()
+    if protected.keys() & feed["sourceSHA256"].keys():
+        parent = source_parent(root, PHASE25_PARENT, PHASE25_PARENT_TREE, "P25 Feed")
+        feed_working = feed_release_generation(root, parent, feed, "working-tree")
     rest_working = {}
     if protected.keys() & REST_TEXT_SOURCES.keys():
         parent = rest_text_parent(root)
@@ -2022,6 +2067,9 @@ def check_baseline(root: Path) -> dict:
             require(blob_state(root, tree(root, latest["parentCommit"]).get(path)) == record["origin"],
                     f"{label} parent origin differs: {path}")
             require(historical_working_state(root, path, rest_working) in record["approved"], f"Unreviewed {label} source: {path}")
+        elif path in feed_working:
+            require(feed_working[path] == {"mode": "100644", "sha256": expected_hash},
+                    f"P25 Feed origin differs from immutable source: {path}")
         elif path in rest_working:
             require(rest_working[path] == {"mode": "100644", "sha256": expected_hash},
                     f"REST text origin differs from immutable source: {path}")
@@ -2360,8 +2408,8 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P23 " + phase23_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase23_approval()["parentCommit"],
+                      "activePhase": "P25 " + phase25_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase25_approval()["parentCommit"],
                       "cryptoLibraryRebuild": {"advisory": "RUSTSEC-2026-0620",
                                                "dependency": "curve25519-dalek 5.0.0 -> 5.1.0",
                                                "reviewedPaths": len(E2EE_DECEMBER_ARTIFACTS)},

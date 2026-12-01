@@ -14,7 +14,8 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
         (boundary.phase21_approval, partial(history.compare, phase=21)),
         (boundary.phase22_approval, partial(history.compare, phase=22)),
         (boundary.phase23_approval, partial(history.compare, phase=23)),
-    ))
+        (boundary.phase25_approval, partial(history.compare, phase=25)),
+    ), phase_numbers=tuple(range(6, 24)) + (25,))
 
 
 if __name__ == "__main__":

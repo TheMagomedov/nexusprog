@@ -121,6 +121,23 @@ fn auth_storage_catalog_exact_readback_is_catalog_only_and_restart_is_idempotent
     assert_eq!(publication["account_ready"], false);
     assert_eq!(publication["kind"], "catalog_committed");
     assert_eq!(publication["commit_sequence"], 1);
+    let current = auth_storage_call(session, json!({"action":"current_catalog_reference"}));
+    let value = &current["result"]["value"];
+    let absent = auth_storage_call(
+        session,
+        json!({"action":"selected_credential_reference","head":value["head"],
+        "actual_selector":value["reference"]["selector"],"bytes":effect["bytes"],"revision":0,"switch_generation":0,
+        "account":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}),
+    );
+    assert_eq!(absent["error"]["code"], "auth_storage_binding_mismatch");
+    assert!(absent.get("result").is_none());
+    let forged = auth_storage_call(
+        session,
+        json!({"action":"selected_credential_readback","read_id":1,
+        "actual_selector":"authobj-v1:unknown","bytes":[0]}),
+    );
+    assert_eq!(forged["error"]["code"], "auth_storage_stale_effect");
+    assert!(forged.get("result").is_none());
     let receipt = auth_storage_call(
         session,
         json!({"action":"catalog_receipt","receipt_handle":publication["receipt_handle"]}),

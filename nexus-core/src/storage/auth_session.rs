@@ -113,6 +113,7 @@ pub struct AuthStorageSession {
     next_handle: u64,
     pending: Option<PendingEffect>,
     receipt: Option<OwnedReceipt>,
+    selection: Option<(u64, super::auth_heads::SelectedCredential)>,
 }
 
 impl AuthStorageSession {
@@ -126,6 +127,7 @@ impl AuthStorageSession {
             next_handle: 0,
             pending: None,
             receipt: None,
+            selection: None,
         })
     }
     pub fn open_existing(path: &Path, instance: [u8; 32]) -> Result<Self, SessionError> {
@@ -144,6 +146,7 @@ impl AuthStorageSession {
             next_handle: 0,
             pending: None,
             receipt: None,
+            selection: None,
         })
     }
     fn verify(&self) -> Result<(), SessionError> {
@@ -193,6 +196,52 @@ impl AuthStorageSession {
                 .map(|entry| entry.account_id)
                 .collect(),
         })
+    }
+
+    pub fn selected_credential_reference(
+        &mut self,
+        catalog_head: &str,
+        catalog_selector: &str,
+        catalog_bytes: &[u8],
+        revision: u64,
+        switch_generation: u64,
+        account: &str,
+    ) -> Result<(u64, ObjectRef), SessionError> {
+        self.selection = None;
+        self.verify()?;
+        self.require_idle()?;
+        let selection = self.executor.selected_credential_reference(
+            catalog_head,
+            catalog_selector,
+            catalog_bytes,
+            revision,
+            switch_generation,
+            account,
+        )?;
+        let reference = selection.reference().clone();
+        let id = self.reserve()?;
+        self.selection = Some((id, selection));
+        Ok((id, reference))
+    }
+    pub fn selected_credential_readback(
+        &mut self,
+        id: u64,
+        selector: &str,
+        bytes: &[u8],
+    ) -> Result<(), SessionError> {
+        self.verify()?;
+        self.require_idle()?;
+        if !self
+            .selection
+            .as_ref()
+            .is_some_and(|(current, _)| *current == id)
+        {
+            return Err(SessionError::StaleEffect);
+        }
+        let (_, selection) = self.selection.take().ok_or(SessionError::StaleEffect)?;
+        Ok(self
+            .executor
+            .selected_credential_readback(&selection, selector, bytes)?)
     }
 
     pub fn prepare_catalog(&mut self, operation: [u8; 16]) -> Result<ObjectEffect, SessionError> {

@@ -69,6 +69,19 @@ fn present_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Action {
     CurrentCatalogReference {},
+    SelectedCredentialReference {
+        head: String,
+        actual_selector: String,
+        bytes: Vec<u8>,
+        revision: u64,
+        switch_generation: u64,
+        account: String,
+    },
+    SelectedCredentialReadback {
+        read_id: u64,
+        actual_selector: String,
+        bytes: Vec<u8>,
+    },
     CurrentCatalogReadback {
         head: String,
         actual_selector: String,
@@ -188,6 +201,50 @@ pub(super) fn execute(
                     return Ok(
                         json!({"session":session,"capability":"catalog_only","account_ready":false,"value":{"revision":view.revision,"switch_generation":view.switch_generation,
                         "active_account":view.active_account,"accounts":view.accounts,"has_reservation":view.has_reservation}}),
+                    );
+                }
+                Action::SelectedCredentialReference {
+                    head,
+                    actual_selector,
+                    bytes,
+                    revision,
+                    switch_generation,
+                    account,
+                } => {
+                    if head.len() != 64
+                        || actual_selector.len() > 128
+                        || account.len() != 36
+                        || bytes.len() > 512 * 1024
+                    {
+                        return Err(ApiError::new("auth_storage_invalid_object"));
+                    }
+                    let (read_id, reference) = owner
+                        .selected_credential_reference(
+                            &head,
+                            &actual_selector,
+                            &bytes,
+                            revision,
+                            switch_generation,
+                            &account,
+                        )
+                        .map_err(error)?;
+                    return Ok(
+                        json!({"session":session,"capability":"catalog_only","account_ready":false,"value":{"read_id":read_id,"reference":reference_value(&reference)}}),
+                    );
+                }
+                Action::SelectedCredentialReadback {
+                    read_id,
+                    actual_selector,
+                    bytes,
+                } => {
+                    if actual_selector.len() > 128 || bytes.len() > 512 * 1024 {
+                        return Err(ApiError::new("auth_storage_invalid_object"));
+                    }
+                    owner
+                        .selected_credential_readback(read_id, &actual_selector, &bytes)
+                        .map_err(error)?;
+                    return Ok(
+                        json!({"session":session,"capability":"catalog_only","account_ready":false,"value":{"local_credential_verified":true}}),
                     );
                 }
                 Action::PrepareCatalog { operation_id } => (

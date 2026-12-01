@@ -103,7 +103,7 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         discussions.removeAll { $0.postID == id }
         defer { if openedPosts[id] == opening { openedPosts[id] = nil } }
         if !enabled { try await checkCapability() }
-        let response = try await request(.get, path: "/feed/posts/\(id)", exactPost: true)
+        let response = try await request(.get, path: "/feed/posts/\(id)")
         let verified: CheckedFeed<ServerPost> = try checked(response, read: .post(id))
         var post = try verified.body.post()
         guard openedPosts[id] == opening else { throw CancellationError() }
@@ -212,7 +212,7 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         commandsEnabled = (capability.feed.command_path ?? "/feed/commands") == "/feed/commands"
     }
 
-    private func request(_ method: HTTPMethod, path: String, body: Data? = nil, exactPost: Bool = false) async throws -> Data {
+    private func request(_ method: HTTPMethod, path: String, body: Data? = nil) async throws -> Data {
         try requireActive()
         let response: HTTPResponse
         do {
@@ -221,9 +221,10 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
                 allowsAuthenticationRetry: true, expectedAccountID: accountID, requiresCurrentCredentialOnResponse: true))
         } catch NexusError.unauthenticated { throw FeedError.sessionChanged }
         catch NexusError.forbidden { throw FeedError.permissionDenied }
+        catch NexusError.notFound { throw FeedError.notFound }
         catch NexusError.cancelled { try Task.checkCancellation(); throw FeedError.sessionChanged }
         try requireActive()
-        if exactPost && response.statusCode == 404 { throw FeedError.notFound }
+        if response.statusCode == 404 { throw FeedError.notFound }
         if response.statusCode == 401 { throw FeedError.sessionChanged }
         if response.statusCode == 403 { throw FeedError.permissionDenied }
         if path == "/feed/page", response.statusCode == 409 || response.statusCode == 410 { throw FeedError.staleCursor }

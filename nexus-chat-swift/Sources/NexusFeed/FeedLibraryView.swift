@@ -17,11 +17,15 @@ struct FeedLibraryView: View {
     @State private var collectionName = ""
     @State private var renaming: FeedCollection?
     @State private var deleting: FeedCollection?
-    @State private var loadID = UUID()
+    @State private var window = NexusFeedStore.PostWindow()
+    private var server: Bool { store.storageMode == .serverReadOnly }
+    private var query: FeedQuery { FeedQuery(savedOnly: true, collectionID: server ? collectionID : nil) }
+    private var isLoading: Bool { server ? window.isLoading : loading }
     @ScaledMetric(relativeTo: .subheadline) private var collectionTitleLineHeight = 21.0
     @ScaledMetric(relativeTo: .caption) private var collectionCountLineHeight = 17.0
 
     private var posts: [FeedPost] {
+        if server { return window.posts(in: store, query: query) }
         let current = savedPosts.compactMap { store.visiblePost(id: $0.id) }
         guard let collectionID else { return current }
         guard let collection = store.collections.first(where: { $0.id == collectionID }) else { return [] }
@@ -39,7 +43,6 @@ struct FeedLibraryView: View {
                             FeedSectionHeading(title: copy("То, к чему хочется вернуться", "Worth coming back to"), subtitle: copy("Сохраняйте публикации и собирайте свои подборки.", "Save posts and organize your own collections."))
                         }
                         collectionSelector
-                        if store.storageMode == .serverReadOnly, !posts.isEmpty { Text(copy("Показана первая страница.", "Showing the first page.")).font(.caption).foregroundStyle(.secondary) }
                         if let collection = store.collections.first(where: { $0.id == collectionID }) {
                             HStack {
                                 Text(collection.name).font(.headline)
@@ -55,8 +58,8 @@ struct FeedLibraryView: View {
                                 }
                             }
                         }
-                        if loading { ProgressView().frame(maxWidth: .infinity).padding(28) }
-                        if !loading && posts.isEmpty {
+                        if isLoading && (!server || posts.isEmpty) { ProgressView().frame(maxWidth: .infinity).padding(28) }
+                        if !isLoading && posts.isEmpty && (!server || window.finished(in: store, query: query)) {
                             FeedEmptyView(title: copy("Здесь пока пусто", "Nothing here yet"), message: store.storageMode == .serverReadOnly ? copy("Нет доступных сохранённых публикаций.", "No saved posts are available.") : copy("Нажмите закладку под публикацией или добавьте её в подборку через меню.", "Tap the bookmark below a post or add it to a collection from its menu."), symbol: "bookmark")
                                 .accessibilityIdentifier("feed-library-empty")
                         }
@@ -73,6 +76,7 @@ struct FeedLibraryView: View {
                                 }.font(.subheadline).frame(minHeight: 48)
                             }
                         }
+                        if server { FeedPostPageControl(window: window, store: store, query: query) }
                         if let error = store.errorMessage {
                             NexusStatusNotice(message: FeedInterfaceCopy.systemMessage(error, locale: locale), tone: .critical, accessibilityIdentifier: "feed-library-error")
                         }
@@ -81,6 +85,7 @@ struct FeedLibraryView: View {
                         .accessibilityIdentifier("feed-library-content")
                 }
             }
+            .feedPostWindowRefresh(window, store: store, query: query)
             .navigationTitle(copy("Сохранённое", "Saved")).feedInlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -94,19 +99,19 @@ struct FeedLibraryView: View {
                 }
                 }
             }
-            .task(id: loadID) {
+            .onDisappear { window.pause(in: store, query: query) }
+            .task(id: FeedPostListTaskKey(store, query: query)) {
+                if server { await window.open(in: store, query: query); return }
                 loading = true
                 // A single saved catalogue supplies both collection covers and
                 // the selected timeline; changing folders never starts N queries.
-                let loaded = await store.collectionPosts(store.storageMode == .serverReadOnly ? collectionID : nil)
+                let loaded = await store.collectionPosts(nil)
                 guard !Task.isCancelled else { return }
                 savedPosts = loaded; loading = false
                 if let collectionID, !store.collections.contains(where: { $0.id == collectionID }) {
                     self.collectionID = nil
                 }
             }
-            .onChange(of: collectionID) { _, _ in if store.storageMode == .serverReadOnly { savedPosts = []; loadID = UUID() } }
-            .onChange(of: store.contentRevision) { _, _ in loadID = UUID() }
             .onChange(of: store.isRevoked) { _, revoked in
                 if revoked { savedPosts = []; collectionID = nil; loading = false }
             }
@@ -141,11 +146,12 @@ struct FeedLibraryView: View {
     }
 
     private var collectionSelector: some View {
-        let savedByID = Dictionary(uniqueKeysWithValues: savedPosts.map { ($0.id, $0) })
+        let loaded = server ? posts : savedPosts
+        let savedByID = Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })
         return ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
                 collectionButton(id: nil, name: copy("Все сохранённые", "All saved posts"),
-                                 count: savedPosts.count, cover: savedPosts.first)
+                                 count: loaded.count, cover: loaded.first)
                 ForEach(store.collections) { collection in
                     let visible = collection.postIDs.reversed().compactMap { savedByID[$0] }
                     collectionButton(id: collection.id, name: collection.name,

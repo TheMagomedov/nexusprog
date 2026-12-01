@@ -1,7 +1,7 @@
 import Foundation
 import NexusCore
 import NexusDomain
-import NexusFeed
+@testable import NexusFeed
 import NexusNetworking
 import Testing
 @testable import NexusAppFeature
@@ -154,6 +154,150 @@ import Testing
         #expect(coordinator.feedStore(for: foreign).storageMode == .unavailable)
         store.revoke()
         #expect(coordinator.feedStore(for: current) !== store)
+    }
+
+    @MainActor @Test(arguments: ["author", "tag", "saved", "collection"])
+    func secondaryWindowsFollowOnlyUserRequestedPages(_ filter: String) async throws {
+        let folder = "0aca6a01-edaf-47db-afd2-dd96ba4e80cb"
+        let query: FeedQuery
+        switch filter {
+        case "author": query = FeedQuery(authorID: Self.author)
+        case "tag": query = FeedQuery(tag: "é")
+        case "saved": query = FeedQuery(savedOnly: true)
+        default: query = FeedQuery(savedOnly: true, collectionID: folder)
+        }
+        let preferences: [String: Any] = ["revision": "4", "bookmarks": [Self.id, Self.other], "collections": [
+            ["collection_id": folder, "name": "Folder", "revision": "1", "post_ids": [Self.id,Self.other], "deleted_at": NSNull()]]]
+        var first = post(), other = post(Self.other)
+        first["tags"] = ["é"]; other["tags"] = ["é"]
+        let client = try Client([capability(), reply(preferences), page([first], next: "first+token"),
+                                 page([], next: "second/token"), page([first, other], capped: true)])
+        let store = NexusFeedStore(repository: repo(client), pageSize: 2)
+        let window = NexusFeedStore.PostWindow()
+        await window.open(in: store, query: query)
+        #expect(await client.requests.count == 3)
+        #expect(window.posts(in: store, query: query).map(\.id) == [Self.id])
+        #expect(window.next(in: store, query: query) == .more)
+        await window.advance(in: store, query: query)
+        #expect(await client.requests.count == 4)
+        #expect(window.posts(in: store, query: query).map(\.id) == [Self.id])
+        #expect(window.next(in: store, query: query) == .more)
+        await window.advance(in: store, query: query)
+        await window.advance(in: store, query: query)
+        #expect(window.posts(in: store, query: query).map(\.id) == [Self.id, Self.other])
+        #expect(window.next(in: store, query: query) == nil && window.limitReached)
+        #expect(store.posts.isEmpty)
+        let calls = await client.requests
+        #expect(calls.count == 5)
+        for (index, call) in calls.dropFirst(2).enumerated() {
+            #expect(call.path == "/feed/page" && call.method == .post)
+            #expect(call.expectedAccountID == AccountID(Self.account) && call.requiresCurrentCredentialOnResponse)
+            let data = try #require(call.body)
+            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            #expect(body["cursor"] as? String == ([nil, "first+token", "second/token"] as [String?])[index])
+            #expect(body["limit"] as? Int == 2)
+            let sent = try #require(body["query"] as? [String: Any])
+            #expect(sent["saved_only"] as? Bool == query.savedOnly)
+            #expect(sent["author_id"] as? String == query.authorID)
+            #expect(sent["tag"] as? String == query.tag)
+            #expect(sent["collection_id"] as? String == query.collectionID)
+        }
+    }
+
+    @MainActor @Test func anEmptyFirstPageRequiresATapAndOnlyATerminalEmptyPageFinishes() async throws {
+        let client = try Client([capability(), reply(["revision": "1"]), page([], next: "authorized-later"), page([])])
+        let store = NexusFeedStore(repository: repo(client)), window = NexusFeedStore.PostWindow()
+        let query = FeedQuery(tag: "test")
+        await window.open(in: store, query: query)
+        #expect(await client.requests.count == 3)
+        #expect(window.posts(in: store, query: query).isEmpty && !window.finished(in: store, query: query))
+        #expect(window.next(in: store, query: query) == .more)
+        await window.advance(in: store, query: query)
+        await window.advance(in: store, query: query)
+        #expect(await client.requests.count == 4)
+        #expect(window.finished(in: store, query: query) && window.next(in: store, query: query) == nil)
+    }
+
+    @MainActor @Test func refreshingFolderHonorsNewPreferencesEvenWhenAPageFails() async throws {
+        let folder = "0aca6a01-edaf-47db-afd2-dd96ba4e80cb"
+        func preferences(_ ids: [String], hidden: [String] = []) throws -> HTTPResponse {
+            try reply(["revision": "4", "bookmarks": ids, "hidden": hidden, "collections": [
+                ["collection_id": folder, "name": "Folder", "revision": "1", "post_ids": ids, "deleted_at": NSNull()]]])
+        }
+        let client = try Client([capability(), preferences([Self.id, Self.other]), page([post()], next: "first"), page([post(Self.other)]),
+                                 capability(), preferences([Self.other], hidden: [Self.id]), reply(status: 503),
+                                 page([post(Self.other)]), capability(), reply(["revision": "6"])])
+        let store = NexusFeedStore(repository: repo(client)), window = NexusFeedStore.PostWindow()
+        let query = FeedQuery(savedOnly: true, collectionID: folder)
+        await window.open(in: store, query: query)
+        await window.advance(in: store, query: query)
+        #expect(window.posts(in: store, query: query).map(\.id) == [Self.id, Self.other])
+        await window.refresh(in: store, query: query)
+        #expect(window.posts(in: store, query: query).map(\.id) == [Self.other] && store.post(id: Self.id) == nil)
+        #expect(window.next(in: store, query: query) == .reload)
+        await window.advance(in: store, query: query)
+        #expect(window.finished(in: store, query: query))
+        await window.refresh(in: store, query: query)
+        #expect(window.error == FeedError.notFound.localizedDescription && window.posts(in: store, query: query).isEmpty)
+        let calls = await client.requests
+        #expect(calls.count == 10 && calls.last?.path == "/feed/preferences")
+    }
+
+    @MainActor @Test func revokedPreferencesClearAllCachedWindowsOnRefresh() async throws {
+        let client = try Client([capability(), reply(["revision": "1"]), page([post()]), page([post()]), capability(), reply(status: 404)])
+        let store = NexusFeedStore(repository: repo(client)), first = NexusFeedStore.PostWindow(), second = NexusFeedStore.PostWindow()
+        let query = FeedQuery(authorID: Self.author)
+        await first.open(in: store, query: query)
+        await second.open(in: store, query: query)
+        await first.refresh(in: store, query: query)
+        #expect(first.error == FeedError.notFound.localizedDescription && store.post(id: Self.id) == nil)
+        #expect(second.posts(in: store, query: query).isEmpty && second.next(in: store, query: query) == .reload)
+        #expect(await client.requests.count == 6)
+    }
+
+    @MainActor @Test func staleSecondaryCursorRestoresOnlyPreviouslyReadDepthAndCanRetry() async throws {
+        let client = try Client([capability(), reply(["revision": "1"]), page([post()], next: "a"),
+                                 page([], next: "b"), page([post(Self.other)], next: "a"),
+                                 page([post()], next: "new-a"), reply(status: 503),
+                                 page([post()], next: "another-a"), page([post(Self.other)], next: "another-b"), page([])])
+        let store = NexusFeedStore(repository: repo(client))
+        let window = NexusFeedStore.PostWindow(), query = FeedQuery(authorID: Self.author)
+        await window.open(in: store, query: query)
+        await window.advance(in: store, query: query)
+        await window.advance(in: store, query: query)
+        #expect(window.next(in: store, query: query) == .reload && store.post(id: Self.other) == nil)
+        await window.advance(in: store, query: query)
+        #expect(window.next(in: store, query: query) == .reload && window.error != nil)
+        #expect(window.posts(in: store, query: query).map(\.id) == [Self.id])
+        await window.advance(in: store, query: query)
+        #expect(await client.requests.count == 9)
+        #expect(window.posts(in: store, query: query).map(\.id) == [Self.id,Self.other])
+        #expect(window.next(in: store, query: query) == .more && window.error == nil)
+        await window.advance(in: store, query: query)
+        #expect(window.next(in: store, query: query) == nil)
+    }
+
+    @MainActor @Test(arguments: [401,403,404,503])
+    func refusedSecondaryPageCannotDisplayAFormerAuthorizedWindow(_ code: Int) async throws {
+        let client = try Client([capability(), reply(["revision": "1"]), page([post()], next: "next"), reply(status: code),
+                                 page([post(Self.other)])])
+        let store = NexusFeedStore(repository: repo(client))
+        let window = NexusFeedStore.PostWindow(), query = FeedQuery(authorID: Self.author)
+        await window.open(in: store, query: query)
+        await window.advance(in: store, query: query)
+        #expect(store.isRevoked == (code == 401))
+        #expect(window.posts(in: store, query: query).map(\.id) == (code == 503 ? [Self.id] : []))
+        if code == 503 {
+            #expect(window.next(in: store, query: query) == .retry)
+            await window.advance(in: store, query: query)
+            #expect(window.posts(in: store, query: query).map(\.id) == [Self.id,Self.other])
+            let request = try #require(await client.requests.last)
+            let data = try #require(request.body)
+            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String:Any])
+            #expect(body["cursor"] as? String == "next")
+        } else {
+            #expect(await client.requests.count == 4)
+        }
     }
 
     @Test func continuationCannotMoveAcrossAccountQueryOrServerWindow() async throws {

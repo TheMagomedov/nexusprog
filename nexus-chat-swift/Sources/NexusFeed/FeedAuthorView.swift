@@ -12,9 +12,14 @@ struct FeedAuthorView: View {
     @State private var loadedPosts: [FeedPost] = []
     @State private var loading = true
 
+    @State private var window = NexusFeedStore.PostWindow()
+    private var server: Bool { store.storageMode == .serverReadOnly }
+    private var query: FeedQuery { FeedQuery(authorID: server || post.community == nil ? post.author.id : nil) }
+    private var isLoading: Bool { server ? window.isLoading : loading }
     private var following: Bool { store.preferences.followedAuthorIDs.contains(post.author.id) }
     private var visiblePosts: [FeedPost] {
-        loadedPosts.compactMap { store.visiblePost(id: $0.id) }.filter { candidate in
+        if server { return window.posts(in: store, query: query) }
+        return loadedPosts.compactMap { store.visiblePost(id: $0.id) }.filter { candidate in
             if store.storageMode == .local, let community = post.community { return candidate.community?.id == community.id }
             return candidate.author.id == post.author.id
         }
@@ -48,9 +53,8 @@ struct FeedAuthorView: View {
                             }
                         }.frame(maxWidth: .infinity).multilineTextAlignment(.center).padding(.vertical, 16)
                         FeedSectionHeading(title: copy("Публикации"), subtitle: String(visiblePosts.count))
-                        if store.storageMode == .serverReadOnly, !visiblePosts.isEmpty { Text(copy("Показана первая страница.")).font(.caption).foregroundStyle(.secondary) }
-                        if loading && visiblePosts.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(24) }
-                        if !loading && visiblePosts.isEmpty {
+                        if isLoading && visiblePosts.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(24) }
+                        if !isLoading && visiblePosts.isEmpty && (!server || window.finished(in: store, query: query)) {
                             FeedEmptyView(title: (locale.language.languageCode?.identifier == "ru" ? "Публикаций пока нет" : "No posts yet"), message: copy("Попробуйте открыть её позже."), symbol: "text.bubble")
                         }
                         ForEach(visiblePosts) { entry in
@@ -59,9 +63,11 @@ struct FeedAuthorView: View {
                                              report: { sheet = .report(entry) }, collect: { sheet = .collect(entry) },
                                              edit: { sheet = .edit(entry) })
                         }
+                        if server { FeedPostPageControl(window: window, store: store, query: query) }
                     }.frame(maxWidth: 680).frame(maxWidth: .infinity).padding(16)
                 }
             }
+            .feedPostWindowRefresh(window, store: store, query: query)
             .navigationTitle(store.storageMode == .serverReadOnly || post.community == nil ? copy("Автор") : copy("Сообщество"))
             .feedInlineTitle()
             .toolbar {
@@ -86,8 +92,10 @@ struct FeedAuthorView: View {
                 }
                 Button(copy("Отмена"), role: .cancel) {}
             }
-            .task(id: store.contentRevision) {
-                let values = await store.loadPosts(query: FeedQuery(authorID: store.storageMode == .serverReadOnly || post.community == nil ? post.author.id : nil), limit: Int.max)
+            .onDisappear { window.pause(in: store, query: query) }
+            .task(id: FeedPostListTaskKey(store, query: query)) {
+                if server { await window.open(in: store, query: query); return }
+                let values = await store.loadPosts(query: query, limit: Int.max)
                 guard !Task.isCancelled else { return }
                 loadedPosts = values; loading = false
             }

@@ -61,7 +61,7 @@ private func require(_ value: Bool, _ message: String) throws {
                                         localDraftOwner: .init(activeAccountID: { await vault.activeAccountID() }, isCurrent: { true }))
         let store = NexusFeedStore(repository: repo)
         await store.refresh()
-        if phase != "offline-cancel" { try require(store.errorMessage == nil, "initial feed: \(store.errorMessage ?? "")") }
+        if !phase.hasPrefix("offline-") { try require(store.errorMessage == nil, "initial feed: \(store.errorMessage ?? "")") }
         let chat = "60000000-0000-4000-8000-000000000001"
         let group = "60000000-0000-4000-8000-000000000002"
         let postID = "20000000-0000-4000-8000-000000000001"
@@ -73,15 +73,26 @@ private func require(_ value: Bool, _ message: String) throws {
             try require(!store.snapshot.hasForwardHistory && entries.isEmpty,
                         "the active owner observed a foreign batch")
             try require(try await db.draft(accountID: AccountID(b), chatID: ChatID(chat)) == nil, "foreign chat draft")
-        } else if phase == "offline-cancel" {
+        } else if phase.hasPrefix("offline-") {
             try require(store.errorMessage != nil && store.snapshot.hasForwardHistory, "offline history missing")
             guard let entry = try await repo.forwardHistory(after: nil).first else { throw Failure("rate-limited operation lost") }
-            let cancelled = try await repo.cancelUnsentForward(entry.id)
-            try require(cancelled.isComplete && cancelled.deliveries.map(\.status) == [.cancelled], "offline cancel failed")
-            try await repo.finishForward(entry.id)
+            if phase == "offline-unknown" {
+                try require(entry.deliveries.map(\.status) == [.awaitingReceipt], "already claimed send became ready offline")
+                let preserved = try await repo.cancelUnsentForward(entry.id)
+                try require(preserved.deliveries == entry.deliveries, "unknown delivery was cancelled")
+            } else {
+                try require(entry.deliveries.map(\.status) == [.ready], "unsent delivery was shown as posted after restart")
+                let cancelled = try await repo.cancelUnsentForward(entry.id)
+                try require(cancelled.isComplete && cancelled.deliveries.map(\.status) == [.cancelled], "offline cancel failed")
+                try require(try await repo.forwardHistory(after: nil).first == cancelled, "cancelled delivery misreported in inbox")
+                try await repo.finishForward(entry.id)
+            }
         } else if phase.hasPrefix("resume-") {
             guard store.snapshot.hasForwardHistory, let entry = try await repo.forwardHistory(after: nil).first else {
                 throw Failure("history entry unavailable after source removal")
+            }
+            if phase == "resume-missing" {
+                try require(entry.deliveries.map(\.status) == [.acceptedUnlocated], "accepted unlocated receipt misreported in history")
             }
             let progress = try await repo.refreshForward(entry.id)
             guard progress.deliveries.count == 1, let row = progress.deliveries.first else { throw Failure("recipients changed") }
@@ -142,7 +153,11 @@ private func require(_ value: Bool, _ message: String) throws {
                 guard let batch = share.batch, share.error == nil, store.snapshot.hasForwardHistory else {
                     throw Failure("send failed: \(share.error ?? "no result")")
                 }
-                if phase == "partial-cancel" {
+                let history = try await repo.forwardHistory(after: nil)
+                try require(history.count == 1 && history.first == batch, "history disagrees with durable delivery: \(history)")
+                if phase == "rejected" {
+                    try require(batch.isComplete && batch.deliveries.map(\.status) == [.rejected], "authoritative rejection misreported")
+                } else if phase == "partial-cancel" {
                     try require(!batch.isComplete && batch.deliveries.filter { $0.status == .ready }.count == 1,
                                 "rate-limited row was lost")
                     await share.cancelUnsent()

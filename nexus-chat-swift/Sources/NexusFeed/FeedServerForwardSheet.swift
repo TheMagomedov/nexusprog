@@ -177,7 +177,9 @@ struct FeedForwardHistoryView: View {
                                 Button(text("Готово", "Done")) { Task { await action(batch, .acknowledge) } }
                             } else {
                                 Button(text("Проверить статус", "Check status")) { Task { await action(batch, .check) } }
-                                Button(text("Отменить неотправленные", "Cancel unsent forwards")) { Task { await action(batch, .cancelUnsent) } }
+                                if batch.deliveries.contains(where: { $0.status == .ready }) {
+                                    Button(text("Отменить неотправленные", "Cancel unsent forwards")) { Task { await action(batch, .cancelUnsent) } }
+                                }
                             }
                         }
                     }

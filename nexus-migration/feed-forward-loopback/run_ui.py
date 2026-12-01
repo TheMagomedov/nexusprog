@@ -38,7 +38,8 @@ def exercise(device, output, build, rust, scenario):
         try:
             with config.open("x") as stream:
                 json.dump({"port": server.server_port, "token": server.tokens["A"], "run": str(uuid4())}, stream)
-            case = "testPost" if scenario == "known-post" else "testComment"
+            case = {"known-post": "testPost", "known-comment": "testComment",
+                    "park-ready": "testAwaitingSendHistoryAfterRestart"}[scenario]
             build_sim.logged(xcode("test-without-building", device, build) + ["-resultBundlePath", output / "Result.xcresult",
                              "-only-testing:" + scheme + "/" + scheme + "/" + case], output / "xcodebuild.log", timeout=175)
         finally:
@@ -56,13 +57,17 @@ def exercise(device, output, build, rust, scenario):
                         and summary["devicesAndConfigurations"][0]["device"]["deviceId"] == device, "UI test failed or skipped")
         writes = [r for r in server.trace if r["path"] == fixture.FORWARD]
         reads = [r for r in server.trace if r["path"].startswith(fixture.WINDOW)]
-        fixture.require(len(writes) == len(reads) == 1 and writes[0]["target"] == reads[0]["target"] == fixture.CHAT
-                        and writes[0]["message"] == reads[0]["message"] and not server.errors and not config.exists(), "HTTP receipts did not match")
+        fixture.require(len(writes) == 1 and writes[0]["target"] == fixture.CHAT and not server.errors and not config.exists(), "unexpected send")
+        if scenario == "park-ready":
+            fixture.require(writes[0]["status"] == 429 and not reads and not server.messages, "cancelled delivery sent")
+        else:
+            fixture.require(len(reads) == 1 and reads[0]["target"] == fixture.CHAT and writes[0]["message"] == reads[0]["message"],
+                            "HTTP receipts did not match")
         after = ordinary_identity(device)
         fixture.require(before == after, "ordinary app changed")
         receipt = {"result": "PASS", "scenario": scenario, "device": device, "ordinaryBefore": before, "ordinaryAfter": after,
                    "qaBundle": bundle, "executableSHA256": build_sim.digest(app / host), "rustSHA256": build_sim.digest(rust),
-                   "requests": len(server.trace), "forwardPOST": 1, "verifiedMessage": reads[0]["message"],
+                   "requests": len(server.trace), "forwardPOST": 1, "verifiedMessage": reads[0]["message"] if reads else None,
                    "traceSHA256": build_sim.digest(output / "http.json"), "fixtureRemoved": True}
         (output / "receipt.json").write_text(json.dumps(receipt, indent=2))
         return receipt
@@ -80,7 +85,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rust-library", type=Path, required=True)
     parser.add_argument("--use-build", type=Path, help="Reuse a previously built matching QA app and XCTest runner")
-    parser.add_argument("--scenario", choices=["known-post", "known-comment"], action="append")
+    parser.add_argument("--scenario", choices=["known-post", "known-comment", "park-ready"], action="append")
     args = parser.parse_args()
     os.umask(0o077)
     output = args.output.resolve()
@@ -97,7 +102,7 @@ def main():
         (build / "UITests" / (build_sim.SCHEME + ".swift")).write_bytes((HERE / "UITests.swift").read_bytes())
         build_sim.logged(xcode("build-for-testing", args.device, build), build / "uitest-build.log")
     results = [exercise(args.device, output / scenario, build, rust, scenario) for scenario in
-               args.scenario or ["known-post", "known-comment"]]
+               args.scenario or ["known-post", "known-comment", "park-ready"]]
     print(json.dumps(results, indent=2))
 
 

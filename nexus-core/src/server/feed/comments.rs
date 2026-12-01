@@ -24,7 +24,7 @@ fn quote(v: &mut Value, reply: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn comment(mut v: Value, post_id: &str) -> Result<Value> {
+pub(super) fn comment(mut v: Value, post_id: &str) -> Result<Value> {
     fields(
         &v,
         "comment_id post_id revision author body media voice sticker reply_to_comment_id quote created_at edited_at deleted_at moderation_state reactions selected_reaction allowed_actions",

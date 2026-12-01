@@ -47,6 +47,12 @@ enum RequestCommand {
 #[derive(Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum RestDispatchCommand {
+    #[serde(rename = "feed_server_interaction")]
+    FeedInteraction {
+        intent: nexus_core::server::feed::interaction::Intent,
+        previous: Option<String>,
+        activity: nexus_core::server::feed::interaction::Activity,
+    },
     #[serde(rename = "rest_attachment_dispatch")]
     Attachment {
         intent: nexus_core::messaging::rest_attachment::Intent,
@@ -171,6 +177,15 @@ impl Registry {
             RequestCommand::FeedRead(command) => command
                 .validate()
                 .map_err(|error| ApiError::new(error.code())),
+            RequestCommand::RestDispatch(RestDispatchCommand::FeedInteraction {
+                intent,
+                previous,
+                activity,
+            }) => {
+                nexus_core::server::feed::interaction::apply(&intent, previous.as_deref(), activity)
+                    .map(|decision| json!(decision))
+                    .ok_or_else(|| ApiError::new("invalid_feed_interaction"))
+            }
             RequestCommand::RestDispatch(RestDispatchCommand::Attachment {
                 intent,
                 previous,

@@ -1,0 +1,351 @@
+//! Persist the returned state in the account's operation row with a compare-and-swap
+//! before performing its effect. Once a POST may have left the process, recovery
+//! can only look up its receipt; UI always refetches the canonical post.
+use crate::messaging::operation_receipt::{canonical_uuid, retained_feed_outcome};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Intent {
+    account: String,
+    operation: String,
+    post: String,
+    change: Change,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Change {
+    PostReaction {
+        #[serde(deserialize_with = "selected_reaction")]
+        reaction: Option<Reaction>,
+    },
+    CommentReaction {
+        comment: String,
+        #[serde(deserialize_with = "selected_reaction")]
+        reaction: Option<Reaction>,
+    },
+    Bookmark {
+        enabled: bool,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Reaction {
+    Heart,
+    ThumbsUp,
+    Fire,
+    Laugh,
+    Wow,
+}
+
+// Missing data cannot clear a reaction. Only an explicit JSON null can do that.
+fn selected_reaction<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Reaction>, D::Error> {
+    Option::<Reaction>::deserialize(input)
+}
+
+impl Intent {
+    fn valid(&self) -> bool {
+        canonical_uuid(&self.account)
+            && canonical_uuid(&self.post)
+            && self
+                .operation
+                .strip_prefix("feed:")
+                .is_some_and(canonical_uuid)
+            && match &self.change {
+                Change::CommentReaction { comment, .. } => canonical_uuid(comment),
+                _ => true,
+            }
+    }
+
+    fn body(&self) -> Value {
+        let mut body = match &self.change {
+            Change::PostReaction { reaction } => {
+                json!({"command":"post.reaction.set","reaction":reaction})
+            }
+            Change::CommentReaction { comment, reaction } => {
+                json!({"command":"comment.reaction.set","comment_id":comment,"reaction":reaction})
+            }
+            Change::Bookmark { enabled } => json!({"command":"bookmark.set","enabled":enabled}),
+        };
+        body["post_id"] = json!(self.post);
+        body["operation_id"] = json!(self.operation);
+        body
+    }
+
+    fn accepts_result(&self, result: &MutationResult) -> bool {
+        if result.chat_id.is_some()
+            || !result.refetch_required
+            || super::decimal(&json!(result.revision), false).is_err()
+            || result.post_id.as_ref().is_some_and(|id| id != &self.post)
+        {
+            return false;
+        }
+        match &self.change {
+            Change::PostReaction { .. } => result.record_type == "post" && result.id == self.post,
+            Change::CommentReaction { comment, .. } => {
+                result.record_type == "comment" && result.id == *comment
+            }
+            Change::Bookmark { .. } => {
+                (result.record_type == "preferences" && result.id == self.account)
+                    || (result.record_type == "post" && result.id == self.post)
+            }
+        }
+    }
+
+    fn observes(&self, body: &str, minimum_revision: Option<&str>) -> Option<bool> {
+        if body.len() > 2 * 1024 * 1024 {
+            return None;
+        }
+        let value: Value = serde_json::from_str(body).ok()?;
+        if !self.post.eq_ignore_ascii_case(value["post_id"].as_str()?) {
+            return None;
+        }
+        let revision = value["revision"].as_str()?;
+        if super::decimal(&value["revision"], false).is_err()
+            || minimum_revision
+                .is_some_and(|minimum| (revision.len(), revision) < (minimum.len(), minimum))
+        {
+            return None;
+        }
+        if let Change::CommentReaction { comment, reaction } = &self.change {
+            if !comment.eq_ignore_ascii_case(value["comment_id"].as_str()?) {
+                return None;
+            }
+            let checked = super::comments::comment(value, &self.post).ok()?;
+            return Some(
+                checked["record_type"] != "unavailable_comment"
+                    && checked["selected_reaction"] == json!(reaction),
+            );
+        }
+        match super::projection::post(&value) {
+            Ok(_) => {}
+            Err(super::ReadError::Unavailable) => return Some(false),
+            Err(_) => return None,
+        }
+        match &self.change {
+            Change::PostReaction { reaction } => {
+                Some(value["viewer"]["reaction"] == json!(reaction))
+            }
+            Change::Bookmark { enabled } => {
+                Some(value["viewer"]["saved"].as_bool().unwrap_or(false) == *enabled)
+            }
+            Change::CommentReaction { .. } => unreachable!(),
+        }
+    }
+
+    fn receipt(&self, status: u16, body: &str) -> Option<Phase> {
+        if status != 200 || body.len() > 16 * 1024 {
+            return None;
+        }
+        let receipt: Receipt = serde_json::from_str(body).ok()?;
+        if receipt.operation_id != self.operation {
+            return None;
+        }
+        match (receipt.status.as_str(), receipt.result, receipt.error) {
+            ("accepted", Some(result), None) if self.accepts_result(&result) => {
+                Some(Phase::Refetch {
+                    minimum_revision: (result.record_type != "preferences")
+                        .then_some(result.revision),
+                })
+            }
+            ("rejected", None, Some(error))
+                if !error.code.is_empty()
+                    && error.code.len() <= 128
+                    && error
+                        .current_revision
+                        .as_ref()
+                        .is_none_or(|v| super::decimal(&json!(v), false).is_ok()) =>
+            {
+                Some(Phase::Rejected)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    operation_id: String,
+    status: String,
+    result: Option<MutationResult>,
+    error: Option<CommandError>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MutationResult {
+    record_type: String,
+    id: String,
+    post_id: Option<String>,
+    chat_id: Option<String>,
+    revision: String,
+    #[serde(default = "yes")]
+    refetch_required: bool,
+}
+fn yes() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommandError {
+    code: String,
+    current_revision: Option<String>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]
+enum Phase {
+    Ready,
+    Unknown { attempt: String },
+    Refetch { minimum_revision: Option<String> },
+    Settled { matches: bool },
+    Rejected,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    version: u8,
+    fingerprint: String,
+    state: Phase,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Activity {
+    Stage,
+    Inspect,
+    Claim {
+        attempt: String,
+    },
+    Reply {
+        attempt: String,
+        status: u16,
+        body: String,
+    },
+    Lookup {
+        status: u16,
+        body: String,
+    },
+    Confirm {
+        body: String,
+    },
+}
+
+#[derive(Serialize)]
+pub struct Decision {
+    pub state: String,
+    effect: Effect,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Effect {
+    Ready,
+    Post { body: Value },
+    Lookup,
+    Refetch,
+    Settled { matches: bool },
+    Rejected,
+}
+
+pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Option<Decision> {
+    if !intent.valid() {
+        return None;
+    }
+    let fingerprint = format!("{:x}", Sha256::digest(serde_json::to_vec(intent).ok()?));
+    let mut saved = match previous {
+        Some(raw) if raw.len() <= 2048 => {
+            let item: Saved = serde_json::from_str(raw).ok()?;
+            if item.version != 1
+                || item.fingerprint != fingerprint
+                || matches!(&item.state,Phase::Unknown{attempt} if !canonical_uuid(attempt))
+                || matches!(&item.state, Phase::Refetch { minimum_revision: Some(v) } if super::decimal(&json!(v),false).is_err())
+            {
+                return None;
+            }
+            item
+        }
+        None if matches!(activity, Activity::Stage) => Saved {
+            version: 1,
+            fingerprint,
+            state: Phase::Ready,
+        },
+        _ => return None,
+    };
+    let mut request = None;
+    match activity {
+        Activity::Stage | Activity::Inspect => {}
+        Activity::Claim { attempt } => {
+            if !canonical_uuid(&attempt) {
+                return None;
+            }
+            if saved.state == Phase::Ready {
+                saved.state = Phase::Unknown { attempt };
+                request = Some(intent.body());
+            }
+        }
+        Activity::Reply {
+            attempt,
+            status,
+            body,
+        } => {
+            if !matches!(&saved.state,Phase::Unknown{attempt:owner} if owner == &attempt) {
+                return None;
+            }
+            // The documented rate limit rejects new work before its transaction.
+            // Auth failures require a new trusted session, so retain the unknown record.
+            if status == 429 {
+                saved.state = Phase::Ready;
+            } else if let Some(next) = intent.receipt(status, &body) {
+                saved.state = next;
+            }
+        }
+        Activity::Confirm { body } => {
+            if let Phase::Refetch { minimum_revision } = &saved.state
+                && let Some(matches) = intent.observes(&body, minimum_revision.as_deref())
+            {
+                saved.state = Phase::Settled { matches };
+            }
+        }
+        Activity::Lookup { status, body } => {
+            if matches!(saved.state, Phase::Unknown { .. }) {
+                match retained_feed_outcome(status, body.as_bytes(), &intent.operation) {
+                    Some(true) => {
+                        saved.state = Phase::Refetch {
+                            minimum_revision: None,
+                        }
+                    }
+                    Some(false) => saved.state = Phase::Rejected,
+                    None => {}
+                }
+            }
+        }
+    }
+    let effect = if let Some(body) = request {
+        Effect::Post { body }
+    } else {
+        match saved.state {
+            Phase::Ready => Effect::Ready,
+            Phase::Unknown { .. } => Effect::Lookup,
+            Phase::Refetch { .. } => Effect::Refetch,
+            Phase::Settled { matches } => Effect::Settled { matches },
+            Phase::Rejected => Effect::Rejected,
+        }
+    };
+    Some(Decision {
+        state: serde_json::to_string(&saved).ok()?,
+        effect,
+    })
+}

@@ -2617,3 +2617,32 @@ fn feed_server_read_keeps_preferences_scoped_and_rejects_malformed_cursors() {
     assert_eq!(invalid["error"]["code"], "feed_invalid");
     assert!(invalid.get("result").is_none());
 }
+
+#[test]
+fn server_feed_interaction_restart_has_only_a_receipt_lookup_after_claim() {
+    let intent = json!({"account":"10000000-0000-4000-8000-000000000001","post":"20000000-0000-4000-8000-000000000001",
+        "operation":"feed:30000000-0000-4000-8000-000000000001","change":{"kind":"bookmark","enabled":true}});
+    let call = |action: Value, state: Value| {
+        invoke(
+            json!({"op":"feed_server_interaction","intent":intent,"previous":state,"activity":action}),
+        )
+    };
+    let staged = call(json!({"kind":"stage"}), Value::Null);
+    let claimed = call(
+        json!({"kind":"claim","attempt":"40000000-0000-4000-8000-000000000001"}),
+        staged["result"]["state"].clone(),
+    );
+    assert_eq!(
+        claimed["result"]["effect"]["body"]["command"],
+        "bookmark.set"
+    );
+    assert_eq!(
+        claimed["result"]["effect"]["body"]["operation_id"],
+        intent["operation"]
+    );
+    let recovered = call(
+        json!({"kind":"inspect"}),
+        claimed["result"]["state"].clone(),
+    );
+    assert_eq!(recovered["result"]["effect"], json!({"kind":"lookup"}));
+}

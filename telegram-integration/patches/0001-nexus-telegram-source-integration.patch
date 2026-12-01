@@ -1279,7 +1279,7 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..855bbafc
+index 00000000..0951f24b
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
 @@ -0,0 +1,113 @@
@@ -1338,11 +1338,11 @@ index 00000000..855bbafc
 +    "NexusFeed/FeedCommentRowView.swift": "961b2c07b9ec50042ee16e7801c11ae8cf391c058af3a93b78b36ec6cb93020c",
 +    "NexusFeed/FeedCommentStickerUI.swift": "0c23c456634bfa6eb8886a07089d6123399ccc657f442dac829b33283f35e87a",
 +    "NexusFeed/FeedCommentVoiceView.swift": "0f29830af1e5c0b21a6445f052a8d2e7d6dd28fbf72c7939616a5bd397fc6481",
-+    "NexusFeed/FeedComposerView.swift": "83bf42347ff83a6b6559fa579bcda4642327cd0de16e38b12ce29a84371f9583",
++    "NexusFeed/FeedComposerView.swift": "e3454c2a90ef20dc071b1851d6016b9417e0e193b1046e0caea71772b07d6378",
 +    "NexusFeed/FeedConversationStyle.swift": "c87e686508104260678ca0b7d44b82dc45f6630f606471e05adadb346294d841",
 +    "NexusFeed/FeedCoreModels.swift": "1ba01a43a6570ce5883ae5c74cde0093bf46629975ae93db0f3a981a05a42fff",
-+    "NexusFeed/FeedEditPostView.swift": "97bbad98780c8b1b9abb9b9333f72077028c7dc9fed079c05fea99e4b7eedba8",
-+    "NexusFeed/FeedEditorSupport.swift": "a3ad5f62cd7da00f9abf9f5481d270d7ca248bbfd6ff5c3654aabf3eb05f592f",
++    "NexusFeed/FeedEditPostView.swift": "e722990ca04f4919c6a5b700d2fde6802570ffe9d62be86ed3dd5f4136492fcd",
++    "NexusFeed/FeedEditorSupport.swift": "8aa97ed4ae2007099cba1b8b6b9c45c39f29bec6be7214b8fd1ece38e239ce3b",
 +    "NexusFeed/FeedFixtures.swift": "a883a7d31f293bac82f97cd83b69bd2046edc880d0fe77688060635f2891bdf9",
 +    "NexusFeed/FeedForwardPayload.swift": "1a25a2c77baf7bea70f35cc1cb6bf6e2a6c8496074adac6c28924272b0055caa",
 +    "NexusFeed/FeedGlassModePicker.swift": "3dbc6f05a4606fb45731e05e3fbcf8da22787237aaa1c2c26b3e077a49ac8fb6",

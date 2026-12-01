@@ -1291,6 +1291,46 @@ def phase26_approval() -> dict:
     return result
 
 
+LOOPBACK_CI_PARENT = "96b4e3a0d16f60de621e5ebada1bc9fe6caa6f36"
+LOOPBACK_CI_PARENT_TREE = "a7dd0350f76a24fad2699361ec19c5345e720c80"
+SWIFT_CI_WORKFLOW = ".github/workflows/native-swift-ci.yml"
+
+
+def swift_ci_with_loopbacks(previous: bytes) -> bytes:
+    anchor = b"        run: bash nexus-chat-swift/scripts/verify_native_release.sh --scope swift\n"
+    require(previous.count(anchor) == 1, "Missing unique verified Swift package step")
+    commands = b"".join(f'          python3 nexus-migration/{probe}-loopback/run.py --build-dir "$build_dir"\n'.encode()
+                        for probe in ("attachment", "feed", "feed-interaction"))
+    addition = (b'\n      - name: Verify attachment and Feed recovery over loopback\n'
+                b'        run: |\n          build_dir="nexus-chat-swift/.build/ci-scratch/debug"\n' + commands)
+    return previous.replace(anchor, anchor + addition)
+
+
+def project_loopback_ci(root, committed, index, p4_records):
+    # Older checks receive the exact P4 workflow only after each actual view has passed.
+    if SWIFT_CI_WORKFLOW not in p4_records:
+        return {}
+    record = p4_records[SWIFT_CI_WORKFLOW]
+    parent = source_parent(root, LOOPBACK_CI_PARENT, LOOPBACK_CI_PARENT_TREE, "Loopback CI")
+    origin = blob_state(root, parent[SWIFT_CI_WORKFLOW])
+    require(origin == record["approved"][-1], "Loopback CI must start at the reviewed P4 workflow")
+    original = git(root, "cat-file", "blob", parent[SWIFT_CI_WORKFLOW][1])
+    approved = {"mode": "100644", "sha256": hashlib.sha256(swift_ci_with_loopbacks(original)).hexdigest()}
+    preparing = git(root, "rev-parse", "HEAD").decode().strip() == LOOPBACK_CI_PARENT
+    working = {}
+    for view, snapshot in (("committed", committed), ("staged", index), ("working-tree", None)):
+        actual = (working_state(root / SWIFT_CI_WORKFLOW) if snapshot is None
+                  else blob_state(root, snapshot.get(SWIFT_CI_WORKFLOW)))
+        if actual == approved:
+            if snapshot is None:
+                working[SWIFT_CI_WORKFLOW] = origin
+            else:
+                project_paths(snapshot, parent, [SWIFT_CI_WORKFLOW])
+        else:
+            require(preparing and actual == origin, "Unreviewed Swift loopback CI in " + view)
+    return working
+
+
 def feed_release_generation(root, parent, approval, label, snapshot=None, *, group="P25 Feed",
                             previous=None, working_projection=None):
     sources = dict(approval["sourceSHA256"])
@@ -1995,7 +2035,10 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     auth_test_origins = {}
     rest_generations = {}
     e2ee_working = {}
+    ci_working = {}
     if checkpoint == CHECKPOINT:
+        ci_working = project_loopback_ci(root, committed, index, records)
+        verified_app_paths.update(ci_working)
         feed_working = project_feed_history(root, (("committed", committed), ("staged", index)))
         verified_app_paths.update(feed_working)
         peer_working = project_personal_peers(root, committed, index, records, feed_working)
@@ -2027,7 +2070,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         verified_app_paths.update(ATTACHMENT_DISPATCH_SOURCES)
     compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
-    check_reviewed_files(root, expected, committed, index, records, feed_working | rest_working | peer_working)
+    check_reviewed_files(root, expected, committed, index, records, feed_working | rest_working | peer_working | ci_working)
     documents = [path for path in REVIEWED_DOCUMENTS if path in expected and path not in reviewed]
     if documents:
         approval = phase3_approval()

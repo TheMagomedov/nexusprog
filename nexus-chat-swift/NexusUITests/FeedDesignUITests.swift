@@ -166,7 +166,10 @@ final class FeedDesignUITests: XCTestCase {
         let clear = app.buttons["Clear search"]
         assertControl(clear, in: app)
         clear.tap()
-        XCTAssertTrue(result.waitForExistence(timeout: 8), "Clearing search must restore actual results")
+        XCTAssertTrue(identified("feed-search-discovery", in: app).waitForExistence(timeout: 8),
+                      "Clearing search must restore the browsing choices for an empty query")
+        searchFeed(for: firstPostTitle, in: app)
+        XCTAssertTrue(result.waitForExistence(timeout: 8), "A new search must restore the matching publication")
         closeFeedSearch(in: app)
         XCTAssertTrue(app.tabBars.buttons["Feed"].isSelected)
         XCTAssertTrue(following.isSelected)
@@ -957,6 +960,9 @@ final class FeedDesignUITests: XCTestCase {
         XCTAssertTrue(detailClose.waitForExistence(timeout: 5))
         let detail = app.otherElements["feed-detail-content"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        let expand = detail.buttons["feed-parent-expand"]
+        XCTAssertTrue(expand.waitForExistence(timeout: 5))
+        expand.tap()
         let share = detail.buttons["feed-share-" + firstPostID]
         reveal(share, in: app)
         share.tap()
@@ -1035,7 +1041,7 @@ final class FeedDesignUITests: XCTestCase {
         launch(app)
         XCTAssertTrue(app.tabBars.buttons["Лента"].isSelected)
         XCTAssertFalse(app.tabBars.buttons["Статус"].exists)
-        XCTAssertTrue(identified("feed-local-mode", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["feed-compose"].isEnabled, "The isolated local account can compose publications")
         assertFeedHeader(in: app, english: false)
         let open = app.buttons["feed-post-open-" + firstPostID]
         reveal(open, in: app)
@@ -1147,6 +1153,10 @@ final class FeedDesignUITests: XCTestCase {
         let compose = app.buttons["feed-compose"]
         assertControl(compose, in: app)
         compose.tap()
+        let addTitle = app.buttons["feed-compose-add-title"]
+        XCTAssertTrue(addTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(addTitle.label, english ? "Add a title" : "Добавить заголовок")
+        addTitle.tap()
         XCTAssertTrue(identified("feed-compose-title", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["feed-compose-publish"].isEnabled,
                        "Opening the floating action must not publish an empty post")
@@ -1225,6 +1235,12 @@ final class FeedDesignUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         if question { app.segmentedControls["feed-compose-kind"].buttons["Вопрос"].tap() }
         let titleField = identified("feed-compose-title", in: app)
+        if !question {
+            let addTitle = app.buttons["feed-compose-add-title"]
+            XCTAssertTrue(addTitle.waitForExistence(timeout: 5))
+            addTitle.tap()
+        }
+        XCTAssertTrue(titleField.waitForExistence(timeout: 5))
         titleField.tap()
         titleField.typeText(title)
         field.tap()

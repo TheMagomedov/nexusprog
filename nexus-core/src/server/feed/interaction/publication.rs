@@ -1,6 +1,6 @@
 //! A publish receipt allocates its comment UUID on the server. An account-ledger
 //! lookup without that UUID cannot identify a comment, even if its text is unique.
-use super::{Effect, Intent, MutationResult, Phase, canonical_uuid};
+use super::{Effect, MutationResult, Phase, canonical_uuid};
 use crate::server::feed::{comments, decimal, projection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -17,7 +17,7 @@ pub(super) struct Publication {
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct RichText {
+pub(super) struct RichText {
     #[serde(default = "one")]
     encoding_version: u8,
     text: String,
@@ -43,9 +43,12 @@ struct Entity {
 }
 
 impl RichText {
-    fn valid(&self) -> bool {
+    pub(super) fn has_text(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+
+    pub(super) fn valid(&self) -> bool {
         self.text.len() <= 4 * 20_000
-            && !self.text.trim().is_empty()
             && self.entities.len() <= 128
             && self.entities.iter().all(|e| match e.kind.as_str() {
                 "mention" => e.url.is_none() && e.user_id.as_deref().is_some_and(canonical_uuid),
@@ -58,7 +61,7 @@ impl RichText {
             && projection::rich_text(&json!(self)).is_ok()
     }
 
-    fn equals_canonical(&self, value: &Value) -> bool {
+    pub(super) fn equals_canonical(&self, value: &Value) -> bool {
         let Ok(mut other) = serde_json::from_value::<Self>(value.clone()) else {
             return false;
         };
@@ -96,6 +99,7 @@ impl Publication {
                 .as_deref()
                 .is_none_or(canonical_uuid)
             && self.quote_comment_id.as_deref().is_none_or(canonical_uuid)
+            && self.body.has_text()
             && self.body.valid()
     }
 
@@ -115,7 +119,8 @@ impl Publication {
 
     pub(super) fn outcome(
         &self,
-        intent: &Intent,
+        account: &str,
+        post: &str,
         comment: &str,
         minimum: &str,
         body: &str,
@@ -126,7 +131,7 @@ impl Publication {
         let value: Value = serde_json::from_str(body).ok()?;
         let revision = value["revision"].as_str()?;
         decimal(&value["revision"], false).ok()?;
-        if !intent.post.eq_ignore_ascii_case(value["post_id"].as_str()?)
+        if !post.eq_ignore_ascii_case(value["post_id"].as_str()?)
             || !comment.eq_ignore_ascii_case(value["comment_id"].as_str()?)
             || (revision.len(), revision) < (minimum.len(), minimum)
         {
@@ -134,14 +139,11 @@ impl Publication {
         }
         let newer = revision != minimum;
         let checked =
-            comments::comment_with_quote(value, &intent.post, self.quote_comment_id.as_deref())
-                .ok()?;
+            comments::comment_with_quote(value, post, self.quote_comment_id.as_deref()).ok()?;
         if checked["record_type"] == "unavailable_comment" {
             return Some(Outcome::Unavailable);
         }
-        if !intent
-            .account
-            .eq_ignore_ascii_case(checked["author"]["actor_id"].as_str()?)
+        if !account.eq_ignore_ascii_case(checked["author"]["actor_id"].as_str()?)
             || checked["author"]
                 .get("kind")
                 .is_some_and(|kind| kind != "user")
@@ -166,13 +168,19 @@ impl Publication {
         .then_some(Outcome::Published)
     }
 
-    pub(super) fn settled(&self, intent: &Intent, comment: &str, outcome: Outcome) -> Effect {
+    pub(super) fn settled(
+        &self,
+        account: &str,
+        post: &str,
+        comment: &str,
+        outcome: Outcome,
+    ) -> Effect {
         Effect::SettledComment {
             comment: comment.to_owned(),
             outcome,
             clear_draft_if: (outcome == Outcome::Published).then(|| DraftGuard {
-                account: intent.account.clone(),
-                post: intent.post.clone(),
+                account: account.to_owned(),
+                post: post.to_owned(),
                 draft_id: self.draft_id.clone(),
                 draft_revision: self.draft_revision.clone(),
             }),

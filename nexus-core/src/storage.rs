@@ -30,6 +30,7 @@ pub mod auth_path;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
 pub mod auth_session;
 pub mod document;
+pub mod feed_post_journal;
 pub mod live_commands;
 pub mod messaging;
 pub mod messaging_drafts;

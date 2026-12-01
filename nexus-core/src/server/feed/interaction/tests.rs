@@ -1,4 +1,5 @@
 mod publish;
+mod publish_post;
 use super::*;
 const A: &str = "10000000-0000-4000-8000-000000000001";
 const B: &str = "10000000-0000-4000-8000-000000000002";

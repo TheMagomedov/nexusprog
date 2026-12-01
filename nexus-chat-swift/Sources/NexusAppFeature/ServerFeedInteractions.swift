@@ -137,6 +137,7 @@ extension ServerFeedRepository {
         try requireActive()
         nextInteractionOperation = rows.count == limit ? rows.last?.operationID : nil
         try await recoverCommentPublications(database: database, owner: owner)
+        try await recoverPostPublications()
         for row in rows {
             do {
                 _ = try await advanceInteraction(row, database: database, allowPost: false, preflighted: false)
@@ -242,7 +243,7 @@ extension ServerFeedRepository {
         return next
     }
 
-    private func retryDeadline(_ response: HTTPResponse) -> Int64? {
+    func retryDeadline(_ response: HTTPResponse) -> Int64? {
         let now = Date()
         guard let delay = response.retryAfter(referenceDate: now) else { return nil }
         let components = delay.components
@@ -251,7 +252,7 @@ extension ServerFeedRepository {
         return deadline >= Double(Int64.max) ? Int64.max : Int64(deadline)
     }
 
-    private func receiptBody(_ response: HTTPResponse) -> String {
+    func receiptBody(_ response: HTTPResponse) -> String {
         guard response.body.count <= 16 * 1024 else { return "" }
         return String(data: response.body, encoding: .utf8) ?? ""
     }

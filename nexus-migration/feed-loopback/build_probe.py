@@ -17,7 +17,7 @@ def compile_probe(build, binary, source):
             raise ValueError("Missing compiled " + module)
         objects.extend(files)
     objects += [build / "NexusAppFeature.build" / (name + ".swift.o") for name in ("ServerFeedRepository", "ServerFeedComments", "ServerFeedMediaResources")]
-    for name in ("ServerFeedInteractions", "ServerFeedPublication"):
+    for name in ("ServerFeedInteractions", "ServerFeedPublication", "ServerFeedPostPublication"):
         implementation = build / "NexusAppFeature.build" / (name + ".swift.o")
         if implementation.is_file():
             objects.append(implementation)

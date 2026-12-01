@@ -1642,7 +1642,11 @@ def compare_snapshot(expected: dict, actual: dict, label: str, reviewed: set[str
 # patches. Verify its complete file generation before comparing older snapshots.
 APP_ENTRY_PARENT = "b068941a4df7a25693d26b2d7a2b2664bb8175be"
 APP_ENTRY_SOURCES = {
-    "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj": "338d5484bb575760f615708bc0db9ce702e2d51979ebd8f3df06dc3e9ef50749",
+    # Only the app target's two Release/Debug version fields changed for build 260.
+    "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj": (
+        "338d5484bb575760f615708bc0db9ce702e2d51979ebd8f3df06dc3e9ef50749",
+        "6724b073a454f7694bfb6177133c6ea6562234f5749758ba0307ab3c063bd269",
+    ),
     "nexus-chat-swift/NexusApp/Info.plist": "14268c534d34a81ad130917ed9dc2972528d4ee6acd1ff796a44282ae0e8028c",
     "nexus-chat-swift/NexusApp/NexusApp.swift": "11dfea8a4aa6434d9aaedef23a6dad21913ca4126b7a520bd68f58b30b4cfa0d",
     "nexus-chat-swift/NexusApp/LocalAccountsView.swift": "0653e4114c94dc66ee519a145faab76182dc89c226933ea6220e925a7dbabeb0",
@@ -1757,12 +1761,13 @@ def verify_source_generation(root: Path, committed: dict, index: dict, parent: d
     generations = {"committed": set(), "staged": set(), "working-tree": set()}
     for name, digest in sources.items():
         origin = blob_state(root, parent.get(name))
-        expected = {"mode": "100644", "sha256": digest}
+        hashes = (digest,) if isinstance(digest, str) else digest
+        approved = [{"mode": "100644", "sha256": value} for value in hashes]
         for view, current in (("committed", blob_state(root, committed.get(name))),
                               ("staged", blob_state(root, index.get(name))),
                               ("working-tree", working_state(root / name))):
-            require(current in (origin, expected), f"Unreviewed {label} {view} source: {name}")
-            generations[view].add(current == expected)
+            require(current == origin or current in approved, f"Unreviewed {label} {view} source: {name}")
+            generations[view].add(current in approved)
     for view, values in generations.items():
         require(len(values) == 1, f"Mixed {label} generation in {view}")
     for snapshot in (committed, index):

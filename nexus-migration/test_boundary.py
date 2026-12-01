@@ -206,6 +206,41 @@ crate-type = ["rlib", "staticlib"]
             with self.assertRaisesRegex(ValueError, "Unreviewed independent app"):
                 boundary.verify_app_entry(self.root, original.copy(), original.copy())
 
+    def test_build_260_accepts_only_the_four_version_line_changes_in_each_git_view(self):
+        name = "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj"
+        new = (Path(__file__).resolve().parents[1] / name).read_bytes()
+        old = new
+        for current, previous in ((b"CURRENT_PROJECT_VERSION = 260;", b"CURRENT_PROJECT_VERSION = 256;"),
+                                  (b"MARKETING_VERSION = 1.1.0;", b"MARKETING_VERSION = 1.0.249;")):
+            self.assertEqual(old.count(current), 2)
+            old = old.replace(current, previous)
+        self.assertEqual(tuple(hashlib.sha256(b).hexdigest() for b in (old, new)),
+                         boundary.APP_ENTRY_SOURCES[name])
+        target = self.root / name
+        target.parent.mkdir(parents=True)
+        target.write_bytes(old)
+        self.git("add", name)
+        self.git("commit", "-qm", "approved independent project")
+        base = boundary.tree(self.root, self.checkpoint)
+        source = {name: boundary.APP_ENTRY_SOURCES[name]}
+        def verify():
+            head = boundary.tree(self.root, "HEAD")
+            index = boundary.tree(self.root, self.git("write-tree").strip())
+            boundary.verify_source_generation(self.root, head, index, base, source, "distribution project")
+        target.write_bytes(new)
+        verify()
+        target.write_bytes(new.replace(b"CURRENT_PROJECT_VERSION = 260;", b"CURRENT_PROJECT_VERSION = 261;", 1))
+        with self.assertRaisesRegex(ValueError, "working-tree"):
+            verify()
+        self.git("add", name)
+        target.write_bytes(new)
+        with self.assertRaisesRegex(ValueError, "staged"):
+            verify()
+        self.git("commit", "-qm", "unapproved build number")
+        self.git("add", name)
+        with self.assertRaisesRegex(ValueError, "committed"):
+            verify()
+
     def rest_text_fixture(self):
         # Include both previous atomic pairs and an independent startup pair.
         query = ("app/HTTP.swift", "app/HTTPTests.swift")

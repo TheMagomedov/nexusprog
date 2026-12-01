@@ -443,6 +443,164 @@ struct BackendHandoff0061MessageReconciliationTests {
         })
     }
 
+    @Test("Durable multipart verifies the original bytes and scope before HTTP and corroborates a sparse receipt")
+    func durableMultipartChecksSourceAndOwner() async throws {
+        let directory = try attachmentDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let http = CommitReconciliationHTTPClient(outcomes: [])
+        let api = LiveMessagingRemoteAPI(client: http)
+        let (message, draft, session) = try await stageAttachment(directory, api: api)
+        let clientID = message.clientMessageID
+        await #expect(throws: NexusError.decoding) {
+            _ = try await api.sendAttachment(context: context, draft: draft,
+                clientMessageID: ClientMessageID("other"), dispatch: session)
+        }
+        let ownedURL = session.record.fileURL
+        let changedCaption = MessagingAttachmentDraft.file(MessagingFileAttachmentDraft(kind: .photo,
+            localFileURL: ownedURL, mimeType: "image/jpeg", fileName: "proof.jpg", caption: "other"))
+        await #expect(throws: NexusError.decoding) {
+            _ = try await api.sendAttachment(context: context, draft: changedCaption, clientMessageID: clientID, dispatch: session)
+        }
+        try Data([8, 7, 6, 5]).write(to: ownedURL)
+        await #expect(throws: NexusError.decoding) {
+            _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        }
+        #expect(await http.requests.isEmpty)
+        #expect(try await session.inspect().phase == "upload_ready")
+        try Data([1, 2, 3, 4]).write(to: ownedURL)
+        await http.append(.response(notFound))
+        await http.append(.response(uploadedFile))
+        let sparse = try JSONSerialization.data(withJSONObject: ["id": serverMessageID, "created_at": "2026-08-12T12:00:00Z"])
+        await http.append(.response(HTTPResponse(statusCode: 201, headers: [:], body: sparse)))
+        await http.append(.response(try commitReceipt(clientID: clientID)))
+        await http.append(.response(try mediaProjection(clientID: clientID)))
+        let accepted = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        #expect(accepted.messageID?.rawValue == serverMessageID)
+        #expect(try await session.inspect().phase == "accepted")
+        let requests = await http.requests
+        #expect(requests.map(\.path) == ["/messages/by-client-temp-id", "/files/upload", "/messages/",
+                                       "/messages/by-client-temp-id", "/messages/window/\(serverMessageID)"])
+        #expect(requests.allSatisfy { $0.expectedAccountID == context.accountID && $0.requiresCurrentCredentialOnResponse })
+        #expect(requests.filter { $0.method == .post }.allSatisfy { !$0.allowsAuthenticationRetry })
+    }
+
+    @Test("A lost upload or message response survives reopening and cannot repeat either POST", arguments: [false, true])
+    func lostDurableAttachmentResponse(upload: Bool) async throws {
+        let directory = try attachmentDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let http = CommitReconciliationHTTPClient(outcomes: [.response(notFound)])
+        let api = LiveMessagingRemoteAPI(client: http)
+        let (message, draft, session) = try await stageAttachment(directory, api: api)
+        let clientID = message.clientMessageID
+        if !upload { await http.append(.response(uploadedFile)) }
+        await http.append(.failure(.timeout))
+        await #expect(throws: NexusError.timeout) {
+            _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        }
+        let database = try NexusDatabase(path: directory.appendingPathComponent("messages.sqlite").path)
+        let reopened = try await database.restAttachmentDispatch(message, record: session.record)
+        #expect(try await reopened.inspect().phase == (upload ? "upload_uncertain" : "message_uncertain"))
+        if !upload { await http.append(.response(notFound)) }
+        await #expect(throws: NexusError.transport) {
+            _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: reopened)
+        }
+        if !upload {
+            for _ in 0..<2 { // Reconciliation can also finish a crash between accepted and local finalization.
+                await http.append(.response(try commitReceipt(clientID: clientID)))
+                await http.append(.response(try mediaProjection(clientID: clientID)))
+                let result = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: reopened)
+                #expect(result.messageID?.rawValue == serverMessageID)
+            }
+        }
+        let requests = await http.requests
+        #expect(requests.filter { $0.method == .post }.map(\.path) == (upload ? ["/files/upload"] : ["/files/upload", "/messages/"]))
+        if upload { #expect(requests.count == 2) }
+    }
+
+    @Test("A foreign POST acknowledgement stays uncertain and a different later server id cannot replace an accepted id")
+    func durableAttachmentConflictingReceipt() async throws {
+        let directory = try attachmentDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let http = CommitReconciliationHTTPClient(outcomes: [.response(notFound), .response(uploadedFile)])
+        let api = LiveMessagingRemoteAPI(client: http)
+        let (message, draft, session) = try await stageAttachment(directory, api: api)
+        let clientID = message.clientMessageID
+        let owned = try commitReceipt(clientID: clientID)
+        func replacing(_ response: HTTPResponse, _ from: String, _ to: String) -> HTTPResponse {
+            let body = String(decoding: response.body, as: UTF8.self).replacingOccurrences(of: from, with: to)
+            return HTTPResponse(statusCode: response.statusCode, headers: response.headers, body: Data(body.utf8))
+        }
+        await http.append(.response(replacing(owned, context.currentUserID.rawValue, UUID().uuidString.lowercased())))
+        await #expect(throws: NexusError.decoding) {
+            _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        }
+        #expect(try await session.inspect().phase == "message_uncertain")
+        let window = try mediaProjection(clientID: clientID)
+        await http.append(.response(owned))
+        await http.append(.response(window))
+        _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        let otherID = UUID().uuidString.lowercased()
+        await http.append(.response(replacing(owned, serverMessageID, otherID)))
+        await http.append(.response(replacing(window, serverMessageID, otherID)))
+        await #expect(throws: NexusError.decoding) {
+            _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        }
+        #expect(try await session.inspect().server == serverMessageID)
+        #expect(await http.requests.filter { $0.method == .post }.map(\.path) == ["/files/upload", "/messages/"])
+    }
+
+    @Test("Only an explicit refusal reopens the refused stage and preserves its upload URL",
+          arguments: [false, true], [401, 429])
+    func durableAttachmentRefusedStage(upload: Bool, status: Int) async throws {
+        let directory = try attachmentDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let http = CommitReconciliationHTTPClient(outcomes: [.response(notFound)])
+        let api = LiveMessagingRemoteAPI(client: http)
+        let (message, draft, session) = try await stageAttachment(directory, api: api)
+        let clientID = message.clientMessageID
+        if !upload { await http.append(.response(uploadedFile)) }
+        await http.append(.response(HTTPResponse(statusCode: status, headers: ["Retry-After": "9"], body: Data())))
+        let error = status == 401 ? NexusError.unauthenticated : .rateLimited(retryAfter: .seconds(9))
+        await #expect(throws: error) {
+            _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        }
+        let decision = try await session.inspect()
+        #expect(decision.phase == (upload ? "upload_ready" : "message_ready"))
+        if upload {
+            await http.append(.response(notFound))
+            await http.append(.response(uploadedFile))
+        }
+        let ack = try commitReceipt(clientID: clientID)
+        await http.append(.response(ack))
+        _ = try await api.sendAttachment(context: context, draft: draft, clientMessageID: clientID, dispatch: session)
+        let posts = await http.requests.filter { $0.method == .post }
+        #expect(posts.map(\.path) == (upload ? ["/files/upload", "/files/upload", "/messages/"] : ["/files/upload", "/messages/", "/messages/"]))
+        if !upload { #expect(posts[1].body == posts[2].body) }
+    }
+
+    private var uploadedFile: HTTPResponse {
+        HTTPResponse(statusCode: 201, headers: [:], body: Data(#"{"url":"https://cdn.nexus.test/saved.jpg"}"#.utf8))
+    }
+
+    private func attachmentDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        return directory
+    }
+
+    private func stageAttachment(_ directory: URL, api: LiveMessagingRemoteAPI) async throws
+        -> (Message, MessagingAttachmentDraft, RESTAttachmentDispatchSession) {
+        let source = directory.appendingPathComponent("proof.jpg")
+        try Data([1, 2, 3, 4]).write(to: source)
+        let db = try NexusDatabase(path: directory.appendingPathComponent("messages.sqlite").path)
+        let repository = MessagingRepository(context: context, remote: api, cache: db, drafts: db)
+        let message = try await repository.prepareAttachment(.file(.init(kind: .photo, localFileURL: source,
+                                                                        mimeType: "image/jpeg", fileName: "proof.jpg")))
+        let draft = try #require(try await repository.pendingAttachmentDraft(clientMessageID: message.clientMessageID))
+        let record = try #require(try await db.ordinaryAttachments(accountID: context.accountID, chatID: context.chatID).first)
+        return (message, draft, try await db.restAttachmentDispatch(message, record: record))
+    }
+
     private var context: MessagingContext {
         MessagingContext(
             accountID: AccountID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),

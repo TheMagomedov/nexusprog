@@ -6,4 +6,5 @@
 pub mod draft;
 pub mod history;
 pub mod operation_receipt;
+pub mod rest_attachment;
 pub mod rest_text;

@@ -1,12 +1,41 @@
 import Foundation
 import NexusCore
 import NexusDomain
+import NexusNetworking
 import NexusPersistence
 import Testing
 @testable import NexusMessaging
 
 @Suite("Durable ordinary attachment outbox", .serialized)
 struct OrdinaryAttachmentOutboxTests {
+    @Test("An HTTP 410 on the message POST cannot delete the owned staged attachment", arguments: [false, true])
+    func bareOrCodedGoneIsNotAnOwnedTombstone(coded: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let db = try NexusDatabase(path: fixture.databasePath("unproven-deletion"))
+        let transport = UnprovenDeletedAttachmentClient(coded: coded)
+        let remote = LiveMessagingRemoteAPI(client: transport)
+        let repository = MessagingRepository(context: Self.context, remote: remote, cache: db, drafts: db)
+        let source = try fixture.file(name: "save.bin", bytes: [1, 2, 3])
+        let draft = draft(source)
+        let message = try await repository.prepareAttachment(draft)
+        let ownedURL = try #require(try await repository.pendingAttachmentDraft(clientMessageID: message.clientMessageID)?.fileURL)
+        guard case let .queued(retry, reason) = await repository.submitAttachment(message, draft: draft) else {
+            Issue.record("An HTTP status discarded the attachment")
+            return
+        }
+        #expect(reason == .server(status: 410, code: coded ? "committed_message_deleted" : nil, message: nil))
+        guard case .queued = await repository.submitAttachment(retry, draft: draft) else {
+            Issue.record("An inconclusive lookup discarded the attachment")
+            return
+        }
+        #expect(await transport.calls == ["GET /messages/by-client-temp-id", "POST /files/upload",
+                                          "POST /messages/", "GET /messages/by-client-temp-id"])
+        #expect(try Data(contentsOf: ownedURL) == Data([1, 2, 3]))
+        let rows = try await db.ordinaryAttachments(accountID: Self.context.accountID, chatID: Self.context.chatID)
+        #expect(rows.first?.persistedMessage?.deliveryState == .queued)
+    }
+
     @Test("A crash after enqueue restores only unsent composer slots, preserving order and metadata")
     func enqueueAtomicallyConsumesOnlyItsComposerSlotAcrossRestart() async throws {
         let fixture = try Fixture()
@@ -886,5 +915,27 @@ private extension MessagingAttachmentDraft {
     var fileURL: URL? {
         guard case let .file(file) = self else { return nil }
         return file.localFileURL
+    }
+}
+
+
+private actor UnprovenDeletedAttachmentClient: NexusHTTPClient {
+    let coded: Bool
+    var calls: [String] = []
+    init(coded: Bool) { self.coded = coded }
+
+    func send(_ request: APIRequest) throws -> HTTPResponse {
+        calls.append(request.method.rawValue + " " + request.path)
+        switch (request.method, request.path) {
+        case (.get, "/messages/by-client-temp-id"):
+            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+        case (.post, "/files/upload"):
+            return HTTPResponse(statusCode: 201, headers: [:], body: Data(#"{"url":"https://media.example.invalid/one"}"#.utf8))
+        case (.post, "/messages/"):
+            return HTTPResponse(statusCode: 410, headers: [:],
+                                body: coded ? Data(#"{"code":"committed_message_deleted"}"#.utf8) : Data())
+        default:
+            throw NexusError.decoding
+        }
     }
 }

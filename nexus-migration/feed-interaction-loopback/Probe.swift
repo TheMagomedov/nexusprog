@@ -54,7 +54,7 @@ private func check(_ fact: Bool, _ message: String) throws {
         let reader = store(a)
         let mode = args[2]
         let before = try await db.pendingFeedCommands(accountID: AccountID(a))
-        try check(before.count == (mode.hasPrefix("resume-") ? 1 : 0), "unexpected initial SQLite row count")
+        try check(before.count == (["resume-accepted", "resume-unknown"].contains(mode) ? 1 : 0), "unexpected initial SQLite row count")
         let operation = before.first?.operationID
         await reader.refresh()
         func current() throws -> FeedPost {
@@ -63,6 +63,32 @@ private func check(_ fact: Bool, _ message: String) throws {
         }
         var result: [String: Any] = ["mode": mode, "pid": ProcessInfo.processInfo.processIdentifier]
         switch mode {
+        case "publish-known", "interrupt-publication", "resume-publication":
+            let body = "Черновик 👩🏽‍🚀 без дубля"
+            _ = await reader.loadPost(id: postID)
+            guard var draft = await reader.loadCommentDraft(postID: postID) else {
+                throw ProbeFailure(message: "missing authorized composer")
+            }
+            if mode == "resume-publication" {
+                try check(draft.body == body && draft.publicationStatus == .acceptedUnlocated, "unknown created ID cleared the draft")
+                try check(!(await reader.submitComment(draft)), "ambiguous publication was submitted twice")
+                let rows = try await db.pendingCommentPublications(accountID: AccountID(a))
+                try check(rows.count == 1 && rows.first?.draftID == UUID(uuidString: draft.id), "recovered wrong publication")
+                result["pendingPublication"] = rows.count
+            } else {
+                draft.body = body
+                draft.replyToCommentID = commentID
+                try check(await reader.saveCommentDraft(draft), "draft not saved")
+                let published = await reader.submitComment(draft)
+                try check(mode != "interrupt-publication" && published, "publication did not complete as expected")
+                guard let detail = await reader.loadPost(id: postID), let after = await reader.loadCommentDraft(postID: postID) else {
+                    throw ProbeFailure(message: "missing post or composer after publication")
+                }
+                try check(detail.comments.filter { $0.body == body && $0.id == "30000000-0000-4000-8000-000000000033" }.count == 1,
+                          "canonical publication absent or duplicated")
+                try check(after.body.isEmpty && after.id != draft.id, "published draft was not rotated")
+                try check(try await db.pendingCommentPublications(accountID: AccountID(a)).isEmpty, "settled publication remained")
+            }
         case "actions":
             let initial = try current()
             try check(initial.likeCount == 3 && !initial.isLiked && !initial.isSaved, "initial viewer and counts")

@@ -33,6 +33,8 @@ STATUS = "/api/operations/status"
 POST_URL = EXACT + POST
 COMMENTS_URL = POST_URL + "/comments"
 COMMENT_URL = COMMENTS_URL + "/" + COMMENT
+CREATED = "30000000-0000-4000-8000-000000000033"
+PUBLICATION_TEXT = "Черновик 👩🏽‍🚀 без дубля"
 
 
 class Fixture(ThreadingHTTPServer):
@@ -42,6 +44,7 @@ class Fixture(ThreadingHTTPServer):
         self.tokens = {owner: secrets.token_urlsafe(32) for owner in ("A", "B")}
         self.viewers = {owner: {"heart": False, "saved": False, "fire": False, "revision": 12} for owner in self.tokens}
         self.receipts, self.trace, self.errors = {}, [], []
+        self.created = None
         self.applied, self.killed, self.disconnected = threading.Event(), threading.Event(), threading.Event()
         self.lock = threading.Lock()
         super().__init__(("127.0.0.1", 0), Handler)
@@ -73,6 +76,30 @@ class Fixture(ThreadingHTTPServer):
                          "terminal_receipt_found": state == "accepted", "refetch_required": True,
                          "reason": "retained_receipt" if state == "accepted" else "receipt_unavailable",
                          "authoritative_nonacceptance": False, "references": {}}
+        if path == COMMAND and isinstance(body, dict) and body.get("command") == "comment.publish":
+            require(method == "POST" and owner == "A" and not query and self.created is None,
+                    "publication repeated or wrong account")
+            require(set(body) == {"operation_id", "command", "post_id", "body", "reply_to_comment_id", "quote_comment_id"}
+                    and body["post_id"] == POST and body["reply_to_comment_id"] == COMMENT and body["quote_comment_id"] is None
+                    and body["body"] == {"text": PUBLICATION_TEXT, "encoding_version": 1, "entities": []}, "publication payload")
+            op = body["operation_id"]
+            require(op.startswith("feed:") and str(UUID(op[5:])) == op[5:], "wrong operation id")
+            viewer["revision"] += 1
+            revision = str(viewer["revision"])
+            initial = discussion("publication", False)["items"][0]
+            self.created = dict(initial, comment_id=CREATED, revision=revision, body=body["body"], author={"actor_id": A, "display_name": "A"},
+                                reply_to_comment_id=COMMENT, quote=None, selected_reaction=None, reactions={})
+            row.update(operation=op, command="comment.publish", target=CREATED)
+            receipt = {"operation_id": op, "status": "accepted",
+                       "result": {"record_type": "comment", "id": CREATED, "post_id": POST, "revision": revision, "refetch_required": True}}
+            self.receipts[owner, op] = receipt
+            if self.phase == "interrupt-publication":
+                self.applied.set()
+                row["heldAfterApply"] = True
+            return 200, receipt
+        if path == COMMENTS_URL + "/" + CREATED:
+            require(method == "GET" and owner == "A" and not query and self.created is not None, "foreign or missing exact comment")
+            return 200, self.created
         if path == COMMAND:
             require(method == "POST" and owner == "A" and not query, "unexpected write route or owner")
             kind = body.get("command")
@@ -114,9 +141,10 @@ class Fixture(ThreadingHTTPServer):
         if path in (PAGE, POST_URL):
             item = post(POST, "wire", title=owner)
             item.update(revision=revision, kind="text", media=[], created_at=NOW)
-            item["counters"] = {"revision": revision, "comments": "1", "reactions": {"heart": str(3 + viewer["heart"])}}
+            total = 2 if self.created is not None else 1
+            item["counters"] = {"revision": revision, "comments": str(total), "reactions": {"heart": str(3 + viewer["heart"])}}
             item["viewer"] = {"saved": viewer["saved"], "reaction": "heart" if viewer["heart"] else None,
-                              "allowed_actions": ["post.reaction.set", "bookmark.set"]}
+                              "allowed_actions": ["post.reaction.set", "bookmark.set", "comment.publish"]}
             if path == PAGE:
                 require(method == "POST" and body["query"]["mode"] == "forYou" and "cursor" not in body,
                         "unexpected browsing query")
@@ -134,7 +162,8 @@ class Fixture(ThreadingHTTPServer):
             if path == COMMENT_URL:
                 return 200, item
             require(query == {"limit": ["20"]}, "unexpected discussion page")
-            data.update(items=[item], post_revision=revision, total="1", next_cursor=None)
+            items = [item] if self.created is None else [item, self.created]
+            data.update(items=items, post_revision=revision, total=str(len(items)), next_cursor=None)
             return 200, data
         raise ValueError("unexpected route")
 
@@ -193,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
 def disk_rows(directory):
     url = (directory / "account.sqlite").resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(url, uri=True)) as db:
-        return db.execute("SELECT account_id, post_id, kind, comment_id, operation_id FROM feed_command_outbox ORDER BY account_id, operation_id").fetchall()
+        return db.execute("SELECT account_id, post_id, kind, target_id, operation_id FROM feed_command_outbox ORDER BY account_id, operation_id").fetchall()
 
 
 def exercise(binary, temporary, scenario):
@@ -232,7 +261,25 @@ def exercise(binary, temporary, scenario):
                     outputs.append(json.loads(stdout))
 
         try:
-            if scenario in ("accepted", "unknown"):
+            if scenario in ("publish-known", "publish-lost"):
+                lost = scenario == "publish-lost"
+                if lost:
+                    launch("interrupt-publication", interrupt=True)
+                    rows = disk_rows(directory)
+                    require(len(rows) == 1 and rows[0][:3] == (A, POST, "publish_comment"), "wrong pending publication")
+                    launch("resume-publication")
+                    require(disk_rows(directory) == rows, "unlocated receipt retired its draft")
+                    require(any(r["path"] == STATUS and r.get("lookup") == "accepted" for r in server.trace),
+                            "no receipt lookup after restart")
+                    require(not any(r["path"] == COMMENTS_URL + "/" + CREATED for r in server.trace),
+                            "restart guessed which comment an unlocated receipt created")
+                else:
+                    launch("publish-known")
+                    require(not disk_rows(directory), "canonical publication left a pending row")
+                    require(any(r["path"] == COMMENTS_URL + "/" + CREATED for r in server.trace), "missing exact readback")
+                writes = [r for r in server.trace if r["path"] == COMMAND]
+                require(len(writes) == 1 and writes[0]["command"] == "comment.publish", "duplicate or wrong publication")
+            elif scenario in ("accepted", "unknown"):
                 is_comment = scenario == "accepted"
                 launch("interrupt-comment" if is_comment else "interrupt-bookmark", interrupt=True)
                 rows = disk_rows(directory)
@@ -293,7 +340,8 @@ def main():
         directory = Path(name)
         binary = directory / "probe"
         digest = compile_probe(args.build_dir.resolve(), binary, HERE / "Probe.swift")
-        cases = [exercise(binary, directory, scenario) for scenario in ("actions","accepted","unknown","switch")]
+        cases = [exercise(binary, directory, scenario)
+                 for scenario in ("actions", "accepted", "unknown", "switch", "publish-known", "publish-lost")]
         inputs = [HERE / "Probe.swift", HERE / "run.py", HERE.parent / "feed-loopback/build_probe.py", HERE.parent / "feed-loopback/run.py"]
         sources = {str(path.relative_to(HERE.parent)): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
         print(json.dumps({"result": "PASS", "hostRustSHA256": digest, "probeSourceSHA256": sources,

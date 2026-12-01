@@ -36,7 +36,7 @@ class Fixture(interactions.Fixture):
 
     def serve_api(self, row, query, body):
         method, path, phase = row["method"], row["path"], row["phase"]
-        if phase == "offline-cancel":
+        if phase.startswith("offline-"):
             require(path == interactions.CAP and method == "GET" and row["account"] == "public", "offline cancellation sent network activity")
             return 503, {}
         if path in (FORWARD, CHATS, interactions.STATUS) or path.startswith(WINDOW):
@@ -74,6 +74,8 @@ class Fixture(interactions.Fixture):
             require(body["source"] == source and body["include_author"] is True and body["commentary"] == self.commentary,
                     "source identity, revision or commentary differs from review")
             row.update(operation=op, target=target, source=source["kind"], client=client)
+            if phase == "rejected":
+                return 200, {"operation_id": op, "status": "rejected", "error": {"code": "access_denied"}}
             if phase == "park-ready" or (phase == "partial-cancel" and target == GROUP):
                 return 429, {}
             message = str(uuid4())
@@ -141,7 +143,7 @@ def exercise(binary, directory, scenario):
 
         try:
             if scenario == "lost":
-                for phase in ("interrupt-post", "other-owner", "resume-missing", "resume-found"):
+                for phase in ("interrupt-post", "offline-unknown", "other-owner", "resume-missing", "resume-found"):
                     run(phase)
             elif scenario == "offline":
                 run("park-ready")
@@ -183,7 +185,7 @@ def main():
         binary = temp / "probe"
         digest = compile_probe(args.build_dir.resolve(), binary, HERE / "Probe.swift")
         cases = [exercise(binary, temp / scenario, scenario) for scenario in
-                 ("known-post", "known-comment", "destination-revoked", "stale-comment", "partial-cancel", "lost", "offline", "switch", "wrong-window")]
+                 ("known-post", "known-comment", "destination-revoked", "stale-comment", "partial-cancel", "lost", "offline", "switch", "wrong-window", "rejected")]
         inputs = [Path(__file__), HERE / "Probe.swift", base, MIGRATION / "feed-loopback/run.py", MIGRATION / "feed-loopback/build_probe.py"]
         hashes = {str(f.relative_to(MIGRATION)): hashlib.sha256(f.read_bytes()).hexdigest() for f in inputs}
         print(json.dumps({"result": "PASS", "hostRustSHA256": digest, "sourceSHA256": hashes, "cases": cases}, indent=2))

@@ -57,6 +57,31 @@ import XCTest
         XCTAssertTrue(app.buttons["feed-share-" + post].waitForExistence(timeout: 12))
     }
 
+    func testAwaitingSendHistoryAfterRestart() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        try tap(app.buttons["feed-share-" + post])
+        try tap(app.buttons["feed-forward-target-" + chat])
+        try tap(app.buttons["feed-forward-review"])
+        try tap(app.buttons["feed-forward-send"])
+        XCTAssertTrue(app.staticTexts["Awaiting send"].firstMatch.waitForExistence(timeout: 12))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["feed-share-" + post].waitForExistence(timeout: 12))
+        try tap(app.buttons["feed-settings"])
+        try tap(app.buttons["feed-menu-forwards"])
+        XCTAssertTrue(app.staticTexts["Awaiting send"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.staticTexts["Awaiting confirmation"].exists)
+        capture("unsent-in-history-after-restart")
+        try tap(app.buttons["Cancel unsent forwards"])
+        XCTAssertTrue(app.staticTexts["Cancelled before sending"].firstMatch.waitForExistence(timeout: 12))
+        capture("cancelled-in-history")
+        try tap(app.buttons["Done"])
+        XCTAssertTrue(app.staticTexts["No new forwards."].waitForExistence(timeout: 12))
+    }
+
     func testPost() throws { try exercise(commentSource: false) }
     func testComment() throws { try exercise(commentSource: true) }
 }

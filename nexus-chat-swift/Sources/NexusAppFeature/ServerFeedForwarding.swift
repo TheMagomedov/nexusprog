@@ -155,7 +155,7 @@ extension ServerFeedRepository: FeedServerForwarding {
     func forwardHistory(after: UUID?) async throws -> [FeedForwardBatch] {
         try await forwardInbox(after: after, limit: 20).map { batch in
             FeedForwardBatch(id: batch.id, deliveries: try batch.rows.map { row in
-                .init(chat: row.chat, status: try terminalStatus(row) ?? .awaitingReceipt)
+                .init(chat: row.chat, status: try deliveryStatus(phase: row.phase, row: row))
             })
         }
     }
@@ -241,6 +241,19 @@ extension ServerFeedRepository: FeedServerForwarding {
         return .created(message)
     }
 
+    private func deliveryStatus(phase: String?, row: ServerFeedForwardRow) throws -> FeedForwardDelivery.Status {
+        switch (phase, try terminalStatus(row)) {
+        case ("ready", nil): .ready
+        case ("lookup", nil): .awaitingReceipt
+        case ("accepted_unlocated", nil): .acceptedUnlocated
+        case ("refetch_forward", nil): .awaitingMessage
+        case ("settled_forward", .created(let message)): .created(message)
+        case ("rejected", .rejected): .rejected
+        case ("cancelled", .cancelled): .cancelled
+        default: throw FeedError.corruptStorage
+        }
+    }
+
     private func projectForward(_ record: ServerFeedForwardBatch, id: UUID,
                                 observed: [String: FeedForwardDelivery.Status] = [:]) async throws -> FeedForwardBatch {
         var deliveries = [FeedForwardDelivery]()
@@ -249,17 +262,12 @@ extension ServerFeedRepository: FeedServerForwarding {
             if let terminal = try terminalStatus(row) { status = terminal }
             else {
                 let current = try await advanceForward(batch: id, row: row, activity: ["kind": "inspect"])
-                switch current.kind {
-                case "ready": status = observed[row.chat] == .sourceOrRecipientChanged ? .sourceOrRecipientChanged : .ready
-                case "lookup": status = .awaitingReceipt
-                case "accepted_unlocated": status = .acceptedUnlocated
-                case "refetch_forward":
-                    switch observed[row.chat] {
-                    case .messageAccessDenied: status = .messageAccessDenied
-                    case .messageNotFound: status = .messageNotFound
-                    default: status = .awaitingMessage
-                    }
-                default: throw FeedError.corruptStorage
+                let persisted = try deliveryStatus(phase: current.kind, row: row)
+                switch (persisted, observed[row.chat]) {
+                case (.ready, .sourceOrRecipientChanged): status = .sourceOrRecipientChanged
+                case (.awaitingMessage, .messageAccessDenied): status = .messageAccessDenied
+                case (.awaitingMessage, .messageNotFound): status = .messageNotFound
+                default: status = persisted
                 }
             }
             deliveries.append(.init(chat: row.chat, status: status))

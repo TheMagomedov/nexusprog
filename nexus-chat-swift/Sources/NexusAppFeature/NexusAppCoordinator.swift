@@ -2185,36 +2185,28 @@ public final class NexusAppCoordinator {
         return store
     }
 
-    /// Until a feed server contract is deployed, only the isolated simulator
-    /// workspace can publish. Authenticated production sessions fail closed.
+    /// Real accounts read the authenticated server feed. The isolated development preview owns its local fixtures.
     public func feedStore(for profile: UserProfile) -> NexusFeedStore {
         let accountID = AccountID(profile.userID.rawValue)
-        if let existing = feedStores[accountID] { return existing }
+        let context = FeedContext(accountID: accountID.rawValue, userID: profile.userID.rawValue, displayName: profile.displayName)
+        guard authorizesLocalAccount(profile.userID) else { return NexusFeedStore(repository: FeedUnavailableRepository(context: context)) }
+        if let existing = feedStores[accountID], !existing.isRevoked { return existing }
         let repository: any FeedRepository
         #if DEBUG
-        if isDevelopmentPreview, let root = developmentContentRoot {
-            let context = FeedContext(
-                accountID: accountID.rawValue,
-                userID: profile.userID.rawValue,
-                displayName: profile.displayName,
-                roles: [.init(role: .administrator)]
-            )
-            repository = RustFeedRepository(
-                context: context,
-                directoryURL: root.appendingPathComponent("feed", isDirectory: true),
-                seedPosts: FeedFixtures.posts()
-            )
+        if isDevelopmentPreview {
+            if let root = developmentContentRoot {
+                let preview = FeedContext(accountID: accountID.rawValue, userID: profile.userID.rawValue,
+                                          displayName: profile.displayName, roles: [.init(role: .administrator)])
+                repository = RustFeedRepository(context: preview, directoryURL: root.appendingPathComponent("feed", isDirectory: true),
+                                                seedPosts: FeedFixtures.posts())
+            } else {
+                repository = FeedUnavailableRepository(context: context)
+            }
         } else {
-            repository = FeedUnavailableRepository(context: FeedContext(
-                accountID: accountID.rawValue, userID: profile.userID.rawValue,
-                displayName: profile.displayName
-            ))
+            repository = ServerFeedRepository(context: context, client: client)
         }
         #else
-        repository = FeedUnavailableRepository(context: FeedContext(
-            accountID: accountID.rawValue, userID: profile.userID.rawValue,
-            displayName: profile.displayName
-        ))
+        repository = ServerFeedRepository(context: context, client: client)
         #endif
         let store = NexusFeedStore(repository: repository)
         feedStores[accountID] = store

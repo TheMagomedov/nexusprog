@@ -39,7 +39,7 @@ extension Array where Element == FeedReaction {
     }
 }
 
-public enum FeedMediaKind: String, Codable, Sendable { case photo, video, audio }
+public enum FeedMediaKind: String, Codable, Sendable { case photo, video, audio, sticker }
 
 public struct FeedPollOption: Codable, Equatable, Sendable, Identifiable {
     public let id: String

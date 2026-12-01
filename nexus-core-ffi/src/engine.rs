@@ -29,6 +29,7 @@ struct Request {
 #[serde(untagged)]
 enum RequestCommand {
     RestDispatch(RestDispatchCommand),
+    FeedRead(nexus_core::server::feed::Command),
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
     AuthStorage(crate::server_auth_storage::Command),
     ServerDurableAuth(crate::server_durable_auth::Command),
@@ -167,6 +168,9 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::FeedRead(command) => command
+                .validate()
+                .map_err(|error| ApiError::new(error.code())),
             RequestCommand::RestDispatch(RestDispatchCommand::Attachment {
                 intent,
                 previous,

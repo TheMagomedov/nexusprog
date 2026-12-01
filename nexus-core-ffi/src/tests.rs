@@ -2592,3 +2592,28 @@ fn native_outbox_abi_fixture(dispatch: bool) {
     assert!(!fixture.0.join("queue.sqlite").exists());
     invoke(json!({"op":"messaging_native_history_close","session":history}));
 }
+
+#[test]
+fn feed_server_read_keeps_preferences_scoped_and_rejects_malformed_cursors() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let account = "dd187a63-c2e8-47d7-af4b-431401da291a";
+    let preferences = json!({"revision":"2","bookmarks":[]});
+    let read = |account: &str, operation: Value, body: Value| {
+        invoke(json!({"op":"feed_server_read","account":account,"read":operation,"body":body}))
+    };
+    let reply = read(account, json!({"kind":"preferences"}), preferences.clone());
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["result"]["body"], preferences);
+    assert!(reply["result"]["binding"].is_null());
+    let invalid = read("simulator", json!({"kind":"preferences"}), preferences);
+    assert_eq!(invalid["error"]["code"], "feed_invalid");
+    let page = json!({"feed_session_id":account,"items":[],"next_cursor":null,
+        "query_fingerprint":"h","snapshot_watermark":"w","window_limit_reached":false});
+    let invalid = read(
+        account,
+        json!({"kind":"page","query":{},"limit":5,"requested_cursor":"unbound","previous":null}),
+        page,
+    );
+    assert_eq!(invalid["error"]["code"], "feed_invalid");
+    assert!(invalid.get("result").is_none());
+}

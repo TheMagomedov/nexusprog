@@ -82,7 +82,8 @@ struct FeedPostCardView: View {
                         }
                         if !post.body.isEmpty {
                             Group {
-                                if store.searchText.isEmpty { FeedFormattedText(text: post.body) }
+                                if let entities = post.serverTextEntities { Text(serverBody(entities)) }
+                                else if store.searchText.isEmpty { FeedFormattedText(text: post.body) }
                                 else { FeedHighlightedText(text: post.body, query: store.searchText) }
                             }.font(.body).lineLimit(bodyIsExpanded ? nil : 6)
                         }
@@ -110,13 +111,13 @@ struct FeedPostCardView: View {
                 }
                 if !post.media.isEmpty {
                     FeedAdaptiveMediaGrid(store: store, media: post.media, title: post.title, caption: post.body) {
-                        guard !isChangingReaction else { return }
+                        guard store.storageMode == .local, !isChangingReaction else { return }
                         if post.selectedReaction != .heart { changeReaction(.heart, fromMedia: true) }
                         else if !reduceMotion { photoLikeFeedback += 1 }
                     }
                     .overlay { FeedPhotoLikeFeedback(trigger: photoLikeFeedback) }
                 }
-                if post.poll != nil { FeedPollView(store: store, post: post) }
+                if post.poll != nil { FeedPollView(store: store, post: post).disabled(store.storageMode == .serverReadOnly) }
                 if !post.tags.isEmpty {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
@@ -153,13 +154,13 @@ struct FeedPostCardView: View {
         HStack(alignment: .top, spacing: 8) {
             Button(action: author) {
                 HStack(spacing: 10) {
-                    FeedAvatarView(name: post.community?.name ?? post.author.name, accent: post.category.feedAccent)
+                    FeedAvatarView(name: post.sourceName, accent: post.category.feedAccent)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(post.community?.name ?? post.author.name)
+                        Text(post.sourceName)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
-                        if post.community != nil {
+                        if post.community != nil, post.sourceName != post.author.name {
                             Text(post.author.name).font(.caption.weight(.medium)).foregroundStyle(.secondary)
                         }
                         HStack(spacing: 5) {
@@ -173,9 +174,10 @@ struct FeedPostCardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(post.community.map { "\($0.name). \(FeedInterfaceCopy.text("Автор", locale: locale)): \(post.author.name)" }
+            .accessibilityLabel(post.community.flatMap { $0.name.isEmpty ? nil : $0 }.map { "\($0.name). \(FeedInterfaceCopy.text("Автор", locale: locale)): \(post.author.name)" }
                                  ?? "\(FeedInterfaceCopy.text("Автор", locale: locale)): \(post.author.name)")
             .accessibilityIdentifier("feed-post-author-\(post.id)")
+            if store.storageMode != .serverReadOnly {
             Menu {
                 if post.author.id != store.context.userID {
                     Button(post.isFollowingAuthor ? FeedInterfaceCopy.text("Отписаться от автора", locale: locale) : FeedInterfaceCopy.text("Подписаться на автора", locale: locale),
@@ -219,10 +221,47 @@ struct FeedPostCardView: View {
             }
             .accessibilityLabel(FeedInterfaceCopy.text("Действия с публикацией", locale: locale))
             .accessibilityIdentifier("feed-post-menu-\(post.id)")
+            }
         }
     }
 
-    private var actionRow: some View {
+    @ViewBuilder private var actionRow: some View {
+        if store.storageMode == .serverReadOnly {
+            HStack(spacing: 16) {
+                Label(String(post.likeCount), systemImage: post.isLiked ? "heart.fill" : "heart")
+                    .accessibilityLabel(copy("Отметки «Нравится»: ", "Likes: ") + String(post.likeCount))
+                action(symbol: "bubble", title: FeedInterfaceCopy.text("Комментарии", locale: locale), count: post.commentCount,
+                       identifier: "feed-comments-\(post.id)", perform: open)
+                if post.isSaved { Image(systemName: "bookmark.fill").accessibilityLabel(copy("Сохранено", "Saved")) }
+            }.foregroundStyle(.secondary)
+        } else {
+            localActionRow
+        }
+    }
+
+    private func serverBody(_ entities: [FeedServerTextEntity]) -> AttributedString {
+        let text = post.body
+        var result = AttributedString(text)
+        let scalars = text.unicodeScalars
+        for entity in entities {
+            guard entity.offset >= 0, entity.length > 0,
+                  let start = scalars.index(scalars.startIndex, offsetBy: entity.offset, limitedBy: scalars.endIndex),
+                  let end = scalars.index(start, offsetBy: entity.length, limitedBy: scalars.endIndex),
+                  let lower = AttributedString.Index(start, within: result), let upper = AttributedString.Index(end, within: result)
+            else { continue }
+            let range = lower..<upper
+            switch entity.type {
+            case "bold": result[range].inlinePresentationIntent = .stronglyEmphasized
+            case "italic": result[range].inlinePresentationIntent = .emphasized
+            case "code": result[range].inlinePresentationIntent = .code
+            case "link": result[range].link = entity.url.flatMap(URL.init(string:))
+            default: break
+            }
+        }
+        return result
+    }
+
+    private var localActionRow: some View {
         HStack(spacing: 4) {
             likeReaction
             action(symbol: "bubble", title: FeedInterfaceCopy.text("Комментарии", locale: locale), count: post.commentCount,
@@ -294,6 +333,7 @@ struct FeedPostCardView: View {
     }
 
     private func forwardPost() {
+        guard let post = store.visiblePost(id: post.id) else { return }
         if let onForward { onForward(.post(post, context: store.context, locale: locale)) }
         else { share(post.shareExcerpt) }
     }

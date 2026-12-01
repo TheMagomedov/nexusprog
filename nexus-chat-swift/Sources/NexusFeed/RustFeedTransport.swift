@@ -177,6 +177,15 @@ final class RustFeedTransport: @unchecked Sendable {
         return result
     }
 
+    static func validateServerResponse(account: String, read: Data, body: Data) throws -> Data {
+        guard read.count <= 32_768, !body.isEmpty, body.count <= 8 * 1024 * 1024 else { throw FeedError.unavailable }
+        let input: [String: Any] = ["version": 1, "command": [
+            "op": "feed_server_read", "account": account, "read": try JSONSerialization.jsonObject(with: read),
+            "body": try JSONSerialization.jsonObject(with: body)
+        ]]
+        return try call(JSONSerialization.data(withJSONObject: input))
+    }
+
     private static func call(_ request: Data) throws -> Data {
         #if canImport(NexusRustC)
         precondition(!Thread.isMainThread)
@@ -211,5 +220,13 @@ final class RustFeedTransport: @unchecked Sendable {
         case .unknownOutcome: return FeedError.storage
         case .invalidResponse: return FeedError.corruptStorage
         }
+    }
+}
+
+
+/// Validates authenticated server responses using the independent Rust Feed contract.
+public enum FeedServerReadValidation {
+    public static func validate(account: String, read: Data, response: Data) throws -> Data {
+        try RustFeedTransport.validateServerResponse(account: account, read: read, body: response)
     }
 }

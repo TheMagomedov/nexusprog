@@ -1291,6 +1291,39 @@ def phase26_approval() -> dict:
     return result
 
 
+PHASE27_PARENT = "d86e39e7a13657349e24cf872e270565b94c7879"
+PHASE27_PARENT_TREE = "7cc9c5de3c0a051f4ac5e8618df808702d32544c"
+PHASE27_SHA256 = "0fa087f82354f7dbb11e50cc86252f61cac67780daf2b0b60328edb704674247"
+PHASE27_MIRROR = {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedAuthorView", "FeedLibraryView", "FeedTimelineSupport", "NexusFeedStore")
+}
+
+
+def phase27_approval() -> dict:
+    path = Path(__file__).with_name("phase27-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE27_SHA256, "P27 approval changed")
+    result = json.loads(path.read_text())
+    previous = phase26_approval()
+    expected = PHASE27_MIRROR | {
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift",
+        "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedRepositoryTests.swift",
+        "nexus-chat-swift/Tests/NexusFeedTests/FeedPostWindowTests.swift",
+    }
+    require(set(result["sourceSHA256"]) == expected and
+            all(re.fullmatch(r"[a-f0-9]{64}", digest) for digest in result["sourceSHA256"].values()),
+            "Invalid P27 Feed source inventory")
+    patch = "telegram-integration/patches/0001-nexus-telegram-source-integration.patch"
+    validate_native_transition({k: v for k, v in result.items() if k != "sourceSHA256"}, phase="P27",
+        checkpoint=(PHASE27_PARENT, PHASE27_PARENT_TREE), previous_sha=PHASE26_SHA256,
+        native_files={"NexusBridge/source-manifest.json"},
+        baseline_patch=previous["reviewedFiles"][patch]["approved"][-1]["sha256"], authority=previous["runtimeAuthority"])
+    for inventory in ("reviewedFiles", "nativeReviewedFiles"):
+        for name, record in result[inventory].items():
+            require(record["origin"] == previous[inventory][name]["approved"][-1], "P27 predecessor differs: " + name)
+    return result
+
+
 LOOPBACK_CI_PARENT = "96b4e3a0d16f60de621e5ebada1bc9fe6caa6f36"
 LOOPBACK_CI_PARENT_TREE = "a7dd0350f76a24fad2699361ec19c5345e720c80"
 SWIFT_CI_WORKFLOW = ".github/workflows/native-swift-ci.yml"
@@ -1351,8 +1384,18 @@ def project_feed_history(root, snapshots=()):
         original = source_parent(root, feed["parentCommit"], feed["parentTree"], "P25 Feed")
         for name in commands["sourceSHA256"].keys() & feed["sourceSHA256"].keys():
             prior_commands[name] = [blob_state(root, original.get(name))]
+    pages = phase27_approval()
+    prior_pages = {}
+    if pages["parentCommit"] is not None:
+        for previous in (feed, accessibility, commands):
+            parent = source_parent(root, previous["parentCommit"], previous["parentTree"], "Earlier Feed")
+            for name in pages["sourceSHA256"].keys() & previous["sourceSHA256"].keys():
+                prior_pages.setdefault(name, []).extend([
+                    blob_state(root, parent.get(name)), {"mode": "100644", "sha256": previous["sourceSHA256"][name]}])
+            for name, record in previous["reviewedFiles"].items():
+                prior_pages.setdefault(name, []).extend(record["approved"])
     working = {}
-    for approval, group, earlier in ((commands, "P26 Feed commands", prior_commands),
+    for approval, group, earlier in ((pages, "P27 Feed pages", prior_pages), (commands, "P26 Feed commands", prior_commands),
                                      (accessibility, "P25 accessibility", earlier_artifacts), (feed, "P25 Feed", {})):
         if approval["parentCommit"] is None:  # Synthetic history fixtures supply an empty phase.
             continue
@@ -1369,7 +1412,7 @@ def latest_native_reviewed_files():
     records = phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | phase23_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"] | phase25_approval()["reviewedFiles"]
     # Some earlier guards inspect physical working bytes; others receive the
     # proven predecessor projection. Both must recognize the exact P25 lineage.
-    for successor in (phase25_accessibility_approval(), phase26_approval()):
+    for successor in (phase25_accessibility_approval(), phase26_approval(), phase27_approval()):
         for name, record in successor["reviewedFiles"].items():
             previous = records[name]
             records[name] = {"origin": previous["origin"], "approved": [*previous["approved"], record["approved"][-1]]}
@@ -2170,7 +2213,7 @@ def check_baseline(root: Path) -> dict:
     require(tree(root, CHECKPOINT)["telegram-ios"] == ("160000", NATIVE_PIN), "Checkpoint native gitlink differs")
     protected = native["patches"] | native["sourceManifest"]["files"]
     feed_working = {}
-    if protected.keys() & (phase25_approval()["sourceSHA256"].keys() | phase25_accessibility_approval()["sourceSHA256"].keys() | phase26_approval()["sourceSHA256"].keys()):
+    if protected.keys() & (phase25_approval()["sourceSHA256"].keys() | phase25_accessibility_approval()["sourceSHA256"].keys() | phase26_approval()["sourceSHA256"].keys() | phase27_approval()["sourceSHA256"].keys()):
         feed_working = project_feed_history(root)
     rest_working = {}
     if protected.keys() & REST_TEXT_SOURCES.keys():
@@ -2532,8 +2575,8 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P26 " + phase26_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase26_approval()["parentCommit"],
+                      "activePhase": "P27 " + phase27_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase27_approval()["parentCommit"],
                       "cryptoLibraryRebuild": {"advisory": "RUSTSEC-2026-0620",
                                                "dependency": "curve25519-dalek 5.0.0 -> 5.1.0",
                                                "reviewedPaths": len(E2EE_DECEMBER_ARTIFACTS)},

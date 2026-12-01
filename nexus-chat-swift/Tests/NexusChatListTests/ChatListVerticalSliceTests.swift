@@ -400,12 +400,28 @@ final class ChatListWireDecoderTests: XCTestCase {
         XCTAssertEqual(requests[0].method, .post)
         XCTAssertEqual(requests[0].path, "/chats/")
         XCTAssertEqual(requests[0].expectedAccountID, AccountID("account-1"))
+        XCTAssertTrue(requests[0].requiresCurrentCredentialOnResponse)
         let body = try XCTUnwrap(requests[0].body)
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: body) as? [String: Any]
         )
         XCTAssertEqual(json["type"] as? String, "personal")
         XCTAssertEqual(json["participant_ids"] as? [String], ["peer-1"])
+    }
+
+    func testContactCreationAndConflictNeverOpenAGroup() async throws {
+        for status in [201, 409] {
+            let group = HTTPResponse(statusCode: status == 409 ? 200 : 201, headers: [:],
+                                     body: Data(#"{"id":"other","type":"group","title":"Same name"}"#.utf8))
+            let responses = status == 409 ? [HTTPResponse(statusCode: 409, headers: [:], body: Data()), group] : [group]
+            let client = RecordingChatClient(responses: responses)
+            do {
+                _ = try await LivePersonalChatService(client: client).findOrCreate(peerID: "person", accountID: AccountID("self"))
+                XCTFail("An unrelated group opened as a contact conversation")
+            } catch let error as PersonalChatContractError {
+                XCTAssertEqual(error, .unavailable)
+            }
+        }
     }
 
     func testPersonalChatConflictUsesAuthoritativeByUserRow() async throws {
@@ -429,6 +445,7 @@ final class ChatListWireDecoderTests: XCTestCase {
 
         XCTAssertEqual(chat.chatID, ChatID("existing-1"))
         let requests = await client.requests
+        XCTAssertTrue(requests.allSatisfy { $0.requiresCurrentCredentialOnResponse && $0.expectedAccountID == AccountID("account-1") })
         XCTAssertEqual(requests.map(\.path), [
             "/chats/", "/chats/by-user/peer%2Funsafe",
         ])

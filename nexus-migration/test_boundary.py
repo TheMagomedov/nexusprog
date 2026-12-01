@@ -280,6 +280,9 @@ crate-type = ["rlib", "staticlib"]
             overlay = patch.object(boundary, name, value)
             overlay.start()
             self.addCleanup(overlay.stop)
+        pin("PERSONAL_PEER_PARENT", parent)
+        pin("PERSONAL_PEER_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
+        pin("PERSONAL_PEER_SOURCES", {})
         pin("ATTACHMENT_PARENT", parent)
         pin("ATTACHMENT_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
         pin("ATTACHMENT_SOURCES", {})
@@ -346,6 +349,29 @@ crate-type = ["rlib", "staticlib"]
         self.git("commit", "-qm", "incomplete simulated merge")
         self.git("add", name)
         with self.assertRaisesRegex(ValueError, "Mixed REST text generation in committed"):
+            self.check()
+
+    def test_exact_personal_peer_generation_rejects_mixed_index_and_altered_worktree(self):
+        write, _, _, _, after = self.rest_text_fixture()
+        write(after)
+        self.git("add", "app")
+        self.git("commit", "-qm", "complete reviewed REST source")
+        origin = self.git("rev-parse", "HEAD").strip()
+        overlay = {"app/source.swift": b"verified personal peer", "app/peer-tests.swift": b"wrong chat test"}
+        hashes = {name: hashlib.sha256(data).hexdigest() for name, data in overlay.items()}
+        with patch.multiple(boundary, PERSONAL_PEER_PARENT=origin, PERSONAL_PEER_SOURCES=hashes,
+                            PERSONAL_PEER_PARENT_TREE=self.git("rev-parse", "HEAD^{tree}").strip()):
+            write(overlay)
+            self.check()
+            self.git("add", "app/source.swift")
+            with self.assertRaisesRegex(ValueError, "Mixed personal chat participants generation in staged"):
+                self.check()
+            self.git("add", "app/peer-tests.swift")
+            write({"app/source.swift": b"wrong bytes"})
+            with self.assertRaisesRegex(ValueError, "Unreviewed personal chat participants working-tree"):
+                self.check()
+            write(overlay)
+            self.git("commit", "-qm", "complete verified personal participants")
             self.check()
 
     def test_attachment_projection_preserves_rest_atomicity_and_rejects_mixed_views(self):

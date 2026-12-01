@@ -780,9 +780,19 @@ public final class NexusAppCoordinator {
         AppNavigationRestorationPersistenceLane()
     private var chatListStores: [AccountID: ChatListStore] = [:]
     private var messagingStores: [ConversationKey: MessagingStore] = [:]
-    private struct VerifiedConversationPeer {
+    struct VerifiedConversationPeer {
         let context: MessagingContext
-        let peerID: String
+        let peerID: String?
+
+        init(context: MessagingContext, confirmed: String, previous: Self?) {
+            self.context = context
+            // A personal conversation cannot silently acquire a different recipient.
+            if let previous, previous.context == context {
+                peerID = previous.peerID?.utf8.elementsEqual(confirmed.utf8) == true ? confirmed : nil
+            } else {
+                peerID = confirmed
+            }
+        }
     }
     private var verifiedConversationPeers: [ConversationKey: VerifiedConversationPeer] = [:]
     @ObservationIgnored private var verifiedPeerGeneration = UUID()
@@ -1408,12 +1418,14 @@ public final class NexusAppCoordinator {
         return store
     }
 
-    private func authorizesLocalChatProjection(_ userID: UserID, chat: ChatSummary) -> Bool {
+    private func authorizesLocalAccount(_ userID: UserID) -> Bool {
         guard !isTerminatingSession, !isPrivacyCleanupBlocked,
-              chat.accountID == AccountID(userID.rawValue), !chat.chatID.isEmpty,
-              case let .authenticated(profile) = authStore.route,
-              profile.userID == userID else { return false }
+              case let .authenticated(profile) = authStore.route, profile.userID == userID else { return false }
         return true
+    }
+
+    private func authorizesLocalChatProjection(_ userID: UserID, chat: ChatSummary) -> Bool {
+        chat.accountID == AccountID(userID.rawValue) && !chat.chatID.isEmpty && authorizesLocalAccount(userID)
     }
 
     public func messagingStore(
@@ -2393,6 +2405,12 @@ public final class NexusAppCoordinator {
         in chat: ChatSummary,
         currentUserID: UserID
     ) async throws -> String {
+        try await verifiedConversationPeer(in: chat, currentUserID: currentUserID, matching: nil)
+    }
+
+    private func verifiedConversationPeer(
+        in chat: ChatSummary, currentUserID: UserID, matching peer: String?
+    ) async throws -> String {
         guard chat.kind == .personal, authorizesLocalChatProjection(currentUserID, chat: chat) else {
             throw NexusOutgoingCallError.unsupportedConversation
         }
@@ -2400,18 +2418,19 @@ public final class NexusAppCoordinator {
         let target = try await outgoingCallTargetResolver.resolve(
             chatID: chat.chatID.rawValue,
             currentUserID: currentUserID.rawValue,
-            accountID: AccountID(currentUserID.rawValue)
+            accountID: AccountID(currentUserID.rawValue), matchingPeer: peer
         )
         guard generation == verifiedPeerGeneration,
               authorizesLocalChatProjection(currentUserID, chat: chat) else {
             throw NexusOutgoingCallError.unsupportedConversation
         }
-        verifiedConversationPeers[ConversationKey(accountID: chat.accountID, chatID: chat.chatID)] = VerifiedConversationPeer(
-            context: MessagingContext(accountID: chat.accountID, chatID: chat.chatID,
-                                      currentUserID: currentUserID, chatKind: chat.kind, role: chat.role),
-            peerID: target.peerID.rawValue
-        )
-        return target.peerID.rawValue
+        let key = ConversationKey(accountID: chat.accountID, chatID: chat.chatID)
+        let context = MessagingContext(accountID: chat.accountID, chatID: chat.chatID,
+                                       currentUserID: currentUserID, chatKind: chat.kind, role: chat.role)
+        let verified = VerifiedConversationPeer(context: context, confirmed: target.peerID.rawValue, previous: verifiedConversationPeers[key])
+        verifiedConversationPeers[key] = verified
+        guard let peerID = verified.peerID else { throw NexusOutgoingCallError.unsupportedConversation }
+        return peerID
     }
 
     /// A history row already carries the server-authored peer identifier, so
@@ -2472,20 +2491,17 @@ public final class NexusAppCoordinator {
         withPeerID peerID: String,
         currentUserID: UserID
     ) async throws -> ChatSummary {
+        guard authorizesLocalAccount(currentUserID) else { throw NexusOutgoingCallError.unsupportedConversation }
         let accountID = AccountID(currentUserID.rawValue)
         let generation = verifiedPeerGeneration
         let chat = try await personalChatService.findOrCreate(
             peerID: peerID,
             accountID: accountID
         )
-        if generation == verifiedPeerGeneration,
-           authorizesLocalChatProjection(currentUserID, chat: chat), chat.kind == .personal {
-            verifiedConversationPeers[ConversationKey(accountID: accountID, chatID: chat.chatID)] = VerifiedConversationPeer(
-                context: MessagingContext(accountID: accountID, chatID: chat.chatID,
-                                          currentUserID: currentUserID, chatKind: chat.kind, role: chat.role),
-                peerID: peerID
-            )
-        }
+        guard generation == verifiedPeerGeneration else { throw NexusOutgoingCallError.unsupportedConversation }
+        _ = try await verifiedConversationPeer(in: chat, currentUserID: currentUserID, matching: peerID)
+        guard generation == verifiedPeerGeneration, authorizesLocalChatProjection(currentUserID, chat: chat)
+        else { throw NexusOutgoingCallError.unsupportedConversation }
         let store = chatListStore(for: currentUserID)
         if store.scope != .inbox {
             store.selectScope(.inbox)

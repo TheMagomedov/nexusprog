@@ -1,3 +1,4 @@
+mod forward_to_chat;
 mod publish;
 mod publish_post;
 use super::*;

@@ -1411,6 +1411,45 @@ def phase30_approval() -> dict:
                           phase29_approval(), PHASE29_SHA256, sources)
 
 
+PHASE31_PARENT = "cfbf32f33aa3d08082e7dafa76d757f256c59be7"
+PHASE31_PARENT_TREE = "a49c8a87620515dea4304365816c66064b6887ab"
+PHASE31_SHA256 = "bc78dd476cf3f8641c64db2080950a38e52b8b2dd8f57120b96c4bce9a7a574f"
+PHASE31_NEW_MIRROR = {"nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+                      for name in ("FeedForwardSession", "FeedServerForwarding", "FeedServerForwardSheet")}
+PHASE31_MIRROR = PHASE31_NEW_MIRROR | {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedCommentRowView", "FeedForwardPayload", "FeedModels", "FeedPostCardView",
+                 "FeedPostDetailView", "NexusFeedStore", "NexusFeedView")
+}
+
+
+def phase31_approval() -> dict:
+    sources = PHASE31_MIRROR | {
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedComments.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedForwardJournal.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedForwarding.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedInteractions.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedPostPublication.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusChatList/ChatListRepository.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/ServerPostJournalStorage.swift",
+        "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedForwardJournalTests.swift",
+        "nexus-chat-swift/Tests/NexusChatListTests/ChatListVerticalSliceTests.swift",
+        "nexus-core-ffi/src/engine.rs",
+        "nexus-core-ffi/src/tests.rs",
+        "nexus-core/src/server/feed/interaction.rs",
+        "nexus-core/src/server/feed/interaction/forward.rs",
+        "nexus-core/src/server/feed/interaction/tests.rs",
+        "nexus-core/src/server/feed/interaction/tests/forward_to_chat.rs",
+        "nexus-core/src/storage.rs",
+        "nexus-core/src/storage/feed_forward_journal.rs",
+        "nexus-core/tests/storage_feed_forward.rs",
+    }
+    return feed_successor(31, PHASE31_SHA256, (PHASE31_PARENT, PHASE31_PARENT_TREE),
+                          phase30_approval(), PHASE30_SHA256, sources)
+
+
 LOOPBACK_CI_PARENT = "96b4e3a0d16f60de621e5ebada1bc9fe6caa6f36"
 LOOPBACK_CI_PARENT_TREE = "a7dd0350f76a24fad2699361ec19c5345e720c80"
 SWIFT_CI_WORKFLOW = ".github/workflows/native-swift-ci.yml"
@@ -1435,6 +1474,16 @@ def swift_ci_with_post_loopback(previous: bytes) -> bytes:
     return previous.replace(anchor, anchor + addition)
 
 
+def swift_ci_with_forward_loopback(previous: bytes) -> bytes:
+    anchor = (b'        run: python3 nexus-migration/feed-post-publication-loopback/run.py '
+              b'--build-dir "nexus-chat-swift/.build/ci-scratch/debug"\n')
+    require(previous.count(anchor) == 1, "Missing unique verified Feed post publication loopback")
+    addition = (b'\n      - name: Verify recipient-scoped Feed forwarding and recovery over loopback\n'
+                b'        run: python3 nexus-migration/feed-forward-loopback/run.py '
+                b'--build-dir "nexus-chat-swift/.build/ci-scratch/debug"\n')
+    return previous.replace(anchor, anchor + addition)
+
+
 def project_loopback_ci(root, committed, index, p4_records):
     # Older checks receive the exact P4 workflow only after each actual view has passed.
     if SWIFT_CI_WORKFLOW not in p4_records:
@@ -1451,12 +1500,19 @@ def project_loopback_ci(root, committed, index, p4_records):
         prior = source_parent(root, PHASE30_PARENT, PHASE30_PARENT_TREE, "P30 publication loopback CI")
         require(blob_state(root, prior[SWIFT_CI_WORKFLOW]) == prior_state,
                 "P30 loopback CI must start at the reviewed three-probe workflow")
-    approved = {"mode": "100644", "sha256": hashlib.sha256(swift_ci_with_post_loopback(predecessor)).hexdigest()}
+    post_workflow = swift_ci_with_post_loopback(predecessor)
+    post_state = {"mode": "100644", "sha256": hashlib.sha256(post_workflow).hexdigest()}
+    if head not in (LOOPBACK_CI_PARENT, PHASE30_PARENT):
+        forward_parent = source_parent(root, PHASE31_PARENT, PHASE31_PARENT_TREE, "P31 forward loopback CI")
+        require(blob_state(root, forward_parent[SWIFT_CI_WORKFLOW]) == post_state,
+                "P31 loopback CI must start at the reviewed four-probe workflow")
+    approved = {"mode": "100644", "sha256": hashlib.sha256(swift_ci_with_forward_loopback(post_workflow)).hexdigest()}
     working = {}
     for view, snapshot in (("committed", committed), ("staged", index), ("working-tree", None)):
         actual = (working_state(root / SWIFT_CI_WORKFLOW) if snapshot is None
                   else blob_state(root, snapshot.get(SWIFT_CI_WORKFLOW)))
-        if ((head != LOOPBACK_CI_PARENT and actual == approved)
+        if ((head not in (LOOPBACK_CI_PARENT, PHASE30_PARENT) and actual == approved)
+                or (head in (PHASE30_PARENT, PHASE31_PARENT) and actual == post_state)
                 or (head in (LOOPBACK_CI_PARENT, PHASE30_PARENT) and actual == prior_state)):
             if snapshot is None:
                 working[SWIFT_CI_WORKFLOW] = origin
@@ -1491,6 +1547,7 @@ def project_feed_history(root, snapshots=()):
     publication = phase28_approval()
     editor = phase29_approval()
     post_publication = phase30_approval()
+    forward = phase31_approval()
 
     def predecessors(current, earlier):
         states = {}
@@ -1507,6 +1564,7 @@ def project_feed_history(root, snapshots=()):
 
     working = {}
     for approval, group, earlier in (
+        (forward, "P31 Feed forwarding", predecessors(forward, (feed, accessibility, commands, pages, publication, editor, post_publication))),
         (post_publication, "P30 personal Feed posts", predecessors(post_publication, (feed, accessibility, commands, pages, publication, editor))),
         (editor, "P29 Feed editor", predecessors(editor, (feed, accessibility, commands, pages, publication))),
         (publication, "P28 Feed publication", predecessors(publication, (feed, accessibility, commands, pages))),
@@ -1529,7 +1587,7 @@ def latest_native_reviewed_files():
     records = phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | phase23_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"] | phase25_approval()["reviewedFiles"]
     # Some earlier guards inspect physical working bytes; others receive the
     # proven predecessor projection. Both must recognize the exact P25 lineage.
-    for successor in (phase25_accessibility_approval(), phase26_approval(), phase27_approval(), phase28_approval(), phase29_approval(), phase30_approval()):
+    for successor in (phase25_accessibility_approval(), phase26_approval(), phase27_approval(), phase28_approval(), phase29_approval(), phase30_approval(), phase31_approval()):
         for name, record in successor["reviewedFiles"].items():
             previous = records[name]
             records[name] = {"origin": previous["origin"], "approved": [*previous["approved"], record["approved"][-1]]}
@@ -2161,7 +2219,8 @@ COMPOSER_INPUT_SOURCES = {
 }
 
 
-def verify_source_generation(root: Path, committed: dict, index: dict, parent: dict, sources: dict, label: str) -> None:
+def verify_source_generation(root: Path, committed: dict, index: dict, parent: dict, sources: dict, label: str,
+                             working_projection=None) -> None:
     generations = {"committed": set(), "staged": set(), "working-tree": set()}
     for name, digest in sources.items():
         origin = blob_state(root, parent.get(name))
@@ -2169,7 +2228,7 @@ def verify_source_generation(root: Path, committed: dict, index: dict, parent: d
         approved = [{"mode": "100644", "sha256": value} for value in hashes]
         for view, current in (("committed", blob_state(root, committed.get(name))),
                               ("staged", blob_state(root, index.get(name))),
-                              ("working-tree", working_state(root / name))):
+                              ("working-tree", historical_working_state(root, name, working_projection))):
             require(current == origin or current in approved, f"Unreviewed {label} {view} source: {name}")
             generations[view].add(current in approved)
     for view, values in generations.items():
@@ -2219,7 +2278,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         verified_app_paths.update(E2EE_DECEMBER_ARTIFACTS)
         if independent_app:
             verify_app_entry(root, committed, index)
-        verify_source_generation(root, committed, index, expected, CHAT_LIST_SOURCES, "authenticated chat list")
+        verify_source_generation(root, committed, index, expected, CHAT_LIST_SOURCES, "authenticated chat list", feed_working)
         verified_app_paths.update(CHAT_LIST_SOURCES)
         verify_source_generation(root, committed, index, expected, PREVIEW_SHELL_SOURCES, "preview shell")
         verified_app_paths.update(PREVIEW_SHELL_SOURCES)
@@ -2342,7 +2401,7 @@ def check_baseline(root: Path) -> dict:
     require(tree(root, CHECKPOINT)["telegram-ios"] == ("160000", NATIVE_PIN), "Checkpoint native gitlink differs")
     protected = native["patches"] | native["sourceManifest"]["files"]
     feed_working = {}
-    if protected.keys() & (phase25_approval()["sourceSHA256"].keys() | phase25_accessibility_approval()["sourceSHA256"].keys() | phase26_approval()["sourceSHA256"].keys() | phase27_approval()["sourceSHA256"].keys() | phase28_approval()["sourceSHA256"].keys() | phase29_approval()["sourceSHA256"].keys() | phase30_approval()["sourceSHA256"].keys()):
+    if protected.keys() & (phase25_approval()["sourceSHA256"].keys() | phase25_accessibility_approval()["sourceSHA256"].keys() | phase26_approval()["sourceSHA256"].keys() | phase27_approval()["sourceSHA256"].keys() | phase28_approval()["sourceSHA256"].keys() | phase29_approval()["sourceSHA256"].keys() | phase30_approval()["sourceSHA256"].keys() | phase31_approval()["sourceSHA256"].keys()):
         feed_working = project_feed_history(root)
     rest_working = {}
     if protected.keys() & REST_TEXT_SOURCES.keys():
@@ -2704,8 +2763,8 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P30 " + phase30_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase30_approval()["parentCommit"],
+                      "activePhase": "P31 " + phase31_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase31_approval()["parentCommit"],
                       "cryptoLibraryRebuild": {"advisory": "RUSTSEC-2026-0620",
                                                "dependency": "curve25519-dalek 5.0.0 -> 5.1.0",
                                                "reviewedPaths": len(E2EE_DECEMBER_ARTIFACTS)},

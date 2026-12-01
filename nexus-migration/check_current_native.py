@@ -58,6 +58,17 @@ def verify_post_publication_manifest(before: bytes, after: bytes):
     verify_manifest_hashes(before, after, {name: sources[name] for name in boundary.PHASE30_MIRROR}, "P30")
 
 
+def verify_forward_manifest(before: bytes, after: bytes):
+    sources = boundary.phase31_approval()["sourceSHA256"]
+    expected = json.loads(before)
+    for source in boundary.PHASE31_NEW_MIRROR:
+        name = source.removeprefix("nexus-chat-swift/Sources/")
+        boundary.require(name not in expected["files"], "P31 requires a new mirror file: " + name)
+        expected["files"][name] = sources[source]
+    existing = {name: sources[name] for name in boundary.PHASE31_MIRROR - boundary.PHASE31_NEW_MIRROR}
+    verify_manifest_hashes(json.dumps(expected).encode(), after, existing, "P31")
+
+
 def verify(root: Path, *, working_tree: bool = False) -> dict:
     return history.verify(root, working_tree=working_tree, later_phases=(
         (boundary.phase21_approval, partial(history.compare, phase=21)),
@@ -70,7 +81,8 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
         (boundary.phase28_approval, partial(compare_feed_manifest, phase=28, verify=verify_publication_manifest)),
         (boundary.phase29_approval, partial(compare_feed_manifest, phase=29, verify=verify_editor_manifest)),
         (boundary.phase30_approval, partial(compare_feed_manifest, phase=30, verify=verify_post_publication_manifest)),
-    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1, 26, 27, 28, 29, 30))
+        (boundary.phase31_approval, partial(compare_feed_manifest, phase=31, verify=verify_forward_manifest)),
+    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1, 26, 27, 28, 29, 30, 31))
 
 
 if __name__ == "__main__":

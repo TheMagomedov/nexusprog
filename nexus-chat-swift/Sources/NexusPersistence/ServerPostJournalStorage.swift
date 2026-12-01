@@ -3,7 +3,19 @@ import NexusCore
 import NexusDomain
 import NexusRustC
 
-enum ServerPostJournalStorage {
+enum ServerFeedJournalStorage {
+    enum Kind: String {
+        case post = "feed_post_journal"
+        case forward = "feed_forward_journal"
+
+        var filename: String {
+            switch self {
+            case .post: "posts.sqlite"
+            case .forward: "forwards.sqlite"
+            }
+        }
+    }
+
     private static let directoryName = "ServerFeedPostJournals-v1"
 
     // A coordinator at the stable parent serializes app/extension access with
@@ -52,7 +64,7 @@ enum ServerPostJournalStorage {
         }
     }
 
-    static func perform(in parent: URL, accountID: AccountID, command: Data) throws -> Data {
+    static func perform(_ kind: Kind, in parent: URL, accountID: AccountID, command: Data) throws -> Data {
         guard command.count <= 8 * 1024 * 1024,
               let action = try JSONSerialization.jsonObject(with: command) as? [String: Any]
         else { throw DatabaseError.decode }
@@ -62,7 +74,7 @@ enum ServerPostJournalStorage {
             _ = try directory(folder, create: true)
             let input = try JSONSerialization.data(withJSONObject: [
                 "version": 1, "command": [
-                    "op": "feed_post_journal", "path": folder.appendingPathComponent("posts.sqlite").path,
+                    "op": kind.rawValue, "path": folder.appendingPathComponent(kind.filename).path,
                     "account": accountID.rawValue, "action": action
                 ] as [String: Any]
             ] as [String: Any])
@@ -81,7 +93,7 @@ enum ServerPostJournalStorage {
                 return try JSONSerialization.data(withJSONObject: value)
             }
             let code = (reply["error"] as? [String: Any])?["code"] as? String
-            if code == "stale_post_draft" { throw NexusError.conflict(code: "stale_post_draft") }
+            if code == "stale_post_draft" || code == "stale_feed_forward" { throw NexusError.conflict(code: code) }
             if code == "permission_denied" { throw NexusError.cancelled }
             throw NexusError.storage
         }

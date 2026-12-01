@@ -475,6 +475,42 @@ fn invoke_bytes(request: &[u8]) -> Value {
 fn invoke(command: Value) -> Value {
     invoke_bytes(&serde_json::to_vec(&json!({"version": 1, "command": command})).unwrap())
 }
+#[test]
+fn forward_journal_cancellation_keeps_the_claimed_operation_through_the_exported_abi() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let account = "10000000-0000-4000-8000-000000000001";
+    let post = "20000000-0000-4000-8000-000000000001";
+    let batch = "30000000-0000-4000-8000-000000000001";
+    let attempt = "40000000-0000-4000-8000-000000000001";
+    let targets: Vec<_> = (1..=2).map(|n| json!({"operation":format!("feed:50000000-0000-4000-8000-{n:012x}"),
+        "account":account,"post":post,"change":{"kind":"forward","chat":format!("60000000-0000-4000-8000-{n:012x}"),
+        "client":format!("70000000-0000-4000-8000-{n:012x}"),"source":{"kind":"feed_post","expected_revision":"1"}}})).collect();
+    let run = |action| {
+        crate::abi_test_support::call(
+            json!({"op":"feed_forward_journal","path":fixture.database(),"account":account,"action":action}),
+        )
+    };
+    let staged = run(json!({"op":"stage","batch":batch,"intents":targets}));
+    assert_eq!(staged["ok"], true);
+    let rows = &staged["result"]["rows"];
+    let claim = |row: &Value| json!({"op":"advance","batch":batch,"operation":row["operation"],"expected_state":row["state"],"activity":{"kind":"claim","attempt":attempt}});
+    let held = run(claim(&rows[0]));
+    assert_eq!(held["result"]["effect"]["kind"], "post_forward");
+    let cancelled = run(json!({"op":"cancel_ready","batch":batch}));
+    let after = &cancelled["result"]["batch"]["rows"];
+    assert_eq!(after[0]["outcome"], Value::Null);
+    assert_eq!(after[1]["outcome"], json!({"kind":"cancelled"}));
+    assert_eq!(run(claim(&after[1]))["error"]["code"], "stale_feed_forward");
+    assert_eq!(run(claim(&after[0]))["result"]["effect"]["kind"], "lookup");
+    let pending = run(json!({"op":"pending","limit":100}));
+    assert_eq!(pending["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        run(json!({"op":"acknowledge","batch":batch}))["error"]["code"],
+        "stale_feed_forward"
+    );
+}
+
 fn invoke_draft(session: u64, scope: Value, command: Value) -> Value {
     invoke(
         json!({"op":"messaging_draft_execute","session":session,"scope":scope,"command_json":command.to_string()}),

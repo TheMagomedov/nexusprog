@@ -223,7 +223,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
 
     deinit {
         guard removesOrdinaryAttachmentRootOnDeinit else { return }
-        try? ServerPostJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: nil)
+        try? ServerFeedJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: nil)
         Self.discardOwnedInMemoryAttachmentRoot(ordinaryAttachmentRoot)
     }
 
@@ -373,7 +373,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
 
     private func purgeAccountProjections(_ accountID: AccountID) throws {
         if UUID(uuidString: accountID.rawValue) != nil {
-            try ServerPostJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: accountID)
+            try ServerFeedJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: accountID)
         }
         let attachmentDirectory = (try?
             ordinaryAttachmentAccountDirectoryCandidate(accountID: accountID)
@@ -452,7 +452,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     /// `purgeAccount` and preserves other signed-in accounts.
     public func purgeAllAccounts() throws {
         Self.accountWriteTombstones.tombstoneAll(scope: tombstoneScope)
-        try ServerPostJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: nil)
+        try ServerFeedJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: nil)
         let attachmentDirectories = Set(
             ((try? ordinaryAttachmentAccountDirectoryCandidates()) ?? [])
                 + Self.ownedAttachmentAccountDirectories(
@@ -491,10 +491,20 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     /// Rust owns both the editor and its network-operation receipt. Hold the
     /// existing account write permit until that SQLite transaction has committed.
     public func performServerPostJournal(accountID: AccountID, command: Data) throws -> Data {
+        try performFeedJournal(.post, accountID: accountID, command: command)
+    }
+
+    /// The forward journal uses the same account permit and protected directory as post drafts.
+    public func performServerForwardJournal(accountID: AccountID, command: Data) throws -> Data {
+        try performFeedJournal(.forward, accountID: accountID, command: command)
+    }
+
+    private func performFeedJournal(_ kind: ServerFeedJournalStorage.Kind, accountID: AccountID,
+                                    command: Data) throws -> Data {
         guard UUID(uuidString: accountID.rawValue)?.uuidString.lowercased() == accountID.rawValue
         else { throw DatabaseError.decode }
         let result: Data? = try withFeedAccountPermit(accountID, denied: nil) {
-            try ServerPostJournalStorage.perform(in: ordinaryAttachmentRoot, accountID: accountID, command: command)
+            try ServerFeedJournalStorage.perform(kind, in: ordinaryAttachmentRoot, accountID: accountID, command: command)
         }
         guard let result else { throw NexusError.cancelled }
         return result

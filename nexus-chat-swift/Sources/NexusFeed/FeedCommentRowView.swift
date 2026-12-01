@@ -70,6 +70,7 @@ struct FeedCommentRowView: View {
                             .accessibilityIdentifier("feed-comment-reply-\(comment.id)")
                     }
                     if canReact { reactionChoices }
+                    if canForward { forwardButton }
                 }
             }
             .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
@@ -83,11 +84,14 @@ struct FeedCommentRowView: View {
         .padding(.top, position.beginsGroup ? 7 : 1)
         .accessibilityElement(children: .contain).accessibilityIdentifier("feed-comment-\(comment.id)")
         .accessibilityAction(named: Text(copy.text("Ответить", "Reply"))) { if canReply { reply() } }
-        .accessibilityAction(named: Text(copy.text("Переслать", "Forward"))) { if canAct { forward() } }
+        .accessibilityAction(named: Text(copy.text("Переслать", "Forward"))) { if canForward { forward() } }
         .accessibilityAction(named: Text(copy.text("Копировать текст", "Copy text"))) { if canAct { copyText() } }
     }
 
     private var canAct: Bool { store.storageMode == .local && !comment.isDeleted && !isLocked && !store.isRevoked }
+    private var canForward: Bool {
+        canAct || (store.permitsServerForward && !isLocked && !comment.isDeleted && comment.serverRevision != nil)
+    }
     private var canReply: Bool { !comment.isDeleted && !isLocked && store.canPublishComment(post) }
     private var canReact: Bool { !isLocked && store.canReact(to: comment) }
 
@@ -201,12 +205,16 @@ struct FeedCommentRowView: View {
         }.animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: comment.reactions)
     }
 
+    private var forwardButton: some View {
+        Button(copy.text("Переслать", "Forward"), systemImage: "arrowshape.turn.up.right", action: forward)
+            .accessibilityIdentifier("feed-comment-share-\(comment.id)")
+    }
+
     @ViewBuilder private var actions: some View {
         Button(copy.text("Ответить", "Reply"), systemImage: "arrowshape.turn.up.left", action: reply)
             .accessibilityIdentifier("feed-comment-reply-\(comment.id)")
         Menu(copy.text("Реакция", "Reaction")) { reactionChoices }.disabled(reacting)
-        Button(copy.text("Переслать", "Forward"), systemImage: "arrowshape.turn.up.right", action: forward)
-            .accessibilityIdentifier("feed-comment-share-\(comment.id)")
+        forwardButton
         if !comment.body.isEmpty { Button(copy.text("Копировать текст", "Copy text"), systemImage: "doc.on.doc") { copyText() } }
         if store.canAcceptAnswer(post) {
             Button(post.acceptedAnswerID == comment.id ? copy.text("Снять отметку", "Unmark answer") : copy.text("Принять ответ", "Accept answer"), systemImage: "checkmark.seal") {

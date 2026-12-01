@@ -290,7 +290,7 @@ struct FeedPostCardView: View {
             } else if post.isSaved {
                 Image(systemName: "bookmark.fill").foregroundStyle(.secondary).accessibilityLabel(copy("Сохранено", "Saved"))
             }
-            if store.storageMode == .local {
+            if store.storageMode == .local || (store.permitsServerForward && post.serverPostRevision != nil) {
                 action(symbol: "arrowshape.turn.up.right", title: FeedInterfaceCopy.text("Поделиться в чате", locale: locale), identifier: "feed-share-\(post.id)") {
                     forwardPost()
                 }
@@ -347,7 +347,7 @@ struct FeedPostCardView: View {
     private func forwardPost() {
         guard let post = store.visiblePost(id: post.id) else { return }
         if let onForward { onForward(.post(post, context: store.context, locale: locale)) }
-        else { share(post.shareExcerpt) }
+        else if store.storageMode == .local { share(post.shareExcerpt) }
     }
 
     private func changeReaction(_ reaction: FeedReactionKind?, fromMedia: Bool = false) {

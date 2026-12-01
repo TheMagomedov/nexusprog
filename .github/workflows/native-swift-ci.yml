@@ -86,6 +86,9 @@ jobs:
       - name: Verify personal Feed post publication and recovery over loopback
         run: python3 nexus-migration/feed-post-publication-loopback/run.py --build-dir "nexus-chat-swift/.build/ci-scratch/debug"
 
+      - name: Verify recipient-scoped Feed forwarding and recovery over loopback
+        run: python3 nexus-migration/feed-forward-loopback/run.py --build-dir "nexus-chat-swift/.build/ci-scratch/debug"
+
   rust-security:
     name: Rust tests and security
     runs-on: ubuntu-24.04

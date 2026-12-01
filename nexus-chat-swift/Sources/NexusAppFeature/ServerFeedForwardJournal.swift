@@ -31,6 +31,7 @@ struct ServerFeedForwardRow: Decodable, Sendable {
     let operation, chat, client: String
     let intent: Intent?
     let state: String?
+    let phase: String?
     let outcome: Outcome?
 }
 

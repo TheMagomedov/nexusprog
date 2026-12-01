@@ -352,6 +352,16 @@ pub struct Decision {
 }
 
 impl Decision {
+    pub(crate) fn pending_forward_phase(&self) -> Option<&'static str> {
+        match self.effect {
+            Effect::Ready => Some("ready"),
+            Effect::Lookup => Some("lookup"),
+            Effect::AcceptedUnlocated => Some("accepted_unlocated"),
+            Effect::RefetchForward { .. } => Some("refetch_forward"),
+            _ => None,
+        }
+    }
+
     pub(crate) fn ready_for_dispatch(&self) -> bool {
         matches!(self.effect, Effect::Ready)
     }

@@ -1358,7 +1358,9 @@ def check_native_transition(root, committed, index, dirty, new, approval, phase,
         git(root, "merge-base", "--is-ancestor", parent, "HEAD")
         # This first post-shell checkpoint includes the verified independent app.
         # Compare its shell in the same historical view as committed and staged.
-        for name, digest in APP_ENTRY_SOURCES.items():
+        for name, versions in APP_ENTRY_SOURCES.items():
+            # This checkpoint predates subsequent distribution build numbers.
+            digest = versions if isinstance(versions, str) else versions[0]
             require(blob_state(root, expected.get(name)) == {"mode": "100644", "sha256": digest},
                     "P23 checkpoint app entry differs: " + name)
         project_paths(expected, tree(root, APP_ENTRY_PARENT), APP_ENTRY_SOURCES)
@@ -1732,6 +1734,48 @@ def attachment_checkpoint(root: Path, rest_parent: dict) -> tuple[dict, dict]:
     return parent, previous
 
 
+ATTACHMENT_DISPATCH_PARENT = "dd858051e46b1a2e6dea4e2a65a92fa749f7b0ee"
+ATTACHMENT_DISPATCH_TREE = "e05b4f51e1bf3a9967e16c7968189723b41195f5"
+ATTACHMENT_DISPATCH_SOURCES = {
+    "nexus-chat-swift/Sources/NexusMessaging/LiveMessagingRemoteAPI.swift": "286cd0b7bc69b74fb03a8bf171ab4dfc76de73bcacf7869cffeff37e5253dce0",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingRepository.swift": "546f0ad577e767309569781cb824a23b8c329d2eba6ccb2697aa61b8b75acf84",
+    "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift": "a37e341fdeace536635c832381ab5d3fa2da84629eb03c1e6b6bf0db4b604143",
+    "nexus-chat-swift/Sources/NexusPersistence/RESTAttachmentDispatch.swift": "c6a8a94c6b04e0198ebc86d977e9914ef663d6ce0c4d5c727fd91028d545cf10",
+    "nexus-chat-swift/Tests/NexusMessagingTests/BackendHandoff0061MessageReconciliationTests.swift": "983955b25df2e23ea6450d56edf91f8341e70e443bb3b9eb017316c54bb82679",
+    "nexus-chat-swift/Tests/NexusMessagingTests/OrdinaryAttachmentOutboxTests.swift": "df384e386cd9a5e904796db2696ae24f2bc48dbafa31f5987a5675613d6d3983",
+    "nexus-chat-swift/Tests/NexusPersistenceTests/RESTAttachmentDispatchTests.swift": "2bf1ea491667b3698b532bedbfac5fd1af5d7a7be2720404b14ea48c6486fdb0",
+}
+
+
+def messaging_source_history(root, rest_parent, view, snapshot=None):
+    """Validate newest-to-oldest for both actual source files and committed Git views."""
+    receipt_parent, earlier_receipts = attachment_checkpoint(root, rest_parent)
+    working = {}
+    if ATTACHMENT_DISPATCH_SOURCES:
+        dispatch_parent = source_parent(root, ATTACHMENT_DISPATCH_PARENT, ATTACHMENT_DISPATCH_TREE,
+                                        "attachment dispatch")
+        previous = {}
+        for name in ATTACHMENT_DISPATCH_SOURCES:
+            if name in REST_TEXT_SOURCES or name in ATTACHMENT_SOURCES:
+                previous[name] = [blob_state(root, rest_parent.get(name)), blob_state(root, receipt_parent.get(name))]
+        dispatch = source_projection(root, dispatch_parent, ATTACHMENT_DISPATCH_SOURCES, "attachment dispatch",
+                                     view, snapshot, previous)
+        if snapshot is None:
+            working.update(dispatch)
+        else:
+            project_paths(snapshot, dispatch_parent, dispatch)
+    receipts = source_projection(root, receipt_parent, ATTACHMENT_SOURCES, "attachment receipts",
+                                 view, snapshot, earlier_receipts, working)
+    if snapshot is None:
+        working.update(receipts)
+    else:
+        project_paths(snapshot, receipt_parent, receipts)
+    rest = rest_text_projection(root, rest_parent, view, snapshot, working)
+    if snapshot is not None:
+        project_paths(snapshot, rest_parent, rest)
+    return rest
+
+
 def historical_working_state(root: Path, name: str, projection: dict | None):
     if projection is not None and name in projection:
         return projection[name]
@@ -1748,6 +1792,11 @@ def project_paths(snapshot: dict, parent: dict, names) -> None:
 
 AUTH_PRESENTATION_TEST_SOURCES = {
     "nexus-chat-swift/Tests/NexusAuthTests/AuthRepositoryInjectionTests.swift": "9617eb4723db5dbac6e3deb0b7877ae371c2f90a7c17bd6ca164712013261170",
+}
+
+
+PREVIEW_SHELL_SOURCES = {
+    "nexus-chat-swift/Sources/NexusAppFeature/NexusAppRootView.swift": "3a0d9a79126f4d41f2a2649b711cbbea6ce75a6bdb9cd0acb703dfa9d1bab888",
 }
 
 
@@ -1805,6 +1854,8 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
             verify_app_entry(root, committed, index)
         verify_source_generation(root, committed, index, expected, CHAT_LIST_SOURCES, "authenticated chat list")
         verified_app_paths.update(CHAT_LIST_SOURCES)
+        verify_source_generation(root, committed, index, expected, PREVIEW_SHELL_SOURCES, "preview shell")
+        verified_app_paths.update(PREVIEW_SHELL_SOURCES)
         # This test was added in P15. Check its actual committed, indexed and
         # on-disk states before presenting that original generation to P15.
         auth_parent = tree(root, PHASE16_PARENT)
@@ -1813,22 +1864,15 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         auth_test_origins = {name: blob_state(root, auth_parent[name]) for name in AUTH_PRESENTATION_TEST_SOURCES}
         verified_app_paths.update(AUTH_PRESENTATION_TEST_SOURCES)
         parent = rest_text_parent(root)
-        attachment_parent, previous = attachment_checkpoint(root, parent)
-        attachment_working = source_projection(root, attachment_parent, ATTACHMENT_SOURCES, "attachment receipts",
-                                               "working-tree", None, previous)
-        rest_working = rest_text_projection(root, parent, "working-tree", working_projection=attachment_working)
+        rest_working = messaging_source_history(root, parent, "working-tree")
         rest_generations["working-tree"] = bool(rest_working)
         for label, snapshot in (("committed", committed), ("staged", index)):
-            attachment = source_projection(root, attachment_parent, ATTACHMENT_SOURCES, "attachment receipts",
-                                           label, snapshot, previous)
-            project_paths(snapshot, attachment_parent, attachment)
-            projection = rest_text_projection(root, parent, label, snapshot)
-            rest_generations[label] = bool(projection)
-            project_paths(snapshot, parent, projection)
+            rest_generations[label] = bool(messaging_source_history(root, parent, label, snapshot))
         # Actual files in each of the three views were checked above; their
         # historical group constraints are checked below on the projected views.
         verified_app_paths.update(REST_TEXT_SOURCES)
         verified_app_paths.update(ATTACHMENT_SOURCES)
+        verified_app_paths.update(ATTACHMENT_DISPATCH_SOURCES)
     compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
     check_reviewed_files(root, expected, committed, index, records, rest_working)
@@ -1933,10 +1977,7 @@ def check_baseline(root: Path) -> dict:
     rest_working = {}
     if protected.keys() & REST_TEXT_SOURCES.keys():
         parent = rest_text_parent(root)
-        attachment_parent, previous = attachment_checkpoint(root, parent)
-        attachment_working = source_projection(root, attachment_parent, ATTACHMENT_SOURCES, "attachment receipts",
-                                               "working-tree", None, previous)
-        rest_working = rest_text_projection(root, parent, "working-tree", working_projection=attachment_working)
+        rest_working = messaging_source_history(root, parent, "working-tree")
     for path, expected_hash in protected.items():
         require(not Path(path).is_absolute() and ".." not in Path(path).parts, "Unsafe baseline path")
         checkpoint_hash = hashlib.sha256(git(root, "show", CHECKPOINT + ":" + path)).hexdigest()

@@ -283,6 +283,7 @@ crate-type = ["rlib", "staticlib"]
         pin("ATTACHMENT_PARENT", parent)
         pin("ATTACHMENT_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
         pin("ATTACHMENT_SOURCES", {})
+        pin("ATTACHMENT_DISPATCH_SOURCES", {})
         pin("E2EE_DECEMBER_ARTIFACTS", {})
         pin("CHECKPOINT", self.checkpoint)
         pin("APP_ENTRY_PARENT", self.checkpoint)
@@ -375,6 +376,47 @@ crate-type = ["rlib", "staticlib"]
             self.git("restore", "--source", origin, "--", "app")
             write(previous)
             self.check()
+
+    def test_attachment_dispatch_requires_the_complete_generation_in_each_git_view(self):
+        write, _, _, _, rest = self.rest_text_fixture()
+        write(rest)
+        self.git("add", "app")
+        self.git("commit", "-qm", "complete REST source")
+        receipt_parent = self.git("rev-parse", "HEAD").strip()
+        receipt_tree = self.git("rev-parse", "HEAD^{tree}").strip()
+        receipts = {"app/Storage.swift": b"persisted receipt", "app/Receipt.swift": b"receipt check"}
+        dispatch = {"app/Storage.swift": b"durable attachment", "app/HTTP.swift": b"fenced upload",
+                    "app/Attachment.swift": b"attachment session"}
+        def hashes(files):
+            return {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+        with patch.multiple(boundary, ATTACHMENT_PARENT=receipt_parent, ATTACHMENT_PARENT_TREE=receipt_tree,
+                            ATTACHMENT_SOURCES=hashes(receipts)):
+            write(receipts)
+            self.git("add", "app")
+            self.git("commit", "-qm", "complete attachment receipts")
+            with patch.multiple(boundary, ATTACHMENT_DISPATCH_PARENT=self.git("rev-parse", "HEAD").strip(),
+                                ATTACHMENT_DISPATCH_TREE=self.git("rev-parse", "HEAD^{tree}").strip(),
+                                ATTACHMENT_DISPATCH_SOURCES=hashes(dispatch)):
+                self.check()
+                write(dispatch)
+                self.check()
+                name = "app/Storage.swift"
+                write({name: receipts[name]})
+                with self.assertRaisesRegex(ValueError, "Mixed attachment dispatch generation in working-tree"):
+                    self.check()
+                self.git("add", "app")
+                write(dispatch)
+                with self.assertRaisesRegex(ValueError, "Mixed attachment dispatch generation in staged"):
+                    self.check()
+                self.git("commit", "-qm", "partially staged dispatch")
+                self.git("add", name)
+                with self.assertRaisesRegex(ValueError, "Mixed attachment dispatch generation in committed"):
+                    self.check()
+                self.git("commit", "-qm", "complete dispatch")
+                self.check()
+                write({"app/Receipt.swift": b"altered receipt"})
+                with self.assertRaisesRegex(ValueError, "Unreviewed attachment receipts working-tree"):
+                    self.check()
 
     def test_exact_rest_text_modes_and_adjacent_files_remain_protected(self):
         write, _, _, _, after = self.rest_text_fixture()

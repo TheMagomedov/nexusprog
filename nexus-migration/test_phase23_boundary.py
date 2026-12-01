@@ -82,12 +82,15 @@ class Phase23BoundaryTests(unittest.TestCase):
             views = ("committed", "staged", "working-tree")
             digest = boundary.sha256(repo / shell)
             with patch.object(boundary, "APP_ENTRY_PARENT", old), patch.object(boundary, "PHASE23_PARENT", parent), \
-                    patch.object(boundary, "APP_ENTRY_SOURCES", {shell: digest}):
+                    patch.object(boundary, "APP_ENTRY_SOURCES", {shell: (digest, "0" * 64)}):
                 boundary.verify_app_entry(repo, before, after)
                 def check(committed, staged, generations):
                     boundary.check_native_transition(repo, committed, staged, [], [], approval, "P23", {},
                                                      rest_generations=dict(zip(views, generations)))
                 check(before, after, (False, True, True))
+                with patch.object(boundary, "APP_ENTRY_SOURCES", {shell: ("0" * 64, digest)}), \
+                        self.assertRaisesRegex(ValueError, "P23 checkpoint app entry differs"):
+                    check(before, after, (False, True, True))
                 for i, label in enumerate(views):
                     mismatched = [False, True, True]
                     mismatched[i] = not mismatched[i]

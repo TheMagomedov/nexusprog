@@ -758,7 +758,7 @@ private struct NexusAuthenticatedShell: View {
             appLockGate.phase == .unlocked
         )
         .task(id: chatListStore.chats.first?.chatID) {
-            await presentDevelopmentPreviewDestinationIfRequested()
+            presentDevelopmentPreviewDestinationIfRequested()
         }
         .task(id: pendingRoute?.id) {
             guard appLockGate.phase == .unlocked else { return }
@@ -796,7 +796,7 @@ private struct NexusAuthenticatedShell: View {
                 // Visual-test destinations must win over a persisted user tab.
                 // The regular chat-list task below may run again once its
                 // deterministic fixture is available.
-                await presentDevelopmentPreviewDestinationIfRequested()
+                presentDevelopmentPreviewDestinationIfRequested()
                 return
             }
             #endif
@@ -1056,9 +1056,12 @@ private struct NexusAuthenticatedShell: View {
     /// Deterministic visual-test entry point. It is compiled to a no-op in
     /// Release and never bypasses production auth or networking.
     @MainActor
-    private func presentDevelopmentPreviewDestinationIfRequested() async {
+    private func presentDevelopmentPreviewDestinationIfRequested() {
         #if DEBUG
-        guard isDevelopmentPreview, !didApplyDevelopmentPreviewDestination else { return }
+        // Preview startup clears a previous route before it unlocks the shell.
+        // Consume a requested destination only after that reset has finished.
+        guard isDevelopmentPreview, appLockGate.phase == .unlocked,
+              !didApplyDevelopmentPreviewDestination else { return }
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--nexus-ui-preview-community-profile") {
             didApplyDevelopmentPreviewDestination = true
@@ -1109,7 +1112,6 @@ private struct NexusAuthenticatedShell: View {
             : chatListStore.chats.first
         guard let chat else { return }
         didApplyDevelopmentPreviewDestination = true
-        await Task.yield()
         selectedChatRoute = SelectedChatRoute(chat: chat)
         #endif
     }

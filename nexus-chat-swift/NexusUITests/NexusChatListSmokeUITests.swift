@@ -762,6 +762,7 @@ final class NexusChatListSmokeUITests: XCTestCase {
         field.tap()
         let text = "Потерянный ответ не создаёт дубль"
         field.typeText(text)
+        XCTAssertEqual(field.value as? String, text, "The composer must contain the complete message before Send")
         app.buttons["composer-send-button"].tap()
         XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 8))
         let accepted = app.descendants(matching: .any)

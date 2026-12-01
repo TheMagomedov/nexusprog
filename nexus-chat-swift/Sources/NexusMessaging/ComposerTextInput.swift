@@ -23,7 +23,9 @@ import UIKit
 /// A system text editor keeps its real selection when the custom emoji panel
 /// replaces the keyboard. No selection is inferred from the length of a draft.
 struct ComposerTextInput: UIViewRepresentable {
-    @Binding var text: String
+    let text: String
+    let currentText: () -> String
+    let didEdit: (String) -> Void
     @Binding var selection: NSRange?
     /// Changes only for an explicit emoji-panel edit. Native selection reports
     /// are observations, not commands to replay during a later layout pass.
@@ -60,10 +62,7 @@ struct ComposerTextInput: UIViewRepresentable {
         view.placeholder.text = placeholder
         view.accessibilityLabel = placeholder
         view.isEditable = isEnabled
-        if view.text != text, view.markedTextRange == nil {
-            view.text = text
-            view.selectedRange = ComposerTextEditing.validRange(selection, in: text)
-        }
+        context.coordinator.reconcileText(view)
         view.placeholder.isHidden = !view.text.isEmpty
         if context.coordinator.appliedSelectionRevision != selectionRevision,
            view.markedTextRange == nil {
@@ -99,6 +98,7 @@ struct ComposerTextInput: UIViewRepresentable {
         var parent: ComposerTextInput
         var isApplyingSwiftUIUpdate = false
         var appliedSelectionRevision: UInt64
+        private var isPublishingEdit = false
         private var focusTask: Task<Void, Never>?
         init(_ parent: ComposerTextInput) {
             self.parent = parent
@@ -115,10 +115,24 @@ struct ComposerTextInput: UIViewRepresentable {
             }
         }
 
+        func reconcileText(_ view: UITextView) {
+            // SwiftUI can deliver an older render or update the view while UIKit publishes
+            // a keystroke. Replaying it here can erase that keystroke before the next.
+            guard !isPublishingEdit else { return }
+            let rendered = parent.text
+            guard view.text != rendered, view.markedTextRange == nil,
+                  rendered == parent.currentText() else { return }
+            view.text = rendered
+            view.selectedRange = ComposerTextEditing.validRange(parent.selection, in: rendered)
+        }
+
         func textViewDidChange(_ textView: UITextView) {
             guard !isApplyingSwiftUIUpdate else { return }
-            parent.selection = textView.selectedRange
-            parent.text = textView.text
+            isPublishingEdit = true
+            defer { isPublishingEdit = false }
+            let selection = textView.selectedRange
+            parent.didEdit(textView.text)
+            if parent.selection != selection { parent.selection = selection }
             (textView as? ComposerInputTextView)?.placeholder.isHidden = !textView.text.isEmpty
             textView.invalidateIntrinsicContentSize()
         }

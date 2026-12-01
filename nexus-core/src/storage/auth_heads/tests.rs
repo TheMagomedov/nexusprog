@@ -2,6 +2,8 @@ use super::*;
 use crate::server::adoption::lifecycle::{Lifecycle, Outcome};
 use crate::server::adoption::tests::{ACCOUNT, candidate};
 
+mod account_selection_ui;
+
 #[test]
 fn object_descriptor_golden_vector() {
     let (flow, ticket, _) = candidate();
@@ -34,6 +36,15 @@ struct Fixture {
 }
 impl Fixture {
     fn new(name: &str) -> (Self, Lifecycle, Outcome) {
+        let (flow, ticket, initial) = candidate();
+        Self::with_candidate(name, flow, ticket, initial)
+    }
+    fn with_candidate(
+        name: &str,
+        flow: crate::server::durable_flow::DurableAuthFlow,
+        ticket: crate::server::auth::RequestTicket,
+        initial: Observation,
+    ) -> (Self, Lifecycle, Outcome) {
         let directory = Path::new("target")
             .join("auth-heads-fixtures")
             .join(format!(
@@ -51,7 +62,6 @@ impl Fixture {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let (flow, ticket, initial) = candidate();
         let scope = Scope::for_candidate(&flow, ticket, [5; 16]).unwrap();
         let mut executor = Executor::create_new(&directory.join("auth.sqlite"), [3; 32]).unwrap();
         executor.register_scope(&scope).unwrap();

@@ -218,6 +218,8 @@ enum Phase {
 struct Saved {
     version: u8,
     fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_not_before_ms: Option<u64>,
     state: Phase,
 }
 
@@ -228,8 +230,10 @@ pub enum Activity {
     Inspect,
     Claim {
         attempt: String,
+        now_ms: Option<u64>,
     },
     Reply {
+        retry_not_before_ms: Option<u64>,
         attempt: String,
         status: u16,
         body: String,
@@ -270,6 +274,7 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
             let item: Saved = serde_json::from_str(raw).ok()?;
             if item.version != 1
                 || item.fingerprint != fingerprint
+                || (item.retry_not_before_ms.is_some() && item.state != Phase::Ready)
                 || matches!(&item.state,Phase::Unknown{attempt} if !canonical_uuid(attempt))
                 || matches!(&item.state, Phase::Refetch { minimum_revision: Some(v) } if super::decimal(&json!(v),false).is_err())
             {
@@ -280,6 +285,7 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
         None if matches!(activity, Activity::Stage) => Saved {
             version: 1,
             fingerprint,
+            retry_not_before_ms: None,
             state: Phase::Ready,
         },
         _ => return None,
@@ -287,11 +293,16 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
     let mut request = None;
     match activity {
         Activity::Stage | Activity::Inspect => {}
-        Activity::Claim { attempt } => {
+        Activity::Claim { attempt, now_ms } => {
             if !canonical_uuid(&attempt) {
                 return None;
             }
-            if saved.state == Phase::Ready {
+            if saved.state == Phase::Ready
+                && saved
+                    .retry_not_before_ms
+                    .is_none_or(|t| now_ms.is_some_and(|now| now >= t))
+            {
+                saved.retry_not_before_ms = None;
                 saved.state = Phase::Unknown { attempt };
                 request = Some(intent.body());
             }
@@ -300,6 +311,7 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
             attempt,
             status,
             body,
+            retry_not_before_ms,
         } => {
             if !matches!(&saved.state,Phase::Unknown{attempt:owner} if owner == &attempt) {
                 return None;
@@ -307,6 +319,7 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
             // The documented rate limit rejects new work before its transaction.
             // Auth failures require a new trusted session, so retain the unknown record.
             if status == 429 {
+                saved.retry_not_before_ms = retry_not_before_ms;
                 saved.state = Phase::Ready;
             } else if let Some(next) = intent.receipt(status, &body) {
                 saved.state = next;

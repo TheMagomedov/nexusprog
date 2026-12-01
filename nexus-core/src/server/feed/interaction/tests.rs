@@ -16,6 +16,7 @@ fn post() -> Intent {
 }
 fn claim() -> Activity {
     Activity::Claim {
+        now_ms: None,
         attempt: ATTEMPT.into(),
     }
 }
@@ -27,6 +28,7 @@ fn acquire(i: &Intent) -> Decision {
 }
 fn reply(status: u16, body: Value) -> Activity {
     Activity::Reply {
+        retry_not_before_ms: None,
         attempt: ATTEMPT.into(),
         status,
         body: body.to_string(),
@@ -89,7 +91,10 @@ fn restart_and_concurrent_claim_cannot_reissue_a_post() {
         Activity::Inspect,
         Activity::Stage,
         claim(),
-        Activity::Claim { attempt: B.into() },
+        Activity::Claim {
+            now_ms: None,
+            attempt: B.into(),
+        },
     ] {
         let d = apply(&i, Some(&taken.state), action).unwrap();
         assert_eq!(d.state, taken.state);
@@ -100,6 +105,7 @@ fn restart_and_concurrent_claim_cannot_reissue_a_post() {
             &i,
             Some(&taken.state),
             Activity::Reply {
+                retry_not_before_ms: None,
                 attempt: B.into(),
                 status: 429,
                 body: String::new()
@@ -324,4 +330,43 @@ fn exact_comment_reads_check_both_ids_before_redaction() {
     let mut foreign = canonical_comment();
     foreign["post_id"] = json!(B);
     assert!(read(COMMENT, foreign).is_err());
+}
+#[test]
+fn retry_after_survives_restart_and_no_tap_can_post_early() {
+    let i = post();
+    let pending = acquire(&i);
+    let limited = apply(
+        &i,
+        Some(&pending.state),
+        Activity::Reply {
+            attempt: ATTEMPT.into(),
+            status: 429,
+            body: String::new(),
+            retry_not_before_ms: Some(50_000),
+        },
+    )
+    .unwrap();
+    for now_ms in [None, Some(49_999)] {
+        let d = apply(
+            &i,
+            Some(&limited.state),
+            Activity::Claim {
+                attempt: B.into(),
+                now_ms,
+            },
+        )
+        .unwrap();
+        assert_eq!(d.state, limited.state);
+        assert_eq!(effect(d), json!({"kind":"ready"}));
+    }
+    let due = apply(
+        &i,
+        Some(&limited.state),
+        Activity::Claim {
+            attempt: B.into(),
+            now_ms: Some(50_000),
+        },
+    )
+    .unwrap();
+    assert_eq!(effect(due)["kind"], "post");
 }

@@ -74,7 +74,8 @@ struct FeedFilteredPostsView: View {
     let query: FeedQuery
     let title: String
     let onShare: @MainActor (String) -> Void
-    @State private var posts: [FeedPost] = []
+    @State private var postIDs: [String] = []
+    private var posts: [FeedPost] { postIDs.compactMap { store.visiblePost(id: $0) } }
     @State private var loading = true
     @State private var sheet: FeedSheetRoute?
 
@@ -87,8 +88,7 @@ struct FeedFilteredPostsView: View {
                         FeedEmptyView(title: copy("Публикаций пока нет", "No posts yet"),
                             message: copy("Когда здесь появятся публикации, они будут собраны на этом экране.", "Posts will appear here as they become available."), symbol: "text.bubble")
                     }
-                    ForEach(posts) { original in
-                        let post = store.post(id: original.id) ?? original
+                    ForEach(posts) { post in
                         FeedPostCardView(store: store, post: post, isTimeline: true,
                             open: { sheet = .post(post.id) }, author: { sheet = .author(post) }, share: onShare,
                             report: { sheet = .report(post) }, collect: { sheet = .collect(post) }, edit: { sheet = .edit(post) })
@@ -104,7 +104,7 @@ struct FeedFilteredPostsView: View {
                 .task(id: store.contentRevision) {
                     let result = await store.loadPosts(query: query, limit: Int.max)
                     guard !Task.isCancelled else { return }
-                    posts = result; loading = false
+                    postIDs = result.map(\.id); loading = false
                 }
                 .sheet(item: $sheet) { route in FeedSheetView(route: route, store: store, onShare: onShare) }
         }

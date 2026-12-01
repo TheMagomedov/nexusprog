@@ -294,6 +294,7 @@ struct FeedPostCardView: View {
     }
 
     private func forwardPost() {
+        guard let post = store.visiblePost(id: post.id) else { return }
         if let onForward { onForward(.post(post, context: store.context, locale: locale)) }
         else { share(post.shareExcerpt) }
     }

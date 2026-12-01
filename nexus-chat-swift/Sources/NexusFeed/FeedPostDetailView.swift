@@ -33,13 +33,7 @@ struct FeedPostDetailView: View {
     @State private var restoredPosition = false
     @FocusState private var commentFocused: Bool
 
-    private var post: FeedPost? {
-        guard let post = store.post(id: postID), !post.isRemoved,
-              !store.preferences.blockedAuthorIDs.contains(post.author.id),
-              !store.preferences.hiddenPostIDs.contains(post.id),
-              !store.preferences.notInterestedPostIDs.contains(post.id) else { return nil }
-        return post
-    }
+    private var post: FeedPost? { store.visiblePost(id: postID) }
 
     var body: some View {
         NavigationStack {
@@ -69,7 +63,7 @@ struct FeedPostDetailView: View {
                                                            isHighlighted: highlightedCommentID == comment.id,
                                                            reply: { beginReply(comment) },
                                                            source: { id in jump(to: id, reader: reader) },
-                                                           forward: { forwardComment(comment, in: post) },
+                                                           forward: { forwardComment(comment) },
                                                            edit: { commentFocused = false; editingComment = comment },
                                                            delete: { commentFocused = false; deletingComment = comment })
                                             .id(comment.id)
@@ -178,7 +172,7 @@ struct FeedPostDetailView: View {
                 await store.setCommentAnchor(postID: postID, commentID: id)
             }
             .onDisappear { highlightTask?.cancel() }
-            .sheet(item: $sheet) { route in FeedSheetView(route: route, store: store, onShare: shareSavingDraft) }
+            .sheet(item: $sheet) { route in FeedSheetView(route: route, store: store, onShare: onShare) }
             .sheet(item: $editingComment) { comment in FeedCommentEditView(store: store, comment: comment) }
             .confirmationDialog(copy.text("Удалить комментарий?", "Delete comment?"), isPresented: Binding(
                 get: { deletingComment != nil }, set: { if !$0 { deletingComment = nil } }
@@ -250,13 +244,12 @@ struct FeedPostDetailView: View {
     }
 
     private var guardedForward: (@MainActor (FeedForwardPayload) -> Void)? {
-        guard onForward != nil else { return nil }
-        return { payload in leaveSavingDraft(.forward(payload)) }
+        { payload in leaveSavingDraft(.share(payload.source)) }
     }
 
     @ViewBuilder private func parentPost(_ post: FeedPost) -> some View {
         if expandsPost {
-            FeedPostCardView(store: store, post: post, expanded: true, open: {}, author: { sheet = .author(post) }, share: shareSavingDraft,
+            FeedPostCardView(store: store, post: post, expanded: true, open: {}, author: { sheet = .author(post) }, share: onShare,
                              report: { sheet = .report(post) }, collect: { sheet = .collect(post) }, edit: { sheet = .edit(post) })
             Button(copy.text("Свернуть публикацию", "Collapse post")) { expandsPost = false }
                 .font(.subheadline).frame(minHeight: 44).accessibilityIdentifier("feed-parent-collapse")
@@ -293,12 +286,10 @@ struct FeedPostDetailView: View {
         }
     }
     private struct CommentAutosaveKey: Equatable { let draft: FeedCommentDraft?; let isBusy: Bool }
-    private enum LeaveAction { case close; case share(String); case forward(FeedForwardPayload) }
-    private func shareSavingDraft(_ text: String) { leaveSavingDraft(.share(text)) }
-    private func forwardComment(_ comment: FeedComment, in post: FeedPost) {
+    private enum LeaveAction { case close; case share(FeedForwardPayload.Source) }
+    private func forwardComment(_ comment: FeedComment) {
         guard !comment.isDeleted else { return }
-        if onForward != nil { leaveSavingDraft(.forward(.comment(comment, in: post, context: store.context, locale: locale))) }
-        else { shareSavingDraft(comment.shareExcerpt(in: post, locale: locale)) }
+        leaveSavingDraft(.share(.init(accountID: store.context.accountID, postID: postID, commentID: comment.id)))
     }
     private func leaveSavingDraft(_ action: LeaveAction) {
         guard !commentBusy, !isLeaving else { return }
@@ -329,8 +320,10 @@ struct FeedPostDetailView: View {
         pendingLeave = nil
         switch action {
         case .close: if let onClose { onClose() } else { dismiss() }
-        case let .share(text): onShare(text)
-        case let .forward(payload): onForward?(payload)
+        case let .share(source):
+            guard let content = store.forwardContent(for: source, locale: locale) else { return }
+            if let onForward { onForward(content.payload) }
+            else { onShare(content.excerpt) }
         }
     }
 }

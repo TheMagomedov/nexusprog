@@ -22,10 +22,11 @@ struct FeedLibraryView: View {
     @ScaledMetric(relativeTo: .caption) private var collectionCountLineHeight = 17.0
 
     private var posts: [FeedPost] {
-        guard let collectionID else { return savedPosts }
+        let current = savedPosts.compactMap { store.visiblePost(id: $0.id) }
+        guard let collectionID else { return current }
         guard let collection = store.collections.first(where: { $0.id == collectionID }) else { return [] }
         let included = Set(collection.postIDs)
-        return savedPosts.filter { included.contains($0.id) }
+        return current.filter { included.contains($0.id) }
     }
 
     var body: some View {
@@ -55,7 +56,7 @@ struct FeedLibraryView: View {
                                 .accessibilityIdentifier("feed-library-empty")
                         }
                         ForEach(posts) { post in
-                            FeedPostCardView(store: store, post: store.post(id: post.id) ?? post, isTimeline: true,
+                            FeedPostCardView(store: store, post: post, isTimeline: true,
                                              open: { sheet = .post(post.id) }, author: { sheet = .author(post) }, share: onShare,
                                              report: { sheet = .report(post) }, collect: { sheet = .collect(post) },
                                              edit: { sheet = .edit(post) })

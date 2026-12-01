@@ -172,7 +172,12 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             return message
         }
         try Task.checkCancellation()
-        if !messages.isEmpty { try await cache.upsert(messages) }
+        let updates = messages.filter {
+            if remote is LiveMessagingRemoteAPI, cache is NexusDatabase, $0.pendingSpecialMedia == nil,
+               case .media = $0.content { return false }
+            return true
+        }
+        if !updates.isEmpty { try await cache.upsert(updates) }
         return MessagingOutboxRecovery(
             messages: messages,
             pendingAttachmentDrafts: recovered.drafts,
@@ -672,6 +677,9 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             )
         }
         defer { activeAttachmentClientIDs.remove(message.clientMessageID) }
+        if let live = remote as? LiveMessagingRemoteAPI, let database = cache as? NexusDatabase {
+            return await submitRESTAttachment(message, remote: live, database: database)
+        }
         var retryBase = message
         var remoteAttemptStarted = false
         do {
@@ -732,6 +740,50 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
                 return .queued(queued, reason: normalized(error))
             }
             return .rejected(failed, reason: reason)
+        }
+    }
+
+    private func submitRESTAttachment(_ message: Message, remote: LiveMessagingRemoteAPI, database: NexusDatabase) async -> MessageSubmissionResult {
+        do {
+            let session = try await database.restAttachmentDispatch(message)
+            let owned = try DurableOrdinaryAttachmentEnvelope.decode(session.record, context: context)
+            if try await session.inspect().phase == "upload_ready" {
+                let limit = try await MessagingAttachmentUploadLimitPolicy.requireConfirmed(
+                    from: attachmentUploadLimitProvider, transportCeiling: attachmentTransportCeiling)
+                _ = try MessagingAttachmentGuard.validate(owned.draft, maximumBytes: limit)
+            }
+            try Task.checkCancellation()
+            let response: Message
+            do {
+                response = try await remote.sendAttachment(context: context, draft: owned.draft,
+                    clientMessageID: message.clientMessageID, dispatch: session)
+            } catch let deletion as RESTAttachmentDeletedCommit {
+                try Task.checkCancellation()
+                let failed = try await database.finalizeDeletedRESTAttachment(session, attempt: deletion.attempt,
+                                                                              server: deletion.server)
+                return .rejected(failed, reason: .server(status: 410, code: "committed_message_deleted", message: nil))
+            }
+            try Task.checkCancellation()
+            let accepted = try await finishRESTAttachment(response, original: owned.message, session: session, database: database)
+            return .accepted(accepted)
+        } catch {
+            // Uncertain, stale or refused effects retain their owned bytes and stored receipt.
+            // A realtime update or a recreated row may already have won while we waited.
+            return .queued(withState(message, .queued), reason: normalized(error))
+        }
+    }
+
+    private func finishRESTAttachment(_ response: Message, original: Message, session: RESTAttachmentDispatchSession,
+                                      database: NexusDatabase) async throws -> Message {
+        guard case let .media(caption, attachments) = original.content, attachments.count == 1,
+              let sent = attachments.first else { throw NexusError.decoding }
+        let context = self.context
+        let accepted = try MessagingAttachmentGuard.validatedReceipt(response, context: context,
+            clientID: original.clientMessageID, sent: sent, caption: caption ?? "")
+        return try await database.finalizeRESTAttachment(session, receipt: accepted) { current in
+            guard let projection = try? MessagingAttachmentGuard.validatedReceipt(current, context: context,
+                clientID: original.clientMessageID, sent: sent, caption: caption ?? "") else { return false }
+            return projection.content == accepted.content
         }
     }
 
@@ -1565,6 +1617,28 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             try Task.checkCancellation()
             let persisted = record.persistedMessage
                 ?? cached[record.clientMessageID]
+            if remote is LiveMessagingRemoteAPI, let database = cache as? NexusDatabase {
+                // A local history observation alone cannot release a network-owned upload.
+                guard let owned = try? DurableOrdinaryAttachmentEnvelope.decode(record, context: context),
+                      let current = persisted, current.isOutgoing, current.senderID == owned.message.senderID,
+                      current.pendingSpecialMedia == nil else { continue }
+                if let id = current.messageID {
+                    if let session = try? await database.restAttachmentDispatch(owned.message, record: record),
+                       let receipt = try? await session.inspect(), receipt.phase == "accepted", receipt.server == id.rawValue,
+                       let url = receipt.url, case let .media(caption, attachments) = current.content, attachments.count == 1,
+                       let item = attachments.first, item.remoteURL?.absoluteString == url,
+                       case let .media(sentCaption, sentAttachments) = owned.message.content, let sent = sentAttachments.first,
+                       caption == sentCaption, item.mimeType == sent.mimeType, item.fileName == sent.fileName,
+                       item.byteCount == sent.byteCount {
+                        _ = try? await finishRESTAttachment(current, original: owned.message, session: session, database: database)
+                    }
+                } else if [.queued, .submitting].contains(current.deliveryState), current.content == owned.message.content,
+                          (try? MessagingAttachmentGuard.validate(owned.draft, maximumBytes: attachmentTransportCeiling)) != nil {
+                    messages.append(withState(owned.message, .queued))
+                    drafts[record.clientMessageID] = owned.draft
+                }
+                continue
+            }
             if let current = persisted, current.messageID != nil ||
                 [.accepted, .delivered, .read, .deleted, .failed].contains(current.deliveryState) {
                 // A history refresh can write a terminal-looking row under a

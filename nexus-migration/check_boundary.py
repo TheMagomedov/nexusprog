@@ -1364,7 +1364,8 @@ def check_phase16_protection(root: Path, committed: dict, index: dict, dirty: li
     require(not changed, "P16 protected working-tree paths changed: " + ", ".join(changed[:30]))
 
 
-def check_phase15_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+def check_phase15_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str],
+                             working_projection: dict | None = None) -> None:
     approval = phase15_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic tests only; real validation requires PHASE15_PARENT.
@@ -1376,7 +1377,8 @@ def check_phase15_protection(root: Path, committed: dict, index: dict, dirty: li
     next_records = (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P15 origin differs from P14: " + name)
-        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)),
+                      historical_working_state(root, name, working_projection)):
             require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P15 path state: " + name)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
@@ -1665,6 +1667,11 @@ def project_paths(snapshot: dict, parent: dict, names) -> None:
             snapshot.pop(name, None)
 
 
+AUTH_PRESENTATION_TEST_SOURCES = {
+    "nexus-chat-swift/Tests/NexusAuthTests/AuthRepositoryInjectionTests.swift": "9617eb4723db5dbac6e3deb0b7877ae371c2f90a7c17bd6ca164712013261170",
+}
+
+
 CHAT_LIST_SOURCES = {
     "nexus-chat-swift/Sources/NexusChatList/ChatListRepository.swift": "29ce7b1343221cfc9790a26d00a1faae4005d781dcb2238c2d92151e2ce025a3",
     "nexus-chat-swift/Tests/NexusChatListTests/ChatCachePrivacyTests.swift": "56d9f18bc2c0d4d461bb64a9f81be8f70e698ba2e36a73585a50b6c2c8a95313",
@@ -1708,12 +1715,20 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     independent_app = APP_ENTRY_SOURCES if checkpoint == CHECKPOINT else {}
     verified_app_paths = set(independent_app)
     rest_working = {}
+    auth_test_origins = {}
     rest_generations = {}
     if checkpoint == CHECKPOINT:
         if independent_app:
             verify_app_entry(root, committed, index)
         verify_source_generation(root, committed, index, expected, CHAT_LIST_SOURCES, "authenticated chat list")
         verified_app_paths.update(CHAT_LIST_SOURCES)
+        # This test was added in P15. Check its actual committed, indexed and
+        # on-disk states before presenting that original generation to P15.
+        auth_parent = tree(root, PHASE16_PARENT)
+        verify_source_generation(root, committed, index, auth_parent, AUTH_PRESENTATION_TEST_SOURCES,
+                                 "auth presentation test")
+        auth_test_origins = {name: blob_state(root, auth_parent[name]) for name in AUTH_PRESENTATION_TEST_SOURCES}
+        verified_app_paths.update(AUTH_PRESENTATION_TEST_SOURCES)
         parent = rest_text_parent(root)
         rest_working = rest_text_projection(root, parent, "working-tree")
         rest_generations["working-tree"] = bool(rest_working)
@@ -1763,7 +1778,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_phase12_protection(root, committed, index, dirty, new)
     check_phase13_protection(root, committed, index, dirty, new)
     check_phase14_protection(root, committed, index, dirty, new)
-    check_phase15_protection(root, committed, index, dirty, new)
+    check_phase15_protection(root, committed, index, dirty, new, auth_test_origins)
     check_phase16_protection(root, committed, index, dirty, new)
     check_security_20261109_protection(root, committed, index, dirty, new)
     check_phase17_protection(root, committed, index, dirty, new)

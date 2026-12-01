@@ -1,9 +1,10 @@
 import Foundation
+import Observation
 import Testing
 import NexusAuth
 import NexusDomain
 
-@Suite("Authentication presentation driver boundary")
+@Suite("Authentication presentation driver boundary", .timeLimit(.minutes(1)))
 struct AuthRepositoryInjectionTests {
     @Test("An independent driver recovers accepted OTP without submitting it twice")
     @MainActor
@@ -66,11 +67,19 @@ struct AuthRepositoryInjectionTests {
 
     @MainActor
     private func finish(_ store: AuthStore) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while store.isWorking && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(2))
+        let (changes, continuation) = AsyncStream<Void>.makeStream()
+        // Check and subscribe on the same actor that finishes the operation.
+        let working = withObservationTracking {
+            store.isWorking
+        } onChange: {
+            continuation.finish()
+        }
+        if working {
+            var change = changes.makeAsyncIterator()
+            _ = await change.next()
         }
         try #require(!store.isWorking, "Auth presentation operation did not finish")
+        #expect(store.activeOperation == nil)
     }
 }
 

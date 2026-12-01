@@ -1800,6 +1800,30 @@ PREVIEW_SHELL_SOURCES = {
 }
 
 
+PERSONAL_PEER_PARENT = "84f983c2f89a7a95b249cef0b9dfa576dcc7f294"
+PERSONAL_PEER_PARENT_TREE = "2806c72674fa31a105cdf773606722d1e20e3ce0"
+PERSONAL_PEER_SOURCES = {
+    "nexus-chat-swift/Sources/NexusAppFeature/NexusAppCoordinator.swift": "1e7297921cf23a9acdbf3eec05387d0a6b28b6262457b29223c42b32f43857b1",
+    "nexus-chat-swift/Sources/NexusCalls/OutgoingCallTargetResolver.swift": "ae067971a3c432278adf3da3a84cffcf985d523577c7b2305b1493454b46dff5",
+    "nexus-chat-swift/Sources/NexusChatList/PersonalChatService.swift": "178dceb2e0833958379aadc9c9dd229914dcd41ed16d6324b72c8f9532f7027f",
+    "nexus-chat-swift/Tests/NexusAppFeatureTests/ChatListLocalProjectionTests.swift": "f96786065a4b5d9f17ea60a71e09b30112068db9344e464c3ae34d0bd8001028",
+    "nexus-chat-swift/Tests/NexusCallsTests/NexusCallsTests.swift": "074fec50cc23ef554b6dd45528f6b0ef89eec7fbd44aa5087d81e6ad2bdbaea8",
+    "nexus-chat-swift/Tests/NexusChatListTests/ChatListVerticalSliceTests.swift": "6947d67c53be700a0359afd325a7ba17200ada48dad86c67e0226dcffd6d578b",
+}
+
+
+def project_personal_peers(root, committed, index, reviewed):
+    parent = source_parent(root, PERSONAL_PEER_PARENT, PERSONAL_PEER_PARENT_TREE, "Personal chat participants")
+    previous = {name: reviewed[name]["approved"] for name in PERSONAL_PEER_SOURCES.keys() & reviewed.keys()}
+    working = source_projection(root, parent, PERSONAL_PEER_SOURCES, "personal chat participants",
+                                "working-tree", None, previous)
+    for label, snapshot in (("committed", committed), ("staged", index)):
+        origins = source_projection(root, parent, PERSONAL_PEER_SOURCES, "personal chat participants",
+                                    label, snapshot, previous)
+        project_paths(snapshot, parent, origins)
+    return working
+
+
 CHAT_LIST_SOURCES = {
     "nexus-chat-swift/Sources/NexusChatList/ChatListRepository.swift": "29ce7b1343221cfc9790a26d00a1faae4005d781dcb2238c2d92151e2ce025a3",
     "nexus-chat-swift/Tests/NexusChatListTests/ChatCachePrivacyTests.swift": "56d9f18bc2c0d4d461bb64a9f81be8f70e698ba2e36a73585a50b6c2c8a95313",
@@ -1844,10 +1868,13 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     independent_app = APP_ENTRY_SOURCES if checkpoint == CHECKPOINT else {}
     verified_app_paths = set(independent_app)
     rest_working = {}
+    peer_working = {}
     auth_test_origins = {}
     rest_generations = {}
     e2ee_working = {}
     if checkpoint == CHECKPOINT:
+        peer_working = project_personal_peers(root, committed, index, records)
+        verified_app_paths.update(PERSONAL_PEER_SOURCES)
         e2ee_working = project_e2ee_update(root, committed, index)
         verified_app_paths.update(E2EE_DECEMBER_ARTIFACTS)
         if independent_app:
@@ -1875,7 +1902,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         verified_app_paths.update(ATTACHMENT_DISPATCH_SOURCES)
     compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
-    check_reviewed_files(root, expected, committed, index, records, rest_working)
+    check_reviewed_files(root, expected, committed, index, records, rest_working | peer_working)
     documents = [path for path in REVIEWED_DOCUMENTS if path in expected and path not in reviewed]
     if documents:
         approval = phase3_approval()

@@ -947,10 +947,39 @@ struct NexusCallsTests {
         #expect(target.displayName == "Анна Смирнова")
         #expect(target.chatID == "chat/unsafe")
         #expect(await client.lastRequest?.path == "/chats/chat%2Funsafe")
+        #expect(await client.lastRequest?.requiresCurrentCredentialOnResponse == true)
         #expect(
             await client.lastRequest?.expectedAccountID
                 == AccountID("ios-user")
         )
+    }
+
+    @Test("Only the requested personal chat with its exact owner and counterpart can supply a peer")
+    func personalChatTargetEvidence() async throws {
+        let chat = UUID().uuidString.lowercased()
+        let owner = UUID().uuidString.lowercased()
+        let peer = UUID().uuidString.lowercased()
+        let other = UUID().uuidString.lowercased()
+        let base: [String: Any] = ["id": chat, "type": "personal", "participant_ids": [owner, peer]]
+        func resolve(_ row: [String: Any], requested: String) async throws -> OutgoingCallTarget {
+            let client = FixtureHTTPClient(response: HTTPResponse(statusCode: 200, headers: [:],
+                body: try JSONSerialization.data(withJSONObject: ["data": ["chat": row]])))
+            return try await LiveOutgoingCallTargetResolver(client: client).resolve(
+                chatID: chat, currentUserID: owner, accountID: AccountID(owner), matchingPeer: requested)
+        }
+        let accepted = try await resolve(base.merging(["type": "direct", "participants": [["user": ["id": peer]]]]) { _, rhs in rhs }, requested: peer)
+        #expect(accepted.peerID == (try CallUserID(peer)))
+        let badRows: [[String: Any]] = [
+            ["id": other], ["chat_id": other], ["id": 123], ["type": "group"], ["kind": "channel"],
+            ["participant_ids": [peer, other]], ["participant_ids": [owner, peer, other]],
+            ["participant_ids": [owner, peer, peer]], ["participant_ids": [owner, peer, 12]],
+            ["participantIds": [owner, other]], ["participants": [["id": other]]],
+            ["participants": [["id": peer, "user": ["id": other]]]],
+        ]
+        for change in badRows {
+            await #expect(throws: (any Error).self) { _ = try await resolve(base.merging(change) { _, rhs in rhs }, requested: peer) }
+        }
+        await #expect(throws: OutgoingCallTargetError.peerNotFound) { _ = try await resolve(base, requested: other) }
     }
 
     @Test("direct chat target rejects a mismatched account before transport")

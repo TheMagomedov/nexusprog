@@ -8,6 +8,22 @@ import Testing
 @Suite("Chat list local projections", .serialized)
 @MainActor
 struct ChatListLocalProjectionTests {
+    @Test("An exact personal peer can repeat, while contradictory evidence suppresses the cached recipient")
+    func contradictoryPersonalPeer() {
+        let context = MessagingContext(accountID: AccountID("one"), chatID: ChatID("chat"),
+                                       currentUserID: UserID("one"), chatKind: .personal)
+        typealias VerifiedPeer = NexusAppCoordinator.VerifiedConversationPeer
+        let first = VerifiedPeer(context: context, confirmed: "alice", previous: nil)
+        let repeated = VerifiedPeer(context: context, confirmed: "alice", previous: first)
+        #expect(repeated.peerID == "alice")
+        let collision = VerifiedPeer(context: context, confirmed: "bob", previous: repeated)
+        #expect(collision.peerID == nil)
+        #expect(VerifiedPeer(context: context, confirmed: "bob", previous: collision).peerID == nil)
+        let other = MessagingContext(accountID: AccountID("two"), chatID: context.chatID,
+                                     currentUserID: UserID("two"), chatKind: .personal)
+        #expect(VerifiedPeer(context: other, confirmed: "bob", previous: collision).peerID == "bob")
+    }
+
     @Test("Cold drafts load locally without activating conversations and newer text wins")
     func coldDraftAndLiveProjection() async throws {
         let harness = try ProjectionHarness()

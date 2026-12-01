@@ -40,18 +40,19 @@ public actor LiveOutgoingCallTargetResolver {
     public func resolve(
         chatID: String,
         currentUserID: String,
-        accountID: AccountID
+        accountID: AccountID,
+        matchingPeer requestedPeer: String? = nil
     ) async throws -> OutgoingCallTarget {
         let chatSegment = try Self.pathSegment(chatID)
         let current = try Self.identifier(currentUserID)
-        guard accountID.rawValue == current else {
+        guard current.utf8.elementsEqual(currentUserID.utf8), accountID.rawValue.utf8.elementsEqual(current.utf8) else {
             throw OutgoingCallTargetError.accountOwnershipMismatch
         }
         let response = try await client.send(
             APIRequest(
                 method: .get,
                 path: "/chats/\(chatSegment)",
-                expectedAccountID: accountID
+                expectedAccountID: accountID, requiresCurrentCredentialOnResponse: true
             )
         )
         try response.requireSuccess()
@@ -59,47 +60,53 @@ public actor LiveOutgoingCallTargetResolver {
         let root: Any
         do { root = try JSONSerialization.jsonObject(with: response.body) }
         catch { throw OutgoingCallTargetError.malformedResponse }
-        guard let object = Self.chatObject(root) else {
-            throw OutgoingCallTargetError.malformedResponse
-        }
-        let kind = Self.text(object["type"] ?? object["kind"])?.lowercased()
-        guard kind == "personal" || kind == "private" else {
-            throw OutgoingCallTargetError.unsupportedChat
-        }
+        guard let object = Self.chatObject(root),
+              let returnedChat = try Self.exactIdentifier(in: object, keys: ["id", "chat_id", "chatId"]),
+              returnedChat.utf8.elementsEqual(chatID.utf8)
+        else { throw OutgoingCallTargetError.malformedResponse }
+        let kinds = ["type", "kind"].compactMap { object[$0] }
+        guard !kinds.isEmpty, kinds.allSatisfy({ value in
+            guard let kind = (value as? String)?.lowercased() else { return false }
+            return ["personal", "private", "direct"].contains(kind)
+        }) else { throw OutgoingCallTargetError.unsupportedChat }
 
-        var participantIDs = Set<String>()
+        var listedIDs: Set<String>?
         var participants: [String: [String: Any]] = [:]
-        if let rawIDs = object["participant_ids"] as? [Any]
-            ?? object["participantIds"] as? [Any]
-        {
-            for raw in rawIDs {
-                if let id = Self.text(raw), (try? Self.identifier(id)) != nil {
-                    participantIDs.insert(id)
-                }
+        for key in ["participant_ids", "participantIds"] {
+            guard let field = object[key] else { continue }
+            guard let ids = field as? [String] else { throw OutgoingCallTargetError.malformedResponse }
+            var unique = Set<String>()
+            for id in ids {
+                guard try Self.identifier(id) == id, unique.insert(id).inserted else { throw OutgoingCallTargetError.malformedResponse }
+            }
+            guard listedIDs == nil || listedIDs == unique else { throw OutgoingCallTargetError.malformedResponse }
+            listedIDs = unique
+        }
+        if let field = object["participants"] {
+            guard let records = field as? [[String: Any]] else { throw OutgoingCallTargetError.malformedResponse }
+            for record in records {
+                let flat = try Self.exactIdentifier(in: record, keys: ["id", "user_id", "userId"])
+                let user = record["user"] as? [String: Any]
+                let nested = try user.flatMap { try Self.exactIdentifier(in: $0, keys: ["id", "user_id", "userId"]) }
+                guard record["user"] == nil || user != nil, let id = flat ?? nested,
+                      flat == nil || nested.map({ $0.utf8.elementsEqual(id.utf8) }) != false,
+                      participants.updateValue(record, forKey: id) == nil
+                else { throw OutgoingCallTargetError.malformedResponse }
             }
         }
-        if let rawParticipants = object["participants"] as? [Any] {
-            for case let raw as [String: Any] in rawParticipants {
-                let user = raw["user"] as? [String: Any]
-                let id = Self.text(
-                    raw["id"] ?? raw["user_id"] ?? raw["userId"]
-                        ?? user?["id"] ?? user?["user_id"]
-                )
-                if let id, (try? Self.identifier(id)) != nil {
-                    participantIDs.insert(id)
-                    participants[id] = raw
-                }
-            }
-        }
-
-        guard participantIDs.contains(current) else {
+        let detailedIDs = Set(participants.keys)
+        // The metadata array may describe only some of the listed users.
+        let participantIDs = listedIDs ?? detailedIDs
+        guard detailedIDs.isSubset(of: participantIDs) else { throw OutgoingCallTargetError.malformedResponse }
+        guard participantIDs.contains(where: { $0.utf8.elementsEqual(current.utf8) }) else {
             throw OutgoingCallTargetError.currentUserNotParticipant
         }
-        let peers = participantIDs.filter { $0 != current }.sorted()
+        let peers = participantIDs.filter { !$0.utf8.elementsEqual(current.utf8) }
         guard peers.count == 1, let peer = peers.first,
               let peerID = try? CallUserID(peer)
         else { throw OutgoingCallTargetError.peerNotFound }
 
+        if let requestedPeer, !peer.utf8.elementsEqual(requestedPeer.utf8) { throw OutgoingCallTargetError.peerNotFound }
         let participant = participants[peer]
         let nestedUser = participant?["user"] as? [String: Any]
         let name = Self.firstText(
@@ -139,8 +146,21 @@ public actor LiveOutgoingCallTargetResolver {
         return nil
     }
 
+    private static func exactIdentifier(in object: [String: Any], keys: [String]) throws -> String? {
+        var result: String?
+        for key in keys {
+            guard let raw = object[key] else { continue }
+            guard let id = raw as? String, try identifier(id) == id,
+                  result.map({ $0.utf8.elementsEqual(id.utf8) }) ?? true
+            else { throw OutgoingCallTargetError.malformedResponse }
+            result = id
+        }
+        return result
+    }
+
     private static func pathSegment(_ value: String) throws -> String {
         let clean = try identifier(value)
+        guard clean == value, clean != ".", clean != ".." else { throw OutgoingCallTargetError.invalidChatID }
         let allowed = CharacterSet.alphanumerics.union(
             CharacterSet(charactersIn: "-._~")
         )

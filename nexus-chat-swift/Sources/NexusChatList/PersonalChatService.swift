@@ -47,21 +47,15 @@ public actor LivePersonalChatService {
         accountID: AccountID
     ) async throws -> ChatSummary {
         let peer = try Self.peerSegment(peerID)
-        let create = try APIRequest.json(
-            method: .post,
-            path: "/chats/",
-            body: CreateBody(participantIDs: [peerID.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            )]),
-            expectedAccountID: accountID,
-            timeout: .seconds(30)
+        let body = CreateBody(participantIDs: [peerID.trimmingCharacters(in: .whitespacesAndNewlines)])
+        let create = APIRequest(
+            method: .post, path: "/chats/", headers: ["Content-Type": "application/json"],
+            body: try NexusJSON.encoder().encode(body), allowsAuthenticationRetry: true,
+            expectedAccountID: accountID, requiresCurrentCredentialOnResponse: true, timeout: .seconds(30)
         )
         let response = try await client.send(create)
         if response.isSuccess {
-            return try decoder.decodeSingle(
-                response.body,
-                accountID: accountID
-            )
+            return try personalChat(response, accountID: accountID)
         }
         guard response.statusCode == 409 else {
             throw response.mappedError()
@@ -71,20 +65,23 @@ public actor LivePersonalChatService {
             APIRequest(
                 method: .get,
                 path: "/chats/by-user/\(peer)",
-                expectedAccountID: accountID,
+                expectedAccountID: accountID, requiresCurrentCredentialOnResponse: true,
                 timeout: .seconds(20)
             )
         )
         try existing.requireSuccess()
-        return try decoder.decodeSingle(
-            existing.body,
-            accountID: accountID
-        )
+        return try personalChat(existing, accountID: accountID)
+    }
+
+    private func personalChat(_ response: HTTPResponse, accountID: AccountID) throws -> ChatSummary {
+        let chat = try decoder.decodeSingle(response.body, accountID: accountID)
+        guard chat.kind == .personal else { throw PersonalChatContractError.unavailable }
+        return chat
     }
 
     private static func peerSegment(_ value: String) throws -> String {
         let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, clean.utf8.count <= 256,
+        guard !clean.isEmpty, clean != ".", clean != "..", clean.utf8.count <= 256,
               !clean.unicodeScalars.contains(where: {
                   CharacterSet.controlCharacters.contains($0)
               })

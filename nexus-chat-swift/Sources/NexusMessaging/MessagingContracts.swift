@@ -166,6 +166,7 @@ public struct MessagingBootstrap: Equatable, Sendable {
     public let draft: String
     public let actions: [MessageID: MessageActionMetadata]
     public let nextCachedBeforeSequence: Int64?
+    public let nextCachedCursor: CachedMessageHistoryCursor?
     public let pendingAttachmentDrafts:
         [ClientMessageID: MessagingAttachmentDraft]
 
@@ -174,6 +175,7 @@ public struct MessagingBootstrap: Equatable, Sendable {
         draft: String = "",
         actions: [MessageID: MessageActionMetadata] = [:],
         nextCachedBeforeSequence: Int64? = nil,
+        nextCachedCursor: CachedMessageHistoryCursor? = nil,
         pendingAttachmentDrafts:
             [ClientMessageID: MessagingAttachmentDraft] = [:]
     ) {
@@ -181,6 +183,7 @@ public struct MessagingBootstrap: Equatable, Sendable {
         self.draft = draft
         self.actions = actions
         self.nextCachedBeforeSequence = nextCachedBeforeSequence
+        self.nextCachedCursor = nextCachedCursor
         self.pendingAttachmentDrafts = pendingAttachmentDrafts
     }
 }
@@ -189,9 +192,12 @@ public struct MessagingCachedPage: Equatable, Sendable {
     public let messages: [Message]
     public let nextBeforeSequence: Int64?
 
-    public init(messages: [Message], nextBeforeSequence: Int64?) {
+    public let nextCursor: CachedMessageHistoryCursor?
+
+    public init(messages: [Message], nextBeforeSequence: Int64?, nextCursor: CachedMessageHistoryCursor? = nil) {
         self.messages = messages
         self.nextBeforeSequence = nextBeforeSequence
+        self.nextCursor = nextCursor
     }
 }
 
@@ -943,6 +949,7 @@ public protocol MessagingRepositoryProtocol: Sendable {
     func bootstrap(limit: Int) async throws -> MessagingBootstrap
     func cachedMessages(beforeSequence: Int64, limit: Int) async throws
         -> MessagingCachedPage
+    func cachedMessages(before: CachedMessageHistoryCursor, limit: Int) async throws -> MessagingCachedPage
     func refresh(before: PageCursor?, limit: Int) async throws
         -> MessagingSnapshot
     func enqueueText(_ text: String) async throws -> Message
@@ -1057,6 +1064,10 @@ public extension MessagingRepositoryProtocol {
         _ = beforeSequence
         _ = limit
         return MessagingCachedPage(messages: [], nextBeforeSequence: nil)
+    }
+
+    func cachedMessages(before: CachedMessageHistoryCursor, limit: Int) async throws -> MessagingCachedPage {
+        throw NexusError.invariantViolation("Unsupported scoped history cursor")
     }
 
     func enqueueReply(_ text: String, to messageID: MessageID) async throws

@@ -79,7 +79,12 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
     public func bootstrap(limit: Int = 100) async throws
         -> MessagingBootstrap
     {
-        let page = try await cachedPage(beforeSequence: nil, limit: limit)
+        let page: MessagingCachedPage
+        if let pageCache = cache as? any MessageHistoryPageCache {
+            page = try await cachedHistoryPage(pageCache, before: nil, limit: limit)
+        } else {
+            page = try await cachedPage(beforeSequence: nil, limit: limit)
+        }
         let recovered = try await recoverOrdinaryAttachments(
             cachedMessages: page.messages
         )
@@ -94,6 +99,7 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             )),
             draft: draft,
             nextCachedBeforeSequence: page.nextBeforeSequence,
+            nextCachedCursor: page.nextCursor,
             pendingAttachmentDrafts: recovered.drafts
         )
     }
@@ -130,6 +136,20 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             beforeSequence: beforeSequence,
             limit: limit
         )
+    }
+
+    public func cachedMessages(before: CachedMessageHistoryCursor, limit: Int) async throws -> MessagingCachedPage {
+        guard let pageCache = cache as? any MessageHistoryPageCache else {
+            throw NexusError.invariantViolation("Unsupported scoped history cursor")
+        }
+        return try await cachedHistoryPage(pageCache, before: before, limit: limit)
+    }
+
+    private func cachedHistoryPage(_ pageCache: any MessageHistoryPageCache, before: CachedMessageHistoryCursor?, limit: Int) async throws -> MessagingCachedPage {
+        let page = try await pageCache.cachedHistoryPage(
+            accountID: context.accountID, chatID: context.chatID, before: before, limit: max(1, min(200, limit))
+        )
+        return try await recoveredPage(page.messages, hasEarlier: page.next != nil, nextCursor: page.next)
     }
 
     public func recoverOutbox(dueAt: Date, limit: Int) async throws
@@ -1198,7 +1218,12 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             limit: boundedCacheLimit(pageSize + 1)
         )
         let hasEarlier = cached.count > pageSize
-        var messages = hasEarlier ? Array(cached.suffix(pageSize)) : cached
+        let messages = hasEarlier ? Array(cached.suffix(pageSize)) : cached
+        return try await recoveredPage(messages, hasEarlier: hasEarlier, nextCursor: nil)
+    }
+
+    private func recoveredPage(_ cached: [Message], hasEarlier: Bool, nextCursor: CachedMessageHistoryCursor?) async throws -> MessagingCachedPage {
+        var messages = cached
         var recovered: [Message] = []
         for index in messages.indices {
             if messages[index].deliveryState == .preparing
@@ -1219,7 +1244,8 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             : nil
         return MessagingCachedPage(
             messages: orderedMessages,
-            nextBeforeSequence: nextBeforeSequence
+            nextBeforeSequence: nextBeforeSequence,
+            nextCursor: nextCursor
         )
     }
 

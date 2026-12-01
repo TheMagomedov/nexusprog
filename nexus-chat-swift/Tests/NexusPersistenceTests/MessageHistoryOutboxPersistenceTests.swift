@@ -6,6 +6,109 @@ import NexusDomain
 
 @Suite("Indexed message history and durable outbox")
 struct MessageHistoryOutboxPersistenceTests {
+    @Test("The scoped history cursor uses SQLite binary keys and unrounded timestamps across reopen")
+    func scopedHistoryCursorAcrossReopen() async throws {
+        let fixture = try HistoryOutboxFixture()
+        defer { fixture.remove() }
+        let account = AccountID("a"), chat = ChatID("c")
+        let accents = ["e\u{301}", "\u{e9}"]
+        let base = historyMessage("base", sequence: 6)
+        var tiedRows = (accents + ["x", "z"]).map { id in
+            var row = historyMessage(id)
+            row.messageID = MessageID("server-" + id)
+            row.createdAt = Date(timeIntervalSince1970: 100.125)
+            row.sequence = id == "x" ? .max : nil
+            return row
+        }
+        tiedRows[3].createdAt = Date(timeIntervalSince1970: 100.875)
+        let first: CachedMessageHistoryPage
+        do {
+            let database = try NexusDatabase(path: fixture.path)
+            try await database.upsert(tiedRows + [base, historyMessage("foreign", account: "b"), historyMessage("foreign", chat: "d")])
+            first = try await database.cachedHistoryPage(accountID: account, chatID: chat, before: nil, limit: 1)
+        }
+        let firstCursor = try #require(first.next)
+        #expect(first.messages.map(\.id) == ["z"])
+        #expect(firstCursor.createdAt.bitPattern == 100.875.bitPattern)
+        for hasCursor in [false, true] {
+            let plan = try fixture.plan(NexusDatabase.cachedHistoryPageSQL(hasCursor: hasCursor))
+            #expect(plan.contains { $0.contains("messages_history_page") })
+            if hasCursor {
+                #expect(plan.filter { $0.contains("SEARCH messages USING INDEX messages_history_page") }.count == 3)
+            } else {
+                #expect(!plan.contains { $0.contains("TEMP B-TREE") })
+            }
+        }
+        let database = try NexusDatabase(path: fixture.path)
+        var cursor: CachedMessageHistoryCursor? = firstCursor
+        var ids = first.messages.map { Array($0.id.utf8) }
+        for _ in 0..<4 {
+            let next = try #require(cursor)
+            let page = try await database.cachedHistoryPage(accountID: account, chatID: chat, before: next, limit: 1)
+            ids += page.messages.map { Array($0.id.utf8) }
+            cursor = page.next
+        }
+        #expect(ids == ["z", accents[1], "x", accents[0], "base"].map { Array($0.utf8) })
+        #expect(cursor == nil)
+        for (wrongAccount, wrongChat) in [(AccountID("b"), chat), (account, ChatID("d"))] {
+            await #expect(throws: (any Error).self) {
+                try await database.cachedHistoryPage(accountID: wrongAccount, chatID: wrongChat, before: firstCursor, limit: 1)
+            }
+        }
+        #expect(database.quarantineAccountWritesForLogout(account))
+        defer { database.releaseAccountWriteQuarantineAfterLogout(account) }
+        await #expect(throws: (any Error).self) {
+            try await database.cachedHistoryPage(accountID: account, chatID: chat, before: firstCursor, limit: 1)
+        }
+    }
+
+    @Test("An older page near the bottom of a large tied history seeks the index with bounded VM work")
+    func deepPageUsesBoundedIndexWork() async throws {
+        let fixture = try HistoryOutboxFixture()
+        defer { fixture.remove() }
+        do {
+            let database = try NexusDatabase(path: fixture.path)
+            try await database.upsert([historyMessage("seed")])
+        }
+        try fixture.execute("""
+            WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<30000)
+            INSERT INTO messages(account_id,chat_id,stable_id,client_id,sequence,created_at,payload)
+            SELECT 'a','c',printf('%06d',i),printf('%06d',i),NULL,100.125,x'7b7d' FROM n
+            """)
+        try fixture.connection { connection in
+            let statement = try historyPrepare(connection, NexusDatabase.cachedHistoryPageSQL(hasCursor: true))
+            defer { sqlite3_finalize(statement) }
+            let copy = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            for (position, value) in [(1, "a"), (2, "c"), (5, "000100")] {
+                #expect(sqlite3_bind_text(statement, Int32(position), value, -1, copy) == SQLITE_OK)
+            }
+            #expect(sqlite3_bind_int64(statement, 3, Int64.max) == SQLITE_OK)
+            #expect(sqlite3_bind_double(statement, 4, 100.125) == SQLITE_OK)
+            #expect(sqlite3_bind_int(statement, 6, 51) == SQLITE_OK)
+            var found: [String] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                found.append(String(cString: sqlite3_column_text(statement, 2)))
+            }
+            #expect(found == (49...99).reversed().map { String(format: "%06d", $0) })
+            #expect(sqlite3_stmt_status(statement, SQLITE_STMTSTATUS_VM_STEP, 0) < 10_000)
+        }
+    }
+
+    @Test("Cached history rejects a payload stored under another account or chat")
+    func scopedHistoryRejectsMismatchedPayload() async throws {
+        let fixture = try HistoryOutboxFixture()
+        defer { fixture.remove() }
+        do {
+            let database = try NexusDatabase(path: fixture.path)
+            try await database.upsert([historyMessage("same"), historyMessage("same", account: "b")])
+        }
+        try fixture.execute("UPDATE messages SET payload=(SELECT payload FROM messages WHERE account_id='b') WHERE account_id='a'")
+        let database = try NexusDatabase(path: fixture.path)
+        await #expect(throws: (any Error).self) {
+            try await database.cachedHistoryPage(accountID: AccountID("a"), chatID: ChatID("c"), before: nil, limit: 50)
+        }
+    }
+
     @Test("Version ten migrates without changing pending placement or cursor pages")
     func migrateHistoryAndPendingRows() async throws {
         let fixture = try HistoryOutboxFixture()

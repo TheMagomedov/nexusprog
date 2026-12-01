@@ -136,7 +136,7 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
 
 public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
-    OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache
+    OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache, MessageHistoryPageCache
 {
     static let currentSchemaVersion: Int32 = 17
 
@@ -1228,6 +1228,86 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             bindings: bindings
         )
         return try rows.reversed().map { try decode(Message.self, from: $0) }
+    }
+
+    static func cachedHistoryPageSQL(hasCursor: Bool) -> String {
+        let sequence = "COALESCE(sequence, 9223372036854775807)"
+        let scope = "WHERE account_id=?1 AND chat_id=?2"
+        let order = "ORDER BY sort_sequence DESC, created_at DESC, stable_id COLLATE BINARY DESC"
+        guard hasCursor else {
+            return "SELECT sequence, created_at, stable_id, payload, \(sequence) AS sort_sequence FROM messages \(scope) \(order) LIMIT ?3"
+        }
+        let rows = "SELECT sequence, created_at, stable_id, \(sequence) AS sort_sequence FROM messages INDEXED BY messages_history_page \(scope)"
+        // SQLite does not seek all the way into a row-value comparison on an
+        // expression index. Split the strictly older tuple into disjoint seeks.
+        let sameDate = "\(rows) AND \(sequence)=?3 AND created_at=?4 AND stable_id COLLATE BINARY<?5 ORDER BY stable_id COLLATE BINARY DESC LIMIT ?6"
+        let olderDate = "\(rows) AND \(sequence)=?3 AND created_at<?4 ORDER BY created_at DESC, stable_id COLLATE BINARY DESC LIMIT ?6"
+        let olderSequence = "\(rows) AND \(sequence)<?3 \(order) LIMIT ?6"
+        return """
+            WITH older AS MATERIALIZED (
+                SELECT * FROM (SELECT * FROM (\(sameDate))
+                               UNION ALL SELECT * FROM (\(olderDate))
+                               UNION ALL SELECT * FROM (\(olderSequence)))
+                \(order) LIMIT ?6
+            )
+            SELECT sequence, created_at, stable_id,
+                   (SELECT payload FROM messages WHERE account_id=?1 AND chat_id=?2 AND stable_id=older.stable_id)
+            FROM older \(order)
+            """
+    }
+
+    public func cachedHistoryPage(accountID: AccountID, chatID: ChatID, before: CachedMessageHistoryCursor?, limit: Int) throws -> CachedMessageHistoryPage {
+        let result: CachedMessageHistoryPage? = try withAccountWritePermit(accountID, denied: nil) {
+            let pageSize = max(1, min(500, limit))
+            let sql = Self.cachedHistoryPageSQL(hasCursor: before != nil)
+            var bindings: [DatabaseValue] = [.text(accountID.rawValue), .text(chatID.rawValue)]
+            if let before {
+                guard before.accountID.rawValue.utf8.elementsEqual(accountID.rawValue.utf8),
+                      before.chatID.rawValue.utf8.elementsEqual(chatID.rawValue.utf8),
+                      before.createdAt.isFinite
+                else { throw DatabaseError.decode }
+                bindings += [.integer(before.sequenceSort), .double(before.createdAt), .text(before.stableID)]
+            }
+            bindings.append(.integer(Int64(pageSize + 1)))
+            return try withBoundStatement(sql, bindings: bindings) { statement in
+                var keys: [CachedMessageHistoryCursor] = []
+                var messages: [Message] = []
+                while true {
+                    let step = sqlite3_step(statement)
+                    if step == SQLITE_DONE { break }
+                    guard step == SQLITE_ROW else {
+                        throw DatabaseError.execute(code: step, message: String(cString: sqlite3_errmsg(sqlite3_db_handle(statement))), sql: sql)
+                    }
+                    let sequenceType = sqlite3_column_type(statement, 0)
+                    guard sequenceType == SQLITE_INTEGER || sequenceType == SQLITE_NULL,
+                          sqlite3_column_type(statement, 1) == SQLITE_FLOAT,
+                          sqlite3_column_type(statement, 2) == SQLITE_TEXT,
+                          let stableID = sqliteText(statement, column: 2),
+                          stableID.utf8.count == sqlite3_column_bytes(statement, 2)
+                    else { throw DatabaseError.decode }
+                    let sequence = sequenceType == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 0)
+                    let createdAt = sqlite3_column_double(statement, 1)
+                    keys.append(.init(accountID: accountID, chatID: chatID, sequence: sequence, createdAt: createdAt, stableID: stableID))
+                    if keys.count <= pageSize {
+                        guard let payload = sqliteBlob(statement, column: 3) else { throw DatabaseError.decode }
+                        var message = try decode(Message.self, from: payload)
+                        guard message.accountID.rawValue.utf8.elementsEqual(accountID.rawValue.utf8),
+                              message.chatID.rawValue.utf8.elementsEqual(chatID.rawValue.utf8),
+                              message.clientMessageID.rawValue.utf8.elementsEqual(stableID.utf8)
+                        else { throw DatabaseError.decode }
+                        // ISO-8601 payload dates lose fractions. Keep the indexed time
+                        // when repository recovery persists an interrupted local send.
+                        message.createdAt = Date(timeIntervalSince1970: createdAt)
+                        messages.append(message)
+                    }
+                }
+                let decision = try RustMessageHistoryPage.select(accountID: accountID, chatID: chatID, before: before, rows: keys, limit: pageSize)
+                guard messages.count == decision.count else { throw DatabaseError.decode }
+                return CachedMessageHistoryPage(messages: Array(messages.reversed()), next: decision.next)
+            }
+        }
+        guard let result else { throw NexusError.cancelled }
+        return result
     }
 
     public func cachedMessageWindow(accountID: AccountID, chatID: ChatID, messageID: MessageID, before: Int, after: Int) throws -> CachedMessageWindow? {

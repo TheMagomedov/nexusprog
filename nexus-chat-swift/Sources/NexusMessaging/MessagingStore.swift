@@ -174,7 +174,7 @@ public final class MessagingStore {
     @ObservationIgnored private let outboxClock: any NexusClock
     @ObservationIgnored private let outboxRetryPolicy: MessagingOutboxRetryPolicy
     @ObservationIgnored private var nextCursor: PageCursor?
-    @ObservationIgnored private var nextCachedBeforeSequence: Int64?
+    @ObservationIgnored private var cachedContinuation: CachedContinuation?
     @ObservationIgnored private var hasRemotePaginationBoundary = false
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var draftHydrated = false
@@ -324,7 +324,7 @@ public final class MessagingStore {
                 let transient = self.transientAttachmentMessages()
                 self.installMessages(value.messages + transient)
                 self.applyRemoteActions(value.actions, replacing: true)
-                self.nextCachedBeforeSequence = value.nextCachedBeforeSequence
+                self.cachedContinuation = CachedContinuation(cursor: value.nextCachedCursor, legacySequence: value.nextCachedBeforeSequence)
                 self.updatePaginationAvailability()
                 self.draftHydrated = false
                 self.draft = value.draft
@@ -681,13 +681,31 @@ public final class MessagingStore {
         }
     }
 
+    private enum CachedContinuation: Equatable {
+        case row(CachedMessageHistoryCursor)
+        case sequence(Int64)
+
+        init?(cursor: CachedMessageHistoryCursor?, legacySequence: Int64?) {
+            if let cursor { self = .row(cursor) }
+            else if let legacySequence { self = .sequence(legacySequence) }
+            else { return nil }
+        }
+
+        func page(from repository: any MessagingRepositoryProtocol, limit: Int) async throws -> MessagingCachedPage {
+            switch self {
+            case let .row(cursor): try await repository.cachedMessages(before: cursor, limit: limit)
+            case let .sequence(sequence): try await repository.cachedMessages(beforeSequence: sequence, limit: limit)
+            }
+        }
+    }
+
     public func loadEarlier() {
         guard !isRevoked, earlierTask == nil else { return }
         let remoteCursor = nextCursor
-        let cachedBeforeSequence = nextCachedBeforeSequence
+        let localCursor = cachedContinuation
         guard remoteCursor != nil
                 || (!hasRemotePaginationBoundary
-                    && cachedBeforeSequence != nil)
+                    && localCursor != nil)
         else { return }
         isLoadingEarlier = true
         let requestID = UUID()
@@ -714,11 +732,8 @@ public final class MessagingStore {
                     self.updatePaginationAvailability()
                     self.connectivity = .online
                     self.updateContentPhase()
-                } else if let cachedBeforeSequence {
-                    let page = try await repository.cachedMessages(
-                        beforeSequence: cachedBeforeSequence,
-                        limit: limit
-                    )
+                } else if let localCursor {
+                    let page = try await localCursor.page(from: repository, limit: limit)
                     guard !Task.isCancelled, let self,
                           self.earlierGeneration == requestID
                     else { return }
@@ -729,17 +744,21 @@ public final class MessagingStore {
                       self.earlierGeneration == requestID
                 else { return }
                 if remoteCursor != nil, Self.isOffline(error),
-                   let cachedBeforeSequence
+                   let localCursor
                 {
                     do {
-                        let page = try await repository.cachedMessages(
-                            beforeSequence: cachedBeforeSequence,
-                            limit: limit
-                        )
-                        guard !Task.isCancelled,
-                              self.earlierGeneration == requestID
-                        else { return }
-                        self.installCachedPage(page)
+                        // Remote pages already displayed since bootstrap can
+                        // overlap whole local pages. Keep the remote retry token.
+                        var cursor: CachedContinuation? = localCursor
+                        let displayed = Set(self.messageIdentities)
+                        while let current = cursor {
+                            let page = try await current.page(from: repository, limit: limit)
+                            guard !Task.isCancelled, self.earlierGeneration == requestID, !self.isRevoked else { return }
+                            self.installCachedPage(page)
+                            guard page.messages.allSatisfy({ displayed.contains($0.clientMessageID) }) else { break }
+                            cursor = self.cachedContinuation
+                            guard cursor != current else { throw NexusError.decoding }
+                        }
                         self.connectivity = .offline
                     } catch {
                         guard !Task.isCancelled,
@@ -762,7 +781,7 @@ public final class MessagingStore {
     private func installCachedPage(_ page: MessagingCachedPage) {
         let transient = transientAttachmentMessages()
         installMessages(messages + page.messages + transient)
-        nextCachedBeforeSequence = page.nextBeforeSequence
+        cachedContinuation = CachedContinuation(cursor: page.nextCursor, legacySequence: page.nextBeforeSequence)
         updatePaginationAvailability()
         errorMessage = nil
         updateContentPhase()
@@ -784,7 +803,7 @@ public final class MessagingStore {
     private func updatePaginationAvailability() {
         hasMore = hasRemotePaginationBoundary
             ? nextCursor != nil
-            : nextCachedBeforeSequence != nil
+            : cachedContinuation != nil
     }
 
     public func send() {

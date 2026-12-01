@@ -41,6 +41,7 @@ public enum FeedAction: Sendable {
 public protocol FeedRepository: Sendable {
     var context: FeedContext { get }
     var storageMode: FeedStorageMode { get }
+    nonisolated var supportsServerInteractions: Bool { get }
     func loadSnapshot() async throws -> FeedAccountSnapshot
     func page(query: FeedQuery, cursor: FeedCursor?, limit: Int) async throws -> FeedPage
     func post(id: String) async throws -> FeedPost
@@ -82,6 +83,8 @@ public extension ReadOnlyFeedRepository {
 }
 
 public extension FeedRepository {
+    nonisolated var supportsServerInteractions: Bool { false }
+
     func nextComments(postID: String, after: FeedCommentContinuation) async throws -> FeedCommentPage {
         throw FeedError.staleCursor
     }

@@ -373,6 +373,7 @@ struct NexusMessagingTests {
         let requests = await client.recordedRequests
         let fileBodies = await client.recordedFileBodies
         #expect(requests.count == 3)
+        #expect(requests.allSatisfy { $0.expectedAccountID == messagingContext.accountID && $0.requiresCurrentCredentialOnResponse })
         #expect(requests[0].method == .get)
         #expect(requests[0].path == "/messages/by-client-temp-id")
         #expect(requests[0].expectedAccountID == messagingContext.accountID)
@@ -426,6 +427,53 @@ struct NexusMessagingTests {
         #expect(caption == "Лето")
         #expect(decoded.first?.kind == .photo)
         #expect(decoded.first?.byteCount == 4)
+    }
+
+    @Test("Direct sparse attachment acknowledgements preserve local metadata and reject contradictory fields")
+    func attachmentReceiptIdentityAndContent() throws {
+        let client = ClientMessageID("operation")
+        let fallback = MediaAttachment(assetID: AssetID("operation"), kind: .voice,
+            remoteURL: URL(string: "https://cdn.nexus.test/upload.m4a"), fileName: "voice.m4a",
+            mimeType: "audio/mp4", byteCount: 9, duration: .seconds(4), waveformSamples: [0.2, 0.8])
+        let basic: [String: Any] = ["id": "server", "created_at": "2026-07-15T10:00:00Z", "sequence": 12]
+        func decode(_ fields: [String: Any], window: Bool = false, sent: MediaAttachment? = nil) throws -> Message {
+            let row = basic.merging(fields) { _, rhs in rhs }
+            let data = try JSONSerialization.data(withJSONObject: window ? ["messages": [row]] : ["receipt": row])
+            return try LegacyMessageCodec.decodeAttachmentReceipt(data, context: messagingContext, client: client,
+                mediaBaseURL: nil, sent: sent ?? fallback, caption: "caption", window: window)
+        }
+        let sparse = try decode([:])
+        #expect(sparse.sequence == 12)
+        #expect(sparse.content == .media(caption: "caption", attachments: [fallback]))
+        #expect(try decode(["kind": "audio"]).content == sparse.content)
+        let document = MediaAttachment(assetID: AssetID("document"), kind: .document, fileName: "sent-as-file.jpg")
+        for type in ["file", "document"] {
+            let receipt = try decode(["attachment": ["type": type, "mime_type": "image/jpeg"]], sent: document)
+            guard case let .media(_, attachments) = receipt.content else { Issue.record("Missing document"); return }
+            #expect(attachments.first?.kind == .document && attachments.first?.fileName == document.fileName)
+        }
+        let audio: [String: Any] = ["type": "audio", "url": "https://cdn.nexus.test/voice.m4a"]
+        let owner: [String: Any] = ["chatId": "chat", "temp_id": "operation", "sender": ["user_id": "me"]]
+        for window in [false, true] {
+            let result = try decode(owner.merging(["files": [audio]]) { _, rhs in rhs }, window: window)
+            guard case let .media(_, attachments) = result.content, let voice = attachments.first else {
+                Issue.record("Missing voice attachment"); return
+            }
+            #expect(voice.kind == .voice && voice.duration == .seconds(4))
+            #expect(voice.waveformSamples == [0.2, 0.8])
+            #expect(voice.remoteURL?.lastPathComponent == "voice.m4a")
+        }
+        let rejected: [[String: Any]] = [
+            ["sender_id": "other", "is_mine": true], ["sender": ["id": "me"], "from": "other"],
+            ["chatId": "chat", "conversation_id": "other"], ["client_temp_id": "other"], ["isMine": false],
+            ["attachments": [["type": "image"]]], ["attachments": [audio, audio]],
+            ["type": "image", "attachments": [audio]], ["type": "media", "content": ["kind": "text"]],
+            ["media": "invalid"], ["type": "system"], ["status": "deleted"], ["type": "text", "text": "caption"]
+        ]
+        for fields in rejected {
+            #expect(throws: NexusError.decoding) { _ = try decode(fields) }
+        }
+        #expect(throws: NexusError.decoding) { _ = try decode(owner, window: true) }
     }
 
     @Test("Voice attachment sets the required MessageSend is_voice flag")

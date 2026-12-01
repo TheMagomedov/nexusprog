@@ -574,14 +574,10 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
             draft,
             maximumBytes: maximumUploadBytes
         )
-        if let reconciled = try await commitReconciler.reconciledMessage(
-            context: context,
-            clientMessageID: clientMessageID
-        ) {
-            guard case .media = reconciled.content else {
-                throw NexusError.decoding
-            }
-            return reconciled
+        let localAttachment = metadata.mediaAttachment(assetID: AssetID(clientMessageID.rawValue))
+        if let receipt = try await commitReconciler.receipt(context: context, clientMessageID: clientMessageID) {
+            return try await commitReconciler.projection(context: context, receipt: receipt,
+                attachment: localAttachment, caption: metadata.caption)
         }
         let scoped = metadata.fileURL.startAccessingSecurityScopedResource()
         defer {
@@ -620,6 +616,7 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 fileBody: requestBody,
                 allowsAuthenticationRetry: true,
                 expectedAccountID: context.accountID,
+                requiresCurrentCredentialOnResponse: true,
                 timeout: .seconds(120)
             )
         )
@@ -668,91 +665,15 @@ public struct LiveMessagingRemoteAPI: MessagingRemoteAPIProtocol, Sendable {
                 ],
                 body: encoded,
                 allowsAuthenticationRetry: true,
-                expectedAccountID: context.accountID
+                expectedAccountID: context.accountID,
+                requiresCurrentCredentialOnResponse: true
             )
         )
         try messageResponse.requireSuccess()
-        var message = try LegacyMessageCodec.decodeReceipt(
-            messageResponse.body,
-            context: context,
-            fallbackClientMessageID: clientMessageID,
-            mediaBaseURL: mediaBaseURL
-        )
-        guard message.messageID != nil,
-              message.sequence.map({ $0 >= 0 }) ?? true
-        else {
-            throw NexusError.decoding
-        }
-        let sentAttachment = metadata.mediaAttachment(
-            assetID: AssetID(clientMessageID.rawValue),
-            remoteURL: uploadedURL
-        )
-        // Receipts are authoritative for identity and resolved URLs, but some
-        // legacy servers echo a media object without the local voice waveform
-        // or duration. Merge only absent presentation metadata so an accepted
-        // receipt cannot erase the waveform that was just uploaded.
-        if case let .media(receiptCaption, receiptAttachments) = message.content {
-            let attachments: [MediaAttachment]
-            if receiptAttachments.isEmpty {
-                attachments = [sentAttachment]
-            } else {
-                attachments = receiptAttachments.enumerated().map {
-                    index,
-                    attachment in
-                    index == 0
-                        ? mergedSentAttachment(
-                            receipt: attachment,
-                            fallback: sentAttachment
-                        )
-                        : attachment
-                }
-            }
-            message.content = .media(
-                caption: receiptCaption
-                    ?? (metadata.caption.isEmpty ? nil : metadata.caption),
-                attachments: attachments
-            )
-            return message
-        }
-        // Some legacy receipts contain only the authoritative id/sequence.
-        // Preserve those fields while projecting the attachment we just sent.
-        message.content = .media(
-            caption: metadata.caption.isEmpty ? nil : metadata.caption,
-            attachments: [sentAttachment]
-        )
-        return message
-    }
-
-    private func mergedSentAttachment(
-        receipt: MediaAttachment,
-        fallback: MediaAttachment
-    ) -> MediaAttachment {
-        let preservesVoiceKind = fallback.kind == .voice
-            && (receipt.kind == .voice || receipt.kind == .audio)
-        return MediaAttachment(
-            assetID: receipt.assetID,
-            kind: preservesVoiceKind ? .voice : receipt.kind,
-            remoteURL: receipt.remoteURL ?? fallback.remoteURL,
-            thumbnailURL: receipt.thumbnailURL ?? fallback.thumbnailURL,
-            fileName: receipt.fileName ?? fallback.fileName,
-            mimeType: receipt.mimeType ?? fallback.mimeType,
-            byteCount: receipt.byteCount ?? fallback.byteCount,
-            duration: receipt.duration ?? fallback.duration,
-            waveformSamples: receipt.waveformSamples.isEmpty
-                ? fallback.waveformSamples : receipt.waveformSamples,
-            isProtected: receipt.isProtected,
-            isViewOnce: receipt.isViewOnce,
-            provider: receipt.provider ?? fallback.provider,
-            attribution: receipt.attribution ?? fallback.attribution,
-            documentID: receipt.documentID ?? fallback.documentID,
-            documentRevision:
-                receipt.documentRevision ?? fallback.documentRevision,
-            document: receipt.document ?? fallback.document,
-            playbackURL: receipt.playbackURL ?? fallback.playbackURL,
-            posterURL: receipt.posterURL ?? fallback.posterURL,
-            legacyURL: receipt.legacyURL ?? fallback.legacyURL,
-            delivery: receipt.delivery ?? fallback.delivery
-        )
+        return try LegacyMessageCodec.decodeAttachmentReceipt(messageResponse.body, context: context,
+            client: clientMessageID, mediaBaseURL: mediaBaseURL,
+            sent: metadata.mediaAttachment(assetID: localAttachment.assetID, remoteURL: uploadedURL),
+            caption: metadata.caption, window: false)
     }
 
     private func decodeUploadedURL(_ body: Data) throws -> URL {
@@ -1289,6 +1210,76 @@ enum LegacyMessageCodec {
         else { throw NexusError.decoding }
     }
 
+    static func decodeAttachmentReceipt(
+        _ data: Data, context: MessagingContext, client: ClientMessageID, mediaBaseURL: URL?,
+        sent: MediaAttachment, caption: String, window: Bool
+    ) throws -> Message {
+        let root = try json(data)
+        let object: [String: Any]
+        if window {
+            let rows = try messageObjects(root)
+            guard rows.count == 1, let row = rows.first.flatMap(unwrapReceipt),
+                  string(row, ["chat_id", "chatId", "conversation_id"]) != nil,
+                  string(row, ["client_message_id", "clientMessageId", "client_temp_id", "temp_id"]) != nil
+            else { throw NexusError.decoding }
+            object = row
+        } else {
+            guard let row = unwrapReceipt(root) else { throw NexusError.decoding }
+            object = row
+        }
+        // Direct POST receipts may omit request fields. Every supplied alias
+        // must agree, including a flat sender alongside the nested sender.
+        func check(_ row: [String: Any], _ keys: [String], _ expected: String) throws {
+            for key in keys {
+                guard let raw = row[key], !(raw is NSNull) else { continue }
+                guard let value = scalarString(raw), value.utf8.elementsEqual(expected.utf8),
+                      (raw as? String).map({ $0.utf8.elementsEqual(expected.utf8) }) ?? true
+                else { throw NexusError.decoding }
+            }
+        }
+        try check(object, ["chat_id", "chatId", "conversation_id"], context.chatID.rawValue)
+        try check(object, ["client_message_id", "clientMessageId", "client_temp_id", "temp_id"], client.rawValue)
+        try check(object, ["sender_id", "user_id", "from"], context.currentUserID.rawValue)
+        if let raw = object["sender"], !(raw is NSNull) {
+            guard let sender = raw as? [String: Any] else { throw NexusError.decoding }
+            try check(sender, ["id", "user_id"], context.currentUserID.rawValue)
+        }
+        for key in ["is_mine", "isMine"] where object[key] != nil && !(object[key] is NSNull) {
+            guard boolean(object, [key]) == true else { throw NexusError.decoding }
+        }
+        let envelope = object["content"] as? [String: Any]
+        let declaresVoice = boolean(object, ["is_voice", "isVoice"]) == true
+        guard !declaresVoice || sent.kind == .voice,
+              object["content"] == nil || object["content"] is NSNull || envelope != nil
+        else { throw NexusError.decoding }
+        for container in [object, envelope].compactMap({ $0 }) {
+            for key in ["type", "kind", "message_type"] {
+                guard let raw = container[key], !(raw is NSNull) else { continue }
+                guard let type = raw as? String else { throw NexusError.decoding }
+                if type.lowercased() == "media" { continue }
+                var declared = container
+                declared["type"] = type
+                guard let media = mediaAttachment(declared, identity: client.rawValue, mediaBaseURL: mediaBaseURL,
+                                                  messageDeclaresVoice: declaresVoice, expectedFileKind: sent.kind),
+                      MessagingAttachmentGuard.matchesSentKind(media.kind, sent: sent.kind)
+                else { throw NexusError.decoding }
+            }
+        }
+        var message = try decodeMessage(object, context: context, fallbackClientID: window ? nil : client,
+                                        mediaBaseURL: mediaBaseURL, expectedFileKind: sent.kind)
+        if !window, rawAttachmentItems(in: object, envelope: envelope) == nil {
+            // The same authenticated POST may return identity and date alone,
+            // or echo the caption. An explicit different content kind cannot
+            // become an acknowledgement of our upload.
+            let text = string(object, ["text", "body", "caption"])
+                ?? envelope.flatMap { string($0, ["text", "body"]) }
+            guard text == nil || text == caption, boolean(object, ["is_deleted"]) != true else { throw NexusError.decoding }
+            message.content = .media(caption: caption.isEmpty ? nil : caption, attachments: [sent])
+        }
+        return try MessagingAttachmentGuard.validatedReceipt(message, context: context, clientID: client,
+                                                            sent: sent, caption: caption)
+    }
+
     static func decodeReceipt(
         _ data: Data,
         context: MessagingContext,
@@ -1376,7 +1367,7 @@ enum LegacyMessageCodec {
         _ root: [String: Any],
         context: MessagingContext,
         fallbackClientID: ClientMessageID?,
-        mediaBaseURL: URL?
+        mediaBaseURL: URL?, expectedFileKind: MediaKind? = nil
     ) throws -> Message {
         let value = (root["data"] as? [String: Any])
             ?? (root["message"] as? [String: Any]) ?? root
@@ -1421,7 +1412,7 @@ enum LegacyMessageCodec {
             value,
             state: state,
             identitySeed: clientID.rawValue,
-            mediaBaseURL: mediaBaseURL
+            mediaBaseURL: mediaBaseURL, expectedFileKind: expectedFileKind
         )
         let sequence = integer(
             value,
@@ -1541,7 +1532,7 @@ enum LegacyMessageCodec {
         _ value: [String: Any],
         state: MessageDeliveryState,
         identitySeed: String,
-        mediaBaseURL: URL?
+        mediaBaseURL: URL?, expectedFileKind: MediaKind?
     ) -> MessageContent {
         if state == .deleted || boolean(value, ["is_deleted"]) == true {
             return .deleted
@@ -1565,7 +1556,7 @@ enum LegacyMessageCodec {
                           object,
                           identity: "\(identitySeed)-\(index)",
                           mediaBaseURL: mediaBaseURL,
-                          messageDeclaresVoice: messageDeclaresVoice
+                          messageDeclaresVoice: messageDeclaresVoice, expectedFileKind: expectedFileKind
                       )
                 else { return .unsupported(type: type ?? "media") }
                 attachments.append(attachment)
@@ -1614,7 +1605,7 @@ enum LegacyMessageCodec {
         _ value: [String: Any],
         identity: String,
         mediaBaseURL: URL?,
-        messageDeclaresVoice: Bool = false
+        messageDeclaresVoice: Bool = false, expectedFileKind: MediaKind? = nil
     ) -> MediaAttachment? {
         let rawType = string(value, ["type", "media_type", "mediaType"])?
             .lowercased()
@@ -1637,7 +1628,9 @@ enum LegacyMessageCodec {
         case "voice": kind = .voice
         case "audio": kind = messageDeclaresVoice ? .voice : .audio
         case "file", "document":
-            if messageDeclaresVoice,
+            if expectedFileKind == .document && !messageDeclaresVoice {
+                kind = .document
+            } else if messageDeclaresVoice,
                mime == nil || mime?.hasPrefix("audio/") == true
             {
                 kind = .voice

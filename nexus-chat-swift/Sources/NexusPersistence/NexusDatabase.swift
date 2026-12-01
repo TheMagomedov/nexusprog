@@ -1070,7 +1070,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         return result
     }
 
-    private func upsertMessage(_ incoming: Message) throws {
+    private func upsertMessage(_ incoming: Message, requireAppliedVersion: Bool = false) throws {
         var message = incoming
         let stableID = message.clientMessageID.rawValue
         let currentPayload = try blobs(
@@ -1128,6 +1128,11 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 .integer(Self.isPendingOutboxMessage(message) ? 1 : 0),
             ]
         )
+        // A newer sync row can win between receipt validation and finalization.
+        // Leave the staged source in place until that winning row is verified.
+        if requireAppliedVersion, sqlite3_changes(try database()) != 1 {
+            throw NexusError.decoding
+        }
         if !Self.isPendingOutboxMessage(message) {
             try clearCompletedOutboxRetry(
                 accountID: message.accountID,
@@ -1732,7 +1737,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             denied: false
         ) {
             try transaction {
-                try upsertMessage(message)
+                try upsertMessage(message, requireAppliedVersion: true)
                 try execute(
                     """
                     DELETE FROM ordinary_attachment_outbox

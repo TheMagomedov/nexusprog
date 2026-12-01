@@ -113,9 +113,20 @@ fn separate_receipts_survive_reopen_and_compaction_never_resends() {
         1
     );
 
+    let inbox = || file.ok(json!({"op":"inbox","limit":1}))["batches"][0]["rows"].clone();
+    assert_eq!(inbox()[0]["phase"], "lookup");
+    assert_eq!(inbox()[1]["phase"], "rejected");
+    let accepted_without_reference = json!({"schema_version":2,"operation_id":first["operation"],"status":"accepted",
+        "terminal_receipt_found":true,"refetch_required":true,"reason":"retained_receipt","references":{}});
+    let unknown = file.advance(
+        &claimed["row"],
+        json!({"kind":"lookup","status":200,"body":accepted_without_reference.to_string()}),
+    );
+    assert_eq!(inbox()[0]["phase"], "accepted_unlocated");
     let receipt = json!({"operation_id":first["operation"],"status":"accepted","result":{
         "record_type":"message","id":MESSAGE,"chat_id":first["chat"],"post_id":POST,"revision":"1","refetch_required":true}});
-    let located = file.advance(&claimed["row"], reply(receipt));
+    let located = file.advance(&unknown["row"], reply(receipt));
+    assert_eq!(inbox()[0]["phase"], "refetch_forward");
     assert_eq!(located["effect"]["kind"], "refetch_forward");
     let window = json!({"chat_id":first["chat"],"target_message_id":MESSAGE,
         "messages":[{"id":MESSAGE,"chat_id":first["chat"],"client_temp_id":first["client"],"sender_id":OWNER,
@@ -133,6 +144,7 @@ fn separate_receipts_survive_reopen_and_compaction_never_resends() {
     );
     let summary = file.ok(inbox.clone());
     assert_eq!(summary["batches"][0]["batch_id"], BATCH);
+    assert_eq!(summary["batches"][0]["rows"][0]["phase"], "settled_forward");
     assert_eq!(
         summary["batches"][0]["rows"][1]["outcome"]["kind"],
         "rejected"
@@ -329,6 +341,10 @@ fn cancel_during_rate_limit_closes_only_definitely_unsent_chats_and_keeps_result
     let file = Fixture::new();
     let staged = file.ok(stage(BATCH, &[intent(1), intent(2), intent(3)]));
     let rows = &staged["rows"];
+    assert_eq!(
+        file.ok(json!({"op":"inbox","limit":1}))["batches"][0]["rows"][0]["phase"],
+        "ready"
+    );
     let tried = file.advance(&rows[0], claim());
     let refused = file.advance(
         &tried["row"],
@@ -348,6 +364,10 @@ fn cancel_during_rate_limit_closes_only_definitely_unsent_chats_and_keeps_result
         ));
     }
     assert_eq!(after[2], uncertain["row"]);
+    assert_eq!(
+        file.ok(json!({"op":"inbox","limit":1}))["batches"][0]["rows"][0]["phase"],
+        "cancelled"
+    );
     let pending = file.ok(pending(&Value::Null, 10));
     assert_eq!(pending["rows"].as_array().unwrap().len(), 1);
     assert_eq!(pending["rows"][0]["row"]["operation"], rows[2]["operation"]);

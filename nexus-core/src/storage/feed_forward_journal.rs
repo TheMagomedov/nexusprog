@@ -435,14 +435,24 @@ fn inbox(db: &Connection, account: &str, after: Option<String>, limit: usize) ->
         if b.acknowledged {
             return Err(Error::Corrupt);
         }
-        let rows: Vec<_> = b
-            .rows
-            .iter()
-            .map(|r| {
-                json!({"operation":r.operation,"chat":r.chat,
-                "client":r.client,"outcome":r.outcome})
-            })
-            .collect();
+        let mut rows = Vec::with_capacity(b.rows.len());
+        for row in &b.rows {
+            let phase = match &row.outcome {
+                Some(Outcome::Created { .. }) => "settled_forward",
+                Some(Outcome::Cancelled) => "cancelled",
+                Some(Outcome::Rejected) => "rejected",
+                None => {
+                    let intent = typed(row.intent.as_ref().ok_or(Error::Corrupt)?, account)?;
+                    interaction::apply(&intent, row.state.as_deref(), Activity::Inspect)
+                        .and_then(|decision| decision.pending_forward_phase())
+                        .ok_or(Error::Corrupt)?
+                }
+            };
+            rows.push(
+                json!({"operation":row.operation,"chat":row.chat,"client":row.client,
+                             "phase":phase,"outcome":row.outcome}),
+            );
+        }
         summaries.push(json!({"batch_id":id,"rows":rows}));
     }
     Ok(json!({"batches":summaries}))

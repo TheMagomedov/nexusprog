@@ -218,6 +218,43 @@ crate-type = ["rlib", "staticlib"]
             with self.assertRaisesRegex(ValueError, "Unreviewed independent app"):
                 boundary.verify_app_entry(self.root, original.copy(), original.copy())
 
+    def test_chat_composer_requires_the_complete_fix_in_each_git_view(self):
+        repo = Path(__file__).resolve().parents[1]
+        sources = boundary.COMPOSER_INPUT_SOURCES
+        parent = boundary.COMPOSER_INPUT_PARENT
+        product = "ac9d8434baed225e4ddc083c5b0a0bc6baa9a339"
+        self.assertEqual(len(sources), 4)
+        for name in sources:
+            local = self.root / name
+            local.parent.mkdir(parents=True, exist_ok=True)
+            local.write_bytes(boundary.git(repo, "show", parent + ":" + name))
+        self.git("add", ".")
+        base = boundary.tree(self.root, self.git("write-tree").strip())
+        for name, digest in sources.items():
+            current = boundary.git(repo, "show", product + ":" + name)
+            self.assertEqual(hashlib.sha256(current).hexdigest(), digest)
+            (self.root / name).write_bytes(current)
+        self.git("add", ".")
+        self.git("commit", "-qm", "complete native text fix")
+        approved = boundary.tree(self.root, "HEAD")
+        def verify(committed, staged):
+            boundary.verify_source_generation(self.root, committed.copy(), staged.copy(), base, sources, "chat composer")
+        verify(approved, approved)
+        for name in sources:
+            with self.subTest(path=name):
+                mode, blob = base[name]
+                self.git("update-index", "--cacheinfo", mode, blob, name)
+                mixed = boundary.tree(self.root, self.git("write-tree").strip())
+                with self.assertRaisesRegex(ValueError, "Mixed chat composer generation in staged"):
+                    verify(approved, mixed)
+                with self.assertRaisesRegex(ValueError, "Mixed chat composer generation in committed"):
+                    verify(mixed, approved)
+                self.git("checkout-index", "-f", "--", name)
+                with self.assertRaisesRegex(ValueError, "Mixed chat composer generation in working-tree"):
+                    verify(approved, approved)
+                (self.root / name).write_bytes(boundary.git(repo, "show", product + ":" + name))
+                self.git("add", name)
+
     def test_build_260_accepts_only_the_four_version_line_changes_in_each_git_view(self):
         name = "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj"
         new = (Path(__file__).resolve().parents[1] / name).read_bytes()
@@ -292,6 +329,9 @@ crate-type = ["rlib", "staticlib"]
             overlay = patch.object(boundary, name, value)
             overlay.start()
             self.addCleanup(overlay.stop)
+        pin("COMPOSER_INPUT_PARENT", parent)
+        pin("COMPOSER_INPUT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
+        pin("COMPOSER_INPUT_SOURCES", {"app/Composer.swift": hashlib.sha256(b"reviewed text input").hexdigest()})
         pin("PERSONAL_PEER_PARENT", parent)
         pin("PERSONAL_PEER_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
         pin("PERSONAL_PEER_SOURCES", {})

@@ -1991,6 +1991,15 @@ CHAT_LIST_SOURCES = {
     "nexus-chat-swift/Tests/NexusChatListTests/ChatCachePrivacyTests.swift": "56d9f18bc2c0d4d461bb64a9f81be8f70e698ba2e36a73585a50b6c2c8a95313",
 }
 
+COMPOSER_INPUT_PARENT = "d86e39e7a13657349e24cf872e270565b94c7879"
+COMPOSER_INPUT_TREE = "7cc9c5de3c0a051f4ac5e8618df808702d32544c"
+COMPOSER_INPUT_SOURCES = {
+    "nexus-chat-swift/Sources/NexusMessaging/ComposerTextInput.swift": "5161d49f33d3ddae0b1b078ade5d95a1ab3039ac401bf8973b65b4c13981f92e",
+    "nexus-chat-swift/Sources/NexusMessaging/NexusConversationView.swift": "ac54d86a297c0cc9c2069535ed98bba3acdfd4f9b3f794d80f2abd656facdd89",
+    "nexus-chat-swift/Tests/NexusMessagingTests/ComposerTextEditingTests.swift": "b044420588c4c763f3648d546256ee3acbb449d69b89a3dbd79fa341c76368c6",
+    "nexus-chat-swift/NexusUITests/NexusChatListSmokeUITests.swift": "1d51b7210428cb87bf6eb1e5f0c29869817c74d2bb74db80267d3d1fd24bd7c5",
+}
+
 
 def verify_source_generation(root: Path, committed: dict, index: dict, parent: dict, sources: dict, label: str) -> None:
     generations = {"committed": set(), "staged": set(), "working-tree": set()}
@@ -2037,6 +2046,9 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     e2ee_working = {}
     ci_working = {}
     if checkpoint == CHECKPOINT:
+        composer_parent = source_parent(root, COMPOSER_INPUT_PARENT, COMPOSER_INPUT_TREE, "chat composer")
+        verify_source_generation(root, committed, index, composer_parent, COMPOSER_INPUT_SOURCES, "chat composer")
+        verified_app_paths.update(COMPOSER_INPUT_SOURCES)
         ci_working = project_loopback_ci(root, committed, index, records)
         verified_app_paths.update(ci_working)
         feed_working = project_feed_history(root, (("committed", committed), ("staged", index)))

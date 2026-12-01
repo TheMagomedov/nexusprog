@@ -111,7 +111,7 @@ struct FeedPostCardView: View {
                 }
                 if !post.media.isEmpty {
                     FeedAdaptiveMediaGrid(store: store, media: post.media, title: post.title, caption: post.body) {
-                        guard store.storageMode == .local, !isChangingReaction else { return }
+                        guard store.canReact(to: post), !isChangingReaction else { return }
                         if post.selectedReaction != .heart { changeReaction(.heart, fromMedia: true) }
                         else if !reduceMotion { photoLikeFeedback += 1 }
                     }
@@ -226,7 +226,7 @@ struct FeedPostCardView: View {
     }
 
     @ViewBuilder private var actionRow: some View {
-        if store.storageMode == .serverReadOnly {
+        if store.storageMode == .serverReadOnly && !store.canReact(to: post) && !store.canBookmark(post) {
             HStack(spacing: 16) {
                 Label(String(post.likeCount), systemImage: post.isLiked ? "heart.fill" : "heart")
                     .accessibilityLabel(copy("Отметки «Нравится»: ", "Likes: ") + String(post.likeCount))
@@ -235,7 +235,7 @@ struct FeedPostCardView: View {
                 if post.isSaved { Image(systemName: "bookmark.fill").accessibilityLabel(copy("Сохранено", "Saved")) }
             }.foregroundStyle(.secondary)
         } else {
-            localActionRow
+            interactiveActionRow
         }
     }
 
@@ -261,27 +261,39 @@ struct FeedPostCardView: View {
         return result
     }
 
-    private var localActionRow: some View {
+    private var interactiveActionRow: some View {
         HStack(spacing: 4) {
-            likeReaction
+            if store.canReact(to: post) {
+                likeReaction
+            } else {
+                Label(String(post.likeCount), systemImage: post.isLiked ? "heart.fill" : "heart")
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(copy("Отметки «Нравится»: ", "Likes: ") + String(post.likeCount))
+            }
             action(symbol: "bubble", title: FeedInterfaceCopy.text("Комментарии", locale: locale), count: post.commentCount,
                    identifier: "feed-comments-\(post.id)", perform: open)
             Spacer(minLength: 0)
-            action(symbol: post.isSaved ? "bookmark.fill" : "bookmark",
-                   title: post.isSaved ? FeedInterfaceCopy.text("Убрать из сохранённого", locale: locale) : FeedInterfaceCopy.text("Сохранить", locale: locale),
-                   active: post.isSaved, tint: NexusColor.electricBlue, feedback: saveFeedback,
-                   identifier: "feed-save-\(post.id)") {
-                guard !isChangingReaction else { return }
-                isChangingReaction = true
-                Task { @MainActor in
-                    defer { isChangingReaction = false }
-                    if await store.toggleSave(post), !Task.isCancelled {
-                        saveFeedback += 1
+            if store.canBookmark(post) {
+                action(symbol: post.isSaved ? "bookmark.fill" : "bookmark",
+                       title: post.isSaved ? FeedInterfaceCopy.text("Убрать из сохранённого", locale: locale) : FeedInterfaceCopy.text("Сохранить", locale: locale),
+                       active: post.isSaved, tint: NexusColor.electricBlue, feedback: saveFeedback,
+                       identifier: "feed-save-\(post.id)") {
+                    guard !isChangingReaction else { return }
+                    isChangingReaction = true
+                    Task { @MainActor in
+                        defer { isChangingReaction = false }
+                        if await store.toggleSave(post), !Task.isCancelled {
+                            saveFeedback += 1
+                        }
                     }
                 }
+            } else if post.isSaved {
+                Image(systemName: "bookmark.fill").foregroundStyle(.secondary).accessibilityLabel(copy("Сохранено", "Saved"))
             }
-            action(symbol: "arrowshape.turn.up.right", title: FeedInterfaceCopy.text("Поделиться в чате", locale: locale), identifier: "feed-share-\(post.id)") {
-                forwardPost()
+            if store.storageMode == .local {
+                action(symbol: "arrowshape.turn.up.right", title: FeedInterfaceCopy.text("Поделиться в чате", locale: locale), identifier: "feed-share-\(post.id)") {
+                    forwardPost()
+                }
             }
         }
         .disabled(store.isWorking || isChangingReaction)
@@ -324,7 +336,7 @@ struct FeedPostCardView: View {
                         }.font(.caption.weight(.medium)).padding(.horizontal, 9).padding(.vertical, 5)
                             .background(reaction.isSelected ? NexusColor.electricBlue.opacity(0.12) : Color.primary.opacity(0.055), in: Capsule())
                             .frame(minHeight: 44)
-                    }.buttonStyle(.plain).disabled(isChangingReaction || store.isWorking)
+                    }.buttonStyle(.plain).disabled(!store.canReact(to: post) || isChangingReaction || store.isWorking)
                         .accessibilityAddTraits(reaction.isSelected ? .isSelected : [])
                         .accessibilityIdentifier("feed-reaction-\(post.id)-\(reaction.kind.rawValue)")
                 }
@@ -339,7 +351,7 @@ struct FeedPostCardView: View {
     }
 
     private func changeReaction(_ reaction: FeedReactionKind?, fromMedia: Bool = false) {
-        guard !isChangingReaction else { return }
+        guard store.canReact(to: post), !isChangingReaction else { return }
         isChangingReaction = true
         Task { @MainActor in
             defer { isChangingReaction = false }

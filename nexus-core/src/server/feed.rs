@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 mod comments;
+pub mod interaction;
 mod projection;
 
 #[derive(Debug, PartialEq)]
@@ -45,6 +46,10 @@ pub enum Command {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Read {
     Preferences,
+    Comment {
+        post_id: String,
+        id: String,
+    },
     Comments {
         post_id: String,
         post_revision: String,
@@ -101,6 +106,12 @@ impl Command {
         } = self;
         require(uuid(&account))?;
         let binding = match read {
+            Read::Comment { post_id, id } => {
+                require(uuid(&post_id) && uuid(&id))?;
+                require(uuid_field(&body["comment_id"])?.eq_ignore_ascii_case(&id))?;
+                let row = comments::comment(body, &post_id)?;
+                return Ok(json!({"body":row,"binding":null}));
+            }
             Read::Comments {
                 post_id,
                 post_revision,

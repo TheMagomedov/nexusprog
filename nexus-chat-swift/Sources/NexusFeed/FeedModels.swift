@@ -201,6 +201,7 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
     public var reply: FeedCommentQuote?
     public var reactions: [FeedReaction]
     public var isDeleted: Bool { deletedAt != nil }
+    public var serverAllowedActions: Set<String>?
     public var selectedReaction: FeedReactionKind? { reactions.first(where: \.isSelected)?.kind }
     public var media: [FeedMedia]
     public var sticker: FeedCommentSticker?
@@ -314,6 +315,7 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
     public var likeCount: Int
     public var isLiked: Bool
     public var reactions: [FeedReaction]
+    public var serverAllowedActions: Set<String>?
     public var selectedReaction: FeedReactionKind? { reactions.first(where: \.isSelected)?.kind }
     public var sourceName: String { community.flatMap { $0.name.isEmpty ? nil : $0.name } ?? author.name }
     public var poll: FeedPoll?
@@ -330,6 +332,7 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
     // A server cursor cannot be restored into a different repository/session.
     public var serverPostRevision: String?
     public var commentContinuation: FeedCommentContinuation?
+    var additionalDiscussionPages = 0
     public var commentWindowLimitReached = false
     public var serverCommentCount: Int?
     public var commentCount: Int { serverCommentCount ?? comments.filter { !$0.isDeleted }.count }

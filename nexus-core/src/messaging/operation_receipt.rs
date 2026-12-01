@@ -56,6 +56,34 @@ pub(crate) fn canonical_uuid(value: &str) -> bool {
         })
 }
 
+/// A generic receipt contains no Feed target ID. It can only authorize a
+/// canonical read for this operation. References to other domains are rejected.
+pub(crate) fn retained_feed_outcome(status: u16, body: &[u8], operation_id: &str) -> Option<bool> {
+    if status != 200 || body.len() > 16 * 1024 {
+        return None;
+    }
+    let receipt: Receipt = serde_json::from_slice(body).ok()?;
+    let refs = receipt.references;
+    if receipt.schema_version != 2
+        || receipt.operation_id != operation_id
+        || !receipt.terminal_receipt_found
+        || receipt.authoritative_nonacceptance
+        || receipt.reason != "retained_receipt"
+        || refs.chat_id.is_some()
+        || refs.message_id.is_some()
+        || refs.call_id.is_some()
+        || refs.scheduled_message_id.is_some()
+        || refs.story_id.is_some()
+    {
+        return None;
+    }
+    match (receipt.status.as_str(), receipt.refetch_required) {
+        ("accepted", true) => Some(true),
+        ("rejected", false) => Some(false),
+        _ => None,
+    }
+}
+
 pub(crate) fn classify(
     status_code: u16,
     body: &[u8],

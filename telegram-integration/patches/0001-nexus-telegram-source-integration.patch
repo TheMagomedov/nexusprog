@@ -1279,7 +1279,7 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..4d81710f
+index 00000000..74608c3f
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
 @@ -0,0 +1,113 @@
@@ -1335,7 +1335,7 @@ index 00000000..4d81710f
 +    "NexusFeed/FeedCommentComposerView.swift": "ed819cf9d57bf15b221cfbf443dea82a57cd9a4712495b1f138f9e59265b88ae",
 +    "NexusFeed/FeedCommentGrouping.swift": "8db9837400f4f491ef534dfba219fe67ea786938ba9bbaa1a773be0b9ca0508c",
 +    "NexusFeed/FeedCommentLocalization.swift": "56ce89a58450da9c9fa4b8f8ea873ba70fc674a64a724898e1418fda73ccfba3",
-+    "NexusFeed/FeedCommentRowView.swift": "3abc2dbd1a849470e5cf5e14a624403fe82637204e5ce61338861a6c58593944",
++    "NexusFeed/FeedCommentRowView.swift": "637dab52269b9379913d1a96a6e6e6336b0cc327a7aec28a1336ae876cfb69a3",
 +    "NexusFeed/FeedCommentStickerUI.swift": "ce892b4e050cae85c950153efccc7fe3569b09d154cf5aea049dc62814814c7e",
 +    "NexusFeed/FeedCommentVoiceView.swift": "0f29830af1e5c0b21a6445f052a8d2e7d6dd28fbf72c7939616a5bd397fc6481",
 +    "NexusFeed/FeedComposerView.swift": "83bf42347ff83a6b6559fa579bcda4642327cd0de16e38b12ce29a84371f9583",
@@ -1350,20 +1350,20 @@ index 00000000..4d81710f
 +    "NexusFeed/FeedLibraryView.swift": "31fd3a87a89b6ac595beaa2d9ad05f7e4c8928814bf154c8c87811762c5a3cbe",
 +    "NexusFeed/FeedMediaPresentation.swift": "a362b8bcdefec321ef3d4cf41731d9b45468bb38e54dc25296ce20e2f8c28c68",
 +    "NexusFeed/FeedMediaViewerView.swift": "37c410042a23485f0fcc81b8cb1a1ca1d0bbc7e17708bbcb267dfbb88881ff6c",
-+    "NexusFeed/FeedModels.swift": "265053cde0652e8b0e64878177a289363a97d3a6a36e535ff1c13714c124b342",
++    "NexusFeed/FeedModels.swift": "e320fb30a83a9737f7bbb8266d014f689a9015996b7f785a468e625f58b4152f",
 +    "NexusFeed/FeedPhotoImportUI.swift": "19dba10780b0a6df2bf86edb6a9a221b6d6484fa043e2fa4483b56dbc9d98072",
-+    "NexusFeed/FeedPostCardView.swift": "f60a5e5753474d3a2f8b2c801b34832f8cecfc63dcf0e5acef5e69dd2a34b661",
-+    "NexusFeed/FeedPostDetailView.swift": "0a894574bfae1731ae0c07b112d816a29f83bd475e9f261cb99bf5ed47dba510",
-+    "NexusFeed/FeedRepository.swift": "99fd7d7fd60f248b73fa2798fbc88c9f5d85acefedb66d3a0d1791b08feaff99",
++    "NexusFeed/FeedPostCardView.swift": "3872c9ccc89bdebecc517135b4d5b780181b5920129c86e7ddfd733749b4a994",
++    "NexusFeed/FeedPostDetailView.swift": "12c3ffb847ce7468c8df3241609be3dfcd83524f0997520803913e6427cc9a18",
++    "NexusFeed/FeedRepository.swift": "7cb7903f4b26e946d7e61df3dd52ff79b7de6ed8dc88bbba1bb3d770d82adba8",
 +    "NexusFeed/FeedSettingsView.swift": "46d4606a4c93037778b9ec8abeb67443cdea7e55535278b74b9ca65d60babcf7",
 +    "NexusFeed/FeedTimelineSupport.swift": "d6094c6998838eefe7a947a6bb665db783dcf959568f0b8dc589bd0bebca989c",
 +    "NexusFeed/FeedUIComponents.swift": "3ee7f4352e9cb0572b4192db3cfab18525088d29e8b65b6f621edce5076bdfb7",
 +    "NexusFeed/LocalFeedRepository.swift": "bff078680126abc78d8478f8971f2b4d14a37401455abae05c4006ddd5fe20cf",
-+    "NexusFeed/NexusFeedStore.swift": "6353be69858ec3a039bd3683a32b81e420f07dfb168d00b1c36df843d7ec645f",
++    "NexusFeed/NexusFeedStore.swift": "d9e846e6817215880621da36a8a470176618cae83be575893f4f3151516c72d5",
 +    "NexusFeed/NexusFeedView.swift": "b5bde58fe5e426d1720fcd75f409db48f20586130af7b56d8c4e29cf8bad267c",
 +    "NexusFeed/RustFeedMediaInspection.swift": "5225dff2bc86cddb68126728c5bb8ee56ec7d839d66fee591da5707af4945294",
 +    "NexusFeed/RustFeedRepository.swift": "9b9d4872356f098e68c20ffd2cb8230621acf472b5fde5e7a82c588dac53d4d7",
-+    "NexusFeed/RustFeedTransport.swift": "99a5cf3d7a7488b41304f6db7588de41a99ab3ce297ad82aa0f1820e1bf3a0d2",
++    "NexusFeed/RustFeedTransport.swift": "e3b6a0d74c3a2459de200c3523e1271c247e55125521eabc3a7b422e4392966b",
 +    "NexusLocalization/NexusLocalization.swift": "b61dee725e2a08a98605d1eefc10d0441ab8bc273e18aafa9ce0f2352844dc04",
 +    "NexusLocalization/Resources/Localizable.xcstrings": "96346db1613ce268a120d82181690edd2249d035be05fe38779a049776d35138",
 +    "NexusNetworking/AccountScopedHTTPClient.swift": "0ec917518d3c701b982f64ba4bf994250a7c3890036f02d6d96c996d291b541c",

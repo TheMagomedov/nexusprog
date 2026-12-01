@@ -32,10 +32,13 @@ class Phase25BoundaryTests(unittest.TestCase):
     def test_checkout_contains_the_complete_approved_feed_generation(self):
         phase = boundary.phase25_approval()
         parent = boundary.source_parent(ROOT, phase["parentCommit"], phase["parentTree"], "P25 Feed")
-        # A CI checkout must contain the current approved sources, not a
-        # mixture of the new mirror manifest with older network/FFI callers.
-        self.assertTrue(boundary.feed_release_generation(ROOT, parent, phase, "committed", boundary.tree(ROOT, "HEAD")))
-        self.assertTrue(boundary.feed_release_generation(ROOT, parent, phase, "working-tree"))
+        # Re-run the historical check against the immutable release tree.
+        release = boundary.tree(ROOT, boundary.PHASE25_ACCESSIBILITY_PARENT)
+        self.assertTrue(boundary.feed_release_generation(ROOT, parent, phase, "committed", release))
+        # Verify the same files also survive the actual checkout's projected successors.
+        current = boundary.tree(ROOT, "HEAD")
+        verified = boundary.project_feed_history(ROOT, (("committed", current),))
+        self.assertTrue(phase["sourceSHA256"].keys() <= verified.keys())
 
     def test_retained_snapshot_has_only_the_shared_module_changes(self):
         phase = boundary.phase25_approval()
@@ -47,7 +50,7 @@ class Phase25BoundaryTests(unittest.TestCase):
                 return json.loads((directory / MANIFEST).read_text())
 
         before = manifest(boundary.git(ROOT, "show", phase["parentCommit"] + ":" + PATCH))
-        current = manifest((ROOT / PATCH).read_bytes())
+        current = manifest(boundary.git(ROOT, "show", boundary.PHASE25_ACCESSIBILITY_PARENT + ":" + PATCH))
         self.assertEqual(current["modules"], before["modules"])
         self.assertNotIn("NexusAppFeature", current["modules"])
         expected = dict(before["files"])

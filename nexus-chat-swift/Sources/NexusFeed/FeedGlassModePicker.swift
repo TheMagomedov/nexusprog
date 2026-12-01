@@ -45,14 +45,16 @@ struct FeedGlassModePicker: View {
                                         .matchedGeometryEffect(id: "feed-selection", in: highlight)
                                 }
                             }
-                            .contentShape(Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selection == mode ? .isSelected : [])
                     .accessibilityIdentifier("feed-mode-\(mode.rawValue)")
                 }
             }
-            .padding(3)
+            .padding(.horizontal, 3)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 3 : 0)
             .frame(minHeight: 44)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selection)
         }

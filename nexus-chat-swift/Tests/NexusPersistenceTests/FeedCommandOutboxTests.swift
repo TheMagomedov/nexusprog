@@ -124,7 +124,7 @@ struct FeedCommandOutboxTests {
         try f.execute("DROP TABLE feed_command_outbox; PRAGMA user_version=15")
         #expect(try f.integer("PRAGMA user_version") == 15)
         let db = try NexusDatabase(path: f.path)
-        #expect(try f.integer("PRAGMA user_version") == 16)
+        #expect(try f.integer("PRAGMA user_version") == NexusDatabase.currentSchemaVersion)
         #expect(try await db.draft(accountID: f.account, chatID: chat) == "Draft from v15")
         #expect(try await db.pendingFeedCommands(accountID: f.account).isEmpty)
         let wire = try f.intent(change: ["kind": "bookmark", "enabled": true])

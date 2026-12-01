@@ -352,8 +352,13 @@ private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws
         try require(try await Route.inspect { nil } == .otherAccountSources, "existing ordinary startup")
         try require(try await Route.inspect { empty } == .otherAccountSources, "verified empty")
         try require(try await Route.inspect { ready } == .accounts(ready, selected: nil), "accounts available before auth")
-        try require(try await Route.inspect(previous: ready, selecting: first) { ready } == .accounts(ready, selected: first),
+        try require(try await Route.inspect(previous: ready, selecting: first, verify: { id, observed in
+            try require(id == first && observed == ready, "selection lost binding")
+        }) { ready } == .accounts(ready, selected: first),
                     "locally inspecting inactive account preserves active account")
+        try require(try await Route.inspect(previous: ready, selecting: first, verify: { _, _ in
+            throw NexusCatalogStorageError.objectMissing
+        }) { ready } == .unavailable, "an unreadable credential cannot reveal account detail")
         try require(try await Route.inspect(previous: ready, selecting: second) { switched } == .accounts(switched, selected: nil),
                     "changed head clears selection")
         try require(try await Route.inspect(previous: ready, selecting: first) { other } == .accounts(other, selected: nil),
@@ -412,7 +417,15 @@ private func fails(_ expected: NexusCatalogStorageError, _ body: () async throws
         try await owner.close()
         let restarted = try fixture.client(owner: 116, mode: .existing)
         try await restarted.open()
-        let next = try await restarted.readCurrentCatalog()
+        let view = try await restarted.currentCatalogWithHead()
+        let absent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        try await fails(.rejected("auth_storage_binding_mismatch")) {
+            try await restarted.verifySelection(account: absent, head: view.head, revision: 0, switchGeneration: 0)
+        }
+        try await fails(.reconciliationRequired) {
+            try await restarted.verifySelection(account: absent, head: "old head", revision: 0, switchGeneration: 0)
+        }
+        let next = view.snapshot
         try require(next == current && fixture.security.addCount == 1, "catalog read across reopen")
         try await restarted.close()
         try fixture.cleanup()

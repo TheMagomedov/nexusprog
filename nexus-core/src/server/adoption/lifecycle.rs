@@ -4,6 +4,11 @@
 use super::*;
 use crate::server::auth::{DurableAuthSession, DurableSessionEffect, VaultState, VaultWrite};
 
+pub(crate) const ACCOUNT_VAULT_SERVICE: &str = "chat.nexus.rust-auth.vault.v1";
+pub(crate) fn account_vault_selector(account: &AccountId) -> String {
+    digest(format!("{}\0{}", REST_BASE_URL, account.as_str()).as_bytes())
+}
+
 const CANCEL_KIND: &str = "adoption_cancel";
 const TERMINAL_KIND: &str = "adoption_terminal";
 
@@ -60,7 +65,7 @@ impl Scope {
     pub fn service(&self) -> &'static str {
         match self.store {
             Store::Journal => JOURNAL_NS,
-            Store::Account => "chat.nexus.rust-auth.vault.v1",
+            Store::Account => ACCOUNT_VAULT_SERVICE,
             Store::Pending => "chat.nexus.rust-pending-auth.v1",
             Store::Catalog => CATALOG_NS,
         }
@@ -69,9 +74,7 @@ impl Scope {
     /// catalog is global for server/contract, and existing vault keys stay exact.
     pub fn storage_key(&self) -> String {
         match self.store {
-            Store::Account => {
-                digest(format!("{}\0{}", REST_BASE_URL, self.account.as_str()).as_bytes())
-            }
+            Store::Account => account_vault_selector(&self.account),
             Store::Pending => {
                 let mut bytes = format!(
                     "chat.nexus.pending-auth.v1\0{}\0{}\0",

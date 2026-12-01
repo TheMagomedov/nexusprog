@@ -9,11 +9,14 @@ enum NexusAppAccountStartup: Equatable, Sendable {
 
     typealias Inspect = @Sendable () async throws -> NexusInstalledAccountCatalog?
 
+    typealias Verify = @Sendable (String, NexusInstalledAccountCatalog) async throws -> Void
+
     /// Re-read the installation when a previously displayed account is chosen.
     /// Never leave an observed catalog implicitly after it disappears or changes.
     static func inspect(
         previous: NexusInstalledAccountCatalog? = nil, selecting id: String? = nil,
         previouslyObserved: Bool = false,
+        verify: Verify = verifyInstalled,
         read: Inspect
     ) async throws -> Self {
         do {
@@ -24,6 +27,8 @@ enum NexusAppAccountStartup: Equatable, Sendable {
             }
             if current.catalog.nextStep == .recoverPendingAdoption { return .recovery }
             if let id, previous == current, current.catalog.accounts.contains(id) {
+                try await verify(id, current)
+                try Task.checkCancellation()
                 return .accounts(current, selected: id)
             }
             return .accounts(current, selected: nil)
@@ -35,10 +40,18 @@ enum NexusAppAccountStartup: Equatable, Sendable {
         }
     }
 
-    static func inspectInstalled() async throws -> NexusInstalledAccountCatalog? {
+    private static func accessGroup() throws -> String {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "NexusAccountCatalogAccessGroup") as? String else {
             throw NexusImmutableObjectError.invalidAccessGroup
         }
-        return try await NexusAccountCatalogRuntime.discover(accessGroup: group)
+        return group
+    }
+
+    static func inspectInstalled() async throws -> NexusInstalledAccountCatalog? {
+        try await NexusAccountCatalogRuntime.discover(accessGroup: accessGroup())
+    }
+
+    static func verifyInstalled(_ account: String, _ expected: NexusInstalledAccountCatalog) async throws {
+        try await NexusAccountCatalogRuntime.verifySelection(account, in: expected, accessGroup: accessGroup())
     }
 }

@@ -103,6 +103,19 @@ impl fmt::Debug for Head {
         f.write_str("Head([REDACTED])")
     }
 }
+pub(super) struct SelectedCredential {
+    catalog_head: String,
+    account: crate::server::auth::AccountId,
+    write_id: String,
+    head: Head,
+    reference: ObjectRef,
+}
+impl SelectedCredential {
+    pub(super) fn reference(&self) -> &ObjectRef {
+        &self.reference
+    }
+}
+
 type Heads = [Head; 4];
 type HeadRow = (String, String, Vec<u8>, Option<Vec<u8>>, String);
 type OperationRow = (

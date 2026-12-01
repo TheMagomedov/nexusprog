@@ -33,7 +33,7 @@ struct FeedComposerView: View {
             && (store.draft.kind != .photoCarousel || !store.draft.media.isEmpty)
             && (store.draft.kind != .question || !store.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && store.canPublish(to: store.draft.community, category: store.draft.category)
-            && !isSaving && !isImporting
+            && store.draft.publicationStatus == nil && !isSaving && !isImporting
     }
 
     private var validationMessage: String? {
@@ -58,7 +58,7 @@ struct FeedComposerView: View {
             }
             if Set(options.map { $0.lowercased() }).count != options.count { return copy("Варианты ответа должны отличаться.", "Answer options must be different.") }
         }
-        if !store.canPublish(to: store.draft.community, category: store.draft.category) {
+        if store.storageMode == .local && !store.canPublish(to: store.draft.community, category: store.draft.category) {
             return copy("Для этой темы выберите публикацию от своего имени.", "Choose your own identity when posting in this topic.")
         }
         return nil
@@ -84,7 +84,7 @@ struct FeedComposerView: View {
                         get: { store.draft.kind },
                         set: { FeedDraftEditing.selectKind($0, in: &store.draft) }
                     )) {
-                        ForEach(FeedPostKind.allCases) { kind in
+                        ForEach(store.storageMode == .local ? FeedPostKind.allCases : [.text, .question]) { kind in
                             Text(kindTitle(kind)).tag(kind)
                         }
                     }
@@ -117,6 +117,20 @@ struct FeedComposerView: View {
                                     .filter { !$0.isEmpty }
                             }
                         if !communities.isEmpty { communityPicker }
+                    }
+                }
+                if store.storageMode == .serverReadOnly && !store.canPublish(to: nil) {
+                    Section {
+                        Text(copy("Отправка сейчас недоступна. Черновик можно сохранить на устройстве.",
+                                  "Publishing is unavailable. You can save your draft on this device."))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("feed-compose-unavailable")
+                    }
+                }
+                if let status = store.draft.publicationStatus {
+                    Section {
+                        Text(publicationMessage(status)).font(.subheadline)
+                            .accessibilityIdentifier("feed-compose-publication-status")
                     }
                 }
                 if let message = validationMessage ?? importError ?? store.errorMessage {
@@ -171,16 +185,18 @@ struct FeedComposerView: View {
             .task(id: DraftSaveTrigger(draft: store.draft, isSaving: isSaving, isImporting: isImporting)) {
                 let draft = store.draft
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-                guard !Task.isCancelled, !isSaving, !isImporting, store.draft == draft,
-                      draft.title.count <= 140, draft.body.count <= 8_000,
-                      draft.tags.count <= 5, draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }) else { return }
+                guard !Task.isCancelled, !isSaving, !isImporting, store.draft == draft else { return }
+                if store.storageMode == .local {
+                    guard draft.title.count <= 140, draft.body.count <= 8_000, draft.tags.count <= 5,
+                          draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }) else { return }
+                }
                 _ = await store.saveDraft(draft)
             }
             .confirmationDialog(copy("Удалить черновик?", "Delete draft?"), isPresented: $confirmsDiscard, titleVisibility: .visible) {
                 Button(copy("Удалить", "Delete"), role: .destructive) {
                     isSaving = true
                     Task {
-                        if await store.saveDraft(FeedDraft()) { dismiss() }
+                        if await store.discardPostDraft(store.draft) { dismiss() }
                         isSaving = false
                     }
                 }
@@ -227,7 +243,7 @@ struct FeedComposerView: View {
                 }.buttonStyle(.borderless)
             } footer: {
                 HStack(alignment: .top) {
-                    if store.draft.kind == .question {
+                    if store.draft.kind == .question && store.storageMode == .local {
                         Label(copy("Можно будет принять ответ", "You can accept an answer"), systemImage: "checkmark.seal")
                     }
                     Spacer(minLength: 4)
@@ -235,6 +251,15 @@ struct FeedComposerView: View {
                         .foregroundStyle(store.draft.body.count > 8_000 ? NexusColor.danger : Color.secondary)
                 }
             }
+        }
+    }
+
+    private func publicationMessage(_ status: FeedPublicationStatus) -> String {
+        switch status {
+        case .awaitingReceipt: copy("Ожидаем подтверждение публикации.", "Waiting for publication confirmation.")
+        case .acceptedUnlocated: copy("Сервер принял публикацию. Её идентификатор пока недоступен.", "The server accepted the post. Its identifier is still unavailable.")
+        case .edited: copy("Публикация изменена. Исходный черновик сохранён.", "The published post has changed. Your original draft is saved.")
+        case .unavailable: copy("Публикация недоступна. Исходный черновик сохранён.", "The post is unavailable. Your original draft is saved.")
         }
     }
 

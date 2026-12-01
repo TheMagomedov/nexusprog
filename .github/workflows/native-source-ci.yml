@@ -17,6 +17,9 @@ on:
       - "nexus-chat-swift/Tests/NexusAppFeatureTests/**"
       - "nexus-core/src/server/**"
       - "nexus-core-ffi/src/**"
+      - "nexus-core/src/storage.rs"
+      - "nexus-core/src/storage/feed_post_journal.rs"
+      - "nexus-core/src/storage/feed_post_journal/**"
       - "nexus-migration/check_native_phase6.py"
       - "nexus-migration/check_native_phase7.py"
       - "nexus-migration/check_native_phase8.py"
@@ -60,6 +63,8 @@ on:
       - "nexus-migration/test_phase28_boundary.py"
       - "nexus-migration/phase29-approval.json"
       - "nexus-migration/test_phase29_boundary.py"
+      - "nexus-migration/phase30-approval.json"
+      - "nexus-migration/test_phase30_boundary.py"
       - "nexus-migration/phase25-accessibility-approval.json"
       - "nexus-migration/test_phase25_accessibility_boundary.py"
       - "nexus-migration/phase25-approval.json"
@@ -93,7 +98,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # Exact historical native P6–P28 and current P29 comparisons need preserved parents.
+          # Exact historical native P6–P29 and current P30 comparisons need preserved parents.
           fetch-depth: 0
           # Nested dependencies are not needed: the validator rejects patches
           # inside them and verifies their gitlinks remain exactly upstream.
@@ -115,6 +120,7 @@ jobs:
           python3 -m unittest discover -s nexus-migration -p test_phase27_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase28_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase29_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase30_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_native_journal_sources.py
           python3 -m unittest discover -s nexus-migration -p test_live_history_snapshot.py
 

@@ -53,6 +53,11 @@ def verify_editor_manifest(before: bytes, after: bytes):
     verify_manifest_hashes(before, after, {name: sources[name] for name in boundary.PHASE29_MIRROR}, "P29")
 
 
+def verify_post_publication_manifest(before: bytes, after: bytes):
+    sources = boundary.phase30_approval()["sourceSHA256"]
+    verify_manifest_hashes(before, after, {name: sources[name] for name in boundary.PHASE30_MIRROR}, "P30")
+
+
 def verify(root: Path, *, working_tree: bool = False) -> dict:
     return history.verify(root, working_tree=working_tree, later_phases=(
         (boundary.phase21_approval, partial(history.compare, phase=21)),
@@ -64,7 +69,8 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
         (boundary.phase27_approval, partial(compare_feed_manifest, phase=27, verify=verify_pages_manifest)),
         (boundary.phase28_approval, partial(compare_feed_manifest, phase=28, verify=verify_publication_manifest)),
         (boundary.phase29_approval, partial(compare_feed_manifest, phase=29, verify=verify_editor_manifest)),
-    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1, 26, 27, 28, 29))
+        (boundary.phase30_approval, partial(compare_feed_manifest, phase=30, verify=verify_post_publication_manifest)),
+    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1, 26, 27, 28, 29, 30))
 
 
 if __name__ == "__main__":

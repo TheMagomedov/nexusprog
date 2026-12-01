@@ -172,7 +172,9 @@ public struct FeedCommentVoice: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
-public enum FeedCommentPublicationStatus: Equatable, Sendable {
+public typealias FeedCommentPublicationStatus = FeedPublicationStatus
+
+public enum FeedPublicationStatus: Equatable, Sendable {
     case awaitingReceipt, acceptedUnlocated, edited, unavailable
 }
 
@@ -409,11 +411,14 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
 
 public struct FeedDraft: Codable, Equatable, Sendable {
     public var id: String
-    public var kind: FeedPostKind
-    public var category: FeedCategory
-    public var title: String
-    public var body: String
-    public var tags: [String]
+    public var kind: FeedPostKind { didSet { if kind != oldValue { publicationStatus = nil } } }
+    public var category: FeedCategory { didSet { if category != oldValue { publicationStatus = nil } } }
+    public var title: String { didSet { if !title.utf8.elementsEqual(oldValue.utf8) { publicationStatus = nil } } }
+    public var body: String { didSet { if !body.utf8.elementsEqual(oldValue.utf8) { publicationStatus = nil } } }
+    public var tags: [String] { didSet { if !tags.elementsEqual(oldValue, by: { $0.utf8.elementsEqual($1.utf8) }) { publicationStatus = nil } } }
+    public var serverEditor: UUID?
+    public var publicationStatus: FeedPublicationStatus?
+    private enum CodingKeys: String, CodingKey { case id, kind, category, title, body, tags, media, community, poll }
     public var media: [FeedMedia]
     public var community: FeedCommunity?
     public var poll: FeedPoll?
@@ -515,6 +520,8 @@ public struct FeedAccountSnapshot: Codable, Equatable, Sendable {
     public var audit: [FeedAuditEntry]
     public var draft: FeedDraft
     public var roleGrants: [FeedAccessGrant]
+    public var serverPostPublicationEnabled = false
+    private enum CodingKeys: String, CodingKey { case preferences, collections, reports, audit, draft, roleGrants }
     public init(preferences: FeedPreferences = FeedPreferences(), collections: [FeedCollection] = [],
                 reports: [FeedReport] = [], audit: [FeedAuditEntry] = [], draft: FeedDraft = FeedDraft(),
                 roleGrants: [FeedAccessGrant] = []) {

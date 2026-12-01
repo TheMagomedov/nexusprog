@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "cfbf32f33aa3d08082e7dafa76d757f256c59be7",
+  "parentTree": "a49c8a87620515dea4304365816c66064b6887ab",
+  "previousApprovalSHA256": "1dcbe0228a08d87ca6106926c5667e059ebf95093c4c2fc728c4ea03d405175a",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "53647b675392740ca499b51949a46b498d93a39721c5bc0acbf19cb36a51bab1"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "53647b675392740ca499b51949a46b498d93a39721c5bc0acbf19cb36a51bab1"
+        },
+        {
+          "mode": "100644",
+          "sha256": "cd3ca3a8737b5428f6db224fb8ff2b229353bb84d07a856310106a40b3d086b7"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c094b07e53a14d501640702abbf5d929b2268e1a944cdf49294112a6f1a50060"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c094b07e53a14d501640702abbf5d929b2268e1a944cdf49294112a6f1a50060"
+        },
+        {
+          "mode": "100644",
+          "sha256": "60e9571d16453161365a5c35c2ef5fba91920eb51f3590166b97545360c4bef9"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "53647b675392740ca499b51949a46b498d93a39721c5bc0acbf19cb36a51bab1",
+  "nativeReviewedFiles": {
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "6161adec6cfc97c7fc807bb62ff02c5b33063a53fbdf9a63a9a52c81d8acc62a"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "6161adec6cfc97c7fc807bb62ff02c5b33063a53fbdf9a63a9a52c81d8acc62a"
+        },
+        {
+          "mode": "100644",
+          "sha256": "091e7dad479a918e44552197bb2b127792ab1d14ffbb2db68bbc47d8f5561e5b"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "independent-account-scoped-durable-feed-interactions",
+  "serverActivation": false,
+  "scope": "Forward a server Feed post or comment to selected writable chats, retaining each recipient claim across retries and restoring exact copies. The retained Feed continues to use its local repository.",
+  "sourceSHA256": {
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedComments.swift": "4ad6b77268a5a6e9a1ab2ed383e040568244a310ba66a33747cfc6b09c5d7352",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedForwardJournal.swift": "ff674dc59903369793a852fe43141fdf58718dd273a13bb20a12dcad346496e8",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedForwarding.swift": "a0271082d1bb5cf4bdc35bf7060078a45ea98651b6bd4d778f8253aec6a84ed6",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedInteractions.swift": "aaa3c080af65df93036080f7be92603eede2d8c2797aa519495c0f3b4f5286bb",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedPostPublication.swift": "cfa76b4be7b3837a78fbe18e100bed7e332ef2a254754bdeb2b154d9edb22230",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift": "9fc76b6fdc57b3f4ae1e6a1adb2a8490773012092ca02e39c334cc038ff537ba",
+    "nexus-chat-swift/Sources/NexusChatList/ChatListRepository.swift": "67645640f947b64735570f2a6a40ab34fe8969f8aa6c51b48db81ba23114a866",
+    "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift": "8efa1b50674cc8513971a658e70554fa45ef71a07aee16357bacbf1458f7c8dc",
+    "nexus-chat-swift/Sources/NexusFeed/FeedForwardPayload.swift": "ec94bce10edf5581ab95336f9f413e0e47223919ee23af66647679e8ce887ef5",
+    "nexus-chat-swift/Sources/NexusFeed/FeedForwardSession.swift": "36079117956d3935286c44dae071882e1f065648cdfb0d3175cc2e50aae78c54",
+    "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift": "83843ebeb2fd725f5aaf9eb2301c67237961c54d289c0e90c9c208602f84bb01",
+    "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift": "d5bbe424b943418d668a53faa5e8068fbec5b75aa3e2480b2a84b44cc4559cd3",
+    "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift": "4a12055a856274409f45187394ada101ce730612064024591009f7cd6f2796b8",
+    "nexus-chat-swift/Sources/NexusFeed/FeedServerForwardSheet.swift": "818e21aeb25d10b0eb7aa5dd4076f759b568318d2c6cb8dcdb4edc5644cadb3e",
+    "nexus-chat-swift/Sources/NexusFeed/FeedServerForwarding.swift": "48d9d4efdf29343ac91b7e655af7aee916d13b9d518df51ec8c98f95d5037c05",
+    "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift": "7d36ef6f1574256f7be57f20b40175cc27f2d8638c14c21392420038685cb0b1",
+    "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift": "85dca80587e6d9a3ec1fcfe08c44cb4cd57065a46d46a1f851209d0141b4cfb6",
+    "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift": "3e60ae08799b2032bc027545db9a3374ee0b6357a968027c49fee02a11bd3fac",
+    "nexus-chat-swift/Sources/NexusPersistence/ServerPostJournalStorage.swift": "ad29fd432c404fafc6c0ff17e47e59c73905167cd246cd08a71e14e68ebabf45",
+    "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedForwardJournalTests.swift": "d6ece126d6fc51a9aa404802c0309d940b12594b8024119b0b8e568604304cdf",
+    "nexus-chat-swift/Tests/NexusChatListTests/ChatListVerticalSliceTests.swift": "2b78d989217cc1c01ffc680fd29a0ceedbc8bb5ecd6ae5b8ea765cc871648def",
+    "nexus-core-ffi/src/engine.rs": "c143c087bc1c5391f089d2cb78368fa38a536f2b56f0a6c831f26d1803c95a4c",
+    "nexus-core-ffi/src/tests.rs": "313b02b274b6d3ef1192047599fc51685456d41f3d6237f4c2b6e7751d07b557",
+    "nexus-core/src/server/feed/interaction.rs": "6319e3c050613c0a10e90c7fb4243d37e1eecf1fe8edababbd8c71eabab06acd",
+    "nexus-core/src/server/feed/interaction/forward.rs": "572d247114ad42d5dc9228902a2141a2b0f75197e3b662eef3a764cea95bfafa",
+    "nexus-core/src/server/feed/interaction/tests.rs": "8465a6ab013658bbf1c39093c437184ae2b6f5c195db49cb859d0f21393176cc",
+    "nexus-core/src/server/feed/interaction/tests/forward_to_chat.rs": "50218910605c2cc09ca644fe192b0dd9cb9b117921656e7653915597af20f77b",
+    "nexus-core/src/storage.rs": "fe7c221a2fcf7058beb722486b71296a009a7cec414514797de7829a44c5cdb7",
+    "nexus-core/src/storage/feed_forward_journal.rs": "da934712505689b5e3e2d33af318f461601b375d5587c590f9305228dac4a24f",
+    "nexus-core/tests/storage_feed_forward.rs": "3bc783982e23ac5130dfaca83294cc4a5dd5cc9e8a173ac9f2c70cb462749923"
+  }
+}

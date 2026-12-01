@@ -734,6 +734,11 @@ public final class NexusFeedStore {
 
     public func acceptAnswer(postID: String, commentID: String?) async { await perform(.acceptAnswer(postID: postID, commentID: commentID)) }
 
+    public var canEditPostDraft: Bool {
+        isActive && (storageMode == .local || (storageMode == .serverReadOnly
+            && (repository.supportsLocalPostDrafts || canPublish(to: nil))))
+    }
+
     @discardableResult public func preparePostComposer() async -> Bool {
         guard storageMode != .local else { return isActive }
         return await mutate(postComposer: true) { [self] in
@@ -773,6 +778,10 @@ public final class NexusFeedStore {
 
     @discardableResult public func publish(_ value: FeedDraft) async -> Bool {
         if storageMode == .serverReadOnly {
+            guard canPublish(to: nil) else {
+                errorMessage = FeedError.unavailable.localizedDescription
+                return false
+            }
             return await mutate(postComposer: true) { [self] in
                 let post: FeedPost
                 do { post = try await repository.publish(value) }
@@ -1020,7 +1029,7 @@ public final class NexusFeedStore {
 
     private func mutate(serverAction: FeedAction? = nil, postComposer: Bool = false, _ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
         guard isActive, storageMode == .local || (storageMode == .serverReadOnly && repository.supportsServerInteractions
-            && (serverAction.map(permitsServerInteraction) == true || (postComposer && canPublish(to: nil))))
+            && (serverAction.map(permitsServerInteraction) == true || (postComposer && canEditPostDraft)))
         else { errorMessage = FeedError.unavailable.localizedDescription; return false }
         // Both projections write the same account catalogue. Use one queue so
         // cross-projection completions cannot replay older canonical snapshots.

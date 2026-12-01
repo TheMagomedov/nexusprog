@@ -100,11 +100,12 @@ struct FeedCommandOutboxTests {
         guard case let .inserted(original) = try await current.stageFeedCommand(
             accountID: f.account, intent: intent, initialState: "ready"
         ) else { Issue.record("Expected an inserted operation"); return }
-        #expect(current.quarantineAccountWritesForLogout(f.account))
+        let credentialID = AccountID(f.account.rawValue.uppercased())
+        #expect(current.quarantineAccountWritesForLogout(credentialID))
         #expect(try await stale.pendingFeedCommands(accountID: f.account).isEmpty)
         #expect(try await stale.compareAndSwapFeedCommand(original, nextState: "uncertain") == nil)
-        #expect(try await current.purgeLoggedOutAccount(f.account))
-        current.releaseAccountWriteQuarantineAfterLogout(f.account)
+        #expect(try await current.purgeLoggedOutAccount(credentialID))
+        current.releaseAccountWriteQuarantineAfterLogout(credentialID)
         #expect(try await current.pendingFeedCommands(accountID: f.account).isEmpty)
         _ = try await current.stageFeedCommand(accountID: f.account, intent: intent, initialState: "ready")
         #expect(!(try await stale.removeFeedCommand(original)))

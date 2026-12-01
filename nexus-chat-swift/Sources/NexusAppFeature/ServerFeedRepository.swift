@@ -3,14 +3,20 @@ import NexusCore
 import NexusDomain
 import NexusFeed
 import NexusNetworking
+import NexusPersistence
 
-/// The authenticated, read-only Feed handoff. A cursor can be consumed only by the
+/// The authenticated Feed handoff. A cursor can be consumed only by the
 /// account and query which received it from a validated page.
 actor ServerFeedRepository: ReadOnlyFeedRepository {
     nonisolated let context: FeedContext
     nonisolated let storageMode: FeedStorageMode = .serverReadOnly
-    private let client: any NexusHTTPClient
-    private let accountID: AccountID
+    nonisolated let supportsServerInteractions: Bool
+    let interactionDatabase: NexusDatabase?
+    var recoveringInteractions = false
+    var nextInteractionOperation: String?
+    private(set) var commandsEnabled = false
+    let client: any NexusHTTPClient
+    let accountID: AccountID
     private let mediaResources: ServerFeedMediaResources
     private var revoked = false
     private var enabled = false
@@ -31,7 +37,9 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     private var discussions: [Discussion] = []
     private var openedPosts: [String: UUID] = [:]
 
-    init(context: FeedContext, client: any NexusHTTPClient) {
+    init(context: FeedContext, client: any NexusHTTPClient, database: NexusDatabase? = nil) {
+        supportsServerInteractions = database != nil
+        interactionDatabase = database
         self.context = context
         self.client = client
         accountID = AccountID(context.accountID)
@@ -44,11 +52,17 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         continuations.removeAll()
         discussions.removeAll()
         enabled = false
+        commandsEnabled = false
         await mediaResources.revoke()
     }
 
     func loadSnapshot() async throws -> FeedAccountSnapshot {
         try await checkCapability()
+        if commandsEnabled, interactionDatabase != nil { try await recoverPendingInteractions() }
+        return try await preferenceSnapshot()
+    }
+
+    func preferenceSnapshot() async throws -> FeedAccountSnapshot {
         let response = try await request(.get, path: "/feed/preferences")
         let validated: CheckedFeed<ServerPreferences> = try checked(response, read: .preferences)
         return validated.body.snapshot
@@ -160,10 +174,16 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         return result
     }
 
-    private func requireActive() throws {
+    func requireActive() throws {
         try Task.checkCancellation()
         guard !revoked, context.accountID.utf8.elementsEqual(context.userID.utf8),
               UUID(uuidString: context.accountID) != nil else { throw FeedError.permissionDenied }
+    }
+
+    func requireCommandCapability() async throws {
+        try requireActive()
+        if !enabled { try await checkCapability() }
+        guard commandsEnabled else { throw FeedError.featureDisabled }
     }
 
     private func checkCapability() async throws {
@@ -173,6 +193,7 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         try requireActive()
         if response.statusCode == 404 || response.statusCode == 410 {
             enabled = false
+            commandsEnabled = false
             continuations.removeAll()
             discussions.removeAll()
             throw FeedError.featureDisabled
@@ -182,11 +203,13 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
               let capability = try? JSONDecoder().decode(ServerFeedCapabilities.self, from: response.body),
               capability.feed.compatible else {
             enabled = false
+            commandsEnabled = false
             continuations.removeAll()
             discussions.removeAll()
             throw FeedError.featureDisabled
         }
         enabled = true
+        commandsEnabled = (capability.feed.command_path ?? "/feed/commands") == "/feed/commands"
     }
 
     private func request(_ method: HTTPMethod, path: String, body: Data? = nil, exactPost: Bool = false) async throws -> Data {
@@ -235,7 +258,7 @@ private struct ServerFeedCapabilities: Decodable {
         let enabled: Bool
         let version: Int?
         let required_schema: String?
-        let page_path: String?
+        let page_path, command_path: String?
         let visibility: String?
         let rich_text_offsets: String?
         let revision_encoding: String?
@@ -334,7 +357,7 @@ private struct ServerFeedPage: Decodable {
 
 private struct ServerPost: Decodable {
     struct Counters: Decodable { let comments: String; let reactions: [String: String] }
-    struct Viewer: Decodable { let reaction: FeedReactionKind?; let saved, followingAuthor, followingCommunity: Bool? }
+    struct Viewer: Decodable { let reaction: FeedReactionKind?; let saved, followingAuthor, followingCommunity: Bool?; let allowedActions: [String]? }
     struct Poll: Decodable {
         struct Option: Decodable { let optionId, text, count: String }
         let pollId, question: String
@@ -375,6 +398,7 @@ private struct ServerPost: Decodable {
         result.editedAt = try editedAt.map(ServerFeedValues.date)
         result.serverTextEntities = body.entities ?? []
         result.serverCommentCount = try ServerFeedValues.count(counters.comments)
+        result.serverAllowedActions = viewer.allowedActions.map(Set.init)
         result.isSaved = viewer.saved ?? false
         result.isFollowingAuthor = viewer.followingAuthor ?? false
         result.isFollowingCommunity = viewer.followingCommunity ?? false

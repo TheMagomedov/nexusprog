@@ -150,7 +150,7 @@ extension NexusDatabase {
     public func stageFeedCommand(accountID: AccountID, intent: Data, initialState: String) throws -> FeedCommandStage {
         let candidate = try FeedCommandRecord(accountID: accountID, intent: intent, state: initialState,
                                               owner: UUID().uuidString.lowercased(), generation: 0)
-        let result: FeedCommandStage? = try withAccountWritePermit(accountID, denied: nil) {
+        let result: FeedCommandStage? = try withFeedAccountPermit(accountID, denied: nil) {
             try transaction {
                 if let existing = try feedCommands(accountID: accountID, filter: FeedCommandRecord.slotFilter,
                                                    bindings: candidate.slot).first {
@@ -169,12 +169,24 @@ extension NexusDatabase {
         return result
     }
 
+    public func pendingFeedCommand(accountID: AccountID, postID: String, kind: FeedCommandKind,
+                                   commentID: String?) throws -> FeedCommandRecord? {
+        guard FeedCommandRecord.isUUID(accountID.rawValue), FeedCommandRecord.isUUID(postID),
+              (kind == .commentReaction) == (commentID != nil),
+              commentID.map(FeedCommandRecord.isUUID) ?? true else { throw DatabaseError.decode }
+        return try withFeedAccountPermit(accountID, denied: nil) {
+            try feedCommands(accountID: accountID, filter: FeedCommandRecord.slotFilter, bindings: [
+                .text(accountID.rawValue), .text(postID), .text(kind.rawValue), .text(commentID ?? "")
+            ]).first
+        }
+    }
+
     /// Reads up to 100 operations after the supplied account-scoped key.
     public func pendingFeedCommands(accountID: AccountID, afterOperationID: String? = nil,
                                     limit: Int = 100) throws -> [FeedCommandRecord] {
         guard FeedCommandRecord.isUUID(accountID.rawValue), (1...100).contains(limit),
               afterOperationID.map(FeedCommandRecord.isOperation) ?? true else { throw DatabaseError.decode }
-        return try withAccountWritePermit(accountID, denied: []) {
+        return try withFeedAccountPermit(accountID, denied: []) {
             try feedCommands(accountID: accountID,
                              filter: "account_id = ? AND operation_id > ? ORDER BY operation_id LIMIT ?",
                              bindings: [.text(accountID.rawValue), .text(afterOperationID ?? ""), .integer(Int64(limit))])
@@ -185,7 +197,7 @@ extension NexusDatabase {
     public func compareAndSwapFeedCommand(_ expected: FeedCommandRecord, nextState: String) throws -> FeedCommandRecord? {
         guard FeedCommandRecord.isState(nextState), expected.generation < Int64.max,
               !expected.state.utf8.elementsEqual(nextState.utf8) else { throw DatabaseError.decode }
-        return try withAccountWritePermit(expected.accountID, denied: nil) {
+        return try withFeedAccountPermit(expected.accountID, denied: nil) {
             let updated = try updateFeedCommand(
                 "UPDATE feed_command_outbox SET state = ?, generation = generation + 1 WHERE "
                     + FeedCommandRecord.snapshotFilter,
@@ -201,7 +213,7 @@ extension NexusDatabase {
 
     /// Called after authoritative terminal rejection or canonical readback. A stale completion is a no-op.
     public func removeFeedCommand(_ expected: FeedCommandRecord) throws -> Bool {
-        try withAccountWritePermit(expected.accountID, denied: false) {
+        try withFeedAccountPermit(expected.accountID, denied: false) {
             try updateFeedCommand("DELETE FROM feed_command_outbox WHERE " + FeedCommandRecord.snapshotFilter,
                                   bindings: expected.snapshot)
         }

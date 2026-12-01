@@ -100,6 +100,19 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
         return try operation()
     }
 
+    func withPermittedFeedAccount<Result>(_ accountID: AccountID, scope: String,
+                                          denied: () -> Result, _ operation: () throws -> Result) rethrows -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        // Feed routes use canonical UUIDs, whereas authenticated credentials preserve their wire casing.
+        let key = accountID.rawValue.lowercased()
+        guard !fullyPurgedScopes.contains(scope),
+              accountIDsByScope[scope]?.contains(where: { $0.rawValue.lowercased() == key }) != true,
+              quarantinedAccountIDsByScope[scope]?.contains(where: { $0.rawValue.lowercased() == key }) != true
+        else { return denied() }
+        return try operation()
+    }
+
     func withPermittedAccounts<Result>(
         _ accountIDs: Set<AccountID>,
         scope: String,
@@ -388,7 +401,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 "DELETE FROM special_media_contexts WHERE account_id = ?",
                 bindings: binding
             )
-            try execute("DELETE FROM feed_command_outbox WHERE account_id = ?", bindings: binding)
+            try execute("DELETE FROM feed_command_outbox WHERE account_id = ?", bindings: [.text(accountID.rawValue.lowercased())])
             try execute("DELETE FROM drafts WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM messages WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM chats WHERE account_id = ?", bindings: binding)
@@ -468,7 +481,12 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         try Self.privacyConfigurationSnapshot(try database())
     }
 
-    func withAccountWritePermit<Result>(
+    func withFeedAccountPermit<Result>(_ accountID: AccountID, denied: @autoclosure () -> Result,
+                                       _ operation: () throws -> Result) rethrows -> Result {
+        try Self.accountWriteTombstones.withPermittedFeedAccount(accountID, scope: tombstoneScope, denied: denied, operation)
+    }
+
+    private func withAccountWritePermit<Result>(
         _ accountID: AccountID,
         denied deniedResult: @autoclosure () -> Result,
         _ operation: () throws -> Result

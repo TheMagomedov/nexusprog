@@ -1279,7 +1279,7 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..b6e364c9
+index 00000000..4d81710f
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
 @@ -0,0 +1,113 @@
@@ -1345,7 +1345,7 @@ index 00000000..b6e364c9
 +    "NexusFeed/FeedEditorSupport.swift": "a3ad5f62cd7da00f9abf9f5481d270d7ca248bbfd6ff5c3654aabf3eb05f592f",
 +    "NexusFeed/FeedFixtures.swift": "a883a7d31f293bac82f97cd83b69bd2046edc880d0fe77688060635f2891bdf9",
 +    "NexusFeed/FeedForwardPayload.swift": "1a25a2c77baf7bea70f35cc1cb6bf6e2a6c8496074adac6c28924272b0055caa",
-+    "NexusFeed/FeedGlassModePicker.swift": "ab632fae0b6e3b85f3dca5ba52f8efd3406c37aafe6b8a5bf07c0bc7ec772c9f",
++    "NexusFeed/FeedGlassModePicker.swift": "3dbc6f05a4606fb45731e05e3fbcf8da22787237aaa1c2c26b3e077a49ac8fb6",
 +    "NexusFeed/FeedInterfaceCopy.swift": "3054af5a95c6491d378adbad92723587d61591d66d101e304b3d688cb7e2dffb",
 +    "NexusFeed/FeedLibraryView.swift": "31fd3a87a89b6ac595beaa2d9ad05f7e4c8928814bf154c8c87811762c5a3cbe",
 +    "NexusFeed/FeedMediaPresentation.swift": "a362b8bcdefec321ef3d4cf41731d9b45468bb38e54dc25296ce20e2f8c28c68",

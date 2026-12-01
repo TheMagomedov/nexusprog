@@ -19,7 +19,7 @@ def compare(before, after, records, before_root, after_root, *, phase=20):
     boundary.require(set(changed) == records.keys(), f"P{phase} native changes differ from the approved paths")
     for name, record in records.items():
         boundary.require(boundary.blob_state(before_root, before.get(name)) == record["origin"],
-                         f"Native P{phase - 1} origin changed: " + name)
+                         f"Native predecessor origin changed before P{phase}: " + name)
         boundary.require(boundary.blob_state(after_root, after.get(name)) == record["approved"][-1],
                          f"Unreviewed native P{phase} content: " + name)
     previous.check_source_whitespace(changed, before, after, before_root, after_root)

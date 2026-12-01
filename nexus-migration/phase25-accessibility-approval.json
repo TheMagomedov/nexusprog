@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "c8b2c539bbd116ccd6eb839d39b2193c03ed6623",
+  "parentTree": "d2a3a99c54d96f2b82eaaa35e080e101d5e4005b",
+  "previousApprovalSHA256": "22e8104a4de3aa7563d9cef674a88c0998575c934fbbe9aa65eb8ed6012f5163",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "fdfffc7a79ad17ac410873863ad16d0a93733b412d40b8f9ae9758305ee31e4f"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "fdfffc7a79ad17ac410873863ad16d0a93733b412d40b8f9ae9758305ee31e4f"
+        },
+        {
+          "mode": "100644",
+          "sha256": "25fb2547f9bccef5db4c9f0decb5ed4ded2adb074f354969640e24e79fe0d501"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "313e71e066f9f71efa4e6bd9507a64d7fc8e0269f718fa77f4efd8d3246313fd"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "313e71e066f9f71efa4e6bd9507a64d7fc8e0269f718fa77f4efd8d3246313fd"
+        },
+        {
+          "mode": "100644",
+          "sha256": "9da004652353c9e2a0923070368c26737b32adc6beb1b3003f9ea7ea1672fde8"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "fdfffc7a79ad17ac410873863ad16d0a93733b412d40b8f9ae9758305ee31e4f",
+  "nativeReviewedFiles": {
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "d3d48dcb5979d40fef8f1d2bbf82969006fd935f0676c8d3c1874f7f6e852602"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "d3d48dcb5979d40fef8f1d2bbf82969006fd935f0676c8d3c1874f7f6e852602"
+        },
+        {
+          "mode": "100644",
+          "sha256": "6fce7413a7e606c707e07be492c38933aa32bce0d683d4edf1fbe036f26d56c4"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "independent-account-scoped-server-feed-read-only",
+  "serverActivation": false,
+  "scope": "Preserve the visible Feed mode capsule while extending its hit regions and verify the current publication, search and sharing actions on Simulator.",
+  "sourceSHA256": {
+    "nexus-chat-swift/Sources/NexusFeed/FeedGlassModePicker.swift": "3dbc6f05a4606fb45731e05e3fbcf8da22787237aaa1c2c26b3e077a49ac8fb6",
+    "nexus-chat-swift/NexusUITests/FeedDesignUITests.swift": "efbe4ee579f8d881550922c016af45580b7547334b78daaa3694c21c8dfae569"
+  }
+}

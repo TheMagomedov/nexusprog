@@ -10,6 +10,7 @@ on:
       - "telegram-ios"
       - "telegram-integration/**"
       - "nexus-chat-swift/Sources/**"
+      - "nexus-chat-swift/NexusUITests/FeedDesignUITests.swift"
       - "nexus-chat-swift/Tests/NexusFeedTests/**"
       - "nexus-chat-swift/Tests/NexusAppFeatureTests/**"
       - "nexus-core/src/server/**"
@@ -49,6 +50,8 @@ on:
       - "nexus-migration/phase21-approval.json"
       - "nexus-migration/phase22-approval.json"
       - "nexus-migration/test_phase22_boundary.py"
+      - "nexus-migration/phase25-accessibility-approval.json"
+      - "nexus-migration/test_phase25_accessibility_boundary.py"
       - "nexus-migration/phase25-approval.json"
       - "nexus-migration/test_phase25_boundary.py"
       - "nexus-migration/phase23-approval.json"
@@ -97,6 +100,7 @@ jobs:
           python3 -m unittest discover -s nexus-migration -p test_phase22_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase23_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase25_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase25_accessibility_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_native_journal_sources.py
           python3 -m unittest discover -s nexus-migration -p test_live_history_snapshot.py
 

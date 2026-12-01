@@ -125,7 +125,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
     OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache
 {
-    static let currentSchemaVersion: Int32 = 14
+    static let currentSchemaVersion: Int32 = 15
 
     private struct StoredRealtimeCheckpoint {
         let appliedCursor: Int64?
@@ -1627,14 +1627,22 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             let ownsComposerSource = source.deletingLastPathComponent() == directory.standardizedFileURL
             var consumedComposerSource = false
             do {
+                let resource = try RESTAttachmentDispatch.resourceDigest(destination, count: expectedByteCount)
+                let intent = RESTAttachmentDispatch.Intent(message, resource: resource, payload: payload)
+                let initial = try RESTAttachmentDispatch.transition(intent, token: stagedName, previous: nil, action: .init("stage"))
                 try transaction {
+                    guard try integer("SELECT COUNT(*) FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                                      bindings: [.text(message.accountID.rawValue), .text(message.chatID.rawValue),
+                                                 .text(message.clientMessageID.rawValue)]) == 0 else {
+                        throw NexusError.conflict(code: "client_id_in_use")
+                    }
                     try upsertMessage(message)
                     try execute(
                         """
                         INSERT INTO ordinary_attachment_outbox(
                             account_id, chat_id, client_id, staged_name,
-                            byte_count, payload, created_at
-                        ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                            byte_count, payload, created_at, rest_attachment_dispatch
+                        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         bindings: [
                             .text(message.accountID.rawValue),
@@ -1644,6 +1652,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                             .integer(expectedByteCount),
                             .blob(payload),
                             .double(Date().timeIntervalSince1970),
+                            .text(initial.state),
                         ]
                     )
                     if ownsComposerSource {
@@ -1702,6 +1711,132 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             chatID: chatID,
             requireExistingDirectory: false
         )
+    }
+
+    /// Pins the original envelope, actual staged bytes and immutable row owner once per submission.
+    public func restAttachmentDispatch(
+        _ original: Message, record: OrdinaryAttachmentOutboxRecord? = nil
+    ) throws -> RESTAttachmentDispatchSession {
+        guard let owned = try ordinaryAttachmentRows(accountID: original.accountID, chatID: original.chatID,
+            clientMessageID: original.clientMessageID, requireExistingDirectory: true).first else { throw NexusError.cancelled }
+        if let record {
+            guard owned.fileURL == record.fileURL, owned.payload == record.payload, owned.byteCount == record.byteCount,
+                  owned.accountID == record.accountID, owned.chatID == record.chatID,
+                  owned.clientMessageID == record.clientMessageID else { throw NexusError.cancelled }
+        }
+        struct Envelope: Decodable { let message: Message }
+        let decoded = try decode(Envelope.self, from: owned.payload).message
+        guard original.messageID == nil, case .media = original.content, attachmentOriginMatches(original, decoded), decoded.messageID == nil else { throw NexusError.decoding }
+        let resource = try RESTAttachmentDispatch.resourceDigest(owned.fileURL, count: owned.byteCount)
+        return .init(database: self, record: owned, original: decoded,
+                     intent: .init(decoded, resource: resource, payload: owned.payload))
+    }
+
+    private func attachmentOriginMatches(_ lhs: Message, _ rhs: Message) -> Bool {
+        lhs.accountID == rhs.accountID && lhs.chatID == rhs.chatID && lhs.senderID == rhs.senderID
+            && lhs.clientMessageID == rhs.clientMessageID && lhs.isOutgoing && rhs.isOutgoing
+            && lhs.content == rhs.content && lhs.replyToMessageID == rhs.replyToMessageID
+            && lhs.threadRootID == rhs.threadRootID && lhs.pendingSpecialMedia == nil && rhs.pendingSpecialMedia == nil
+    }
+
+    /// BEGIN IMMEDIATE serializes row inspection and the Rust decision across connections.
+    /// The immutable envelope predicate also fences callbacks when a client ID is reused.
+    private func withRESTAttachment<T>(_ session: RESTAttachmentDispatchSession,
+        _ body: ([DatabaseValue], String?, Message) throws -> T) throws -> T {
+        guard session.database === self else { throw NexusError.cancelled }
+        let r = session.record
+        let identity: [DatabaseValue] = [.text(r.accountID.rawValue), .text(r.chatID.rawValue), .text(r.clientMessageID.rawValue)]
+        let owner = identity + [.text(r.fileURL.lastPathComponent), .integer(r.byteCount), .blob(r.payload)]
+        let result = try withAccountWritePermit(r.accountID, denied: Optional<T>.none) {
+            try transaction {
+                guard try integer("SELECT COUNT(*) FROM ordinary_attachment_outbox" + Self.exactAttachmentOwner,
+                                  bindings: owner) == 1,
+                      let payload = try blobs("SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                                              bindings: identity).first else { throw NexusError.cancelled }
+                let saved = try decode(Message.self, from: payload)
+                let storedID = try text("SELECT server_id FROM messages WHERE account_id=? AND chat_id=? AND client_id=?", bindings: identity)
+                guard storedID == saved.messageID?.rawValue, session.matches(accountID: saved.accountID, chatID: saved.chatID, senderID: saved.senderID,
+                                      clientMessageID: saved.clientMessageID), saved.isOutgoing, saved.pendingSpecialMedia == nil,
+                      saved.messageID != nil || attachmentOriginMatches(session.original, saved) else { throw NexusError.decoding }
+                let previous = try text("SELECT rest_attachment_dispatch FROM ordinary_attachment_outbox" + Self.exactAttachmentOwner, bindings: owner)
+                return try body(owner, previous, saved)
+            }
+        }
+        guard let result else { throw NexusError.cancelled }
+        return result
+    }
+
+    private static let exactAttachmentOwner = """
+         WHERE account_id=? AND chat_id=? AND client_id=? AND staged_name=? AND byte_count=? AND payload=?
+           AND (rest_attachment_dispatch IS NULL OR (typeof(rest_attachment_dispatch)='text' AND instr(rest_attachment_dispatch, char(0))=0
+                AND length(CAST(rest_attachment_dispatch AS BLOB)) BETWEEN 1 AND 16384))
+        """
+
+    func advanceRESTAttachment(_ session: RESTAttachmentDispatchSession, action: RESTAttachmentDispatch.Action) throws -> RESTAttachmentDispatch.Result {
+        try withRESTAttachment(session) { owner, previous, saved in
+            if let server = saved.messageID {
+                guard action.kind == "inspect" || action.kind == "reconcile"
+                        || (action.kind == "confirmed" && action.server == server.rawValue) else { throw NexusError.decoding }
+            }
+            let result = try RESTAttachmentDispatch.transition(session.intent, token: session.record.fileURL.lastPathComponent,
+                                                               previous: previous, action: action)
+            if result.state != previous {
+                try execute("UPDATE ordinary_attachment_outbox SET rest_attachment_dispatch=?" + Self.exactAttachmentOwner,
+                            bindings: [.text(result.state)] + owner)
+                guard sqlite3_changes(try database()) == 1 else { throw NexusError.cancelled }
+            }
+            return result
+        }
+    }
+
+    public func finalizeDeletedRESTAttachment(
+        _ session: RESTAttachmentDispatchSession, attempt: UInt64, server: String
+    ) throws -> Message {
+        let failed = try withRESTAttachment(session) { owner, previous, saved in
+            guard saved.messageID == nil, [.queued, .submitting].contains(saved.deliveryState) else { throw NexusError.decoding }
+            let decision = try RESTAttachmentDispatch.transition(session.intent, token: session.record.fileURL.lastPathComponent,
+                previous: previous, action: .init("confirmed", attempt: attempt, server: server))
+            guard decision.phase == "accepted", decision.server == server else { throw NexusError.decoding }
+            var failed = saved
+            failed.deliveryState = .failed
+            try upsertMessage(failed, requireAppliedVersion: true)
+            try deleteRESTAttachmentRow(owner)
+            return failed
+        }
+        let file = session.record.fileURL
+        Self.discardOwnedAttachmentFile(file, accountDirectory: file.deletingLastPathComponent(), root: ordinaryAttachmentRoot)
+        return failed
+    }
+
+    private func deleteRESTAttachmentRow(_ owner: [DatabaseValue]) throws {
+        try execute("DELETE FROM ordinary_attachment_outbox" + Self.exactAttachmentOwner, bindings: owner)
+        guard sqlite3_changes(try database()) == 1 else { throw NexusError.cancelled }
+    }
+
+    public func finalizeRESTAttachment(
+        _ session: RESTAttachmentDispatchSession, receipt: Message,
+        matchesReceipt: @Sendable (Message) -> Bool
+    ) throws -> Message {
+        guard let id = receipt.messageID, [.accepted, .delivered, .read].contains(receipt.deliveryState),
+              receipt.isOutgoing, receipt.pendingSpecialMedia == nil, case .media = receipt.content, matchesReceipt(receipt),
+              session.matches(accountID: receipt.accountID, chatID: receipt.chatID, senderID: receipt.senderID,
+                              clientMessageID: receipt.clientMessageID) else { throw NexusError.decoding }
+        let terminal = try withRESTAttachment(session) { owner, previous, saved in
+            let decision = try RESTAttachmentDispatch.transition(session.intent, token: session.record.fileURL.lastPathComponent,
+                                                                 previous: previous, action: .init("inspect"))
+            guard decision.phase == "accepted", decision.server == id.rawValue else { throw NexusError.decoding }
+            var terminal = receipt
+            if let savedID = saved.messageID {
+                guard savedID == id, matchesReceipt(saved) else { throw NexusError.decoding }
+                if saved.version >= receipt.version { terminal = saved }
+            }
+            if terminal != saved { try upsertMessage(terminal, requireAppliedVersion: true) }
+            try deleteRESTAttachmentRow(owner)
+            return terminal
+        }
+        let file = session.record.fileURL
+        Self.discardOwnedAttachmentFile(file, accountDirectory: file.deletingLastPathComponent(), root: ordinaryAttachmentRoot)
+        return terminal
     }
 
     public func finalizeOrdinaryAttachment(_ message: Message) throws {
@@ -4825,6 +4960,19 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 throw error
             }
         }
+        if version < 15 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                if !tableHasColumn(db, table: "ordinary_attachment_outbox", column: "rest_attachment_dispatch") {
+                    try execute(db, "ALTER TABLE ordinary_attachment_outbox ADD COLUMN rest_attachment_dispatch TEXT")
+                }
+                try execute(db, "PRAGMA user_version = 15")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
     }
 
     private static func backfillPendingOutbox(_ db: OpaquePointer) throws {
@@ -4920,6 +5068,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         // allowlist here prevents this helper from becoming dynamic SQL.
         guard (table == "realtime_state" && column == "reconciliation_revision")
                 || (table == "messages" && ["outbox_pending", "rest_text_dispatch"].contains(column))
+                || (table == "ordinary_attachment_outbox" && column == "rest_attachment_dispatch")
         else { return false }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(

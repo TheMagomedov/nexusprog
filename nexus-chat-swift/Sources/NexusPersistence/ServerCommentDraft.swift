@@ -116,12 +116,52 @@ extension NexusDatabase {
     public func clearPublishedCommentDraft(accountID: AccountID, postID: String, id: UUID, revision: UUID) throws -> Bool {
         try ServerCommentDraft.checkSlot(accountID, postID)
         return try withFeedAccountPermit(accountID, denied: false) {
-            try updateFeedCommand("""
-                UPDATE server_comment_drafts SET draft_id = ?, revision = ?, payload = NULL
-                WHERE account_id = ? AND post_id = ? AND draft_id = ? AND revision = ? AND payload IS NOT NULL
-                """, bindings: [.text(UUID().uuidString.lowercased()), .text(UUID().uuidString.lowercased()),
-                                .text(accountID.rawValue), .text(postID), .text(id.uuidString.lowercased()),
-                                .text(revision.uuidString.lowercased())])
+            try clearServerCommentDraftRow(accountID: accountID, postID: postID, id: id, revision: revision)
+        }
+    }
+
+    func clearServerCommentDraftRow(accountID: AccountID, postID: String, id: UUID, revision: UUID) throws -> Bool {
+        try updateFeedCommand("""
+            UPDATE server_comment_drafts SET draft_id = ?, revision = ?, payload = NULL
+            WHERE account_id = ? AND post_id = ? AND draft_id = ? AND revision = ? AND payload IS NOT NULL
+            """, bindings: [.text(UUID().uuidString.lowercased()), .text(UUID().uuidString.lowercased()),
+                            .text(accountID.rawValue), .text(postID), .text(id.uuidString.lowercased()),
+                            .text(revision.uuidString.lowercased())])
+    }
+
+    /// Called within the staging transaction. The new intent must describe every
+    /// part of the current text composer; a draft with an attachment cannot enter
+    /// this text-only route even when it also contains a caption.
+    func matchesPublicationDraft(_ expected: ServerCommentDraft, intent: Data) throws -> Bool {
+        guard let payload = expected.payload,
+              let draft = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let wire = try JSONSerialization.jsonObject(with: intent) as? [String: Any],
+              let change = wire["change"] as? [String: Any], let body = change["body"] as? [String: Any],
+              let text = draft["body"] as? String, let submitted = body["text"] as? String,
+              text.utf8.elementsEqual(submitted.utf8),
+              let media = draft["media"] as? [Any], media.isEmpty,
+              draft["voice"] == nil || draft["voice"] is NSNull, draft["sticker"] == nil || draft["sticker"] is NSNull
+        else { return false }
+        func identifier(_ value: Any?) throws -> UUID? {
+            if value == nil || value is NSNull { return nil }
+            guard let raw = value as? String, let id = UUID(uuidString: raw) else { throw DatabaseError.decode }
+            return id
+        }
+        let reply = try identifier(draft["replyToCommentID"])
+        let quote = try identifier(change["quote_comment_id"])
+        guard try identifier(change["reply_to_comment_id"]) == reply,
+              quote == nil || quote == reply else { return false }
+
+        let sql = """
+            SELECT 1 FROM server_comment_drafts
+            WHERE account_id = ? AND post_id = ? AND draft_id = ? AND revision = ? AND payload = ?
+            """
+        return try withBoundStatement(sql, bindings: [.text(expected.accountID.rawValue), .text(expected.postID),
+            .text(expected.id.uuidString.lowercased()), .text(expected.revision.uuidString.lowercased()), .blob(payload)]) {
+            let result = sqlite3_step($0)
+            if result == SQLITE_DONE { return false }
+            guard result == SQLITE_ROW else { throw DatabaseError.execute(code: result, message: "Cannot bind comment draft", sql: sql) }
+            return true
         }
     }
 }

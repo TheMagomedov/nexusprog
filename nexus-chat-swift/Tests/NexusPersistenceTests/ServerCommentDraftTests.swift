@@ -1,4 +1,5 @@
 import Foundation
+import NexusCore
 import NexusDomain
 import SQLite3
 import Testing
@@ -16,8 +17,17 @@ struct ServerCommentDraftTests {
         init() throws { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         func remove() { try? FileManager.default.removeItem(at: directory) }
         func encoded(_ draft: ServerCommentDraft, _ text: String) throws -> Data {
-            try JSONSerialization.data(withJSONObject: ["id": draft.id.uuidString, "postID": draft.postID, "body": text],
+            try JSONSerialization.data(withJSONObject: ["id": draft.id.uuidString, "postID": draft.postID, "body": text, "media": []],
                                        options: [.sortedKeys])
+        }
+
+        func intent(_ draft: ServerCommentDraft, _ text: String) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                "account": draft.accountID.rawValue, "post": draft.postID, "operation": "feed:" + UUID().uuidString.lowercased(),
+                "change": ["kind": "publish_comment", "draft_id": draft.id.uuidString.lowercased(),
+                           "draft_revision": draft.revision.uuidString.lowercased(), "body": ["text": text],
+                           "reply_to_comment_id": NSNull(), "quote_comment_id": NSNull()] as [String: Any]
+            ], options: [.sortedKeys])
         }
     }
 
@@ -80,5 +90,49 @@ struct ServerCommentDraftTests {
             try await other.saveServerCommentDraft(accountID: f.a, postID: f.post, id: newA.id,
                                                    payload: f.encoded(savedB, "wrong draft"), replacing: newA.revision)
         }
+    }
+
+    @Test("Publishing stages the exact composer; restarting and finishing an old operation preserves a newer generation")
+    func stagesAndSettlesWithItsComposer() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let db = try NexusDatabase(path: f.path)
+        let head = try await db.openServerCommentDraft(accountID: f.a, postID: f.post)
+        let text = String(repeating: "🌊", count: 5000)
+        let draft = try #require(try await db.saveServerCommentDraft(accountID: f.a, postID: f.post, id: head.id,
+                                                payload: f.encoded(head, text), replacing: head.revision))
+        let wire = try f.intent(draft, text)
+        await #expect(throws: NexusError.conflict(code: "stale_comment_draft")) {
+            try await db.stageFeedCommand(accountID: f.a, intent: f.intent(draft, "other text"), initialState: "ready",
+                                          expectedDraft: draft)
+        }
+        guard case let .inserted(row) = try await db.stageFeedCommand(accountID: f.a, intent: wire,
+                                                  initialState: "ready", expectedDraft: draft) else {
+            Issue.record("Expected an inserted publication"); return
+        }
+        #expect(row.draftID == draft.id && row.draftRevision == draft.revision && row.commentID == nil)
+        let other = try NexusDatabase(path: f.path)
+        let pending = try #require(try await other.pendingCommentPublication(accountID: f.a, postID: f.post, draftID: head.id))
+        #expect(pending.intent == wire)
+        #expect(try await other.pendingFeedCommands(accountID: f.a).isEmpty)
+        #expect(try await other.pendingCommentPublications(accountID: f.a).count == 1)
+        #expect(try await other.pendingCommentPublications(accountID: f.b).isEmpty)
+        let claimed = try #require(try await other.compareAndSwapFeedCommand(pending, nextState: "uncertain"))
+        let newer = try #require(try await db.saveServerCommentDraft(accountID: f.a, postID: f.post, id: head.id,
+                                              payload: f.encoded(head, "Second note"), replacing: draft.revision))
+        #expect(!(try await db.finishPublishedComment(row, draftID: draft.id, revision: draft.revision)))
+        #expect(try await other.finishPublishedComment(claimed, draftID: draft.id, revision: draft.revision))
+        #expect(try await db.serverCommentDraft(accountID: f.a, postID: f.post) == newer)
+        #expect(try await db.pendingCommentPublications(accountID: f.a).isEmpty)
+        await #expect(throws: NexusError.conflict(code: "stale_comment_draft")) {
+            try await db.stageFeedCommand(accountID: f.a, intent: wire, initialState: "ready", expectedDraft: draft)
+        }
+        guard case let .inserted(next) = try await db.stageFeedCommand(accountID: f.a, intent: f.intent(newer, "Second note"),
+                                                 initialState: "ready", expectedDraft: newer) else {
+            Issue.record("Expected a second independent publication"); return
+        }
+        #expect(try await db.finishPublishedComment(next, draftID: newer.id, revision: newer.revision))
+        let empty = try #require(try await other.serverCommentDraft(accountID: f.a, postID: f.post))
+        #expect(empty.payload == nil && empty.id != head.id)
     }
 }

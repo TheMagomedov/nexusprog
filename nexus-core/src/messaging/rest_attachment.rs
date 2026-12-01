@@ -2,9 +2,9 @@
 //! atomically commit the returned state against the supplied previous state
 //! before performing an effect. Only the transaction that wins may perform it.
 //! The URL represents a validated upload receipt; this module never opens it.
+use core::net::Ipv6Addr;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::net::Ipv6Addr;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

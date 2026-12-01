@@ -238,7 +238,7 @@ extension NexusDatabase {
     }
 
     @discardableResult
-    private func updateFeedCommand(_ sql: String, bindings: [DatabaseValue]) throws -> Bool {
+    func updateFeedCommand(_ sql: String, bindings: [DatabaseValue]) throws -> Bool {
         try withBoundStatement(sql, bindings: bindings) { statement in
             let code = sqlite3_step(statement)
             guard code == SQLITE_DONE else {

@@ -138,7 +138,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
     OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache
 {
-    static let currentSchemaVersion: Int32 = 16
+    static let currentSchemaVersion: Int32 = 17
 
     private struct StoredRealtimeCheckpoint {
         let appliedCursor: Int64?
@@ -402,6 +402,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 bindings: binding
             )
             try execute("DELETE FROM feed_command_outbox WHERE account_id = ?", bindings: [.text(accountID.rawValue.lowercased())])
+            try execute("DELETE FROM server_comment_drafts WHERE account_id = ?", bindings: [.text(accountID.rawValue.lowercased())])
             try execute("DELETE FROM drafts WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM messages WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM chats WHERE account_id = ?", bindings: binding)
@@ -459,6 +460,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             try execute("DELETE FROM special_media_snapshots")
             try execute("DELETE FROM special_media_contexts")
             try execute("DELETE FROM feed_command_outbox")
+            try execute("DELETE FROM server_comment_drafts")
             try execute("DELETE FROM drafts")
             try execute("DELETE FROM messages")
             try execute("DELETE FROM chats")
@@ -4998,6 +5000,17 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             do {
                 try execute(db, FeedCommandRecord.createTable)
                 try execute(db, "PRAGMA user_version = 16")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 17 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(db, ServerCommentDraft.createTable)
+                try execute(db, "PRAGMA user_version = 17")
                 try execute(db, "COMMIT")
             } catch {
                 try? execute(db, "ROLLBACK")

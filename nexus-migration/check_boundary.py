@@ -1666,33 +1666,64 @@ REST_TEXT_SOURCES = {
 }
 
 
+ATTACHMENT_PARENT = "4247e363c2251940b497b56e98fed79f6df7059d"
+ATTACHMENT_PARENT_TREE = "e14727831a514069a626242a76ce62061dec3e0b"
+ATTACHMENT_SOURCES = {
+    "nexus-chat-swift/Sources/NexusMessaging/LiveMessagingRemoteAPI.swift": "e0d617d7e71b5386ba1ef7ad4a95e8e698c481324e5d4baeab48c56693b9b649",
+    "nexus-chat-swift/Sources/NexusMessaging/MessageCommitReconciliation.swift": "56e23c3aa5dea5e74680d4f60c13801f68257fe820fd4962a33e2b4e973d2100",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingAttachments.swift": "33851180e62769292a5966c5304ec6250e8ef588214ac023e20120b27f7d6a95",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingRepository.swift": "07ea58b38365cd15d68f9e5d9267987ea90eacdabbee34480b30e65d95c7e1b3",
+    "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift": "c8db60826af4bdfce89eb9f0fc8a31922d5565b2285a4823155883bc5a44ce7a",
+    "nexus-chat-swift/Tests/NexusMessagingTests/NexusMessagingTests.swift": "c59de29347f39c8def38c7b7268d636f35fe47f374bac5e82d9c164c0c8eac85",
+    "nexus-chat-swift/Tests/NexusMessagingTests/OrdinaryAttachmentOutboxTests.swift": "f71737bb4da2648844dc924c98d535cdb77bd8fd72244fa50da0c9cd9331ad68",
+}
+
+
+def source_parent(root: Path, commit: str, expected_tree: str, label: str) -> dict:
+    require(git(root, "rev-parse", commit + "^{tree}").decode().strip() == expected_tree,
+            f"{label} checkpoint tree differs")
+    git(root, "merge-base", "--is-ancestor", commit, "HEAD")
+    return tree(root, commit)
+
+
 def rest_text_parent(root: Path) -> dict:
-    require(git(root, "rev-parse", REST_TEXT_PARENT + "^{tree}").decode().strip() == REST_TEXT_PARENT_TREE,
-            "REST text checkpoint tree differs")
-    git(root, "merge-base", "--is-ancestor", REST_TEXT_PARENT, "HEAD")
-    return tree(root, REST_TEXT_PARENT)
+    return source_parent(root, REST_TEXT_PARENT, REST_TEXT_PARENT_TREE, "REST text")
 
 
-def rest_text_projection(root: Path, parent: dict, label: str, snapshot: dict | None = None) -> dict:
-    """Verify a complete actual generation, returning its historical working states only for the successor."""
-    historical = networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
+def source_projection(root, parent, sources, group, label, snapshot, previous, working_projection=None):
+    """Project a verified complete successor back to its checkpoint for older reviews."""
     origins = {}
     successor = set()
-    for name, digest in REST_TEXT_SOURCES.items():
+    for name, digest in sources.items():
         origin = blob_state(root, parent.get(name))
         after = {"mode": "100644", "sha256": digest}
-        # An absent origin encodes an added source. All other origins and the
-        # overlapping historical generations stay bound to exact file modes.
-        require(origin != after, "Unchanged REST text approval: " + name)
-        current = working_state(root / name) if snapshot is None else blob_state(root, snapshot.get(name))
+        require(origin != after, f"Unchanged {group} approval: {name}")
+        current = (historical_working_state(root, name, working_projection) if snapshot is None
+                   else blob_state(root, snapshot.get(name)))
         if current == after:
             successor.add(name)
         else:
-            prior = historical.get(name, {}).get("approved", [])
-            require(current == origin or current in prior, f"Unreviewed REST text {label} source: {name}")
+            require(current == origin or current in previous.get(name, []),
+                    f"Unreviewed {group} {label} source: {name}")
         origins[name] = origin
-    require(not successor or successor == set(origins), f"Mixed REST text generation in {label}")
+    require(not successor or successor == set(origins), f"Mixed {group} generation in {label}")
     return origins if successor else {}
+
+
+def rest_text_projection(root: Path, parent: dict, label: str, snapshot: dict | None = None,
+                         working_projection=None) -> dict:
+    historical = networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
+    previous = {name: record["approved"] for name, record in historical.items()}
+    return source_projection(root, parent, REST_TEXT_SOURCES, "REST text", label, snapshot, previous,
+                             working_projection)
+
+
+def attachment_checkpoint(root: Path, rest_parent: dict) -> tuple[dict, dict]:
+    parent = source_parent(root, ATTACHMENT_PARENT, ATTACHMENT_PARENT_TREE, "Attachment receipts")
+    # Overlapping files also have an earlier generation validated by the REST text guard.
+    previous = {name: [blob_state(root, rest_parent.get(name))]
+                for name in ATTACHMENT_SOURCES.keys() & REST_TEXT_SOURCES.keys()}
+    return parent, previous
 
 
 def historical_working_state(root: Path, name: str, projection: dict | None):
@@ -1762,15 +1793,22 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         verify_source_generation(root, committed, index, expected, CHAT_LIST_SOURCES, "authenticated chat list")
         verified_app_paths.update(CHAT_LIST_SOURCES)
         parent = rest_text_parent(root)
-        rest_working = rest_text_projection(root, parent, "working-tree")
+        attachment_parent, previous = attachment_checkpoint(root, parent)
+        attachment_working = source_projection(root, attachment_parent, ATTACHMENT_SOURCES, "attachment receipts",
+                                               "working-tree", None, previous)
+        rest_working = rest_text_projection(root, parent, "working-tree", working_projection=attachment_working)
         rest_generations["working-tree"] = bool(rest_working)
         for label, snapshot in (("committed", committed), ("staged", index)):
+            attachment = source_projection(root, attachment_parent, ATTACHMENT_SOURCES, "attachment receipts",
+                                           label, snapshot, previous)
+            project_paths(snapshot, attachment_parent, attachment)
             projection = rest_text_projection(root, parent, label, snapshot)
             rest_generations[label] = bool(projection)
             project_paths(snapshot, parent, projection)
         # Actual files in each of the three views were checked above; their
         # historical group constraints are checked below on the projected views.
         verified_app_paths.update(REST_TEXT_SOURCES)
+        verified_app_paths.update(ATTACHMENT_SOURCES)
     compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
     check_reviewed_files(root, expected, committed, index, records, rest_working)
@@ -1872,8 +1910,13 @@ def check_baseline(root: Path) -> dict:
     require(native["gitlinkPath"] == "telegram-ios" and native["upstreamCommit"] == NATIVE_PIN, "Native pin changed")
     require(tree(root, CHECKPOINT)["telegram-ios"] == ("160000", NATIVE_PIN), "Checkpoint native gitlink differs")
     protected = native["patches"] | native["sourceManifest"]["files"]
-    rest_working = (rest_text_projection(root, rest_text_parent(root), "working-tree")
-                    if protected.keys() & REST_TEXT_SOURCES.keys() else {})
+    rest_working = {}
+    if protected.keys() & REST_TEXT_SOURCES.keys():
+        parent = rest_text_parent(root)
+        attachment_parent, previous = attachment_checkpoint(root, parent)
+        attachment_working = source_projection(root, attachment_parent, ATTACHMENT_SOURCES, "attachment receipts",
+                                               "working-tree", None, previous)
+        rest_working = rest_text_projection(root, parent, "working-tree", working_projection=attachment_working)
     for path, expected_hash in protected.items():
         require(not Path(path).is_absolute() and ".." not in Path(path).parts, "Unsafe baseline path")
         checkpoint_hash = hashlib.sha256(git(root, "show", CHECKPOINT + ":" + path)).hexdigest()

@@ -165,6 +165,67 @@ public enum MessagingAttachmentDraft: Equatable, Sendable {
 }
 
 enum MessagingAttachmentGuard {
+    static func matchesSentKind(_ received: MediaKind, sent: MediaKind) -> Bool {
+        received == sent || (sent == .voice && received == .audio)
+    }
+
+    /// A returned message can release our local file only when it belongs to
+    /// the same outgoing operation. A server may classify voice as audio.
+    static func validatedReceipt(
+        _ message: Message, context: MessagingContext, clientID: ClientMessageID,
+        sent: MediaAttachment, caption: String
+    ) throws -> Message {
+        guard message.accountID == context.accountID, message.chatID == context.chatID,
+              message.senderID == context.currentUserID, message.isOutgoing,
+              message.clientMessageID.rawValue.utf8.elementsEqual(clientID.rawValue.utf8),
+              let id = message.messageID?.rawValue, !id.isEmpty, id.utf8.count <= 256,
+              id == id.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              message.sequence.map({ $0 >= 0 }) ?? true,
+              [.accepted, .delivered, .read].contains(message.deliveryState),
+              message.pendingSpecialMedia == nil,
+              case let .media(receiptCaption, attachments) = message.content,
+              attachments.count == 1, let actual = attachments.first,
+              matchesSentKind(actual.kind, sent: sent.kind)
+        else { throw NexusError.decoding }
+        var accepted = message
+        accepted.content = .media(caption: receiptCaption ?? (caption.isEmpty ? nil : caption),
+            attachments: [mergedSentAttachment(receipt: actual, fallback: sent)])
+        return accepted
+    }
+
+    private static func mergedSentAttachment(
+        receipt: MediaAttachment,
+        fallback: MediaAttachment
+    ) -> MediaAttachment {
+        let preservesVoiceKind = fallback.kind == .voice
+            && (receipt.kind == .voice || receipt.kind == .audio)
+        return MediaAttachment(
+            assetID: receipt.assetID,
+            kind: preservesVoiceKind ? .voice : receipt.kind,
+            remoteURL: receipt.remoteURL ?? fallback.remoteURL,
+            thumbnailURL: receipt.thumbnailURL ?? fallback.thumbnailURL,
+            fileName: receipt.fileName ?? fallback.fileName,
+            mimeType: receipt.mimeType ?? fallback.mimeType,
+            byteCount: receipt.byteCount ?? fallback.byteCount,
+            duration: receipt.duration ?? fallback.duration,
+            waveformSamples: receipt.waveformSamples.isEmpty
+                ? fallback.waveformSamples : receipt.waveformSamples,
+            isProtected: receipt.isProtected,
+            isViewOnce: receipt.isViewOnce,
+            provider: receipt.provider ?? fallback.provider,
+            attribution: receipt.attribution ?? fallback.attribution,
+            documentID: receipt.documentID ?? fallback.documentID,
+            documentRevision:
+                receipt.documentRevision ?? fallback.documentRevision,
+            document: receipt.document ?? fallback.document,
+            playbackURL: receipt.playbackURL ?? fallback.playbackURL,
+            posterURL: receipt.posterURL ?? fallback.posterURL,
+            legacyURL: receipt.legacyURL ?? fallback.legacyURL,
+            delivery: receipt.delivery ?? fallback.delivery
+        )
+    }
+
     static let unsupportedLocationMessage =
         "Контракт отправки геопозиции сервером не подтверждён"
 

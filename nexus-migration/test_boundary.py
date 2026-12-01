@@ -245,6 +245,9 @@ crate-type = ["rlib", "staticlib"]
             overlay = patch.object(boundary, name, value)
             overlay.start()
             self.addCleanup(overlay.stop)
+        pin("ATTACHMENT_PARENT", parent)
+        pin("ATTACHMENT_PARENT_TREE", self.git("rev-parse", parent + "^{tree}").strip())
+        pin("ATTACHMENT_SOURCES", {})
         pin("CHECKPOINT", self.checkpoint)
         pin("APP_ENTRY_PARENT", self.checkpoint)
         pin("APP_ENTRY_SOURCES", {name: hashlib.sha256(earlier[name]).hexdigest() for name in startup})
@@ -284,6 +287,35 @@ crate-type = ["rlib", "staticlib"]
         self.git("commit", "-qm", "incomplete simulated merge")
         self.git("add", name)
         with self.assertRaisesRegex(ValueError, "Mixed REST text generation in committed"):
+            self.check()
+
+    def test_attachment_projection_preserves_rest_atomicity_and_rejects_mixed_views(self):
+        write, _, _, previous, after = self.rest_text_fixture()
+        write(after)
+        self.git("add", "app")
+        self.git("commit", "-qm", "complete REST source")
+        origin = self.git("rev-parse", "HEAD").strip()
+        overlay = {"app/Storage.swift": b"attachment logic", "app/source.swift": b"attachment tests"}
+        hashes = {name: hashlib.sha256(data).hexdigest() for name, data in overlay.items()}
+        with patch.multiple(boundary, ATTACHMENT_PARENT=origin, ATTACHMENT_SOURCES=hashes,
+                            ATTACHMENT_PARENT_TREE=self.git("rev-parse", "HEAD^{tree}").strip()):
+            write(overlay)
+            self.check()
+            self.git("add", "app/Storage.swift")
+            with self.assertRaisesRegex(ValueError, "Mixed attachment receipts generation in staged"):
+                self.check()
+            self.git("add", "app/source.swift")
+            write({"app/Package.swift": previous["app/Package.swift"]})
+            with self.assertRaisesRegex(ValueError, "Mixed REST text generation in working-tree"):
+                self.check()
+            write(after)
+            with self.assertRaisesRegex(ValueError, "Mixed attachment receipts generation in working-tree"):
+                self.check()
+            write(overlay)
+            self.git("commit", "-qm", "complete attachment source")
+            self.check()
+            self.git("restore", "--source", origin, "--", "app")
+            write(previous)
             self.check()
 
     def test_exact_rest_text_modes_and_adjacent_files_remain_protected(self):

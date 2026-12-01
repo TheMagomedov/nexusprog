@@ -703,19 +703,12 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             try Task.checkCancellation()
             retryBase = submitting
             remoteAttemptStarted = true
-            var receipt = try await remote.sendAttachment(
-                context: context,
-                draft: durableDraft,
-                clientMessageID: message.clientMessageID
+            let response = try await remote.sendAttachment(
+                context: context, draft: durableDraft, clientMessageID: message.clientMessageID
             )
-            guard receipt.accountID == context.accountID,
-                  receipt.chatID == context.chatID,
-                  receipt.clientMessageID == message.clientMessageID,
-                  receipt.messageID != nil,
-                  receipt.sequence.map({ $0 >= 0 }) ?? true,
-                  case .media = receipt.content
-            else { throw NexusError.decoding }
-            receipt.deliveryState = .accepted
+            let receipt = try MessagingAttachmentGuard.validatedReceipt(response, context: context,
+                clientID: message.clientMessageID, sent: expected.mediaAttachment(assetID: attachments[0].assetID),
+                caption: expected.caption)
             // Only the server-accepted document becomes durable; sandbox file
             // paths never enter the account-scoped message cache.
             try await finalizePendingAttachment(receipt)
@@ -1572,20 +1565,28 @@ public actor MessagingRepository: MessagingRepositoryProtocol {
             try Task.checkCancellation()
             let persisted = record.persistedMessage
                 ?? cached[record.clientMessageID]
-            if let current = persisted,
-               current.messageID != nil
-                || current.deliveryState == .accepted
-                || current.deliveryState == .delivered
-                || current.deliveryState == .read
-                || current.deliveryState == .deleted
-            {
-                try? await attachmentOutbox.finalizeOrdinaryAttachment(current)
-                continue
-            }
-            if let current = persisted,
-               current.deliveryState == .failed
-            {
-                try? await attachmentOutbox.finalizeOrdinaryAttachment(current)
+            if let current = persisted, current.messageID != nil ||
+                [.accepted, .delivered, .read, .deleted, .failed].contains(current.deliveryState) {
+                // A history refresh can write a terminal-looking row under a
+                // colliding client ID. Keep the durable file for reconciliation.
+                guard let original = try? DurableOrdinaryAttachmentEnvelope.decode(record, context: context),
+                      case let .media(caption, attachments) = original.message.content,
+                      attachments.count == 1, let sent = attachments.first else { continue }
+                let terminal: Message?
+                if current.deliveryState == .failed, current.messageID == nil,
+                   current.accountID == record.accountID, current.chatID == record.chatID,
+                   current.clientMessageID.rawValue.utf8.elementsEqual(record.clientMessageID.rawValue.utf8),
+                   current.senderID == original.message.senderID, current.isOutgoing, current.pendingSpecialMedia == nil,
+                   current.content == original.message.content {
+                    terminal = current
+                } else {
+                    terminal = try? MessagingAttachmentGuard.validatedReceipt(current, context: context,
+                        clientID: record.clientMessageID, sent: sent, caption: caption ?? "")
+                }
+                if let terminal {
+                    do { try await attachmentOutbox.finalizeOrdinaryAttachment(terminal) }
+                    catch NexusError.decoding { continue } // A newer sync row won the transaction.
+                }
                 continue
             }
             do {

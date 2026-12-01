@@ -162,7 +162,7 @@ struct LiveMessageCommitReconciler: Sendable {
     func projection(
         context: MessagingContext,
         receipt: MessageCommitReceipt,
-        requireCanonicalWindow: Bool = false
+        requireCanonicalWindow: Bool = false, attachment: MediaAttachment? = nil, caption: String = ""
     ) async throws -> Message {
         guard receipt.chatID == context.chatID,
               receipt.senderID == context.currentUserID
@@ -197,7 +197,10 @@ struct LiveMessageCommitReconciler: Sendable {
               response.body.count <= Self.maximumProjectionBytes
         else { throw NexusError.decoding }
         let items: [Message]
-        if requireCanonicalWindow {
+        if let attachment {
+            items = [try LegacyMessageCodec.decodeAttachmentReceipt(response.body, context: context,
+                client: receipt.clientMessageID, mediaBaseURL: mediaBaseURL, sent: attachment, caption: caption, window: true)]
+        } else if requireCanonicalWindow {
             try LegacyMessageCodec.requireOwnTextReceipt(response.body, context: context, client: receipt.clientMessageID, window: true)
             items = try MessageHistoryWindowCodec.decode(response.body, context: context, target: receipt.messageID,
                 before: 0, after: 0, mediaBaseURL: mediaBaseURL).messages

@@ -430,6 +430,79 @@ struct OrdinaryAttachmentOutboxTests {
         #expect(!FileManager.default.fileExists(atPath: durableURL.path))
     }
 
+    @Test("A foreign sender or attachment kind retains the original upload across restart and accepts the matching retry",
+          arguments: [false, true])
+    func mismatchedReceiptSurvivesRestart(wrongSender: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let path = fixture.databasePath("owned-attachment")
+        let database = try NexusDatabase(path: path)
+        let remote = DurableAttachmentRemote(outcomes: [wrongSender ? .foreign : .wrongKind])
+        let repository = makeRepository(database: database, remote: remote)
+        let original = try fixture.file(name: "report.bin", bytes: [9, 3])
+        let pending = try await repository.prepareAttachment(draft(original))
+        let staged = try #require(try await repository.pendingAttachmentDraft(clientMessageID: pending.clientMessageID))
+        let url = try #require(staged.fileURL)
+        try FileManager.default.removeItem(at: original)
+        guard case let .queued(_, reason) = await repository.submitAttachment(pending, draft: staged) else {
+            Issue.record("Mismatched receipt released the upload"); return
+        }
+        #expect(reason == .decoding)
+        let reopened = try NexusDatabase(path: path)
+        let retry = DurableAttachmentRemote(outcomes: [.success])
+        let restarted = makeRepository(database: reopened, remote: retry)
+        let boot = try await restarted.bootstrap()
+        let recovered = try #require(boot.pendingAttachmentDrafts[pending.clientMessageID])
+        #expect(recovered.fileURL == url)
+        #expect(try Data(contentsOf: url) == Data([9, 3]))
+        let message = try #require(boot.messages.first { $0.clientMessageID == pending.clientMessageID })
+        guard case .accepted = await restarted.submitAttachment(message, draft: recovered) else {
+            Issue.record("Matching retry did not complete"); return
+        }
+        #expect(await retry.clientMessageIDs == [pending.clientMessageID])
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
+    @Test("A colliding terminal cache row cannot release the upload at startup", arguments: [false, true])
+    func terminalCollisionRetainsStagedFile(wrongSender: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let path = fixture.databasePath("terminal-collision")
+        let database = try NexusDatabase(path: path)
+        let remote = DurableAttachmentRemote(outcomes: [])
+        let repository = makeRepository(database: database, remote: remote)
+        let pending = try await repository.prepareAttachment(draft(try fixture.file(name: "local.bin", bytes: [6])))
+        let url = try #require(try await repository.pendingAttachmentDraft(clientMessageID: pending.clientMessageID)?.fileURL)
+        var correct = pending
+        correct.messageID = MessageID("server")
+        correct.deliveryState = .accepted
+        correct.version = 2
+        var wrong = correct
+        wrong.version = 1
+        if wrongSender {
+            wrong = Message(accountID: correct.accountID, chatID: correct.chatID, messageID: correct.messageID,
+                clientMessageID: correct.clientMessageID, senderID: UserID("other"), content: correct.content,
+                createdAt: correct.createdAt, version: 1, deliveryState: .accepted, isOutgoing: true)
+        } else {
+            wrong.content = .media(caption: nil, attachments: [MediaAttachment(assetID: AssetID("wrong"), kind: .photo)])
+        }
+        try await database.upsert([wrong])
+        let reopened = try NexusDatabase(path: path)
+        let restarted = makeRepository(database: reopened, remote: remote)
+        _ = try await restarted.bootstrap()
+        #expect(try Data(contentsOf: url) == Data([6]))
+        #expect(try await reopened.ordinaryAttachments(accountID: Self.context.accountID, chatID: Self.context.chatID).count == 1)
+        #expect(await remote.clientMessageIDs.isEmpty)
+        // The acknowledged version may lose a race to the colliding sync row.
+        var stale = correct
+        stale.version = 0
+        await #expect(throws: NexusError.decoding) { try await reopened.finalizeOrdinaryAttachment(stale) }
+        #expect(try Data(contentsOf: url) == Data([6]))
+        try await reopened.upsert([correct])
+        _ = try await restarted.bootstrap()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+    }
+
     @Test("Ambiguous receipt decoding and reauthentication retain the outbox")
     func ambiguousFailuresRemainRetryable() async throws {
         let fixture = try Fixture()
@@ -732,7 +805,7 @@ private struct Fixture {
 private actor DurableAttachmentRemote: MessagingRemoteAPIProtocol {
     enum Outcome: Sendable {
         case failure(NexusError)
-        case success
+        case success, foreign, wrongKind
     }
 
     private var outcomes: [Outcome]
@@ -774,21 +847,26 @@ private actor DurableAttachmentRemote: MessagingRemoteAPIProtocol {
         clientMessageIDs.append(clientMessageID)
         fileURLs.append(file.localFileURL)
         guard !outcomes.isEmpty else { throw NexusError.transport }
-        switch outcomes.removeFirst() {
+        let outcome = outcomes.removeFirst()
+        switch outcome {
         case let .failure(error):
             throw error
-        case .success:
+        case .success, .foreign, .wrongKind:
+            let sender: UserID
+            let kind: MediaKind
+            if case .foreign = outcome { sender = UserID("other") } else { sender = context.currentUserID }
+            if case .wrongKind = outcome { kind = .photo } else { kind = file.kind.mediaKind }
             return Message(
                 accountID: context.accountID,
                 chatID: context.chatID,
                 messageID: MessageID("server-\(clientMessageID.rawValue)"),
                 clientMessageID: clientMessageID,
-                senderID: context.currentUserID,
+                senderID: sender,
                 content: .media(
                     caption: file.caption.isEmpty ? nil : file.caption,
                     attachments: [MediaAttachment(
                         assetID: AssetID(clientMessageID.rawValue),
-                        kind: file.kind.mediaKind,
+                        kind: kind,
                         remoteURL: URL(string: "https://cdn.nexus.test/file"),
                         fileName: file.fileName,
                         mimeType: file.mimeType

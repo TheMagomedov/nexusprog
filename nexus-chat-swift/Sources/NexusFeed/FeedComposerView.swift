@@ -14,7 +14,7 @@ struct FeedComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var store: NexusFeedStore
     @State private var tags = ""
-    @State private var selection = NSRange(location: 0, length: 0)
+    @State private var selection = FeedEditorSelection()
     @State private var showsTitle = false
     @State private var showsDetails = false
     @State private var showsPreview = false
@@ -58,7 +58,7 @@ struct FeedComposerView: View {
             }
             if Set(options.map { $0.lowercased() }).count != options.count { return copy("Варианты ответа должны отличаться.", "Answer options must be different.") }
         }
-        if !store.canPublish(to: store.draft.community, category: store.draft.category) {
+        if store.storageMode == .local && !store.canPublish(to: store.draft.community, category: store.draft.category) {
             return copy("Для этой темы выберите публикацию от своего имени.", "Choose your own identity when posting in this topic.")
         }
         return nil
@@ -119,6 +119,14 @@ struct FeedComposerView: View {
                         if !communities.isEmpty { communityPicker }
                     }
                 }
+                if store.storageMode == .serverReadOnly && !store.canPublish(to: nil) {
+                    Section {
+                        Text(copy("Отправка сейчас недоступна. Черновик можно сохранить на устройстве.",
+                                  "Publishing is unavailable. You can save your draft on this device."))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("feed-compose-unavailable")
+                    }
+                }
                 if let status = store.draft.publicationStatus {
                     Section {
                         Text(publicationMessage(status)).font(.subheadline)
@@ -177,9 +185,11 @@ struct FeedComposerView: View {
             .task(id: DraftSaveTrigger(draft: store.draft, isSaving: isSaving, isImporting: isImporting)) {
                 let draft = store.draft
                 do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-                guard !Task.isCancelled, !isSaving, !isImporting, store.draft == draft,
-                      draft.title.count <= 140, draft.body.count <= 8_000,
-                      draft.tags.count <= 5, draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }) else { return }
+                guard !Task.isCancelled, !isSaving, !isImporting, store.draft == draft else { return }
+                if store.storageMode == .local {
+                    guard draft.title.count <= 140, draft.body.count <= 8_000, draft.tags.count <= 5,
+                          draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }) else { return }
+                }
                 _ = await store.saveDraft(draft)
             }
             .confirmationDialog(copy("Удалить черновик?", "Delete draft?"), isPresented: $confirmsDiscard, titleVisibility: .visible) {
@@ -218,10 +228,14 @@ struct FeedComposerView: View {
                 }
             }
             Section {
-                FeedDraftTextEditor(text: $store.draft.body, selection: $selection,
-                    placeholder: copy("Поделитесь тем, что вас вдохновляет…", "Share what inspires you…"), identifier: "feed-compose-body")
+                FeedDraftTextEditor(
+                    text: store.draft.body, currentText: { store.draft.body },
+                    didEdit: { store.draft.body = $0 }, selection: selection,
+                    placeholder: copy("Поделитесь тем, что вас вдохновляет…", "Share what inspires you…"),
+                    identifier: "feed-compose-body"
+                )
                 HStack {
-                    FeedFormattingMenu(text: $store.draft.body, selection: $selection)
+                    FeedFormattingMenu(text: $store.draft.body, selection: selection)
                     Spacer(minLength: 4)
                     Button { showsPreview = true } label: {
                         Label(copy("Предпросмотр", "Preview"), systemImage: "eye").font(.subheadline).frame(minHeight: 44)

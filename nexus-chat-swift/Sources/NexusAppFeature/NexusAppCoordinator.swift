@@ -795,7 +795,7 @@ public final class NexusAppCoordinator {
         }
     }
     private var verifiedConversationPeers: [ConversationKey: VerifiedConversationPeer] = [:]
-    @ObservationIgnored private var verifiedPeerGeneration = UUID()
+    @ObservationIgnored private var accountStoreGeneration = UUID()
     @ObservationIgnored private var draftProjectionRevisions: [ConversationKey: UUID] = [:]
     private var audioPlaybackSessions: [UserID: NexusAudioPlaybackSession] = [:]
     @ObservationIgnored
@@ -1062,7 +1062,7 @@ public final class NexusAppCoordinator {
         authStore.cancel()
         for store in chatListStores.values { store.cancel() }
         verifiedConversationPeers.removeAll()
-        verifiedPeerGeneration = UUID()
+        accountStoreGeneration = UUID()
         draftProjectionRevisions.removeAll()
         for store in messagingStores.values { store.cancelAllTasks() }
         for store in accountDeletionStores.values { store.cancel() }
@@ -2203,14 +2203,23 @@ public final class NexusAppCoordinator {
                 repository = FeedUnavailableRepository(context: context)
             }
         } else {
-            repository = ServerFeedRepository(context: context, client: client, database: database)
+            repository = authenticatedFeedRepository(context: context, owner: profile.userID)
         }
         #else
-        repository = ServerFeedRepository(context: context, client: client, database: database)
+        repository = authenticatedFeedRepository(context: context, owner: profile.userID)
         #endif
         let store = NexusFeedStore(repository: repository)
         feedStores[accountID] = store
         return store
+    }
+
+    private func authenticatedFeedRepository(context: FeedContext, owner: UserID) -> ServerFeedRepository {
+        let generation = accountStoreGeneration
+        let draftOwner = ServerPostDraftOwner(activeAccountID: { [vault] in try await vault.activeAccountID() }) { [weak self] in
+            guard let self else { return false }
+            return self.accountStoreGeneration == generation && self.mandatoryUpdateRequirement == nil && self.authorizesLocalAccount(owner)
+        }
+        return ServerFeedRepository(context: context, client: client, database: database, localDraftOwner: draftOwner)
     }
 
     #if DEBUG
@@ -2406,13 +2415,13 @@ public final class NexusAppCoordinator {
         guard chat.kind == .personal, authorizesLocalChatProjection(currentUserID, chat: chat) else {
             throw NexusOutgoingCallError.unsupportedConversation
         }
-        let generation = verifiedPeerGeneration
+        let generation = accountStoreGeneration
         let target = try await outgoingCallTargetResolver.resolve(
             chatID: chat.chatID.rawValue,
             currentUserID: currentUserID.rawValue,
             accountID: AccountID(currentUserID.rawValue), matchingPeer: peer
         )
-        guard generation == verifiedPeerGeneration,
+        guard generation == accountStoreGeneration,
               authorizesLocalChatProjection(currentUserID, chat: chat) else {
             throw NexusOutgoingCallError.unsupportedConversation
         }
@@ -2485,14 +2494,14 @@ public final class NexusAppCoordinator {
     ) async throws -> ChatSummary {
         guard authorizesLocalAccount(currentUserID) else { throw NexusOutgoingCallError.unsupportedConversation }
         let accountID = AccountID(currentUserID.rawValue)
-        let generation = verifiedPeerGeneration
+        let generation = accountStoreGeneration
         let chat = try await personalChatService.findOrCreate(
             peerID: peerID,
             accountID: accountID
         )
-        guard generation == verifiedPeerGeneration else { throw NexusOutgoingCallError.unsupportedConversation }
+        guard generation == accountStoreGeneration else { throw NexusOutgoingCallError.unsupportedConversation }
         _ = try await verifiedConversationPeer(in: chat, currentUserID: currentUserID, matching: peerID)
-        guard generation == verifiedPeerGeneration, authorizesLocalChatProjection(currentUserID, chat: chat)
+        guard generation == accountStoreGeneration, authorizesLocalChatProjection(currentUserID, chat: chat)
         else { throw NexusOutgoingCallError.unsupportedConversation }
         let store = chatListStore(for: currentUserID)
         if store.scope != .inbox {
@@ -3770,7 +3779,7 @@ public final class NexusAppCoordinator {
         messagingStores.removeAll()
         messagingStoreContexts.removeAll()
         verifiedConversationPeers.removeAll()
-        verifiedPeerGeneration = UUID()
+        accountStoreGeneration = UUID()
         draftProjectionRevisions.removeAll()
         messagingStoreAccess.removeAll()
         attachmentUploadLimitProviders.removeAll()
@@ -3847,7 +3856,7 @@ public final class NexusAppCoordinator {
         messagingStores.removeAll()
         messagingStoreContexts.removeAll()
         verifiedConversationPeers.removeAll()
-        verifiedPeerGeneration = UUID()
+        accountStoreGeneration = UUID()
         draftProjectionRevisions.removeAll()
         messagingStoreAccess.removeAll()
         attachmentUploadLimitProviders.removeAll()

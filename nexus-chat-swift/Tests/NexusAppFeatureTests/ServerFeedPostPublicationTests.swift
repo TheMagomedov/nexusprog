@@ -4,6 +4,7 @@ import NexusDomain
 import NexusFeed
 import NexusNetworking
 import NexusPersistence
+import NexusSecurity
 import Testing
 @testable import NexusAppFeature
 
@@ -20,16 +21,16 @@ struct ServerFeedPostPublicationTests {
             client = Client(mode)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         }
-        func repository(_ owner: String = ServerFeedPostPublicationTests.owner) throws -> ServerFeedRepository {
+        func repository(_ owner: String = ServerFeedPostPublicationTests.owner, binding: ServerPostDraftOwner? = nil) throws -> ServerFeedRepository {
             let context = FeedContext(accountID: owner.uppercased(), userID: owner.uppercased(), displayName: "Автор")
             return try ServerFeedRepository(context: context, client: client, database:
-                NexusDatabase(path: directory.appendingPathComponent("account.db").path))
+                NexusDatabase(path: directory.appendingPathComponent("account.db").path), localDraftOwner: binding)
         }
         func clean() { try? FileManager.default.removeItem(at: directory) }
     }
 
     private actor Client: NexusHTTPClient {
-        enum Mode { case accepted, lost, delayed, ageDenied, rateLimited, wrongAuthor, sessionChanged, disabled }
+        enum Mode { case accepted, lost, delayed, ageDenied, rateLimited, wrongAuthor, sessionChanged, disabled, offline }
         let mode: Mode
         var requests: [APIRequest] = []
         var commands: [Data] = []
@@ -44,6 +45,7 @@ struct ServerFeedPostPublicationTests {
 
         func send(_ request: APIRequest) async throws -> HTTPResponse {
             requests.append(request)
+            if mode == .offline { throw NexusError.transport }
             let owner = ServerFeedPostPublicationTests.owner, id = ServerFeedPostPublicationTests.allocated
             let none = NSNull()
             func reply(_ value: [String: Any], _ status: Int = 200, headers: [String: String] = [:]) throws -> HTTPResponse {
@@ -208,6 +210,57 @@ struct ServerFeedPostPublicationTests {
         let original = try await f.repository().openPostDraft()
         #expect(original.body == "Приватный текст" && original.publicationStatus == .awaitingReceipt)
         #expect(await f.client.commands.count == 1)
+    }
+
+    @MainActor private final class Session { var epoch = UUID() }
+
+    @Test("The current local account can reopen and edit an over-limit draft without a network request")
+    @MainActor func coldOfflineEditor() async throws {
+        let f = try Fixture(.offline); defer { f.clean() }
+        let owner = AccountID(Self.owner.uppercased()), other = AccountID(Self.other.uppercased())
+        let vault = InMemoryCredentialVault(tokens: [owner: .init(accessToken: "a", refreshToken: "r"),
+            other: .init(accessToken: "b", refreshToken: "s")], activeAccountID: owner)
+        let session = Session()
+        func binding() -> ServerPostDraftOwner {
+            let epoch = session.epoch
+            return .init(activeAccountID: { await vault.activeAccountID() }, isCurrent: { session.epoch == epoch })
+        }
+
+        let first = try NexusFeedStore(repository: f.repository(binding: binding()))
+        #expect(first.canEditPostDraft && !first.canPublish(to: nil))
+        #expect(await first.preparePostComposer())
+        first.draft.body = String(repeating: "x", count: 8_001)
+        first.draft.title = String(repeating: "z", count: 145)
+        first.draft.tags = Array(repeating: "tag", count: 6)
+        #expect(await first.saveDraft(first.draft))
+        let original = first.draft
+        let reopenedRepo = try f.repository(binding: binding())
+        let reopened = NexusFeedStore(repository: reopenedRepo)
+        #expect(await reopened.preparePostComposer())
+        #expect(reopened.draft.body == original.body && reopened.draft.title == original.title && reopened.draft.tags == original.tags)
+        let retained = reopened.draft
+        await #expect(throws: FeedError.invalidInput("Проверьте длину заголовка, текста и тегов.")) { _ = try await reopenedRepo.publish(retained) }
+        #expect(await f.client.requests.isEmpty)
+
+        await vault.setActiveAccountID(other)
+        #expect(await reopened.preparePostComposer() == false && reopened.isRevoked)
+        let otherStore = try NexusFeedStore(repository: f.repository(Self.other, binding: binding()))
+        #expect(await otherStore.preparePostComposer())
+        #expect(otherStore.draft.isEmpty && otherStore.draft.id != original.id)
+        await vault.setActiveAccountID(owner)
+        session.epoch = UUID()
+        #expect(await first.saveDraft(original) == false && first.isRevoked)
+        let newSession = try NexusFeedStore(repository: f.repository(binding: binding()))
+        #expect(await newSession.preparePostComposer())
+        #expect(newSession.draft.id == original.id && newSession.draft.body == original.body)
+        #expect(await f.client.requests.isEmpty)
+
+        newSession.draft.title = ""; newSession.draft.tags = []; newSession.draft.body = "May send once connected"
+        #expect(await newSession.saveDraft(newSession.draft))
+        await newSession.refresh()
+        #expect(await newSession.publishDraft() == false && !newSession.canPublish(to: nil))
+        #expect(await f.client.requests.map(\.path) == ["/public/native-integration"])
+        #expect(await f.client.commands.isEmpty)
     }
 
     @Test("An unsupported format and an obsolete editor cannot stage or discard another draft")

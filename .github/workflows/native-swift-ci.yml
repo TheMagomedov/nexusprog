@@ -83,6 +83,9 @@ jobs:
           python3 nexus-migration/feed-loopback/run.py --build-dir "$build_dir"
           python3 nexus-migration/feed-interaction-loopback/run.py --build-dir "$build_dir"
 
+      - name: Verify personal Feed post publication and recovery over loopback
+        run: python3 nexus-migration/feed-post-publication-loopback/run.py --build-dir "nexus-chat-swift/.build/ci-scratch/debug"
+
   rust-security:
     name: Rust tests and security
     runs-on: ubuntu-24.04

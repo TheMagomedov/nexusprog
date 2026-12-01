@@ -16,6 +16,14 @@ private func require(_ value: Bool, _ message: String) throws {
     guard value else { throw Failure(message) }
 }
 
+// The production coordinator binds ServerPostDraftOwner to its current signed-in
+// profile and store generation. This host owns only its ephemeral fixture session.
+@MainActor private final class AccountPresentation {
+    let owner: AccountID
+    var generation = UUID()
+    init(_ owner: AccountID) { self.owner = owner }
+}
+
 @main private struct Probe {
     static let a = "10000000-0000-4000-8000-000000000001"
     static let b = "10000000-0000-4000-8000-000000000002"
@@ -56,11 +64,18 @@ private func require(_ value: Bool, _ message: String) throws {
         ], activeAccountID: AccountID(owner))
         let db = try NexusDatabase(path: path.appendingPathComponent("account.sqlite").path)
         let http = LiveAPIClient(environment: env, session: session, vault: vault)
+        let account = AccountID(owner)
+        let presentation = AccountPresentation(account)
+        let generation = presentation.generation
+        let draftOwner = ServerPostDraftOwner(activeAccountID: { await vault.activeAccountID() }) {
+            presentation.owner == account && presentation.generation == generation
+        }
         let repo = ServerFeedRepository(context: FeedContext(accountID: owner, userID: owner, displayName: "Local Fixture"),
-                                        client: AccountScopedHTTPClient(base: http, accountID: AccountID(owner)), database: db)
+                                        client: AccountScopedHTTPClient(base: http, accountID: account), database: db, localDraftOwner: draftOwner)
         let store = NexusFeedStore(repository: repo)
         await store.refresh()
-        try require(store.errorMessage == nil, "initial feed: \(store.errorMessage ?? "")")
+        let offline = phase.hasPrefix("offline-")
+        try require((store.errorMessage != nil) == offline, "initial feed: \(store.errorMessage ?? "")")
         try require(await store.preparePostComposer(), "open composer: \(store.errorMessage ?? "")")
         let initial = store.draft.id
         var result: [String: Any] = ["phase": phase, "pid": ProcessInfo.processInfo.processIdentifier,
@@ -117,6 +132,31 @@ private func require(_ value: Bool, _ message: String) throws {
             }
         case "reopen-fork":
             try require(store.draft.body == forkBody && store.draft.publicationStatus == nil, "fork did not survive process restart")
+        case "offline-save", "offline-reopen":
+            let longTitle = String(repeating: "T", count: 141)
+            let longBody = String(repeating: "👩🏽‍🚀", count: 8001) + nonce
+            if phase == "offline-save" {
+                try require(store.draft.isEmpty, "unexpected initial offline draft")
+                store.draft.body = "Local note " + nonce
+                try require(await store.saveDraft(store.draft), "valid offline save")
+                try require(!(await store.publishDraft()), "offline capability published a valid note")
+                store.draft.title = longTitle
+                store.draft.body = longBody
+                try require(await store.saveDraft(store.draft), "local save after capability outage")
+            }
+            try require(store.draft.title == longTitle && store.draft.body.utf8.elementsEqual(longBody.utf8),
+                        "offline draft text was truncated")
+            try require(!(await store.publishDraft()), "offline over-limit draft was submitted")
+            if phase == "offline-reopen" {
+                store.draft.body = "stale account"
+                await vault.setActiveAccountID(AccountID(b))
+                try require(!(await store.saveDraft(store.draft)), "inactive credential owner wrote to A")
+                await vault.setActiveAccountID(account)
+                presentation.generation = UUID()
+                try require(!(await store.saveDraft(store.draft)), "outdated coordinator generation wrote to A")
+                result["refusedStaleOwner"] = true
+            }
+            result["savedBodyBytes"] = longBody.utf8.count
         case "other-owner":
             try require(store.posts.isEmpty && store.draft.isEmpty && store.draft.publicationStatus == nil, "account A leaked into B")
             store.draft.body = "Другой аккаунт \(nonce)"

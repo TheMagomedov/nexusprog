@@ -3,6 +3,19 @@ import NexusCore
 import NexusDomain
 import NexusFeed
 
+/// The signed-in coordinator supplies the current Keychain account pointer and
+/// its session-store epoch. Neither reading the pointer nor comparing the epoch uses a token.
+struct ServerPostDraftOwner: Sendable {
+    let activeAccountID: @Sendable () async throws -> AccountID?
+    let isCurrent: @MainActor @Sendable () -> Bool
+
+    @MainActor func authorizes(_ accountID: AccountID) async throws -> Bool {
+        guard isCurrent() else { return false }
+        let active = try await activeAccountID()
+        return active == accountID && isCurrent()
+    }
+}
+
 struct ServerPostEditor {
     let presentedID: String
     var draft: JournalPostDraft
@@ -47,14 +60,24 @@ extension ServerFeedRepository {
     private var postOwner: String { accountID.rawValue.lowercased() }
     private func newID() -> String { UUID().uuidString.lowercased() }
 
-    private func postJournal(_ command: [String: Any]) async throws -> PostJournalReply {
+    private func requireDraftOwner() async throws {
         try requireActive()
-        guard let database = interactionDatabase, commandsEnabled else { throw FeedError.featureDisabled }
+        if let localDraftOwner {
+            guard try await localDraftOwner.authorizes(accountID) else { throw FeedError.sessionChanged }
+            try requireActive()
+        } else if !commandsEnabled {
+            throw FeedError.featureDisabled
+        }
+    }
+
+    private func postJournal(_ command: [String: Any]) async throws -> PostJournalReply {
+        try await requireDraftOwner()
+        guard let database = interactionDatabase else { throw FeedError.featureDisabled }
         let blob = try JSONSerialization.data(withJSONObject: command, options: [.sortedKeys])
         let data: Data
         do { data = try await database.performServerPostJournal(accountID: AccountID(postOwner), command: blob) }
         catch NexusError.cancelled { try Task.checkCancellation(); throw FeedError.sessionChanged }
-        try requireActive()
+        try await requireDraftOwner()
         var reply = try JSONDecoder().decode(PostJournalReply.self, from: data)
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw FeedError.corruptStorage }
         if reply.row != nil {
@@ -93,8 +116,10 @@ extension ServerFeedRepository {
     }
 
     func openPostDraft() async throws -> FeedDraft {
-        try await requireCommandCapability()
-        _ = try await preferenceSnapshot()
+        if localDraftOwner == nil {
+            try await requireCommandCapability()
+            _ = try await preferenceSnapshot()
+        }
         let slot = try await openPostSlot()
         guard let record = slot.draft else { throw FeedError.corruptStorage }
         var result = try record.content()
@@ -116,10 +141,6 @@ extension ServerFeedRepository {
     private func persistPostDraft(_ value: FeedDraft) async throws -> PostJournalReply {
         guard [.text, .question].contains(value.kind), value.media.isEmpty, value.community == nil, value.poll == nil else {
             throw FeedError.invalidInput("Выберите личную текстовую публикацию или вопрос без вложений.")
-        }
-        guard value.title.count <= 140, value.body.count <= 8_000, value.tags.count <= 5,
-              value.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }) else {
-            throw FeedError.invalidInput("Проверьте длину заголовка, текста и тегов.")
         }
         let (token, editor) = try editor(for: value)
         let slot = try await openPostSlot()
@@ -155,10 +176,15 @@ extension ServerFeedRepository {
     }
 
     func publish(_ draft: FeedDraft) async throws -> FeedPost {
-        try await requireCommandCapability()
+        let slot = try await persistPostDraft(draft)
+        guard draft.title.count <= 140, draft.body.count <= 8_000, draft.tags.count <= 5,
+              draft.tags.allSatisfy({ !$0.isEmpty && $0.count <= 32 }) else {
+            throw FeedError.invalidInput("Проверьте длину заголовка, текста и тегов.")
+        }
         guard !draft.isEmpty, draft.kind != .question || !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { throw FeedError.invalidInput("Добавьте текст публикации или заголовок вопроса.") }
-        let slot = try await persistPostDraft(draft)
+        try await requireCommandCapability()
+        if localDraftOwner != nil { _ = try await preferenceSnapshot() }
         guard let record = slot.draft else { throw FeedError.corruptStorage }
         let row: PostOperation
         if let existing = slot.row { row = existing }

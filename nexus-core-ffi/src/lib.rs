@@ -90,14 +90,14 @@ pub extern "C" fn nexus_bridge_response_release(response: u64) -> u32 {
 }
 
 #[cfg(test)]
-mod attachment_dispatch_abi {
+mod abi_test_support {
     use super::{
         nexus_bridge_call, nexus_bridge_response_copy, nexus_bridge_response_release,
         nexus_bridge_response_size,
     };
     use serde_json::{Value, json};
 
-    fn call(command: Value) -> Value {
+    pub(super) fn call(command: Value) -> Value {
         let request = serde_json::to_vec(&json!({"version":1,"command":command})).unwrap();
         // SAFETY: request stays alive and immutable throughout the C call.
         let handle = unsafe { nexus_bridge_call(request.as_ptr(), request.len()) };
@@ -113,6 +113,12 @@ mod attachment_dispatch_abi {
         assert_eq!(nexus_bridge_response_release(handle), 0);
         serde_json::from_slice(&buffer).unwrap()
     }
+}
+
+#[cfg(test)]
+mod attachment_dispatch_abi {
+    use super::abi_test_support::call;
+    use serde_json::{Value, json};
 
     fn command(state: &Value, action: Value) -> Value {
         json!({"op":"rest_attachment_dispatch","intent":{"account":"account","chat":"chat","sender":"sender","client":"client",

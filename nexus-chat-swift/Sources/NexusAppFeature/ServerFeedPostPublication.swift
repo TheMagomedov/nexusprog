@@ -60,7 +60,7 @@ extension ServerFeedRepository {
     private var postOwner: String { accountID.rawValue.lowercased() }
     private func newID() -> String { UUID().uuidString.lowercased() }
 
-    private func requireDraftOwner() async throws {
+    func requireLocalJournalOwner() async throws {
         try requireActive()
         if let localDraftOwner {
             guard try await localDraftOwner.authorizes(accountID) else { throw FeedError.sessionChanged }
@@ -71,13 +71,13 @@ extension ServerFeedRepository {
     }
 
     private func postJournal(_ command: [String: Any]) async throws -> PostJournalReply {
-        try await requireDraftOwner()
+        try await requireLocalJournalOwner()
         guard let database = interactionDatabase else { throw FeedError.featureDisabled }
         let blob = try JSONSerialization.data(withJSONObject: command, options: [.sortedKeys])
         let data: Data
         do { data = try await database.performServerPostJournal(accountID: AccountID(postOwner), command: blob) }
         catch NexusError.cancelled { try Task.checkCancellation(); throw FeedError.sessionChanged }
-        try await requireDraftOwner()
+        try await requireLocalJournalOwner()
         var reply = try JSONDecoder().decode(PostJournalReply.self, from: data)
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw FeedError.corruptStorage }
         if reply.row != nil {

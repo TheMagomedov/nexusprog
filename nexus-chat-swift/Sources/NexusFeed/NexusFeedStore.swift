@@ -330,6 +330,7 @@ public final class NexusFeedStore {
     private func clearServerWindow() {
         for store in [self, linkedProjection].compactMap({ $0 }) {
             store.stateRevision += 1
+            if !store.cachedPosts.isEmpty || !store.posts.isEmpty { store.contentRevision += 1 }
             store.posts = []; store.cachedPosts = [:]; store.selectedPost = nil; store.cursor = nil
             store.snapshot = FeedAccountSnapshot(); store.windowLimitReached = false
         }
@@ -343,6 +344,7 @@ public final class NexusFeedStore {
     /// The composer, timeline and search share one account owner. A second tap
     /// on the same window cannot consume its opaque continuation twice.
     @discardableResult public func loadMoreComments(postID: String) async -> Bool {
+        if storageMode == .serverReadOnly, let pending = (searchParent ?? self).mutationTask { _ = await pending.value }
         guard isActive, !Task.isCancelled, let post = visiblePost(id: postID),
               let cursor = post.commentContinuation, cursor.postRevision == post.serverPostRevision else { return false }
         let owner = searchParent ?? self
@@ -355,31 +357,57 @@ public final class NexusFeedStore {
             let page = try await repository.nextComments(postID: postID, after: cursor)
             guard isActive, !Task.isCancelled, var current = visiblePost(id: postID),
                   current.commentContinuation == cursor, current.serverPostRevision == cursor.postRevision else { return false }
-            var ids = Set(current.comments.map(\.id))
-            guard page.total == current.serverCommentCount,
-                  page.items.allSatisfy({ $0.postID == postID && ids.insert($0.id).inserted }),
-                  page.next.map({ $0.token != cursor.token && $0.postRevision == cursor.postRevision }) ?? true
-            else { throw FeedError.staleCursor }
-            current.comments.append(contentsOf: page.items)
-            current.commentContinuation = page.next
-            current.commentWindowLimitReached = page.windowLimitReached
-            current.serverDiscussionUnavailable = false
+            try append(page, to: &current, after: cursor)
             updateExactPost(current)
             return true
         } catch {
             guard !sessionChanged(error), isActive, !Task.isCancelled, var current = visiblePost(id: postID),
                   current.commentContinuation == cursor, current.serverPostRevision == cursor.postRevision else { return false }
-            if let error = error as? FeedError, [.permissionDenied, .notFound, .staleCursor].contains(error) {
-                // A failed discussion read does not prove that the post was
-                // deleted. Drop its old comments and offer a fresh exact read.
-                current.comments = []
-                current.commentContinuation = nil
-                current.commentWindowLimitReached = false
-                current.serverDiscussionUnavailable = true
-                updateExactPost(current)
-            }
+            discardUnauthorizedDiscussion(&current, error: error)
+            updateExactPost(current)
             return false
         }
+    }
+
+    private func append(_ page: FeedCommentPage, to post: inout FeedPost, after cursor: FeedCommentContinuation) throws {
+        var ids = Set(post.comments.map(\.id))
+        guard page.total == post.serverCommentCount,
+              page.items.allSatisfy({ $0.postID == post.id && ids.insert($0.id).inserted }),
+              page.next.map({ $0.token != cursor.token && $0.postRevision == cursor.postRevision }) ?? true
+        else { throw FeedError.staleCursor }
+        post.comments.append(contentsOf: page.items)
+        post.commentContinuation = page.next
+        post.commentWindowLimitReached = page.windowLimitReached
+        post.serverDiscussionUnavailable = false
+        post.additionalDiscussionPages += 1
+    }
+
+    private func restoreDiscussion(_ post: inout FeedPost, additionalPages: Int) async throws {
+        // Each exact GET opens a fresh discussion. Restore only pages the
+        // reader had already opened, using freshly authorized continuations.
+        var seen = Set<UUID>()
+        for _ in 0..<additionalPages {
+            guard let cursor = post.commentContinuation else { break }
+            try Task.checkCancellation()
+            guard cursor.postRevision == post.serverPostRevision, seen.insert(cursor.token).inserted
+            else { throw FeedError.staleCursor }
+            let page = try await repository.nextComments(postID: post.id, after: cursor)
+            try append(page, to: &post, after: cursor)
+        }
+        guard post.serverDiscussionUnavailable != true else { throw FeedError.unavailable }
+    }
+
+    private func loadedDiscussionPages(id: String) -> Int {
+        max(post(id: id)?.additionalDiscussionPages ?? 0, linkedProjection?.post(id: id)?.additionalDiscussionPages ?? 0)
+    }
+
+    private func discardUnauthorizedDiscussion(_ post: inout FeedPost, error: any Error) {
+        guard let reason = error as? FeedError, [.permissionDenied, .notFound, .staleCursor].contains(reason) else { return }
+        post.comments = []
+        post.additionalDiscussionPages = 0
+        post.commentContinuation = nil
+        post.commentWindowLimitReached = false
+        post.serverDiscussionUnavailable = true
     }
 
     private func removeFromReadingViews(id: String, tombstone: FeedPost? = nil) {
@@ -421,9 +449,14 @@ public final class NexusFeedStore {
 
     @discardableResult public func loadPost(id: String) async -> FeedPost? {
         while isActive, !Task.isCancelled {
+            if storageMode == .serverReadOnly, let pending = (searchParent ?? self).mutationTask {
+                _ = await pending.value
+                guard isActive, !Task.isCancelled else { return nil }
+            }
             let revision = stateRevision
+            let extraPages = repository.supportsServerInteractions ? loadedDiscussionPages(id: id) : 0
             do {
-                let value = try await repository.post(id: id)
+                var value = try await repository.post(id: id)
                 guard isActive, !Task.isCancelled else { return nil }
                 // A remote adapter may complete an older read after a local
                 // reaction/comment. Read again before replacing canonical data.
@@ -434,6 +467,17 @@ public final class NexusFeedStore {
                     return value
                 }
                 if storageMode == .serverReadOnly, !allowsReading(value, preferences: preferences) { throw FeedError.permissionDenied }
+                if extraPages > 0 {
+                    do { try await restoreDiscussion(&value, additionalPages: extraPages) }
+                    catch {
+                        guard !sessionChanged(error), isActive, !Task.isCancelled else { return nil }
+                        if revision != stateRevision { continue }
+                        discardUnauthorizedDiscussion(&value, error: error)
+                        errorMessage = message(error)
+                    }
+                    guard isActive, !Task.isCancelled else { return nil }
+                    if revision != stateRevision { continue }
+                }
                 updateExactPost(value)
                 selectedPost = value
                 return value
@@ -454,8 +498,98 @@ public final class NexusFeedStore {
         _ = await apply(action)
     }
 
+    func canReact(to post: FeedPost) -> Bool {
+        canInteract("post.reaction.set", hints: post.serverAllowedActions) && !post.isRemoved && post.deletedAt == nil
+    }
+
+    func canBookmark(_ post: FeedPost) -> Bool {
+        canInteract("bookmark.set", hints: post.serverAllowedActions) && !post.isRemoved && post.deletedAt == nil
+    }
+
+    func canReact(to comment: FeedComment) -> Bool {
+        canInteract("comment.reaction.set", hints: comment.serverAllowedActions) && !comment.isDeleted
+    }
+
+    private func canInteract(_ kind: String, hints: Set<String>?) -> Bool {
+        isActive && (storageMode == .local || (storageMode == .serverReadOnly && repository.supportsServerInteractions
+            && (hints?.contains(kind) ?? true)))
+    }
+
+    private func permitsServerInteraction(_ action: FeedAction) -> Bool {
+        switch action {
+        case let .setLike(id, _), let .setReaction(id, _):
+            return visiblePost(id: id).map { canReact(to: $0) } ?? false
+        case let .setSaved(id, _):
+            return visiblePost(id: id).map(canBookmark) ?? false
+        case let .setCommentReaction(id, commentID, _):
+            return comments(postID: id).first(where: { $0.id == commentID }).map { canReact(to: $0) } ?? false
+        default: return false
+        }
+    }
+
+    private func applyServerInteraction(_ action: FeedAction) async throws {
+        guard permitsServerInteraction(action), let id = affectedPostID(action, snapshot: snapshot)
+        else { throw FeedError.permissionDenied }
+        let result: FeedAccountSnapshot
+        var denied: FeedError?
+        do {
+            result = try await repository.perform(action)
+        } catch let error as FeedError where error == .permissionDenied || error == .notFound {
+            // The command can be denied while the post is still readable. An
+            // authenticated exact read determines what either projection may keep.
+            result = snapshot
+            denied = error
+        }
+        try Task.checkCancellation()
+        guard isActive else { throw CancellationError() }
+        let extraPages = loadedDiscussionPages(id: id)
+        stateRevision += 1; linkedProjection?.stateRevision += 1
+        let revision = stateRevision
+        var fresh: FeedPost
+        do {
+            fresh = try await repository.post(id: id)
+            guard fresh.id == id, allowsReading(fresh, preferences: result.preferences) else { throw FeedError.permissionDenied }
+        } catch {
+            if isActive, !Task.isCancelled, stateRevision == revision {
+                removeFromReadingViews(id: id)
+                await receiveMutation(action, snapshot: result, post: nil)
+                await linkedProjection?.receiveMutation(action, snapshot: result, post: nil)
+            }
+            throw error
+        }
+        func project() async throws {
+            try Task.checkCancellation()
+            guard isActive else { throw CancellationError() }
+            // A newer denied read from the timeline or search may already
+            // have evicted this post while the exact GET was in flight.
+            guard stateRevision == revision else { throw FeedError.staleCursor }
+            await receiveMutation(action, snapshot: result, post: fresh)
+            await linkedProjection?.receiveMutation(action, snapshot: result, post: fresh)
+        }
+        do {
+            try await restoreDiscussion(&fresh, additionalPages: extraPages)
+        } catch {
+            if error as? FeedError == .sessionChanged || error is CancellationError { throw error }
+            discardUnauthorizedDiscussion(&fresh, error: error)
+            if stateRevision == revision { try await project() }
+            throw error
+        }
+        try await project()
+        if let denied { throw denied }
+        switch action {
+        case let .setLike(_, liked) where fresh.selectedReaction != (liked ? .heart : nil): throw FeedError.staleCursor
+        case let .setReaction(_, reaction) where fresh.selectedReaction != reaction: throw FeedError.staleCursor
+        case let .setSaved(_, saved) where fresh.isSaved != saved: throw FeedError.staleCursor
+        case let .setCommentReaction(_, commentID, reaction):
+            guard let comment = fresh.comments.first(where: { $0.id == commentID && !$0.isDeleted }) else { throw FeedError.notFound }
+            guard comment.selectedReaction == reaction else { throw FeedError.staleCursor }
+        default: break
+        }
+    }
+
     private func apply(_ action: FeedAction) async -> Bool {
-        await mutate { [self] in
+        await mutate(serverAction: action) { [self] in
+            if storageMode == .serverReadOnly { try await applyServerInteraction(action); return }
             let result = try await repository.perform(action)
             guard isActive, !Task.isCancelled else { return }
             stateRevision += 1; linkedProjection?.stateRevision += 1
@@ -499,9 +633,10 @@ public final class NexusFeedStore {
             }
         default: break
         }
+        if storageMode == .serverReadOnly { cachedPosts = cachedPosts.filter { allowsReading($0.value, preferences: preferences) } }
         if let id = selectedPost?.id { selectedPost = visiblePost(id: id) }
         let retainedCount = posts.count
-        posts = posts.compactMap { cachedPosts[$0.id] }.filter { visible($0) }
+        posts = posts.compactMap { cachedPosts[$0.id] }.filter { storageMode == .serverReadOnly || visible($0) }
         if hasStarted, needsMembershipReload(action) {
             // A change from search updates canonical data without replacing
             // this projection's query, loaded page count or reading anchor.
@@ -781,6 +916,7 @@ public final class NexusFeedStore {
                 // Timeline pages contain post summaries. Keep the separately
                 // authorized discussion only for the same revision and total.
                 if exact.serverPostRevision == revision, exact.serverCommentCount == summary.serverCommentCount {
+                    summary.additionalDiscussionPages = exact.additionalDiscussionPages
                     summary.comments = exact.comments
                     summary.commentContinuation = exact.commentContinuation
                     summary.commentWindowLimitReached = exact.commentWindowLimitReached
@@ -821,8 +957,9 @@ public final class NexusFeedStore {
         }
     }
 
-    private func mutate(_ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
-        guard isActive, storageMode == .local else { errorMessage = FeedError.unavailable.localizedDescription; return false }
+    private func mutate(serverAction: FeedAction? = nil, _ operation: @escaping @MainActor () async throws -> Void) async -> Bool {
+        guard isActive, storageMode == .local || (storageMode == .serverReadOnly && repository.supportsServerInteractions && serverAction.map(permitsServerInteraction) == true)
+        else { errorMessage = FeedError.unavailable.localizedDescription; return false }
         // Both projections write the same account catalogue. Use one queue so
         // cross-projection completions cannot replay older canonical snapshots.
         let queueOwner = searchParent ?? self
@@ -839,7 +976,10 @@ public final class NexusFeedStore {
                 try await operation()
                 return self.isActive && !Task.isCancelled
             } catch {
-                if self.isActive, !Task.isCancelled { self.errorMessage = self.message(error) }
+                if !self.sessionChanged(error), self.isActive, !Task.isCancelled {
+                    if self.storageMode == .serverReadOnly, error as? FeedError == .featureDisabled { self.clearServerWindow() }
+                    self.errorMessage = self.message(error)
+                }
                 return false
             }
         }

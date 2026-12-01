@@ -62,9 +62,12 @@ struct FeedCommentRowView: View {
             #if os(iOS)
             .contentShape(.contextMenuPreview, bubbleShape)
             #endif
-            .contextMenu { if !comment.isDeleted && !isLocked && !store.isRevoked { actions } }
+            .contextMenu {
+                if canAct { actions }
+                else if canReact { reactionChoices }
+            }
             .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
-                guard !comment.isDeleted, !isLocked, !store.isRevoked, value.translation.width > 60,
+                guard canAct, value.translation.width > 60,
                       value.translation.width > abs(value.translation.height) * 1.5 else { return }; reply()
             })
             .accessibilityElement(children: .contain)
@@ -78,7 +81,8 @@ struct FeedCommentRowView: View {
         .accessibilityAction(named: Text(copy.text("Копировать текст", "Copy text"))) { if canAct { copyText() } }
     }
 
-    private var canAct: Bool { !comment.isDeleted && !isLocked && !store.isRevoked }
+    private var canAct: Bool { store.storageMode == .local && !comment.isDeleted && !isLocked && !store.isRevoked }
+    private var canReact: Bool { !isLocked && store.canReact(to: comment) }
 
     private var bubbleContent: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -113,6 +117,14 @@ struct FeedCommentRowView: View {
                 if post.acceptedAnswerID == comment.id {
                     Label(copy.text("Ответ принят", "Accepted answer"), systemImage: "checkmark.seal.fill")
                         .font(.caption.weight(.semibold)).foregroundStyle(NexusColor.success)
+                }
+                if store.storageMode == .serverReadOnly, canReact {
+                    Menu { reactionChoices } label: {
+                        Label(copy.text("Реакция", "Reaction"), systemImage: "face.smiling")
+                            .font(.caption.weight(.medium)).frame(minHeight: 44)
+                    }
+                    .disabled(reacting || store.isWorking)
+                    .accessibilityIdentifier("feed-comment-choose-reaction-\(comment.id)")
                 }
                 if !comment.reactions.isEmpty {
                     ViewThatFits(in: .horizontal) {
@@ -174,7 +186,7 @@ struct FeedCommentRowView: View {
                         .padding(.horizontal, 8).frame(height: 28)
                         .background(reaction.isSelected ? accent.opacity(0.18) : accent.opacity(0.07), in: Capsule())
                         .frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(reacting || isLocked || store.isRevoked)
+                }.buttonStyle(.plain).disabled(reacting || !canReact)
                     .accessibilityLabel(reaction.kind.emoji).accessibilityValue(String(reaction.count))
                     .accessibilityAddTraits(reaction.isSelected ? .isSelected : [])
                     .accessibilityIdentifier("feed-comment-reaction-\(comment.id)-\(reaction.kind.rawValue)")
@@ -185,13 +197,7 @@ struct FeedCommentRowView: View {
     @ViewBuilder private var actions: some View {
         Button(copy.text("Ответить", "Reply"), systemImage: "arrowshape.turn.up.left", action: reply)
             .accessibilityIdentifier("feed-comment-reply-\(comment.id)")
-        Menu(copy.text("Реакция", "Reaction")) {
-            ForEach(FeedReactionKind.allCases) { kind in
-                Button(kind.emoji) { react(comment.selectedReaction == kind ? nil : kind) }
-                    .accessibilityIdentifier("feed-comment-pick-reaction-\(kind.rawValue)")
-            }
-            if comment.selectedReaction != nil { Button(copy.text("Убрать реакцию", "Remove reaction")) { react(nil) } }
-        }.disabled(reacting)
+        Menu(copy.text("Реакция", "Reaction")) { reactionChoices }.disabled(reacting)
         Button(copy.text("Переслать", "Forward"), systemImage: "arrowshape.turn.up.right", action: forward)
             .accessibilityIdentifier("feed-comment-share-\(comment.id)")
         if !comment.body.isEmpty { Button(copy.text("Копировать текст", "Copy text"), systemImage: "doc.on.doc") { copyText() } }
@@ -205,8 +211,17 @@ struct FeedCommentRowView: View {
             Button(copy.text("Удалить", "Delete"), systemImage: "trash", role: .destructive, action: delete).accessibilityIdentifier("feed-comment-delete-\(comment.id)")
         }
     }
+    @ViewBuilder private var reactionChoices: some View {
+        ForEach(FeedReactionKind.allCases) { kind in
+            Button(kind.emoji) { react(comment.selectedReaction == kind ? nil : kind) }
+                .accessibilityAddTraits(comment.selectedReaction == kind ? .isSelected : [])
+                .accessibilityIdentifier("feed-comment-pick-reaction-\(kind.rawValue)")
+        }
+        if comment.selectedReaction != nil { Button(copy.text("Убрать реакцию", "Remove reaction")) { react(nil) } }
+    }
+
     private func react(_ kind: FeedReactionKind?) {
-        guard !reacting, !isLocked, !store.isRevoked else { return }; reacting = true
+        guard !reacting, canReact else { return }; reacting = true
         Task { _ = await store.setCommentReaction(postID: post.id, commentID: comment.id, reaction: kind); reacting = false }
     }
     private func copyText() {

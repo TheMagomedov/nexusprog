@@ -2646,3 +2646,64 @@ fn server_feed_interaction_restart_has_only_a_receipt_lookup_after_claim() {
     );
     assert_eq!(recovered["result"]["effect"], json!({"kind":"lookup"}));
 }
+
+#[test]
+fn comment_publication_recovers_the_server_id_and_only_then_returns_a_draft_guard() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let account = "10000000-0000-4000-8000-000000000001";
+    let post = "20000000-0000-4000-8000-000000000002";
+    let operation = "feed:30000000-0000-4000-8000-000000000003";
+    let attempt = "40000000-0000-4000-8000-000000000004";
+    let draft = "50000000-0000-4000-8000-000000000005";
+    let revision = "60000000-0000-4000-8000-000000000006";
+    let comment = "70000000-0000-4000-8000-000000000007";
+    let intent = json!({"account":account,"post":post,"operation":operation,"change":{
+        "kind":"publish_comment","draft_id":draft,"draft_revision":revision,"body":{"text":"Привет! 👋"}}});
+    let run = |previous: &Value, activity: Value| {
+        let reply = invoke(
+            json!({"op":"feed_server_interaction","intent":intent,"previous":previous,"activity":activity}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"].clone()
+    };
+    let staged = run(&Value::Null, json!({"kind":"stage"}));
+    let claimed = run(&staged["state"], json!({"kind":"claim","attempt":attempt}));
+    let body = &claimed["effect"]["body"];
+    assert_eq!(body["command"], "comment.publish");
+    assert_eq!(body["body"]["text"], "Привет! 👋");
+    assert!(body.get("draft_id").is_none() && body.get("draft_revision").is_none());
+    assert_eq!(
+        run(&claimed["state"], json!({"kind":"claim","attempt":attempt}))["effect"]["kind"],
+        "lookup"
+    );
+    let historical = json!({"schema_version":2,"operation_id":operation,"status":"accepted",
+        "terminal_receipt_found":true,"refetch_required":true,"reason":"retained_receipt","references":{}});
+    let unlocated = run(
+        &claimed["state"],
+        json!({"kind":"lookup","status":200,"body":historical.to_string()}),
+    );
+    assert_eq!(unlocated["effect"], json!({"kind":"accepted_unlocated"}));
+    let receipt = json!({"operation_id":operation,"status":"accepted","result":{
+        "record_type":"comment","post_id":post,"id":comment,"revision":"1"}});
+    let located = run(
+        &unlocated["state"],
+        json!({"kind":"reply","attempt":attempt,"status":200,"body":receipt.to_string()}),
+    );
+    assert_eq!(
+        located["effect"],
+        json!({"kind":"refetch_comment","comment":comment})
+    );
+    let canonical = json!({"post_id":post,"comment_id":comment,"revision":"1","author":{"actor_id":account,"display_name":"Author"},
+        "body":{"text":"Привет! 👋"},"media":[],"voice":null,"sticker":null,"reply_to_comment_id":null,"quote":null,
+        "created_at":"2026-10-28T15:00:00Z","edited_at":null,"deleted_at":null,"moderation_state":"visible",
+        "reactions":{},"selected_reaction":null,"allowed_actions":[]});
+    let settled = run(
+        &located["state"],
+        json!({"kind":"confirm_comment","status":200,"post":post,"comment":comment,"body":canonical.to_string()}),
+    );
+    assert_eq!(
+        settled["effect"],
+        json!({"kind":"settled_comment","comment":comment,"outcome":"published",
+        "clear_draft_if":{"account":account,"post":post,"draft_id":draft,"draft_revision":revision}})
+    );
+}

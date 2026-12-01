@@ -24,7 +24,21 @@ fn quote(v: &mut Value, reply: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn comment(mut v: Value, post_id: &str) -> Result<Value> {
+pub(super) fn comment(v: Value, post_id: &str) -> Result<Value> {
+    let reply = v["reply_to_comment_id"]
+        .as_str()
+        .filter(|id| id.len() == 36)
+        .map(str::to_owned);
+    comment_with_quote(v, post_id, reply.as_deref())
+}
+
+// A publishing client can also bind the quote to the independently supplied
+// quote_comment_id from its own immutable command.
+pub(super) fn comment_with_quote(
+    mut v: Value,
+    post_id: &str,
+    quote_id: Option<&str>,
+) -> Result<Value> {
     fields(
         &v,
         "comment_id post_id revision author body media voice sticker reply_to_comment_id quote created_at edited_at deleted_at moderation_state reactions selected_reaction allowed_actions",
@@ -67,8 +81,7 @@ pub(super) fn comment(mut v: Value, post_id: &str) -> Result<Value> {
     }
     projection::nullable_id(&v["reply_to_comment_id"])?;
     if !v["quote"].is_null() {
-        let reply = v["reply_to_comment_id"].as_str().map(str::to_owned);
-        quote(&mut v["quote"], reply.as_deref())?;
+        quote(&mut v["quote"], quote_id)?;
     }
     Ok(v)
 }

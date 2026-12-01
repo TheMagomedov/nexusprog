@@ -125,6 +125,102 @@ struct MessagingPaginationTests {
         #expect(await remote.requestedCursorValues() == [nil])
     }
 
+    @Test("The ordinary offline conversation loads every nil/tied boundary without replay or foreign data")
+    func offlineTiedRowsSurviveReopen() async throws {
+        let owner = MessagingContext(accountID: AccountID("owner"), chatID: ChatID("chat"), currentUserID: UserID("me"), chatKind: .personal)
+        let foreign = MessagingContext(accountID: AccountID("another"), chatID: owner.chatID, currentUserID: UserID("me"), chatKind: .personal)
+        let timeline = makeTimeline(context: owner, count: 249).enumerated().map { index, initial in
+            var row = initial
+            row.sequence = index >= 120 ? nil : 42
+            row.createdAt = Date(timeIntervalSince1970: 100.875)
+            return row
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("chat.sqlite").path
+        do {
+            let database = try NexusDatabase(path: path)
+            try await database.upsert(timeline + makeTimeline(context: foreign, count: 7))
+        }
+        let reopened = try NexusDatabase(path: path)
+        let remote = AlwaysOfflineMessagingRemote()
+        let repository = MessagingRepository(context: owner, remote: remote, cache: reopened, drafts: reopened)
+        let store = MessagingStore(repository: repository, pageSize: 61, draftDebounce: .zero)
+        store.start()
+        #expect(await eventually { store.messages.count == 61 && store.connectivity == .offline && !store.isRefreshing })
+        for count in [122, 183, 244, 249] {
+            #expect(store.hasMore)
+            store.loadEarlier()
+            #expect(await eventually { !store.isLoadingEarlier && store.messages.count == count })
+        }
+        #expect(!store.hasMore)
+        #expect(Set(store.messageIdentities) == Set(timeline.map(\.clientMessageID)))
+        #expect(store.messages.allSatisfy { $0.accountID == owner.accountID && $0.chatID == owner.chatID })
+        #expect(await remote.requestedCursorValues() == [nil])
+    }
+
+    @Test("Failed remote pagination uses the scoped SQLite cursor and keeps the original server token for reconnect")
+    func remoteFailureUsesScopedFallback() async throws {
+        let context = MessagingContext(accountID: AccountID("owner"), chatID: ChatID("chat"), currentUserID: UserID("me"), chatKind: .personal)
+        let timeline = makeTimeline(context: context, count: 275).map { original in
+            var row = original
+            row.sequence = 7
+            return row
+        }
+        let database = try NexusDatabase(path: ":memory:")
+        try await database.upsert(timeline)
+        let remote = LongHistoryMessagingRemote(timeline: timeline)
+        let repository = MessagingRepository(context: context, remote: remote, cache: database, drafts: database)
+        let store = MessagingStore(repository: repository, pageSize: 50, draftDebounce: .zero)
+        store.start()
+        #expect(await eventually { store.connectivity == .online && store.messages.count == 200 && !store.isRefreshing })
+        store.loadEarlier()
+        #expect(await eventually { !store.isLoadingEarlier && store.messages.count == 200 })
+        await remote.setOffline(true)
+        store.loadEarlier()
+        #expect(await eventually { !store.isLoadingEarlier && store.messages.count == 250 && store.connectivity == .offline })
+        await remote.setOffline(false)
+        store.loadEarlier()
+        #expect(await eventually { !store.isLoadingEarlier && store.connectivity == .online })
+        #expect(await remote.requestedCursorValues() == [nil, "50", "100", "100"])
+        for _ in 0..<3 {
+            store.loadEarlier()
+            #expect(await eventually { !store.isLoadingEarlier })
+        }
+        #expect(!store.hasMore && store.messages.count == 275)
+        #expect(Set(store.messageIdentities) == Set(timeline.map(\.clientMessageID)))
+    }
+
+    @Test("A pending row that moves behind the cursor updates one bubble after server acknowledgement")
+    func acknowledgedRowMovesBetweenCachedPages() async throws {
+        let context = MessagingContext(accountID: AccountID("moving-owner"), chatID: ChatID("moving-chat"), currentUserID: UserID("me"), chatKind: .personal)
+        var timeline = makeTimeline(context: context, count: 12)
+        var pending = timeline.removeLast()
+        pending.sequence = nil
+        pending.messageID = nil
+        pending.deliveryState = .queued
+        let database = try NexusDatabase(path: ":memory:")
+        try await database.upsert(timeline + [pending])
+        let store = MessagingStore(repository: MessagingRepository(context: context, remote: AlwaysOfflineMessagingRemote(), cache: database, drafts: database), pageSize: 4)
+        store.start()
+        #expect(await eventually { store.connectivity == .offline && store.messages.count == 4 })
+        #expect(store.messages.contains { $0.clientMessageID == pending.clientMessageID && $0.sequence == nil })
+        pending.sequence = 0
+        pending.messageID = MessageID("accepted-id")
+        pending.version = 2
+        pending.deliveryState = .delivered
+        try await database.upsert([pending])
+        for count in [8, 12, 12] {
+            store.loadEarlier()
+            #expect(await eventually { !store.isLoadingEarlier && store.messages.count == count })
+        }
+        let included = store.messages.filter { $0.clientMessageID == pending.clientMessageID }
+        #expect(included == [pending])
+        #expect(store.messageIdentities.count == Set(store.messageIdentities).count)
+        #expect(!store.hasMore)
+    }
+
     private func makeTimeline(
         context: MessagingContext,
         count: Int
@@ -192,6 +288,9 @@ private actor LongHistoryMessagingRemote: MessagingRemoteAPIProtocol {
     private let timeline: [Message]
     private var requestedCursors: [PageCursor?] = []
 
+    private var offline = false
+    func setOffline(_ value: Bool) { offline = value }
+
     init(timeline: [Message]) {
         self.timeline = timeline
     }
@@ -207,6 +306,8 @@ private actor LongHistoryMessagingRemote: MessagingRemoteAPIProtocol {
             throw NexusError.forbidden
         }
         requestedCursors.append(before)
+
+        if offline { throw NexusError.transport }
 
         let offset: Int
         if let before {

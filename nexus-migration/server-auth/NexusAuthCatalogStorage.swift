@@ -50,7 +50,11 @@ private struct Action: Encodable {
     var actual_selector: String?; var bytes: [UInt8]?
     var receipt_handle: UInt64?
     var head: String?
-    enum CodingKeys: String, CodingKey { case action, operation_id, effect_id, actual_selector, bytes, receipt_handle, head }
+    var revision: UInt64?
+    var switch_generation: UInt64?
+    var account: String?
+    var read_id: UInt64?
+    enum CodingKeys: String, CodingKey { case action, operation_id, effect_id, actual_selector, bytes, receipt_handle, head, revision, switch_generation, account, read_id }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(action, forKey: .action)
@@ -59,7 +63,13 @@ private struct Action: Encodable {
         try c.encodeIfPresent(actual_selector, forKey: .actual_selector)
         try c.encodeIfPresent(receipt_handle, forKey: .receipt_handle)
         try c.encodeIfPresent(head, forKey: .head)
-        if action == "object_readback" || action == "current_catalog_readback" { try c.encode(bytes, forKey: .bytes) }
+        try c.encodeIfPresent(revision, forKey: .revision)
+        try c.encodeIfPresent(switch_generation, forKey: .switch_generation)
+        try c.encodeIfPresent(account, forKey: .account)
+        try c.encodeIfPresent(read_id, forKey: .read_id)
+        if ["object_readback", "current_catalog_readback", "selected_credential_reference", "selected_credential_readback"].contains(action) {
+            try c.encode(bytes, forKey: .bytes)
+        }
     }
 }
 private struct AnyKey: CodingKey { let stringValue: String; var intValue: Int? { nil }; init?(stringValue: String) {self.stringValue = stringValue}; init?(intValue: Int) {return nil} }
@@ -107,6 +117,28 @@ private struct CatalogHead: Decodable {
         }
     }
 }
+private struct CredentialRead: Decodable {
+    let readID: UInt64
+    let reference: WireReference
+    enum CodingKeys: String, CodingKey { case readID = "read_id", reference }
+    init(from decoder: Decoder) throws {
+        try keys(decoder, ["read_id", "reference"])
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        readID = try c.decode(UInt64.self, forKey: .readID)
+        reference = try c.decode(WireReference.self, forKey: .reference)
+        guard readID > 0 else { throw NexusCatalogStorageError.invalidResponse }
+    }
+}
+
+private struct VerifiedLocalCredential: Decodable {
+    enum CodingKeys: String, CodingKey { case verified = "local_credential_verified" }
+    init(from decoder: Decoder) throws {
+        try keys(decoder, ["local_credential_verified"])
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        guard try c.decode(Bool.self, forKey: .verified) else { throw NexusCatalogStorageError.invalidResponse }
+    }
+}
+
 /// Stored account choices for startup. Authentication and credential validation are separate steps.
 public struct NexusStoredAccounts: Sendable, Equatable, Decodable {
     public let revision, switchGeneration: UInt64
@@ -333,16 +365,37 @@ public final class NexusAuthCatalogStorage: @unchecked Sendable {
     }
     /// Reads the latest catalog at its SQL head. Retrying starts a fresh read.
     public func readCurrentCatalog() async throws -> NexusStoredAccounts {
+        try await currentCatalogWithHead().snapshot
+    }
+    private func immutableRead(_ wire: WireReference) throws -> NexusImmutableObjectReadback {
+        let reference = try wire.reference()
+        let read: NexusImmutableObjectReadback?
+        do { read = try objects.read(reference) }
+        catch { throw NexusCatalogStorageError.objectOutcomeUnknown }
+        guard let read else { throw NexusCatalogStorageError.objectMissing }
+        guard read.reference == reference else { throw NexusCatalogStorageError.invalidResponse }
+        return read
+    }
+    func currentCatalogWithHead() async throws -> (head: String, snapshot: NexusStoredAccounts) {
         try await perform(readOnly: true) { [self] in
-            let head = try query(Action(action: "current_catalog_reference"), expecting: CatalogHead.self)
-            let reference = try head.reference.reference()
-            let read: NexusImmutableObjectReadback?
-            do { read = try objects.read(reference) }
-            catch { throw NexusCatalogStorageError.objectOutcomeUnknown }
-            guard let read else { throw NexusCatalogStorageError.objectMissing }
-            guard read.reference == reference else { throw NexusCatalogStorageError.invalidResponse }
-            return try query(Action(action: "current_catalog_readback", actual_selector: reference.selector,
-                                    bytes: Array(read.bytesForRust), head: head.head), expecting: NexusStoredAccounts.self)
+            let current = try query(Action(action: "current_catalog_reference"), expecting: CatalogHead.self)
+            let read = try immutableRead(current.reference)
+            let snapshot = try query(Action(action: "current_catalog_readback", actual_selector: read.reference.selector,
+                                            bytes: Array(read.bytesForRust), head: current.head), expecting: NexusStoredAccounts.self)
+            return (current.head, snapshot)
+        }
+    }
+    func verifySelection(account: String, head: String, revision: UInt64, switchGeneration: UInt64) async throws {
+        try await perform(readOnly: true) { [self] in
+            let current = try query(Action(action: "current_catalog_reference"), expecting: CatalogHead.self)
+            guard current.head == head else { throw NexusCatalogStorageError.reconciliationRequired }
+            let catalog = try immutableRead(current.reference)
+            let selected = try query(Action(action: "selected_credential_reference", actual_selector: catalog.reference.selector,
+                                            bytes: Array(catalog.bytesForRust), head: head, revision: revision,
+                                            switch_generation: switchGeneration, account: account), expecting: CredentialRead.self)
+            let credential = try immutableRead(selected.reference)
+            _ = try query(Action(action: "selected_credential_readback", actual_selector: credential.reference.selector,
+                                 bytes: Array(credential.bytesForRust), read_id: selected.readID), expecting: VerifiedLocalCredential.self)
         }
     }
     public func prepareCatalog(operationID: [UInt8]) async throws {

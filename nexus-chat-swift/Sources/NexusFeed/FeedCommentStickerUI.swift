@@ -104,7 +104,8 @@ struct FeedCommentExpressionPicker: View {
                     Image(systemName: "xmark").font(.body.weight(.semibold))
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel(copy.text("Закрыть выбор эмодзи и стикеров", "Close emoji and stickers"))
+                .accessibilityLabel(allowsStickers ? copy.text("Закрыть выбор эмодзи и стикеров", "Close emoji and stickers")
+                                   : copy.text("Закрыть выбор эмодзи", "Close emoji picker"))
                 .accessibilityIdentifier("feed-comment-expressions-close")
             }
             if allowsStickers {

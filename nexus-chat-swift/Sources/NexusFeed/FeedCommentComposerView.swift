@@ -251,7 +251,7 @@ struct FeedCommentComposerView: View {
                 accessorySymbol("face.smiling")
             }
             .buttonStyle(.plain).disabled(isBusy)
-            .accessibilityLabel(copy.text("Эмодзи и стикеры", "Emoji and stickers"))
+            .accessibilityLabel(serverTextOnly ? copy.text("Эмодзи", "Emoji") : copy.text("Эмодзи и стикеры", "Emoji and stickers"))
             .accessibilityIdentifier("feed-comment-expressions")
             if hasContent || isSending { sendButton }
         }

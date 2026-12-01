@@ -1279,7 +1279,7 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..74608c3f
+index 00000000..1458ae86
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
 @@ -0,0 +1,113 @@
@@ -1330,7 +1330,7 @@ index 00000000..74608c3f
 +    "NexusDomain/MessageModels.swift": "b71ca7ce35835d9b6b31df5fc90f7976d2a0810b40936281ede5844d0109b36a",
 +    "NexusDomain/Pagination.swift": "d987e675fe9cc35bc626dddbce28ad34498bb2b099339a185685239e761d3b66",
 +    "NexusDomain/UserProfile.swift": "4cedbefa248794804d06b144527cb1d6d97f79df8dd27588208697068250f507",
-+    "NexusFeed/FeedAuthorView.swift": "cab40389023d26e84cef532f23a2aa501964647682e82cedfec2c260dafb0d12",
++    "NexusFeed/FeedAuthorView.swift": "81d28623084fb0779c66f0b4a32c4eeabcf45cd3fe2f854155aa2a601e62b8d8",
 +    "NexusFeed/FeedCommentAudio.swift": "9bb72613668acc52e811e9da8d96ab0d7fff7f8149443d8fbb5a49591436e02a",
 +    "NexusFeed/FeedCommentComposerView.swift": "ed819cf9d57bf15b221cfbf443dea82a57cd9a4712495b1f138f9e59265b88ae",
 +    "NexusFeed/FeedCommentGrouping.swift": "8db9837400f4f491ef534dfba219fe67ea786938ba9bbaa1a773be0b9ca0508c",
@@ -1347,7 +1347,7 @@ index 00000000..74608c3f
 +    "NexusFeed/FeedForwardPayload.swift": "1a25a2c77baf7bea70f35cc1cb6bf6e2a6c8496074adac6c28924272b0055caa",
 +    "NexusFeed/FeedGlassModePicker.swift": "3dbc6f05a4606fb45731e05e3fbcf8da22787237aaa1c2c26b3e077a49ac8fb6",
 +    "NexusFeed/FeedInterfaceCopy.swift": "3054af5a95c6491d378adbad92723587d61591d66d101e304b3d688cb7e2dffb",
-+    "NexusFeed/FeedLibraryView.swift": "31fd3a87a89b6ac595beaa2d9ad05f7e4c8928814bf154c8c87811762c5a3cbe",
++    "NexusFeed/FeedLibraryView.swift": "0f388560e94bd704d22efb99987741a0e3f4358147748c304258a90899e14d8c",
 +    "NexusFeed/FeedMediaPresentation.swift": "a362b8bcdefec321ef3d4cf41731d9b45468bb38e54dc25296ce20e2f8c28c68",
 +    "NexusFeed/FeedMediaViewerView.swift": "37c410042a23485f0fcc81b8cb1a1ca1d0bbc7e17708bbcb267dfbb88881ff6c",
 +    "NexusFeed/FeedModels.swift": "e320fb30a83a9737f7bbb8266d014f689a9015996b7f785a468e625f58b4152f",
@@ -1356,10 +1356,10 @@ index 00000000..74608c3f
 +    "NexusFeed/FeedPostDetailView.swift": "12c3ffb847ce7468c8df3241609be3dfcd83524f0997520803913e6427cc9a18",
 +    "NexusFeed/FeedRepository.swift": "7cb7903f4b26e946d7e61df3dd52ff79b7de6ed8dc88bbba1bb3d770d82adba8",
 +    "NexusFeed/FeedSettingsView.swift": "46d4606a4c93037778b9ec8abeb67443cdea7e55535278b74b9ca65d60babcf7",
-+    "NexusFeed/FeedTimelineSupport.swift": "d6094c6998838eefe7a947a6bb665db783dcf959568f0b8dc589bd0bebca989c",
++    "NexusFeed/FeedTimelineSupport.swift": "ae0055cacabb8b6701c486e57e6583f45c75120097cb978638d57f900ba7b168",
 +    "NexusFeed/FeedUIComponents.swift": "3ee7f4352e9cb0572b4192db3cfab18525088d29e8b65b6f621edce5076bdfb7",
 +    "NexusFeed/LocalFeedRepository.swift": "bff078680126abc78d8478f8971f2b4d14a37401455abae05c4006ddd5fe20cf",
-+    "NexusFeed/NexusFeedStore.swift": "d9e846e6817215880621da36a8a470176618cae83be575893f4f3151516c72d5",
++    "NexusFeed/NexusFeedStore.swift": "c2ecbec41d0d3b470af6e37fb1fc0e566db00deb46203977472586f7298c83fa",
 +    "NexusFeed/NexusFeedView.swift": "b5bde58fe5e426d1720fcd75f409db48f20586130af7b56d8c4e29cf8bad267c",
 +    "NexusFeed/RustFeedMediaInspection.swift": "5225dff2bc86cddb68126728c5bb8ee56ec7d839d66fee591da5707af4945294",
 +    "NexusFeed/RustFeedRepository.swift": "9b9d4872356f098e68c20ffd2cb8230621acf472b5fde5e7a82c588dac53d4d7",

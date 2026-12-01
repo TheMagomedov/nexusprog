@@ -25,21 +25,23 @@ class FeedCommandBoundaryTests(unittest.TestCase):
                                                 group="P26 Feed commands")
 
     def test_all_three_actual_views_advance_together_and_preserve_p24_and_p25_predecessors(self):
-        for label, snapshot in (("committed", boundary.tree(ROOT, "HEAD")),
-                                ("staged", boundary.tree(ROOT, boundary.git(ROOT, "write-tree").decode().strip())),
-                                ("working-tree", None)):
-            origins = self.current(ROOT, label, snapshot)
-            self.assertEqual(origins.keys(), self.paths)
-            self.assertEqual(origins[DATABASE]["sha256"], boundary.ATTACHMENT_DISPATCH_SOURCES[DATABASE])
-            feed = boundary.phase25_approval()["sourceSHA256"]
-            for name in self.paths & feed.keys():
-                self.assertEqual(origins[name]["sha256"], feed[name])
+        release = boundary.tree(ROOT, boundary.PHASE27_PARENT)
+        origins = self.current(ROOT, "historical P26 release", release)
+        self.assertEqual(origins.keys(), self.paths)
+        self.assertEqual(origins[DATABASE]["sha256"], boundary.ATTACHMENT_DISPATCH_SOURCES[DATABASE])
+        feed = boundary.phase25_approval()["sourceSHA256"]
+        for name in self.paths & feed.keys():
+            self.assertEqual(origins[name]["sha256"], feed[name])
+        committed = boundary.tree(ROOT, "HEAD")
+        staged = boundary.tree(ROOT, boundary.git(ROOT, "write-tree").decode().strip())
+        projected = boundary.project_feed_history(ROOT, (("committed", committed), ("staged", staged)))
+        self.assertTrue(self.paths <= projected.keys())
         self.assertFalse(self.current(ROOT, "parent", self.parent))
         self.assertEqual(self.parent["telegram-ios"], ("160000", boundary.NATIVE_PIN))
         self.assertEqual(self.approval["previousApprovalSHA256"], boundary.PHASE25_ACCESSIBILITY_SHA256)
 
     def test_each_of_the_twenty_five_single_path_rollbacks_is_rejected_by_real_index_and_working_views(self):
-        committed = boundary.tree(ROOT, "HEAD")
+        committed = boundary.tree(ROOT, boundary.PHASE27_PARENT)
         # Use the actual immutable Git objects, but keep the test index and all writes private.
         with tempfile.TemporaryDirectory() as name:
             repo = Path(name)

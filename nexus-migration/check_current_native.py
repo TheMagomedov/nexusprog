@@ -38,6 +38,11 @@ def verify_commands_manifest(before: bytes, after: bytes):
     verify_manifest_hashes(before, after, {name: sources[name] for name in boundary.PHASE26_MIRROR}, "P26")
 
 
+def verify_pages_manifest(before: bytes, after: bytes):
+    sources = boundary.phase27_approval()["sourceSHA256"]
+    verify_manifest_hashes(before, after, {name: sources[name] for name in boundary.PHASE27_MIRROR}, "P27")
+
+
 def verify(root: Path, *, working_tree: bool = False) -> dict:
     return history.verify(root, working_tree=working_tree, later_phases=(
         (boundary.phase21_approval, partial(history.compare, phase=21)),
@@ -46,7 +51,8 @@ def verify(root: Path, *, working_tree: bool = False) -> dict:
         (boundary.phase25_approval, partial(history.compare, phase=25)),
         (boundary.phase25_accessibility_approval, partial(compare_feed_manifest, phase=25.1, verify=verify_feed_accessibility_manifest)),
         (boundary.phase26_approval, partial(compare_feed_manifest, phase=26, verify=verify_commands_manifest)),
-    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1, 26))
+        (boundary.phase27_approval, partial(compare_feed_manifest, phase=27, verify=verify_pages_manifest)),
+    ), phase_numbers=tuple(range(6, 24)) + (25, 25.1, 26, 27))
 
 
 if __name__ == "__main__":

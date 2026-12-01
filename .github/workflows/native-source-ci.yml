@@ -54,6 +54,8 @@ on:
       - "nexus-migration/test_phase22_boundary.py"
       - "nexus-migration/phase26-approval.json"
       - "nexus-migration/test_phase26_boundary.py"
+      - "nexus-migration/phase27-approval.json"
+      - "nexus-migration/test_phase27_boundary.py"
       - "nexus-migration/phase25-accessibility-approval.json"
       - "nexus-migration/test_phase25_accessibility_boundary.py"
       - "nexus-migration/phase25-approval.json"
@@ -87,7 +89,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # Exact historical native P6–P25.1 and current P26 comparisons need preserved parents.
+          # Exact historical native P6–P26 and current P27 comparisons need preserved parents.
           fetch-depth: 0
           # Nested dependencies are not needed: the validator rejects patches
           # inside them and verifies their gitlinks remain exactly upstream.
@@ -106,6 +108,7 @@ jobs:
           python3 -m unittest discover -s nexus-migration -p test_phase25_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase25_accessibility_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_phase26_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase27_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_native_journal_sources.py
           python3 -m unittest discover -s nexus-migration -p test_live_history_snapshot.py
 

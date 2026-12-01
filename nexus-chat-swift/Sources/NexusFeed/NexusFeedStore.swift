@@ -51,6 +51,7 @@ public final class NexusFeedStore {
     private var cachedPosts: [String: FeedPost] = [:]
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var updateCheckID = UUID()
+    private var serverWindowEpoch = UUID()
     @ObservationIgnored private var stateRevision = 0
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var isActive = true
@@ -60,8 +61,8 @@ public final class NexusFeedStore {
     @ObservationIgnored private var mutationID = UUID()
     @ObservationIgnored private var draftSaveID = UUID()
     @ObservationIgnored private var commentSaveIDs: [String: UUID] = [:]
-    @ObservationIgnored private var mediaTasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var mediaCancellations: [UUID: @Sendable () -> Void] = [:]
+    @ObservationIgnored private var accountTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var operationCancellations: [UUID: @Sendable () -> Void] = [:]
     private var commentPageRequests: [String: UUID] = [:]
     @ObservationIgnored private var searchStore: NexusFeedStore?
     @ObservationIgnored private weak var searchParent: NexusFeedStore?
@@ -104,10 +105,11 @@ public final class NexusFeedStore {
             readRevocation = Task { [repository] in await repository.revokeReadAccess() }
         }
         searchStore?.revoke()
+        serverWindowEpoch = UUID()
         isRevoked = true; isActive = false; generation = UUID(); mutationID = UUID()
         queryTask?.cancel(); mutationTask?.cancel(); anchorSaveTask?.cancel()
         for task in mutationTasks.values { task.cancel() }
-        for cancel in mediaCancellations.values { cancel() }
+        for cancel in operationCancellations.values { cancel() }
         mutationTasks.removeAll()
         queryTask = nil; mutationTask = nil
         commentPageRequests.removeAll()
@@ -126,14 +128,14 @@ public final class NexusFeedStore {
         let searchBarrier = searchStore?.beginRevocationBarrier()
         let query = queryTask
         let mutations = Array(mutationTasks.values)
-        let media = Array(mediaTasks.values)
+        let operations = Array(accountTasks.values)
         revoke()
         let readRevocation = readRevocation
         return Task {
             await readRevocation?.value
             await query?.value
             for task in mutations { _ = await task.value }
-            for task in media { await task.value }
+            for task in operations { await task.value }
             await searchBarrier?.value
         }
     }
@@ -329,6 +331,8 @@ public final class NexusFeedStore {
 
     private func clearServerWindow() {
         for store in [self, linkedProjection].compactMap({ $0 }) {
+            store.serverWindowEpoch = UUID()
+            store.hasLoadedSnapshot = false
             store.stateRevision += 1
             if !store.cachedPosts.isEmpty || !store.posts.isEmpty { store.contentRevision += 1 }
             store.posts = []; store.cachedPosts = [:]; store.selectedPost = nil; store.cursor = nil
@@ -697,7 +701,7 @@ public final class NexusFeedStore {
     public func addComment(postID: String, body: String) async { await perform(.addComment(postID: postID, body: body)) }
     public func loadCommentDraft(postID: String) async -> FeedCommentDraft? {
         guard isActive, !Task.isCancelled else { return nil }
-        return await mediaOperation { [self] in
+        return await accountOperation { [self] in
             do {
                 let value = try await repository.loadCommentDraft(postID: postID)
                 guard isActive, !Task.isCancelled else { return nil }
@@ -763,7 +767,7 @@ public final class NexusFeedStore {
 
     public func importPhoto(data: Data, width: Int, height: Int) async -> FeedMedia? {
         guard isActive, !Task.isCancelled else { return nil }
-        return await mediaOperation { [self] in
+        return await accountOperation { [self] in
             do {
                 try Task.checkCancellation()
                 guard isActive else { return nil }
@@ -782,7 +786,7 @@ public final class NexusFeedStore {
     }
     public func importMedia(data: Data, kind: FeedMediaKind, mimeType: String) async -> FeedMedia? {
         guard isActive, !Task.isCancelled else { return nil }
-        return await mediaOperation { [self] in
+        return await accountOperation { [self] in
             do {
                 try Task.checkCancellation()
                 let media = try await repository.importMedia(data: data, kind: kind, mimeType: mimeType)
@@ -797,7 +801,7 @@ public final class NexusFeedStore {
     }
     public func importVoice(data: Data, waveform: [Double]) async -> FeedCommentVoice? {
         guard isActive, !Task.isCancelled else { return nil }
-        return await mediaOperation { [self] in
+        return await accountOperation { [self] in
             do {
                 try Task.checkCancellation()
                 guard isActive else { return nil }
@@ -826,7 +830,7 @@ public final class NexusFeedStore {
         // A late UI callback cannot create a new writer after the account's
         // barrier. Cold-load recovery reclaims any remaining staged orphan.
         guard isActive, !Task.isCancelled else { return }
-        await mediaOperation { [self] in
+        await accountOperation { [self] in
             guard isActive, !Task.isCancelled else { return }
             do { try await repository.discardUnreferencedMedia(media) }
             catch { if isActive, !Task.isCancelled { errorMessage = message(error) } }
@@ -941,15 +945,15 @@ public final class NexusFeedStore {
         allowsReading(post, preferences: preferences) && (mode != .subscriptions || preferences.followedAuthorIDs.contains(post.author.id)
                 || post.community.map { preferences.followedCommunityIDs.contains($0.id) } == true)
     }
-    private func mediaOperation<Value: Sendable>(
+    private func accountOperation<Value: Sendable>(
         _ operation: @escaping @MainActor () async -> Value
     ) async -> Value {
         let id = UUID()
         let worker = Task { @MainActor in await operation() }
         let completion = Task { _ = await worker.value }
-        mediaTasks[id] = completion
-        mediaCancellations[id] = { worker.cancel() }
-        defer { mediaTasks[id] = nil; mediaCancellations[id] = nil }
+        accountTasks[id] = completion
+        operationCancellations[id] = { worker.cancel() }
+        defer { accountTasks[id] = nil; operationCancellations[id] = nil }
         return await withTaskCancellationHandler {
             await worker.value
         } onCancel: {
@@ -998,5 +1002,230 @@ public final class NexusFeedStore {
         if let feed = error as? FeedError { return feed.localizedDescription }
         if storageMode == .serverReadOnly { return (error as? any LocalizedError)?.errorDescription ?? FeedError.unavailable.localizedDescription }
         return FeedError.storage.localizedDescription
+    }
+}
+
+extension NexusFeedStore {
+    /// One modal's account-bound browsing session. A second sheet, even for
+    /// the same query, owns a separate continuation and ordered list of IDs.
+    @MainActor @Observable final class PostWindow {
+        private weak var owner: NexusFeedStore?
+        private var query: FeedQuery?
+        private var epoch: UUID?
+        private struct Pages {
+            var ids: [String] = []
+            var receivedIDs: Set<String> = []
+            var seenCursors: Set<String> = []
+            var cursor: FeedCursor?
+            var depth = 0
+            var limitReached = false
+
+            mutating func append(_ page: FeedPage, allowed: [FeedPost]) throws {
+                if let next = page.nextCursor, !seenCursors.insert(next.value).inserted { throw FeedError.staleCursor }
+                for post in allowed where receivedIDs.insert(post.id).inserted { ids.append(post.id) }
+                cursor = page.nextCursor
+                limitReached = page.windowLimitReached
+                depth += 1
+            }
+        }
+        private var pages = Pages()
+        private var membership: Set<String>?
+        private var restart = false
+        private var paused = true
+        private var request = UUID()
+        @ObservationIgnored private var flight: Task<Void, Never>?
+        private(set) var isLoading = false
+        private(set) var error: String?
+        var limitReached: Bool { pages.limitReached }
+
+        enum Next { case more, retry, reload }
+
+        private func matches(_ store: NexusFeedStore, _ query: FeedQuery) -> Bool {
+            owner === store && self.query == query
+        }
+
+        func posts(in store: NexusFeedStore, query: FeedQuery) -> [FeedPost] {
+            guard matches(store, query), !store.isRevoked, epoch == store.serverWindowEpoch else { return [] }
+            let members = query.collectionID.map { id in
+                Set(store.collections.first(where: { $0.id == id })?.postIDs ?? [])
+            }
+            return pages.ids.compactMap { store.visiblePost(id: $0) }.filter { post in
+                (query.authorID == nil || post.author.id == query.authorID)
+                    && (!query.savedOnly || (post.isSaved && (store.preferences.serverBookmarks?.contains(post.id) ?? true)))
+                    && (members?.contains(post.id) ?? true)
+            }
+        }
+
+        func current(in store: NexusFeedStore, query: FeedQuery) -> Bool {
+            matches(store, query) && !store.isRevoked && epoch == store.serverWindowEpoch
+        }
+
+        func finished(in store: NexusFeedStore, query: FeedQuery) -> Bool {
+            current(in: store, query: query) && pages.depth > 0 && pages.cursor == nil && error == nil && !restart
+        }
+
+        func next(in store: NexusFeedStore, query: FeedQuery) -> Next? {
+            guard matches(store, query), !store.isRevoked else { return nil }
+            if epoch != store.serverWindowEpoch || restart { return .reload }
+            if error != nil { return .retry }
+            return pages.cursor == nil ? nil : .more
+        }
+
+        func open(in store: NexusFeedStore, query: FeedQuery) async {
+            guard store.storageMode == .serverReadOnly, !store.isRevoked, !Task.isCancelled else { return }
+            paused = false
+            if matches(store, query), epoch != store.serverWindowEpoch { return }
+            if current(in: store, query: query) {
+                if membership != store.postWindowMembership(query) {
+                    await refresh(in: store, query: query, renewPreferences: false)
+                    return
+                }
+                if pages.depth > 0 || error != nil || isLoading { return }
+            }
+            cancelRead()
+            owner = store; self.query = query; epoch = store.serverWindowEpoch
+            clear()
+            membership = store.postWindowMembership(query)
+            await read(store, query: query, replacing: true, count: 1)
+        }
+
+        func refresh(in store: NexusFeedStore, query: FeedQuery, renewPreferences: Bool = true) async {
+            guard !paused, matches(store, query), !store.isRevoked, !Task.isCancelled else { return }
+            cancelRead()
+            if epoch != store.serverWindowEpoch { clear(); epoch = store.serverWindowEpoch }
+            membership = store.postWindowMembership(query)
+            await read(store, query: query, replacing: true, count: max(1, pages.depth), renewPreferences: renewPreferences)
+        }
+
+        func advance(in store: NexusFeedStore, query: FeedQuery) async {
+            guard !paused, !isLoading, !Task.isCancelled, let action = next(in: store, query: query) else { return }
+            if action == .reload {
+                // A stale or consumed cursor needs a fresh browsing session.
+                // Restore at most the depth the reader explicitly opened.
+                await refresh(in: store, query: query, renewPreferences: false)
+            } else {
+                await read(store, query: query, replacing: false, count: 1)
+            }
+        }
+
+        func pause(in store: NexusFeedStore, query: FeedQuery) {
+            guard matches(store, query) else { return }
+            paused = true
+            cancelRead()
+        }
+
+        private func cancelRead() {
+            if isLoading, pages.cursor != nil { restart = true }
+            request = UUID(); flight?.cancel(); flight = nil; isLoading = false
+        }
+
+        private func clear() {
+            pages = Pages(); restart = false; error = nil
+        }
+
+        private func read(_ store: NexusFeedStore, query: FeedQuery, replacing: Bool, count: Int, renewPreferences: Bool = false) async {
+            let token = UUID()
+            request = token; isLoading = true; error = nil
+            let task = Task {
+                await store.accountOperation {
+                    await self.fetch(store, query: query, token: token, replacing: replacing, count: count, renewPreferences: renewPreferences)
+                }
+            }
+            flight = task
+            await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+            if request == token {
+                if isLoading, task.isCancelled, pages.cursor != nil { restart = true }
+                isLoading = false; flight = nil
+            }
+        }
+
+        private func fetch(_ store: NexusFeedStore, query: FeedQuery, token: UUID, replacing: Bool, count: Int, renewPreferences: Bool) async {
+            func active() -> Bool {
+                !Task.isCancelled && request == token && store.isActive && epoch == store.serverWindowEpoch
+            }
+            guard active() else { return }
+            let revision = store.stateRevision
+            let initialSnapshot = store.snapshot
+            var prefs: FeedAccountSnapshot?
+            let missingCollection = query.collectionID != nil && store.postWindowMembership(query) == nil
+            var readingPreferences = renewPreferences || !store.hasLoadedSnapshot || missingCollection
+            func currentSnapshot() -> Bool {
+                revision == store.stateRevision && (store.snapshot == initialSnapshot || store.snapshot == prefs)
+            }
+            do {
+                if readingPreferences {
+                    prefs = try await store.repository.loadSnapshot()
+                    readingPreferences = false
+                }
+                guard active() else { return }
+                guard currentSnapshot() else { throw FeedError.staleCursor }
+                if let folder = query.collectionID, let prefs, !prefs.collections.contains(where: { $0.id == folder }) {
+                    throw FeedError.notFound
+                }
+                let authorized = prefs?.preferences ?? store.preferences
+                var batch = replacing ? Pages() : pages
+                var rows: [FeedPost] = []
+                for _ in 0..<count {
+                    let page = try await store.repository.page(query: query, cursor: batch.cursor, limit: store.pageSize)
+                    guard active() else { return }
+                    guard currentSnapshot() else { throw FeedError.staleCursor }
+                    let allowed = page.items.filter { store.allowsReading($0, preferences: authorized) }
+                    rows.append(contentsOf: allowed)
+                    try batch.append(page, allowed: allowed)
+                    if batch.cursor == nil { break }
+                }
+                if let prefs { store.acceptPostWindowSnapshot(prefs) }
+                store.cache(rows)
+                pages = batch
+                membership = store.postWindowMembership(query)
+                restart = false
+            } catch {
+                guard active() else { return }
+                if store.sessionChanged(error) { clear(); return }
+                if let prefs, currentSnapshot(), error as? FeedError != .permissionDenied, error as? FeedError != .featureDisabled {
+                    // Even if a page fails, a newly confirmed removal or
+                    // unbookmark must take effect in previously loaded rows.
+                    store.acceptPostWindowSnapshot(prefs)
+                    membership = store.postWindowMembership(query)
+                }
+                switch error as? FeedError {
+                case .permissionDenied, .featureDisabled, .notFound:
+                    if error as? FeedError != .notFound || readingPreferences {
+                        store.clearServerWindow()
+                        epoch = store.serverWindowEpoch
+                    }
+                    clear()
+                    membership = store.postWindowMembership(query)
+                case .staleCursor: restart = true
+                default: restart = replacing && pages.depth > 0
+                }
+                self.error = store.message(error)
+            }
+            // Publishing a new preference snapshot can restart SwiftUI's task.
+            // The currently published result already owns its next cursor.
+            if request == token { isLoading = false }
+        }
+    }
+
+    private func acceptPostWindowSnapshot(_ fresh: FeedAccountSnapshot) {
+        for store in [self, linkedProjection].compactMap({ $0 }) {
+            if fresh != store.snapshot {
+                store.stateRevision += 1
+                store.snapshot = fresh
+                store.posts = store.posts.filter { store.allowsReading($0, preferences: fresh.preferences) }
+                store.cachedPosts = store.cachedPosts.filter { store.allowsReading($0.value, preferences: fresh.preferences) }
+                if let selected = store.selectedPost, !store.allowsReading(selected, preferences: fresh.preferences) {
+                    store.selectedPost = nil
+                }
+            }
+            store.hasLoadedSnapshot = true
+        }
+    }
+
+    func postWindowMembership(_ query: FeedQuery) -> Set<String>? {
+        if let id = query.collectionID {
+            return collections.first(where: { $0.id == id }).map { Set($0.postIDs) }
+        }
+        return query.savedOnly ? preferences.serverBookmarks : nil
     }
 }

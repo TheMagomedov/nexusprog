@@ -3,6 +3,7 @@
 //! writer. Presentation, rich structural editing and transport remain outside
 //! this boundary.
 
+pub mod app_history_page;
 pub mod draft;
 pub mod history;
 pub mod operation_receipt;

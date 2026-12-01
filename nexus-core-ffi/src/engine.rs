@@ -66,6 +66,8 @@ enum RestDispatchCommand {
         token: String,
         action: nexus_core::messaging::rest_attachment::Action,
     },
+    #[serde(rename = "app_chat_history_page")]
+    ChatHistory(nexus_core::messaging::app_history_page::Request),
     #[serde(rename = "rest_text_dispatch")]
     Dispatch {
         intent: nexus_core::messaging::rest_text::Intent,
@@ -221,6 +223,11 @@ impl Registry {
             )
             .map(|decision| json!(decision))
             .ok_or_else(|| ApiError::new("invalid_rest_attachment_transition")),
+            RequestCommand::RestDispatch(RestDispatchCommand::ChatHistory(request)) => {
+                nexus_core::messaging::app_history_page::page(request)
+                    .map(|page| json!(page))
+                    .ok_or_else(|| ApiError::new("invalid_history_page"))
+            }
             RequestCommand::RestDispatch(RestDispatchCommand::Dispatch {
                 intent,
                 previous,

@@ -2783,3 +2783,26 @@ fn personal_post_publication_reconciles_via_the_c_abi_and_keeps_unlocated_drafts
         "clear_draft_if":{"account":account,"draft_id":draft,"draft_revision":revision}})
     );
 }
+
+#[test]
+fn app_cache_cursor_uses_the_oldest_displayed_sql_tuple_through_the_exported_abi() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let key = |id| json!({"sequence":null,"created_bits":"3ff0000000000001","stable_id":id});
+    let command = |scope, before: Value, keys: Value| {
+        json!({"op":"app_chat_history_page","account":"sender","chat":scope,
+        "before":before,"limit":1,"keys":keys})
+    };
+    let page = crate::abi_test_support::call(command(
+        "group",
+        Value::Null,
+        json!([key("é"), key("e\u{301}")]),
+    ));
+    assert_eq!(page["ok"], true);
+    let cursor = &page["result"]["next"];
+    assert_eq!(cursor["key"], key("é"));
+    let end =
+        crate::abi_test_support::call(command("group", cursor.clone(), json!([key("e\u{301}")])));
+    assert_eq!(end["result"], json!({"take":1,"next":null}));
+    let foreign = crate::abi_test_support::call(command("other", cursor.clone(), json!([])));
+    assert_eq!(foreign["error"]["code"], "invalid_history_page");
+}

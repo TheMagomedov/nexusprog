@@ -51,6 +51,7 @@ public final class NexusFeedStore {
     private var cachedPosts: [String: FeedPost] = [:]
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var updateCheckID = UUID()
+    private var forwardHistoryRevision = UUID()
     private var serverWindowEpoch = UUID()
     @ObservationIgnored private var stateRevision = 0
     @ObservationIgnored private var hasStarted = false
@@ -253,6 +254,11 @@ public final class NexusFeedStore {
             if storageMode == .serverReadOnly, error as? FeedError == .permissionDenied || error as? FeedError == .featureDisabled {
                 clearServerWindow()
             }
+            // On a cold offline launch the account's own delivery journal is still available.
+            if repository.supportsLocalPostDrafts {
+                await reloadForwardHistoryFlag()
+                guard current(token) else { return }
+            }
             errorMessage = message(error)
         }
         if current(token) { isLoading = false }
@@ -311,15 +317,58 @@ public final class NexusFeedStore {
     }
     public func comments(postID: String) -> [FeedComment] { visiblePost(id: postID)?.comments ?? [] }
 
+    var serverForwarding: (any FeedServerForwarding)? {
+        guard isActive, storageMode == .serverReadOnly, repository.supportsServerInteractions else { return nil }
+        return repository as? any FeedServerForwarding
+    }
+
+    func reloadForwardHistoryFlag() async {
+        guard let repository = serverForwarding else { return }
+        let owner = searchParent ?? self
+        let request = UUID()
+        owner.forwardHistoryRevision = request
+        do {
+            let present = try await !repository.forwardHistory(after: nil).isEmpty
+            guard owner.forwardHistoryRevision == request, isActive, !Task.isCancelled else { return }
+            owner.snapshot.hasForwardHistory = present
+            owner.searchStore?.snapshot.hasForwardHistory = present
+        } catch { _ = sessionChanged(error) }
+    }
+
+    func invalidateForwardSource(_ source: FeedForwardPayload.Source, failure: FeedForwardSourceFailure) {
+        guard isActive, source.belongs(to: context.accountID) else { return }
+        switch failure {
+        case .post(let reason):
+            if reason == .staleCursor, post(id: source.postID)?.serverPostRevision != source.expectedRevision { return }
+            removeFromReadingViews(id: source.postID)
+        case .comment(let reason):
+            guard let projection = post(id: source.postID) == nil ? linkedProjection : self,
+                  var current = projection.visiblePost(id: source.postID),
+                  current.comments.contains(where: { $0.id == source.commentID && $0.serverRevision == source.expectedRevision })
+            else { return }
+            discardUnauthorizedDiscussion(&current, error: reason)
+            projection.updateExactPost(current)
+        }
+    }
+
+    func handleForwardError(_ error: any Error) {
+        _ = sessionChanged(error)
+    }
+
+    var permitsServerForward: Bool { serverForwarding != nil && snapshot.serverPostPublicationEnabled }
+
     func forwardContent(for source: FeedForwardPayload.Source, locale: Locale) -> (payload: FeedForwardPayload, excerpt: String)? {
-        guard isActive, storageMode == .local, source.belongs(to: context.accountID) else { return nil }
+        guard isActive, source.belongs(to: context.accountID),
+              storageMode == .local || (serverForwarding != nil && source.expectedRevision != nil) else { return nil }
         // A detached search can find a post outside the timeline's window.
         let projection = post(id: source.postID) == nil ? linkedProjection : self
         guard let post = projection?.visiblePost(id: source.postID) else { return nil }
         if let id = source.commentID {
-            guard let comment = post.comments.first(where: { $0.id == id && !$0.isDeleted }) else { return nil }
+            guard let comment = post.comments.first(where: { $0.id == id && !$0.isDeleted }),
+                  storageMode == .local || source.expectedRevision == comment.serverRevision else { return nil }
             return (.comment(comment, in: post, context: context, locale: locale), comment.shareExcerpt(in: post, locale: locale))
         }
+        guard storageMode == .local || source.expectedRevision == post.serverPostRevision else { return nil }
         return (.post(post, context: context, locale: locale), post.shareExcerpt)
     }
 

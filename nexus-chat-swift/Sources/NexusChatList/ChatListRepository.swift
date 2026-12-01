@@ -284,6 +284,15 @@ public struct ChatListWireDecoder: Sendable {
         _ data: Data,
         accountID: AccountID
     ) throws -> [ChatSummary] {
+        try decode(data, accountID: accountID, forForwarding: false)
+    }
+
+    /// The recipient picker requires the server's display name and explicit group membership.
+    public func decodeForwardCandidates(_ data: Data, accountID: AccountID) throws -> [ChatSummary] {
+        try decode(data, accountID: accountID, forForwarding: true)
+    }
+
+    private func decode(_ data: Data, accountID: AccountID, forForwarding: Bool) throws -> [ChatSummary] {
         let root: Any
         do {
             root = try JSONSerialization.jsonObject(with: data)
@@ -314,6 +323,16 @@ public struct ChatListWireDecoder: Sendable {
                       serverIDs.insert(uuid).inserted else {
                     throw NexusError.decoding
                 }
+            }
+            if forForwarding {
+                let name = firstValue(object, keys: ["title", "name"]) as? String
+                guard UUID(uuidString: decoded.chatID.rawValue) != nil,
+                      let name, string(name) == decoded.title, name.count <= 256,
+                      !boolean(firstValue(object, keys: ["is_hidden", "isHidden"])),
+                      !boolean(firstValue(object, keys: ["is_e2ee", "isE2EE"])),
+                      ![ChatKind.group, .channel].contains(decoded.kind) ||
+                        firstValue(object, keys: ["my_role", "myRole", "role"]) is String
+                else { continue }
             }
             chats.append(decoded)
         }

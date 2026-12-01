@@ -216,6 +216,7 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
     public var reactions: [FeedReaction]
     public var isDeleted: Bool { deletedAt != nil }
     public var serverAllowedActions: Set<String>?
+    public var serverRevision: String?
     public var selectedReaction: FeedReactionKind? { reactions.first(where: \.isSelected)?.kind }
     public var media: [FeedMedia]
     public var sticker: FeedCommentSticker?
@@ -521,6 +522,7 @@ public struct FeedAccountSnapshot: Codable, Equatable, Sendable {
     public var draft: FeedDraft
     public var roleGrants: [FeedAccessGrant]
     public var serverPostPublicationEnabled = false
+    public var hasForwardHistory = false
     private enum CodingKeys: String, CodingKey { case preferences, collections, reports, audit, draft, roleGrants }
     public init(preferences: FeedPreferences = FeedPreferences(), collections: [FeedCollection] = [],
                 reports: [FeedReport] = [], audit: [FeedAuditEntry] = [], draft: FeedDraft = FeedDraft(),

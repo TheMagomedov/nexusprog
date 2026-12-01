@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def compile_probe(build, binary, source):
     modules = ["NexusCore", "NexusDomain", "NexusSecurity", "NexusNetworking", "NexusPersistence", "NexusDesignSystem",
                "NexusLocalization", "NexusMessaging", "NexusFeed"]
+    if (build / "NexusAppFeature.build/ServerFeedForwarding.swift.o").is_file():
+        modules.append("NexusChatList")
     objects = []
     for module in modules:
         files = sorted((build / (module + ".build")).glob("*.o"))
@@ -17,7 +19,8 @@ def compile_probe(build, binary, source):
             raise ValueError("Missing compiled " + module)
         objects.extend(files)
     objects += [build / "NexusAppFeature.build" / (name + ".swift.o") for name in ("ServerFeedRepository", "ServerFeedComments", "ServerFeedMediaResources")]
-    for name in ("ServerFeedInteractions", "ServerFeedPublication", "ServerFeedPostPublication"):
+    for name in ("ServerFeedInteractions", "ServerFeedPublication", "ServerFeedPostPublication",
+                 "ServerFeedForwardJournal", "ServerFeedForwarding"):
         implementation = build / "NexusAppFeature.build" / (name + ".swift.o")
         if implementation.is_file():
             objects.append(implementation)

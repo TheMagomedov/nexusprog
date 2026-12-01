@@ -138,6 +138,7 @@ extension ServerFeedRepository {
         nextInteractionOperation = rows.count == limit ? rows.last?.operationID : nil
         try await recoverCommentPublications(database: database, owner: owner)
         try await recoverPostPublications()
+        try await recoverForwards()
         for row in rows {
             do {
                 _ = try await advanceInteraction(row, database: database, allowPost: false, preflighted: false)

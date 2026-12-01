@@ -808,3 +808,123 @@ fn auxiliary_unchanged_composer_is_not_consumed_and_repeated_deliberate_sends_ge
     };
     assert!(validate_entities("🐳", &[invalid]).is_err());
 }
+
+#[test]
+fn pending_text_identity_is_bound_to_projected_member_and_persisted_source_record() {
+    use crate::storage::native_history::DispatchHistoryRecord;
+    let sandbox = Sandbox::new();
+    let mut repo = sandbox.open();
+    let mut request = send("typed-delivery", None);
+    request.scope.thread_id = None;
+    request.payload.messages[0].destination_thread_id = None;
+    let mut second = request.payload.messages[0].clone();
+    second.text = "edited independently".into();
+    request.payload.messages.push(second);
+    let command = repo.admit(&request).unwrap();
+    let first = "-99:-3:4";
+    let mut projected = receipt(&command, first);
+    projected.native_ids.push("-99:-3:5".into());
+    repo.projected(&projected).unwrap();
+    let nonce = |i: usize| {
+        command["randomIDs"][i]
+            .as_str()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap()
+    };
+    fn record(
+        global: Option<i64>,
+        attribute: Option<i64>,
+        id: i32,
+        media: bool,
+    ) -> DispatchHistoryRecord {
+        let mut key = (-99_i64).to_be_bytes().to_vec();
+        key.extend((-3_i32).to_be_bytes());
+        key.extend(356_i32.to_be_bytes());
+        key.extend(id.to_be_bytes());
+        let mut bytes = vec![0; 9];
+        bytes.push(u8::from(global.is_some()));
+        if let Some(nonce) = global {
+            bytes.extend(nonce.to_le_bytes());
+        }
+        bytes.extend([0; 10]); // message flags, tags, forward and author flags
+        let text = b"updated text";
+        bytes.extend((text.len() as i32).to_le_bytes());
+        bytes.extend(text);
+        bytes.extend(i32::from(attribute.is_some()).to_le_bytes());
+        if let Some(nonce) = attribute {
+            let mut fields = vec![1, b'u', 1];
+            fields.extend(nonce.to_le_bytes());
+            let mut root = vec![1, b'_', 5];
+            root.extend(0xc0eb89dc_u32.to_le_bytes());
+            root.extend((fields.len() as i32).to_le_bytes());
+            root.extend(fields);
+            bytes.extend((root.len() as i32).to_le_bytes());
+            bytes.extend(root);
+        }
+        bytes.extend(i32::from(media).to_le_bytes());
+        if media {
+            bytes.extend(1_i32.to_le_bytes());
+            bytes.push(0xab);
+        }
+        bytes.extend(0_i32.to_le_bytes());
+        DispatchHistoryRecord {
+            key_base64: b64(&key),
+            payload_base64: b64(&bytes),
+        }
+    }
+    let correct = record(Some(nonce(0)), Some(nonce(0)), 4, false);
+    let check = repo
+        .dispatch_check_with_record(first, Some(&correct))
+        .unwrap();
+    assert_eq!(
+        (check["eligible"].as_bool(), check["reason"].as_str()),
+        (Some(true), Some("projected_text_identity"))
+    );
+    assert_eq!(check["clientID"], command["clientIDs"][0]);
+    for row in [
+        record(None, Some(nonce(0)), 4, false),
+        record(Some(nonce(0)), None, 4, false),
+        record(Some(nonce(0)), Some(nonce(1)), 4, false),
+        record(Some(nonce(1)), Some(nonce(1)), 4, false),
+        record(Some(-1), Some(-1), 4, false),
+    ] {
+        let check = repo.dispatch_check_with_record(first, Some(&row)).unwrap();
+        assert_eq!(
+            (check["eligible"].as_bool(), check["reason"].as_str()),
+            (Some(false), Some("projection_identity_mismatch"))
+        );
+    }
+    let other_key = record(Some(nonce(0)), Some(nonce(0)), 5, false);
+    assert!(matches!(
+        repo.dispatch_check_with_record(first, Some(&other_key)),
+        Err(Error::InvalidInput)
+    ));
+    let oversized = DispatchHistoryRecord {
+        payload_base64: b64(&vec![1; 65_537]),
+        ..correct.clone()
+    };
+    assert!(matches!(
+        repo.dispatch_check_with_record(first, Some(&oversized)),
+        Err(Error::InvalidInput)
+    ));
+    let media = record(Some(nonce(1)), Some(nonce(1)), 4, true);
+    for witness in [None, Some(&media)] {
+        let check = repo.dispatch_check_with_record(first, witness).unwrap();
+        assert_eq!(
+            (check["eligible"].as_bool(), check["reason"].as_str()),
+            (Some(true), Some("projected"))
+        );
+    }
+    assert_eq!(
+        repo.dispatch_check_with_record("1:0:9", Some(&correct))
+            .unwrap()["reason"],
+        "unowned"
+    );
+    drop(repo);
+    let check = sandbox
+        .open()
+        .dispatch_check_with_record(first, Some(&correct))
+        .unwrap();
+    assert_eq!(check["reason"], "projected_text_identity");
+}

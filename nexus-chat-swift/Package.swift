@@ -56,7 +56,7 @@ let package = Package(
         ),
         .target(
             name: "NexusPersistence",
-            dependencies: ["NexusCore", "NexusDomain"],
+            dependencies: ["NexusCore", "NexusDomain", "NexusRustC"],
             linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .target(

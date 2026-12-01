@@ -1279,7 +1279,7 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..ce97433b
+index 00000000..bfde8149
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
 @@ -0,0 +1,113 @@
@@ -1366,10 +1366,10 @@ index 00000000..ce97433b
 +    "NexusFeed/RustFeedTransport.swift": "a27ac5e3fa99fc0974e38647e00a338e3ffe701586a3cee6228b67ba0dc7bbd6",
 +    "NexusLocalization/NexusLocalization.swift": "b61dee725e2a08a98605d1eefc10d0441ab8bc273e18aafa9ce0f2352844dc04",
 +    "NexusLocalization/Resources/Localizable.xcstrings": "96346db1613ce268a120d82181690edd2249d035be05fe38779a049776d35138",
-+    "NexusNetworking/AccountScopedHTTPClient.swift": "8b87b1544add6586485f898d3135a766b4c7e2a403b2dc843965a3bac3e6accd",
++    "NexusNetworking/AccountScopedHTTPClient.swift": "0ec917518d3c701b982f64ba4bf994250a7c3890036f02d6d96c996d291b541c",
 +    "NexusNetworking/AuthSessionInvalidation.swift": "d3dc29a1098cfc82808c626c0fa9603d1c5490d73421db5a44a110d800dc8508",
-+    "NexusNetworking/HTTPTypes.swift": "eb7f6695903d997074c6cc8eb677de88165caaf9caa6e3a206e3a28e0d225ff9",
-+    "NexusNetworking/LiveAPIClient.swift": "3958081731d1b6d1d11ed580f77871d36253ccbb60fe5c027e5cdcf418d2330e",
++    "NexusNetworking/HTTPTypes.swift": "704446556f5b4598c2e924938b4c536654d2f9a1a197efc6594f86e19c074578",
++    "NexusNetworking/LiveAPIClient.swift": "e45a54323b532a663266deeac92c1be340dc9febdeb6b38f3a44fcfdb64de716",
 +    "NexusNetworking/MandatoryUpdateRelay.swift": "bb1dee6663e67f5c40147e6239800c709433156daea7030bf98e411c5f426ec6",
 +    "NexusNetworking/NexusBackendContract.swift": "b54450ab8ddbf90a4a31687f5b611f5ffbefe6b29bdd81f1d25ad24f33a1c8eb",
 +    "NexusNetworking/NexusBackendReleasePolicy.swift": "2bce9408e26e758da7514f302bb8e8e5e602f94f5ad5c3ca2236d4680bf1d779",
@@ -583203,10 +583203,10 @@ index 00000000..f9ec035d
 +}
 diff --git a/submodules/Postbox/Sources/NexusHistoryAuthority.swift b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
 new file mode 100644
-index 00000000..b346ccfb
+index 00000000..118ae859
 --- /dev/null
 +++ b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
-@@ -0,0 +1,1017 @@
+@@ -0,0 +1,1022 @@
 +import Foundation
 +
 +/// The native journal remains write ingress. These methods run only before a
@@ -583874,8 +583874,19 @@ index 00000000..b346ccfb
 +              let cache = postbox.nexusHistoryValueBox.cache else {
 +            throw NexusHistoryAuthorityError(code: "outbox_dispatch_not_ready")
 +        }
-+        let commandFields: [String: Any] = ["native_id": "\(message.id.peerId.toInt64()):\(message.id.namespace):\(message.id.id)",
++        let historyKey = ValueBoxKey(length: 20)
++        historyKey.setInt64(0, value: message.id.peerId.toInt64())
++        historyKey.setInt32(8, value: message.id.namespace)
++        historyKey.setInt32(12, value: message.timestamp)
++        historyKey.setInt32(16, value: message.id.id)
++        let h = Data(bytes: historyKey.memory, count: historyKey.length)
++        var commandFields: [String: Any] = ["native_id": "\(message.id.peerId.toInt64()):\(message.id.namespace):\(message.id.id)",
 +            "require_existing": postbox.nexusProducerReceipts.isInitialized, "anchor": try postbox.nexusProducerReceipts.anchor()]
++        // The same immutable row is supplied to NXO below. NXC compares its
++        // delivery identity with the projected member before a grant is created.
++        if let record = cache.rows[7]?[h], record.count <= 64 * 1024 {
++            commandFields["history_record"] = ["keyBase64": h.base64EncodedString(), "payloadBase64": record.base64EncodedString()]
++        }
 +        let commandData = try backend.producerRequest(operation: "dispatch_check", fieldsJSON: JSONSerialization.data(withJSONObject: commandFields, options: [.sortedKeys]))
 +        guard let command = try JSONSerialization.jsonObject(with: commandData) as? [String: Any],
 +              let owned = command["owned"] as? Bool, let eligible = command["eligible"] as? Bool else { throw NexusHistoryAuthorityError(code: "producer_dispatch_response") }
@@ -583896,14 +583907,8 @@ index 00000000..b346ccfb
 +        indexKey.setInt64(0, value: message.id.peerId.toInt64())
 +        indexKey.setInt32(8, value: message.id.namespace)
 +        indexKey.setInt32(12, value: message.id.id)
-+        let historyKey = ValueBoxKey(length: 20)
-+        historyKey.setInt64(0, value: message.id.peerId.toInt64())
-+        historyKey.setInt32(8, value: message.id.namespace)
-+        historyKey.setInt32(12, value: message.timestamp)
-+        historyKey.setInt32(16, value: message.id.id)
 +        let q = Data(bytes: queueKey.memory, count: queueKey.length)
 +        let i = Data(bytes: indexKey.memory, count: indexKey.length)
-+        let h = Data(bytes: historyKey.memory, count: historyKey.length)
 +        guard let queue = cache.rows[11]?[q], queue.isEmpty,
 +              let index = cache.rows[4]?[i], let history = cache.rows[7]?[h] else {
 +            // Native cancellation/removal wins over an earlier membership view.
@@ -602843,10 +602848,10 @@ index 00000000..ef7f8735
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift b/submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift
 new file mode 100644
-index 00000000..a187337e
+index 00000000..a562c187
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,320 @@
 +import Foundation
 +import CoreFoundation
 +import CryptoKit
@@ -603091,7 +603096,14 @@ index 00000000..a187337e
 +        case "admit": expected = fields["outbox_session"] == nil ? ["request_json"] : ["request_json", "outbox_session"]
 +        case "command", "preparation": expected = ["operation_id"]
 +        case "projected": expected = ["receipt_json"]
-+        case "dispatch_check": expected = ["native_id"]
++        case "dispatch_check":
++            expected = fields["history_record"] == nil ? ["native_id"] : ["native_id", "history_record"]
++            if let value = fields["history_record"] {
++                guard let record = object(value, ["keyBase64", "payloadBase64"]),
++                      let key = record["keyBase64"] as? String, key.utf8.count == 28, Data(base64Encoded: key)?.count == 20,
++                      let payload = record["payloadBase64"] as? String, payload.utf8.count <= 87384,
++                      let bytes = Data(base64Encoded: payload), bytes.count <= 64 * 1024 else { throw invalid() }
++            }
 +        case "preparations": expected = fields["after_operation_id"] == nil ? [] : ["after_operation_id"]
 +        case "pending", "status": expected = []
 +        default: throw invalid()
@@ -603146,9 +603158,13 @@ index 00000000..a187337e
 +                && (value["nextSequence"] is NSNull || (!sequences.isEmpty && integer(value["nextSequence"]) == sequences.last))
 +        case "dispatch_check":
 +            let owned = bool(value["owned"]), eligible = bool(value["eligible"]), reason = value["reason"] as? String
++            let recordProvided = fields["history_record"] != nil
++            let accepted = reason == "projected" || (recordProvided && reason == "projected_text_identity")
++            let withheld = ["cancelled", "superseded", "requires_reconciliation", "projection_pending"].contains(reason ?? "")
++                || (recordProvided && reason == "projection_identity_mismatch" && hash(value["clientID"]))
 +            valid = object(value, ["owned", "eligible", "operationID", "clientID", "reason"]) != nil && owned != nil && eligible != nil
 +                && (owned == false ? eligible == false && reason == "unowned" && value["operationID"] is NSNull && value["clientID"] is NSNull
-+                    : identifier(value["operationID"]) && optional(value["clientID"], hash) && (eligible == true ? reason == "projected" && hash(value["clientID"]) : ["cancelled", "superseded", "requires_reconciliation", "projection_pending"].contains(reason ?? "")))
++                    : identifier(value["operationID"]) && optional(value["clientID"], hash) && (eligible == true ? accepted && hash(value["clientID"]) : withheld))
 +        case "status": valid = status(value, revision: expectedRevision, sequence: expectedSequence, preparationCount: expectedPreparationCount)
 +        default: throw invalid()
 +        }

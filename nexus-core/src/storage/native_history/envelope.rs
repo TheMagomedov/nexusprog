@@ -291,6 +291,32 @@ fn parse(bytes: &[u8]) -> Result<(Envelope<'_>, Sections<'_>)> {
     ))
 }
 
+/// Only an ordinary outgoing text with one independently decoded delivery
+/// attribute can contribute a nonce witness. Preserve more complex records.
+pub(super) fn pending_text_nonces(bytes: &[u8]) -> Option<super::TextDeliveryIdentity> {
+    let (message, sections) = parse(bytes).ok()?;
+    if message.text.is_empty()
+        || message.forward.is_some()
+        || message.grouping_key.is_some()
+        || message.group_stable_id.is_some()
+        || message.thread_id.is_some()
+        || message.embedded_media_count != 0
+        || message.referenced_media_count != 0
+        || message.custom_tag_count != 0
+    {
+        return None;
+    }
+    let attribute = if sections.attributes.count == 0 {
+        None
+    } else {
+        Some(outgoing::sole_nonce(&sections.attributes)?)
+    };
+    Some(super::TextDeliveryIdentity {
+        global: message.global_id,
+        attribute,
+    })
+}
+
 /// Fixed-size metadata for a plain message whose complete object lists are empty.
 /// The text stays in its source row, including control characters that expand in JSON.
 #[derive(Serialize)]

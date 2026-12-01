@@ -1422,6 +1422,39 @@ fn live_command_abi_consumes_exact_snapshot_and_recovers_projection_receipt() {
         json!({"op":"messaging_live_command_dispatch_check","session":session,"native_id":"-99:-3:1"}),
     );
     assert_eq!(check["eligible"], true);
+    // Complete native t7 plain text record, with neither form of delivery nonce.
+    let missing_nonces = "AAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAdGV4dAAAAAAAAAAAAAAAAA==";
+    let dispatch = |id: &str, key: &str| {
+        store_result(
+            json!({"op":"messaging_live_command_dispatch_check","session":session,"native_id":id,
+            "history_record":{"keyBase64":key,"payloadBase64":missing_nonces}}),
+        )
+    };
+    // The original command carries formatting, an extension and media. Its
+    // previously established dispatch policy continues to apply.
+    assert_eq!(
+        dispatch("-99:-3:1", "/////////53////9AAAAAAAAAAE=")["reason"],
+        "projected"
+    );
+    let mut plain = live_payload();
+    let member = &mut plain["messages"][0];
+    member["extensions"] = json!([]);
+    member["entities"] = json!([]);
+    member["options"]["silent"] = json!(false);
+    member["options"]["effectID"] = Value::Null;
+    let plain_request = json!({"operationID":"plain","kind":"send","scope":scope,"draft":null,
+        "consumptionProjectionBase64":null,"preparationFingerprint":null,
+        "payload":plain,"targets":[],"media":[]});
+    let command = store_result(
+        json!({"op":"messaging_live_command_admit","session":session,"request_json":plain_request.to_string()}),
+    );
+    let receipt = json!({"operationID":"plain","fingerprint":command["fingerprint"],"nativeIDs":["-99:-3:25"],"disposition":"applied"});
+    store_result(
+        json!({"op":"messaging_live_command_projected","session":session,"receipt_json":receipt.to_string()}),
+    );
+    let check = dispatch("-99:-3:25", "/////////53////9AAAAAAAAABk=");
+    assert_eq!(check["reason"], "projection_identity_mismatch");
+    assert_eq!(check["eligible"], false);
     invoke(json!({"op":"messaging_live_command_close","session":session}));
 }
 

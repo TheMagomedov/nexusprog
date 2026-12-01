@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "55892a766e28912c1e51a11b1fa45abe54a2c910",
+  "parentTree": "ac44f79caef8ab9238608e8d7582533a36810ee8",
+  "previousApprovalSHA256": "dd05c13695493cdec38f963b9a58d2065565255cc0a8d716367adfc86858d3da",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "06fc7a5f5bca7f8fd1919f451d784153d0b334b75ec799ecb347c2a6ad1d9529"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "06fc7a5f5bca7f8fd1919f451d784153d0b334b75ec799ecb347c2a6ad1d9529"
+        },
+        {
+          "mode": "100644",
+          "sha256": "a16527d4f9f473bec8d2c567b4167e05ffc8159559af1317f4e7aa0cd46529f9"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "b4a6dfeb62b8c3f900d3c555b0da3b4b0e4c5846a0b8c53093a973cceaf5de3f"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "b4a6dfeb62b8c3f900d3c555b0da3b4b0e4c5846a0b8c53093a973cceaf5de3f"
+        },
+        {
+          "mode": "100644",
+          "sha256": "732d781d4185ed5f67fdfdc109baad440703a6da5cb48cf045516a0e83c351e7"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "06fc7a5f5bca7f8fd1919f451d784153d0b334b75ec799ecb347c2a6ad1d9529",
+  "nativeReviewedFiles": {
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "ad4b6cfe348814599c23462e4eee706ddd3887f3f6cb8ca4c318ee93d771800d"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "ad4b6cfe348814599c23462e4eee706ddd3887f3f6cb8ca4c318ee93d771800d"
+        },
+        {
+          "mode": "100644",
+          "sha256": "57a894cd1e402d4fd03d5c12a7021f50bb8ffff152782158bb94934b2c60be8c"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "60f7ae488f2766e7fb42984e6a1bf916e89453336e23e0dc4639b63b8f22c575"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "60f7ae488f2766e7fb42984e6a1bf916e89453336e23e0dc4639b63b8f22c575"
+        },
+        {
+          "mode": "100644",
+          "sha256": "39abf397a07d537e193fe148d9116d6b1039b8694d33e9f844835e59c61d00e1"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a00a89a11d6a9b78801406a1894c3f7a208e1c39ba7f32a2ff59f1bf0a7764a3"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a00a89a11d6a9b78801406a1894c3f7a208e1c39ba7f32a2ff59f1bf0a7764a3"
+        },
+        {
+          "mode": "100644",
+          "sha256": "22ee639810496abe4bb0739899c39fb96d84e97ccecf5a366a148b99306f9184"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "existing-native-dispatch-with-rust-projected-text-identity-check",
+  "serverActivation": false,
+  "scope": "Bind projected plain-text dispatch to its committed delivery nonce and update the shared Swift networking source manifest. Preserve native send, account and server authority."
+}

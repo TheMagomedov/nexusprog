@@ -125,7 +125,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
     OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache
 {
-    static let currentSchemaVersion: Int32 = 13
+    static let currentSchemaVersion: Int32 = 14
 
     private struct StoredRealtimeCheckpoint {
         let appliedCursor: Int64?
@@ -916,6 +916,160 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         }
     }
 
+    public func sentDraftRevision(accountID: AccountID, chatID: ChatID, text: String) throws -> Int64? {
+        try optionalInteger(
+            "SELECT revision FROM drafts WHERE account_id=? AND chat_id=? AND body=?",
+            bindings: [.text(accountID.rawValue), .text(chatID.rawValue), .text(text)])
+    }
+
+    /// Commits the optimistic row and its never-dispatched Rust reservation
+    /// together. A concurrent edit cannot be cleared by this enqueue.
+    public func enqueueRESTText(_ message: Message, sentDraft: String, draftRevision: Int64?) throws {
+        _ = try restTextTransaction(message) { identity in
+            guard
+                try self.integer(
+                    "SELECT COUNT(*) FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity) == 0
+            else { throw NexusError.conflict(code: "client_id_in_use") }
+            try self.upsertMessage(message)
+            let claim = try self.restTextDecision(
+                message, identity: identity, action: ["kind": "stage", "token": UUID().uuidString])
+            if let draftRevision {
+                try self.execute(
+                    "DELETE FROM drafts WHERE account_id=? AND chat_id=? AND body=? AND revision=?",
+                    bindings: [
+                        .text(message.accountID.rawValue), .text(message.chatID.rawValue), .text(sentDraft),
+                        .integer(draftRevision),
+                    ])
+            }
+            return claim
+        }
+    }
+
+    public func inspectRESTText(_ message: Message) throws -> RESTTextDispatchTicket {
+        try restTextTransaction(message) { identity in
+            guard
+                let data = try self.blobs(
+                    "SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity
+                ).first
+            else { throw NexusError.cancelled }
+            let saved = try self.decode(Message.self, from: data)
+            guard saved.isOutgoing, saved.senderID == message.senderID,
+                saved.clientMessageID == message.clientMessageID, saved.chatID == message.chatID,
+                saved.accountID == message.accountID
+            else { throw NexusError.storage }
+            // An existing server projection also fences older pending work,
+            // even if it arrived via realtime before this particular callback.
+            if saved.messageID != nil { return RESTTextDispatchTicket(token: "", accepted: saved) }
+            guard
+                saved.deliveryState == .queued || saved.deliveryState == .submitting
+                    || saved.deliveryState == .failed,
+                case let .text(savedText) = saved.content, case let .text(text) = message.content,
+                savedText.utf8.elementsEqual(text.utf8), saved.replyToMessageID == message.replyToMessageID
+            else { throw NexusError.storage }
+            let decision = try self.restTextDecision(
+                message, identity: identity, action: ["kind": "inspect", "token": UUID().uuidString])
+            guard decision.server == nil else { throw NexusError.storage }
+            return RESTTextDispatchTicket(token: decision.token, accepted: nil)
+        }
+    }
+
+    public func claimRESTText(_ message: Message, token: String) throws -> Bool {
+        try restTextTransaction(message) { identity in
+            guard
+                try self.text(
+                    "SELECT server_id FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity) == nil
+            else { return false }
+            return try self.restTextDecision(
+                message, identity: identity, action: ["kind": "claim", "token": token]
+            ).post
+        }
+    }
+
+    public func confirmRESTText(_ message: Message, receipt: Message, token: String) throws -> Message {
+        try restTextTransaction(message) { identity in
+            guard let id = receipt.messageID, receipt.isOutgoing, receipt.accountID == message.accountID,
+                receipt.chatID == message.chatID, receipt.senderID == message.senderID,
+                receipt.clientMessageID == message.clientMessageID
+            else { throw NexusError.decoding }
+            let current = try self.blobs(
+                "SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                bindings: identity
+            ).first
+            guard let current else { throw NexusError.cancelled }
+            let saved = try self.decode(Message.self, from: current)
+            if let existing = saved.messageID, existing != id { throw NexusError.decoding }
+            let decision = try self.restTextDecision(
+                message, identity: identity,
+                action: ["kind": "confirm", "token": token, "server": id.rawValue])
+            guard decision.server == id.rawValue else { throw NexusError.storage }
+            if saved.messageID == id, saved.version >= receipt.version { return saved }
+            guard receipt.version >= saved.version else { throw NexusError.conflict(code: "superseded_message") }
+            try self.upsertMessage(receipt)
+            return receipt
+        }
+    }
+
+    public func releaseRefusedRESTPost(_ message: Message, token: String, status: Int) throws {
+        _ = try restTextTransaction(message) { identity in
+            try self.restTextDecision(
+                message, identity: identity,
+                action: [
+                    "kind": "http_refused", "token": token,
+                    "status": String(status), "next_token": UUID().uuidString,
+                ])
+        }
+    }
+
+    public func rejectRESTText(_ message: Message, token: String) throws -> Message {
+        try restTextTransaction(message) { identity in
+            guard
+                let data = try self.blobs(
+                    "SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity
+                ).first
+            else { throw NexusError.cancelled }
+            var saved = try self.decode(Message.self, from: data)
+            if saved.messageID != nil { return saved }
+            let current = try self.restTextDecision(
+                message, identity: identity, action: ["kind": "check", "token": token])
+            guard current.token == token && current.server == nil else { throw NexusError.cancelled }
+            saved.deliveryState = .failed
+            try self.upsertMessage(saved)
+            return saved
+        }
+    }
+
+    private func restTextTransaction<T>(_ message: Message, _ body: ([DatabaseValue]) throws -> T) throws -> T {
+        try Task.checkCancellation()
+        let result: T? = try withAccountWritePermit(message.accountID, denied: nil) {
+            try transaction {
+                try body([
+                    .text(message.accountID.rawValue), .text(message.chatID.rawValue),
+                    .text(message.clientMessageID.rawValue),
+                ])
+            }
+        }
+        guard let result else { throw NexusError.cancelled }
+        return result
+    }
+
+    private func restTextDecision(_ message: Message, identity: [DatabaseValue], action: [String: String]) throws
+        -> RESTTextDispatch.Decision
+    {
+        let whereID = " WHERE account_id=? AND chat_id=? AND client_id=?"
+        let previous = try text("SELECT rest_text_dispatch FROM messages" + whereID, bindings: identity)
+        let result = try RESTTextDispatch.transition(message, previous: previous, action: action)
+        if previous != result.state {
+            try execute(
+                "UPDATE messages SET rest_text_dispatch=?" + whereID, bindings: [.text(result.state)] + identity)
+            guard sqlite3_changes(try database()) == 1 else { throw NexusError.cancelled }
+        }
+        return result
+    }
+
     private func upsertMessage(_ incoming: Message) throws {
         var message = incoming
         let stableID = message.clientMessageID.rawValue
@@ -931,11 +1085,16 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 .text(stableID),
             ]
         ).first
-        if let currentPayload,
-           let current = try? decode(Message.self, from: currentPayload),
-           message.version >= current.version
-        {
-            message = message.preservingNewerMediaDocuments(from: current)
+        if let currentPayload, let current = try? decode(Message.self, from: currentPayload) {
+            if message.isOutgoing, current.isOutgoing, current.messageID != nil, message.messageID == nil,
+               case .text = message.content,
+               [.queued, .submitting, .failed, .preparing].contains(message.deliveryState) {
+                // A delayed queue/bootstrap write cannot regress a server-confirmed row.
+                return
+            }
+            if message.version >= current.version {
+                message = message.preservingNewerMediaDocuments(from: current)
+            }
         }
         let payload = try encode(message)
         try execute(
@@ -4648,6 +4807,19 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 throw error
             }
         }
+        if version < 14 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                if !tableHasColumn(db, table: "messages", column: "rest_text_dispatch") {
+                    try execute(db, "ALTER TABLE messages ADD COLUMN rest_text_dispatch TEXT")
+                }
+                try execute(db, "PRAGMA user_version = 14")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
     }
 
     private static func backfillPendingOutbox(_ db: OpaquePointer) throws {
@@ -4742,7 +4914,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         // Callers pass only compile-time schema identifiers. Keeping the
         // allowlist here prevents this helper from becoming dynamic SQL.
         guard (table == "realtime_state" && column == "reconciliation_revision")
-                || (table == "messages" && column == "outbox_pending")
+                || (table == "messages" && ["outbox_pending", "rest_text_dispatch"].contains(column))
         else { return false }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(

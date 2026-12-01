@@ -28,6 +28,7 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
+    RestText(RestTextCommand),
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
     AuthStorage(crate::server_auth_storage::Command),
     ServerDurableAuth(crate::server_durable_auth::Command),
@@ -40,6 +41,17 @@ enum RequestCommand {
     MessagingDraft(crate::messaging_draft::Command),
     Document(crate::document::Command),
     Probe(Command),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+enum RestTextCommand {
+    #[serde(rename = "rest_text_dispatch")]
+    Dispatch {
+        intent: nexus_core::messaging::rest_text::Intent,
+        previous: Option<String>,
+        action: nexus_core::messaging::rest_text::Action,
+    },
 }
 
 #[derive(Deserialize)]
@@ -148,6 +160,13 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::RestText(RestTextCommand::Dispatch {
+                intent,
+                previous,
+                action,
+            }) => nexus_core::messaging::rest_text::apply(&intent, previous.as_deref(), action)
+                .map(|decision| json!(decision))
+                .ok_or_else(|| ApiError::new("invalid_rest_text_transition")),
             #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
             RequestCommand::AuthStorage(command) => {
                 if command.needs_slot(&self.auth_storages) && self.session_count() >= MAX_SESSIONS {

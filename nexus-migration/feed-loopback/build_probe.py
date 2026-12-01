@@ -17,9 +17,10 @@ def compile_probe(build, binary, source):
             raise ValueError("Missing compiled " + module)
         objects.extend(files)
     objects += [build / "NexusAppFeature.build" / (name + ".swift.o") for name in ("ServerFeedRepository", "ServerFeedComments", "ServerFeedMediaResources")]
-    interaction = build / "NexusAppFeature.build" / "ServerFeedInteractions.swift.o"
-    if interaction.exists():
-        objects.append(interaction)
+    for name in ("ServerFeedInteractions", "ServerFeedPublication"):
+        implementation = build / "NexusAppFeature.build" / (name + ".swift.o")
+        if implementation.is_file():
+            objects.append(implementation)
     archive = build / "libnexus_core_ffi.a"
     if not archive.is_file() or not all(path.is_file() for path in objects):
         raise ValueError("Build the matching NexusAppFeature target and host Rust archive")

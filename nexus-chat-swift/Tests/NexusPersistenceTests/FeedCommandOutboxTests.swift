@@ -124,7 +124,7 @@ struct FeedCommandOutboxTests {
         try f.execute("DROP TABLE feed_command_outbox; PRAGMA user_version=15")
         #expect(try f.integer("PRAGMA user_version") == 15)
         let db = try NexusDatabase(path: f.path)
-        #expect(try f.integer("PRAGMA user_version") == 16)
+        #expect(try f.integer("PRAGMA user_version") == NexusDatabase.currentSchemaVersion)
         #expect(try await db.draft(accountID: f.account, chatID: chat) == "Draft from v15")
         #expect(try await db.pendingFeedCommands(accountID: f.account).isEmpty)
         let wire = try f.intent(change: ["kind": "bookmark", "enabled": true])
@@ -132,6 +132,34 @@ struct FeedCommandOutboxTests {
         let restored = try #require(try await NexusDatabase(path: f.path).pendingFeedCommands(accountID: f.account).first)
         #expect(restored.state == "opaque\u{0}receipt" && restored.intent == wire)
         #expect(try f.integer("SELECT COUNT(*) FROM drafts") == 1)
+    }
+
+    @Test("The v16 queue retains its intent, owner and uncertain claim when migrated to publication slots")
+    func migratePendingCommentReaction() async throws {
+        let f = try Fixture()
+        defer { f.remove() }
+        let comment = UUID().uuidString.lowercased()
+        let wire = try f.intent(change: ["kind": "comment_reaction", "comment": comment, "reaction": "heart"])
+        let claim: FeedCommandRecord
+        do {
+            let db = try NexusDatabase(path: f.path)
+            guard case let .inserted(row) = try await db.stageFeedCommand(accountID: f.account, intent: wire,
+                                                                         initialState: "ready") else {
+                Issue.record("Missing v16 reaction"); return
+            }
+            claim = try #require(try await db.compareAndSwapFeedCommand(row, nextState: "uncertain"))
+        }
+        try f.execute("""
+            ALTER TABLE feed_command_outbox RENAME COLUMN target_id TO comment_id;
+            DROP TABLE server_comment_drafts;
+            PRAGMA user_version=16;
+            """)
+        let reopened = try NexusDatabase(path: f.path)
+        let restored = try #require(try await reopened.pendingFeedCommands(accountID: f.account).first)
+        #expect(restored.intent == wire && restored.state == "uncertain" && restored.commentID == comment)
+        #expect(try await reopened.pendingCommentPublications(accountID: f.account).isEmpty)
+        #expect(try await reopened.compareAndSwapFeedCommand(claim, nextState: "confirmed") != nil)
+        #expect(try f.integer("PRAGMA user_version") == NexusDatabase.currentSchemaVersion)
     }
 
     @Test("Wrong owner, malformed routes, oversized state and a damaged persisted projection fail closed")

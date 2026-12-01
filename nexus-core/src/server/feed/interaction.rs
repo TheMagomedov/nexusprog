@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod post_publication;
 mod publication;
 #[cfg(test)]
 mod tests;
@@ -15,13 +16,19 @@ mod tests;
 pub struct Intent {
     account: String,
     operation: String,
-    post: String,
+    #[serde(
+        default,
+        deserialize_with = "supplied_post",
+        skip_serializing_if = "Option::is_none"
+    )]
+    post: Option<String>,
     change: Change,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Change {
+    PublishPost(post_publication::PostPublication),
     PublishComment(publication::Publication),
     PostReaction {
         #[serde(deserialize_with = "selected_reaction")]
@@ -54,15 +61,30 @@ fn selected_reaction<'de, D: serde::Deserializer<'de>>(
     Option::<Reaction>::deserialize(input)
 }
 
+// Omitting the locator is reserved for a server-allocated post. Explicit null is invalid.
+fn supplied_post<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
+impl Change {
+    fn is_publication(&self) -> bool {
+        matches!(self, Self::PublishComment(_) | Self::PublishPost(_))
+    }
+}
+
 impl Intent {
     fn valid(&self) -> bool {
         canonical_uuid(&self.account)
-            && canonical_uuid(&self.post)
+            && match &self.change {
+                Change::PublishPost(_) => self.post.is_none(),
+                _ => self.post.as_deref().is_some_and(canonical_uuid),
+            }
             && self
                 .operation
                 .strip_prefix("feed:")
                 .is_some_and(canonical_uuid)
             && match &self.change {
+                Change::PublishPost(draft) => draft.valid(),
                 Change::PublishComment(draft) => draft.valid(),
                 Change::CommentReaction { comment, .. } => canonical_uuid(comment),
                 _ => true,
@@ -71,6 +93,7 @@ impl Intent {
 
     fn body(&self) -> Value {
         let mut body = match &self.change {
+            Change::PublishPost(draft) => draft.command(),
             Change::PublishComment(draft) => draft.command(),
             Change::PostReaction { reaction } => {
                 json!({"command":"post.reaction.set","reaction":reaction})
@@ -80,7 +103,9 @@ impl Intent {
             }
             Change::Bookmark { enabled } => json!({"command":"bookmark.set","enabled":enabled}),
         };
-        body["post_id"] = json!(self.post);
+        if let Some(post) = &self.post {
+            body["post_id"] = json!(post);
+        }
         body["operation_id"] = json!(self.operation);
         body
     }
@@ -89,23 +114,33 @@ impl Intent {
         if result.chat_id.is_some()
             || !result.refetch_required
             || super::decimal(&json!(result.revision), false).is_err()
-            || result.post_id.as_ref().is_some_and(|id| {
-                id != &self.post
+        {
+            return None;
+        }
+        if self
+            .post
+            .as_deref()
+            .zip(result.post_id.as_deref())
+            .is_some_and(|(post, id)| {
+                id != post
                     && !(matches!(self.change, Change::PublishComment(_))
-                        && id.eq_ignore_ascii_case(&self.post))
+                        && id.eq_ignore_ascii_case(post))
             })
         {
             return None;
         }
+        let targets_existing_post =
+            result.record_type == "post" && self.post.as_ref() == Some(&result.id);
         let matches = match &self.change {
+            Change::PublishPost(_) => return post_publication::PostPublication::accepted(result),
             Change::PublishComment(draft) => return draft.accepted(result),
-            Change::PostReaction { .. } => result.record_type == "post" && result.id == self.post,
+            Change::PostReaction { .. } => targets_existing_post,
             Change::CommentReaction { comment, .. } => {
                 result.record_type == "comment" && result.id == *comment
             }
             Change::Bookmark { .. } => {
                 (result.record_type == "preferences" && result.id == self.account)
-                    || (result.record_type == "post" && result.id == self.post)
+                    || targets_existing_post
             }
         };
         matches.then(|| Phase::Refetch {
@@ -119,7 +154,8 @@ impl Intent {
             return None;
         }
         let value: Value = serde_json::from_str(body).ok()?;
-        if !self.post.eq_ignore_ascii_case(value["post_id"].as_str()?) {
+        let post = self.post.as_deref()?;
+        if !post.eq_ignore_ascii_case(value["post_id"].as_str()?) {
             return None;
         }
         let revision = value["revision"].as_str()?;
@@ -133,7 +169,7 @@ impl Intent {
             if !comment.eq_ignore_ascii_case(value["comment_id"].as_str()?) {
                 return None;
             }
-            let checked = super::comments::comment(value, &self.post).ok()?;
+            let checked = super::comments::comment(value, post).ok()?;
             return Some(
                 checked["record_type"] != "unavailable_comment"
                     && checked["selected_reaction"] == json!(reaction),
@@ -152,7 +188,7 @@ impl Intent {
                 Some(value["viewer"]["saved"].as_bool().unwrap_or(false) == *enabled)
             }
             Change::CommentReaction { .. } => unreachable!(),
-            Change::PublishComment(_) => None,
+            Change::PublishComment(_) | Change::PublishPost(_) => None,
         }
     }
 
@@ -222,6 +258,14 @@ enum Phase {
     AcceptedUnlocated {
         attempt: String,
     },
+    RefetchPost {
+        post: String,
+        minimum_revision: String,
+    },
+    SettledPost {
+        post: String,
+        outcome: publication::Outcome,
+    },
     RefetchComment {
         comment: String,
         minimum_revision: String,
@@ -271,6 +315,11 @@ pub enum Activity {
     Confirm {
         body: String,
     },
+    ConfirmPost {
+        post: String,
+        status: u16,
+        body: String,
+    },
     ConfirmComment {
         post: String,
         comment: String,
@@ -294,6 +343,21 @@ enum Effect {
     },
     Lookup,
     AcceptedUnlocated,
+    RefetchPost {
+        post: String,
+    },
+    PostAccessDenied {
+        post: String,
+    },
+    PostNotFound {
+        post: String,
+    },
+    SettledPost {
+        post: String,
+        outcome: publication::Outcome,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clear_draft_if: Option<post_publication::DraftGuard>,
+    },
     RefetchComment {
         comment: String,
     },
@@ -317,20 +381,31 @@ enum Effect {
 }
 
 fn valid_phase(intent: &Intent, phase: &Phase) -> bool {
-    let publishing = matches!(intent.change, Change::PublishComment(_));
+    let publishing = intent.change.is_publication();
+    let comment_publication = matches!(intent.change, Change::PublishComment(_));
+    let post_publication = matches!(intent.change, Change::PublishPost(_));
     match phase {
         Phase::Ready | Phase::Rejected => true,
         Phase::Unknown { attempt } => canonical_uuid(attempt),
         Phase::AcceptedUnlocated { attempt } => publishing && canonical_uuid(attempt),
+        Phase::RefetchPost {
+            post,
+            minimum_revision,
+        } => {
+            post_publication
+                && canonical_uuid(post)
+                && super::decimal(&json!(minimum_revision), false).is_ok()
+        }
+        Phase::SettledPost { post, .. } => post_publication && canonical_uuid(post),
         Phase::RefetchComment {
             comment,
             minimum_revision,
         } => {
-            publishing
+            comment_publication
                 && canonical_uuid(comment)
                 && super::decimal(&json!(minimum_revision), false).is_ok()
         }
-        Phase::SettledComment { comment, .. } => publishing && canonical_uuid(comment),
+        Phase::SettledComment { comment, .. } => comment_publication && canonical_uuid(comment),
         Phase::Refetch { minimum_revision } => {
             !publishing
                 && minimum_revision
@@ -402,9 +477,41 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
                 saved.retry_not_before_ms = retry_not_before_ms;
                 saved.state = Phase::Ready;
             } else if let Some(next) = intent.receipt(status, &body) {
-                if !accepted || matches!(next, Phase::RefetchComment { .. }) {
+                if !accepted
+                    || matches!(
+                        next,
+                        Phase::RefetchComment { .. } | Phase::RefetchPost { .. }
+                    )
+                {
                     saved.state = next;
                 }
+            }
+        }
+        Activity::ConfirmPost { post, status, body } => {
+            let Change::PublishPost(draft) = &intent.change else {
+                return None;
+            };
+            let Phase::RefetchPost {
+                post: expected,
+                minimum_revision,
+            } = &saved.state
+            else {
+                return None;
+            };
+            if post != *expected {
+                return None;
+            }
+            match status {
+                200 => {
+                    if let Some(outcome) =
+                        draft.outcome(&intent.account, &post, minimum_revision, &body)
+                    {
+                        saved.state = Phase::SettledPost { post, outcome };
+                    }
+                }
+                403 => immediate = Some(Effect::PostAccessDenied { post }),
+                404 | 410 => immediate = Some(Effect::PostNotFound { post }),
+                _ => (),
             }
         }
         Activity::ConfirmComment {
@@ -423,12 +530,13 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
             else {
                 return None;
             };
-            if post != intent.post || comment != *expected {
+            if post != intent.post.as_deref()? || comment != *expected {
                 return None;
             }
             match status {
                 200 => {
-                    if let Some(outcome) = draft.outcome(intent, &comment, minimum_revision, &body)
+                    if let Some(outcome) =
+                        draft.outcome(&intent.account, &post, &comment, minimum_revision, &body)
                     {
                         saved.state = Phase::SettledComment { comment, outcome };
                     }
@@ -452,7 +560,7 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
         Activity::Lookup { status, body } => {
             if let Phase::Unknown { attempt } = &saved.state {
                 match retained_feed_outcome(status, body.as_bytes(), &intent.operation) {
-                    Some(true) if matches!(intent.change, Change::PublishComment(_)) => {
+                    Some(true) if intent.change.is_publication() => {
                         saved.state = Phase::AcceptedUnlocated {
                             attempt: attempt.clone(),
                         };
@@ -475,6 +583,13 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
             Phase::Ready => Effect::Ready,
             Phase::Unknown { .. } => Effect::Lookup,
             Phase::AcceptedUnlocated { .. } => Effect::AcceptedUnlocated,
+            Phase::RefetchPost { ref post, .. } => Effect::RefetchPost { post: post.clone() },
+            Phase::SettledPost { ref post, outcome } => {
+                let Change::PublishPost(draft) = &intent.change else {
+                    return None;
+                };
+                draft.settled(&intent.account, post, outcome)
+            }
             Phase::RefetchComment { ref comment, .. } => Effect::RefetchComment {
                 comment: comment.clone(),
             },
@@ -485,7 +600,7 @@ pub fn apply(intent: &Intent, previous: Option<&str>, activity: Activity) -> Opt
                 let Change::PublishComment(draft) = &intent.change else {
                     return None;
                 };
-                draft.settled(intent, comment, outcome)
+                draft.settled(&intent.account, intent.post.as_deref()?, comment, outcome)
             }
             Phase::Refetch { .. } => Effect::Refetch,
             Phase::Settled { matches } => Effect::Settled { matches },

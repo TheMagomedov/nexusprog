@@ -114,6 +114,10 @@ public struct NexusFeedView: View {
 
     private func deliverForward(_ source: FeedForwardPayload.Source) {
         guard let content = store.forwardContent(for: source, locale: locale) else { return }
+        if store.storageMode == .serverReadOnly {
+            sheet = .forward(source)
+            return
+        }
         if let onForward { onForward(content.payload) }
         else { onShare(content.excerpt) }
     }
@@ -375,6 +379,10 @@ public struct NexusFeedView: View {
             Button(copy("Мой черновик", "My draft"), systemImage: "square.and.pencil", action: openComposer)
                 .accessibilityIdentifier("feed-menu-draft")
             }
+            if store.snapshot.hasForwardHistory && store.serverForwarding != nil {
+                Button(copy("Пересылки", "Forwards"), systemImage: "arrowshape.turn.up.right") { sheet = .forwardHistory }
+                    .accessibilityIdentifier("feed-menu-forwards")
+            }
             Button(copy("Обновить ленту", "Refresh Feed"), systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
             if store.storageMode == .local {
             Button(copy("Обращения и управление", "Workspace"), systemImage: "checkmark.shield") { sheet = .dashboard }
@@ -480,11 +488,14 @@ public struct NexusFeedView: View {
 }
 
 enum FeedSheetRoute: Identifiable {
-    case compose, library, interests, dashboard
+    case compose, library, interests, dashboard, forwardHistory
+    case forward(FeedForwardPayload.Source)
     case post(String), author(FeedPost), report(FeedPost), collect(FeedPost), edit(FeedPost)
 
     var id: String {
         switch self {
+        case .forwardHistory: "forward-history"
+        case .forward(let source): "forward-" + source.postID + (source.commentID ?? "")
         case .compose: "compose"
         case .library: "library"
         case .interests: "interests"
@@ -506,6 +517,8 @@ struct FeedSheetView: View {
 
     var body: some View {
         switch route {
+        case .forward(let source): FeedServerForwardSheet(store: store, source: source)
+        case .forwardHistory: FeedForwardHistoryView(store: store)
         case .compose: FeedComposerView(store: store)
         case .library: FeedLibraryView(store: store, onShare: onShare)
         case .interests: FeedInterestsView(store: store)

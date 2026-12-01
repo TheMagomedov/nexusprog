@@ -16,6 +16,7 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     let interactionDatabase: NexusDatabase?
     var recoveringInteractions = false
     var nextInteractionOperation: String?
+    var nextForwardOperation: String?
     var nextPublicationOperation: String?
     var nextPostPublicationOperation: String?
     var postEditors: [UUID: ServerPostEditor] = [:]
@@ -80,6 +81,9 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
         let validated: CheckedFeed<ServerPreferences> = try checked(response, read: .preferences)
         var snapshot = validated.body.snapshot
         snapshot.serverPostPublicationEnabled = commandsEnabled && supportsServerInteractions
+        if snapshot.serverPostPublicationEnabled {
+            snapshot.hasForwardHistory = try await !forwardInbox(after: nil, limit: 1).isEmpty
+        }
         return snapshot
     }
 

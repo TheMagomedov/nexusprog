@@ -312,6 +312,24 @@ final class ChatListStoreTests: XCTestCase {
 }
 
 final class ChatListWireDecoderTests: XCTestCase {
+    func testForwardCandidatesRequireServerNamesAndMembershipWithoutChangingRegularChatList() throws {
+        func row(_ n: Int, _ fields: [String: String]) -> [String: String] {
+            ["id": String(format: "ABCDEF00-0000-4000-8000-%012d", n)].merging(fields) { _, rhs in rhs }
+        }
+        let allowed = row(1, ["name": "Чат", "type": "personal"])
+        let rows = [allowed, row(2, ["type": "personal"]), row(3, ["type": "group", "title": "Missing role"]),
+                    row(4, ["type": "group", "title": "Hidden", "my_role": "owner", "is_hidden": "true"]),
+                    row(5, ["type": "group", "title": "Ordinary", "my_role": "member"])]
+        let account = AccountID("owner"), decoder = ChatListWireDecoder()
+        let data = try JSONSerialization.data(withJSONObject: rows)
+        XCTAssertEqual(try decoder.decode(data, accountID: account).count, 5)
+        XCTAssertEqual(try decoder.decodeForwardCandidates(data, accountID: account).map(\.title), ["Чат", "Ordinary"])
+        var duplicate = allowed
+        duplicate["id"] = allowed["id"]?.lowercased()
+        duplicate["is_hidden"] = "true"
+        XCTAssertThrowsError(try decoder.decodeForwardCandidates(JSONSerialization.data(withJSONObject: rows + [duplicate]), accountID: account))
+    }
+
     func testClosedBackendChatIsCanonicalSecretAndCannotFallThrough() throws {
         let chats = try ChatListWireDecoder().decode(
             Data(

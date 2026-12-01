@@ -330,7 +330,7 @@ struct FeedPostDetailView: View {
     private enum LeaveAction { case close; case share(FeedForwardPayload.Source) }
     private func forwardComment(_ comment: FeedComment) {
         guard !comment.isDeleted else { return }
-        leaveSavingDraft(.share(.init(accountID: store.context.accountID, postID: postID, commentID: comment.id)))
+        leaveSavingDraft(.share(.init(accountID: store.context.accountID, postID: postID, commentID: comment.id, expectedRevision: comment.serverRevision)))
     }
     private func leaveSavingDraft(_ action: LeaveAction) {
         guard !commentBusy, !isLeaving else { return }
@@ -364,7 +364,7 @@ struct FeedPostDetailView: View {
         case let .share(source):
             guard let content = store.forwardContent(for: source, locale: locale) else { return }
             if let onForward { onForward(content.payload) }
-            else { onShare(content.excerpt) }
+            else if store.storageMode == .local { onShare(content.excerpt) }
         }
     }
 }

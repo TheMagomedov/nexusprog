@@ -50,7 +50,7 @@ def build_host(out, rust):
         print(module, len(files), flush=True)
 
     for level in [["NexusCore"], ["NexusDomain"], ["NexusSecurity"], ["NexusNetworking"], ["NexusDesignSystem", "NexusPersistence"],
-                  ["NexusFeed", "NexusMessaging"], ["NexusAppFeature"]]:
+                  ["NexusFeed", "NexusMessaging", "NexusChatList"], ["NexusAppFeature"]]:
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(build, level))
     app = out / (HOST + ".app")

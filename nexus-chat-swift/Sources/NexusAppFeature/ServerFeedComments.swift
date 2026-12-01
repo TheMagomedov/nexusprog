@@ -33,7 +33,7 @@ enum ServerFeedComments {
         let windowLimitReached: Bool
     }
 
-    private struct Row: Decodable {
+    struct Row: Decodable {
         struct Quote: Decodable {
             let commentId: String
             let authorLabel, text: String?
@@ -42,6 +42,7 @@ enum ServerFeedComments {
 
         let recordType: String?
         let commentId, postId, createdAt: String
+        let revision: String?
         let deletedAt, editedAt: String?
         let author: ServerFeedActor?
         let body: ServerFeedRichText?
@@ -87,6 +88,7 @@ enum ServerFeedComments {
                 createdAt: created, media: attachments, voice: recording, reply: quoted, reactions: totals,
                 editedAt: try editedAt.map(ServerFeedValues.date))
             result.serverAllowedActions = allowedActions.map(Set.init)
+            result.serverRevision = revision
             return result
         }
     }

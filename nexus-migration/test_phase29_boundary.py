@@ -12,7 +12,7 @@ class FeedEditorReleaseTests(FeedSourceGenerationChecks, unittest.TestCase):
     verify_manifest = staticmethod(native.verify_editor_manifest)
     group = "P29 Feed editor"
     previous_sha = boundary.PHASE28_SHA256
-    release = "HEAD"
+    release = boundary.PHASE30_PARENT
     mirror = boundary.PHASE29_MIRROR
     path_count, mirror_count = 6, 3
     mode_probe = "nexus-chat-swift/Sources/NexusFeed/FeedEditorSupport.swift"

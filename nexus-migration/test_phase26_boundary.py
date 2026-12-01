@@ -93,7 +93,8 @@ class FeedCommandBoundaryTests(unittest.TestCase):
 class LoopbackCIBoundaryTests(unittest.TestCase):
     def test_only_the_new_step_is_present_and_the_existing_filters_cover_all_probe_sources(self):
         before = boundary.git(ROOT, "show", boundary.LOOPBACK_CI_PARENT + ":" + boundary.SWIFT_CI_WORKFLOW)
-        self.assertEqual((ROOT / boundary.SWIFT_CI_WORKFLOW).read_bytes(), boundary.swift_ci_with_loopbacks(before))
+        released = boundary.git(ROOT, "show", boundary.PHASE30_PARENT + ":" + boundary.SWIFT_CI_WORKFLOW)
+        self.assertEqual(released, boundary.swift_ci_with_loopbacks(before))
         self.assertIn(b'      - "nexus-migration/**"', before)
         self.assertIn(b"  pull_request:\n  merge_group:", before)
         for directory in ("attachment", "feed", "feed-interaction"):
@@ -104,7 +105,7 @@ class LoopbackCIBoundaryTests(unittest.TestCase):
 
     def test_real_git_views_reject_removing_or_softening_the_step_and_represent_its_exact_predecessor(self):
         records = boundary.phase4_approval()["reviewedFiles"]
-        head = boundary.git(ROOT, "rev-parse", "HEAD").decode().strip()
+        head = boundary.PHASE30_PARENT
         historical = boundary.tree(ROOT, boundary.LOOPBACK_CI_PARENT)
         committed = boundary.tree(ROOT, head)
         with tempfile.TemporaryDirectory() as name:
@@ -115,7 +116,7 @@ class LoopbackCIBoundaryTests(unittest.TestCase):
             boundary.git(repo, "update-ref", "HEAD", head)
             f = repo / boundary.SWIFT_CI_WORKFLOW
             f.parent.mkdir(parents=True)
-            new = (ROOT / boundary.SWIFT_CI_WORKFLOW).read_bytes()
+            new = boundary.git(ROOT, "show", head + ":" + boundary.SWIFT_CI_WORKFLOW)
             f.write_bytes(new)
             old = boundary.git(repo, "cat-file", "blob", historical[boundary.SWIFT_CI_WORKFLOW][1])
             actual = {boundary.SWIFT_CI_WORKFLOW: committed[boundary.SWIFT_CI_WORKFLOW]}

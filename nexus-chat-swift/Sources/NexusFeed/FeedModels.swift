@@ -172,14 +172,26 @@ public struct FeedCommentVoice: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+public enum FeedCommentPublicationStatus: Equatable, Sendable {
+    case awaitingReceipt, acceptedUnlocated, edited, unavailable
+}
+
 public struct FeedCommentDraft: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public let postID: String
-    public var body: String
+    public var body: String {
+        didSet { if !oldValue.utf8.elementsEqual(body.utf8) { publicationStatus = nil } }
+    }
     public var media: [FeedMedia]
     public var sticker: FeedCommentSticker?
     public var voice: FeedCommentVoice?
-    public var replyToCommentID: String?
+    public var replyToCommentID: String? {
+        didSet { if oldValue != replyToCommentID { publicationStatus = nil } }
+    }
+    /// Issued by the active server editor. Local drafts encode only composer content.
+    public var serverEditor: UUID?
+    public var publicationStatus: FeedCommentPublicationStatus?
+    private enum CodingKeys: String, CodingKey { case id, postID, body, media, sticker, voice, replyToCommentID }
     public init(id: String = UUID().uuidString, postID: String, body: String = "",
                 media: [FeedMedia] = [], sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil, replyToCommentID: String? = nil) {
         self.id = id; self.postID = postID; self.body = body; self.media = media; self.sticker = sticker; self.voice = voice; self.replyToCommentID = replyToCommentID

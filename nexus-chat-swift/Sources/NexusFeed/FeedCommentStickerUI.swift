@@ -90,6 +90,7 @@ struct FeedCommentExpressionPicker: View {
     private var copy: FeedCommentCopy { FeedCommentCopy(locale: locale) }
     @Environment(\.dismiss) private var dismiss
     @State private var mode = 0
+    var allowsStickers = true
     let onEmoji: (String) -> Void
     let onSticker: (FeedCommentSticker) -> Void
     private let emoji = ["😀", "😊", "😍", "🥰", "😂", "🥹", "😮", "🤔", "😎", "👏", "🙌", "👍", "❤️", "🔥", "✨", "🎉", "🙏", "💪", "☕️", "🌱"]
@@ -106,12 +107,14 @@ struct FeedCommentExpressionPicker: View {
                 .accessibilityLabel(copy.text("Закрыть выбор эмодзи и стикеров", "Close emoji and stickers"))
                 .accessibilityIdentifier("feed-comment-expressions-close")
             }
-            Picker(copy.text("Тип вложения", "Attachment type"), selection: $mode) {
-                Text(copy.text("Эмодзи", "Emoji")).tag(0)
-                Text(copy.text("Стикеры", "Stickers")).tag(1)
-            }.pickerStyle(.segmented).accessibilityIdentifier("feed-comment-expression-mode")
+            if allowsStickers {
+                Picker(copy.text("Тип вложения", "Attachment type"), selection: $mode) {
+                    Text(copy.text("Эмодзи", "Emoji")).tag(0)
+                    Text(copy.text("Стикеры", "Stickers")).tag(1)
+                }.pickerStyle(.segmented).accessibilityIdentifier("feed-comment-expression-mode")
+            }
             ScrollView {
-                if mode == 0 {
+                if !allowsStickers || mode == 0 {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 12) {
                         ForEach(Array(emoji.enumerated()), id: \.offset) { index, value in
                             Button { onEmoji(value); dismiss() } label: {

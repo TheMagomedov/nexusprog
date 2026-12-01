@@ -506,6 +506,11 @@ public final class NexusFeedStore {
         canInteract("bookmark.set", hints: post.serverAllowedActions) && !post.isRemoved && post.deletedAt == nil
     }
 
+    func canPublishComment(_ post: FeedPost) -> Bool {
+        canInteract("comment.publish", hints: post.serverAllowedActions) && !post.isRemoved && post.deletedAt == nil
+            && (storageMode == .local || post.serverDiscussionUnavailable != true)
+    }
+
     func canReact(to comment: FeedComment) -> Bool {
         canInteract("comment.reaction.set", hints: comment.serverAllowedActions) && !comment.isDeleted
     }
@@ -517,6 +522,8 @@ public final class NexusFeedStore {
 
     private func permitsServerInteraction(_ action: FeedAction) -> Bool {
         switch action {
+        case let .submitComment(draft):
+            return visiblePost(id: draft.postID).map(canPublishComment) ?? false
         case let .setLike(id, _), let .setReaction(id, _):
             return visiblePost(id: id).map { canReact(to: $0) } ?? false
         case let .setSaved(id, _):
@@ -708,7 +715,7 @@ public final class NexusFeedStore {
 
     @discardableResult public func saveCommentDraft(_ draft: FeedCommentDraft) async -> Bool {
         let id = UUID(); commentSaveIDs[draft.postID] = id
-        return await mutate { [self] in
+        return await mutate(serverAction: .submitComment(draft)) { [self] in
             guard commentSaveIDs[draft.postID] == id else { return }
             try await repository.saveCommentDraft(draft)
         }

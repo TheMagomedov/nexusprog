@@ -26,13 +26,20 @@ struct FeedCommentComposerView: View {
     @State private var pendingSticker: FeedCommentSticker?
     @State private var preview: FeedMedia?
     @State private var localError: String?
+    @State private var serverPublished = false
+    @State private var conflictingDraft: FeedCommentDraft?
+    private var serverTextOnly: Bool { store.storageMode == .serverReadOnly }
     @State private var importID = UUID()
     #if canImport(PhotosUI)
     @State private var photos: [PhotosPickerItem] = []
     #endif
 
     private var canSend: Bool {
-        hasContent && replyAvailable && draft.body.count <= FeedCommentLimits.maximumTextLength && !isBusy && !store.isWorking && !store.isRevoked
+        if serverTextOnly {
+            guard draft.media.isEmpty, draft.sticker == nil, draft.voice == nil, conflictingDraft == nil,
+                  draft.publicationStatus == nil || draft.publicationStatus == .awaitingReceipt else { return false }
+        }
+        return hasContent && replyAvailable && draft.body.count <= FeedCommentLimits.maximumTextLength && !isBusy && !store.isWorking && !store.isRevoked
     }
 
     private var replyAvailable: Bool {
@@ -63,6 +70,20 @@ struct FeedCommentComposerView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("feed-comment-record-error")
             }
+            if serverTextOnly, let status = draft.publicationStatus {
+                Text(publicationMessage(status)).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("feed-comment-publication-status")
+            } else if serverPublished {
+                Text(copy.text("Комментарий опубликован.", "Comment published.")).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("feed-comment-published")
+            }
+            if let conflictingDraft {
+                Button(copy.text("Открыть сохранённый черновик", "Open saved draft")) {
+                    draft = conflictingDraft
+                    self.conflictingDraft = nil
+                    localError = nil
+                }.accessibilityIdentifier("feed-comment-open-saved-draft")
+            }
             if let localError {
                 Text(localError).font(.caption).foregroundStyle(NexusColor.danger)
                     .fixedSize(horizontal: false, vertical: true)
@@ -84,13 +105,16 @@ struct FeedCommentComposerView: View {
         .frame(maxWidth: 680).frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("feed-comment-composer")
+        .onChange(of: draft.body) { _, value in
+            if !value.isEmpty { serverPublished = false }
+        }
         .sheet(isPresented: $showsExpressions, onDismiss: {
             guard let sticker = pendingSticker else { return }
             pendingSticker = nil
             if draft.media.isEmpty && draft.voice == nil { draft.sticker = sticker }
             else { replacementSticker = sticker }
         }) {
-            FeedCommentExpressionPicker(onEmoji: { emoji in
+            FeedCommentExpressionPicker(allowsStickers: !serverTextOnly, onEmoji: { emoji in
                 guard draft.body.count + emoji.count <= FeedCommentLimits.maximumTextLength else { return }
                 draft.body += emoji
             }, onSticker: { sticker in
@@ -154,7 +178,7 @@ struct FeedCommentComposerView: View {
                 NexusLiquidSurface(shape: inputShape) { recordingControls }
             } else {
                 HStack(alignment: .bottom, spacing: NexusConversationMetric.writeBarSpacing) {
-                    attachmentMenu
+                    if !serverTextOnly { attachmentMenu }
                     NexusLiquidSurface(shape: inputShape) {
                         VStack(spacing: 0) {
                             if draft.replyToCommentID != nil || !draft.media.isEmpty || draft.sticker != nil || draft.voice != nil {
@@ -174,7 +198,7 @@ struct FeedCommentComposerView: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("feed-comment-input-capsule")
-                    if !hasContent && !isSending { microphoneButton }
+                    if !serverTextOnly && !hasContent && !isSending { microphoneButton }
                 }
             }
         }
@@ -406,14 +430,40 @@ struct FeedCommentComposerView: View {
         }
     }
 
+    private func publicationMessage(_ status: FeedCommentPublicationStatus) -> String {
+        switch status {
+        case .acceptedUnlocated: copy.text("Сервер принял комментарий. Его идентификатор пока недоступен.", "The server accepted the comment. Its ID is not yet available.")
+        case .awaitingReceipt: copy.text("Проверяем отправленный комментарий. Черновик сохранён.", "Checking the submitted comment. Your draft is saved.")
+        case .edited: copy.text("Опубликованный комментарий изменён. Исходный текст сохранён.", "The published comment was edited. Your original text is saved.")
+        case .unavailable: copy.text("Опубликованный комментарий недоступен. Исходный текст сохранён.", "The published comment is unavailable. Your original text is saved.")
+        }
+    }
+
     private func send() {
         guard canSend else { return }
         let submitted = draft
         isSending = true; isBusy = true; localError = nil
-        onWillSubmit(submitted.id)
+        if !serverTextOnly { onWillSubmit(submitted.id) }
+        serverPublished = false
         Task {
             defer { isSending = false; isBusy = false }
-            if await store.submitComment(submitted), !Task.isCancelled, draft == submitted {
+            let published = await store.submitComment(submitted)
+            guard !Task.isCancelled, !store.isRevoked, draft == submitted else { return }
+            if serverTextOnly {
+                if let saved = await store.loadCommentDraft(postID: submitted.postID),
+                   !Task.isCancelled, !store.isRevoked, draft == submitted {
+                    if published || (saved.body.utf8.elementsEqual(submitted.body.utf8)
+                        && saved.replyToCommentID == submitted.replyToCommentID && saved.media == submitted.media
+                        && saved.voice == submitted.voice && saved.sticker == submitted.sticker) {
+                        draft = saved
+                        serverPublished = published
+                    } else if saved.serverEditor != submitted.serverEditor {
+                        conflictingDraft = saved
+                        localError = copy.text("Черновик изменился. Текст в поле ввода сохранён на экране.",
+                                               "The saved draft changed. Your text remains in the editor.")
+                    }
+                }
+            } else if published {
                 draft = FeedCommentDraft(postID: submitted.postID)
             }
         }

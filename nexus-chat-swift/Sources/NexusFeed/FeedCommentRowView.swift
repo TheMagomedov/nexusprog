@@ -64,10 +64,16 @@ struct FeedCommentRowView: View {
             #endif
             .contextMenu {
                 if canAct { actions }
-                else if canReact { reactionChoices }
+                else {
+                    if canReply {
+                        Button(copy.text("Ответить", "Reply"), systemImage: "arrowshape.turn.up.left", action: reply)
+                            .accessibilityIdentifier("feed-comment-reply-\(comment.id)")
+                    }
+                    if canReact { reactionChoices }
+                }
             }
             .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
-                guard canAct, value.translation.width > 60,
+                guard canReply, value.translation.width > 60,
                       value.translation.width > abs(value.translation.height) * 1.5 else { return }; reply()
             })
             .accessibilityElement(children: .contain)
@@ -76,12 +82,13 @@ struct FeedCommentRowView: View {
         }
         .padding(.top, position.beginsGroup ? 7 : 1)
         .accessibilityElement(children: .contain).accessibilityIdentifier("feed-comment-\(comment.id)")
-        .accessibilityAction(named: Text(copy.text("Ответить", "Reply"))) { if canAct { reply() } }
+        .accessibilityAction(named: Text(copy.text("Ответить", "Reply"))) { if canReply { reply() } }
         .accessibilityAction(named: Text(copy.text("Переслать", "Forward"))) { if canAct { forward() } }
         .accessibilityAction(named: Text(copy.text("Копировать текст", "Copy text"))) { if canAct { copyText() } }
     }
 
     private var canAct: Bool { store.storageMode == .local && !comment.isDeleted && !isLocked && !store.isRevoked }
+    private var canReply: Bool { !comment.isDeleted && !isLocked && store.canPublishComment(post) }
     private var canReact: Bool { !isLocked && store.canReact(to: comment) }
 
     private var bubbleContent: some View {

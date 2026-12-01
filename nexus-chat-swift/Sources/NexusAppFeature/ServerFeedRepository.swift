@@ -14,6 +14,8 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     let interactionDatabase: NexusDatabase?
     var recoveringInteractions = false
     var nextInteractionOperation: String?
+    var nextPublicationOperation: String?
+    var commentEditors: [UUID: ServerCommentEditor] = [:]
     private(set) var commandsEnabled = false
     let client: any NexusHTTPClient
     let accountID: AccountID
@@ -49,6 +51,7 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
     func revokeReadAccess() async {
         revoked = true
         openedPosts.removeAll()
+        commentEditors.removeAll()
         continuations.removeAll()
         discussions.removeAll()
         enabled = false
@@ -58,7 +61,9 @@ actor ServerFeedRepository: ReadOnlyFeedRepository {
 
     func loadSnapshot() async throws -> FeedAccountSnapshot {
         try await checkCapability()
-        if commandsEnabled, interactionDatabase != nil { try await recoverPendingInteractions() }
+        if commandsEnabled, interactionDatabase != nil {
+            try await recoverPendingInteractions()
+        }
         return try await preferenceSnapshot()
     }
 

@@ -106,7 +106,7 @@ struct FeedPostDetailView: View {
                                 }.padding(.bottom, 8).accessibilityIdentifier("feed-new-comments")
                             }
                         }
-                        if store.storageMode == .local, post != nil, let draft = commentDraft {
+                        if let post, store.canPublishComment(post), let draft = commentDraft, draft.postID == postID {
                             FeedCommentComposerView(store: store, draft: Binding(get: { commentDraft ?? draft }, set: { commentDraft = $0 }),
                                                     isBusy: $commentBusy, focused: $commentFocused, inputLocked: isLeaving,
                                                     onWillSubmit: { submittedCommentID = $0 })
@@ -128,8 +128,11 @@ struct FeedPostDetailView: View {
                         } else { unreadCommentIDs.append(contentsOf: added) }
                     }
                     .task(id: postID) {
+                        commentDraft = nil
                         _ = await store.loadPost(id: postID)
-                        if store.storageMode == .local { commentDraft = await store.loadCommentDraft(postID: postID) }
+                        if let post, store.canPublishComment(post) {
+                            commentDraft = await store.loadCommentDraft(postID: postID)
+                        }
                         guard !Task.isCancelled else { return }
                         knownCommentIDs = Set(post?.comments.map(\.id) ?? [])
                         let anchor = initialCommentID ?? store.commentAnchor(postID: postID)

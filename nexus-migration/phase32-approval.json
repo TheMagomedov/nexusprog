@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "cca50bb9e02ddbd4f48313de24b231ddfc46d000",
+  "parentTree": "ebca646c1685032271928f71cacf2ee13b8be64d",
+  "previousApprovalSHA256": "bc78dd476cf3f8641c64db2080950a38e52b8b2dd8f57120b96c4bce9a7a574f",
+  "reviewedFiles": {
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "60e9571d16453161365a5c35c2ef5fba91920eb51f3590166b97545360c4bef9"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "60e9571d16453161365a5c35c2ef5fba91920eb51f3590166b97545360c4bef9"
+        },
+        {
+          "mode": "100644",
+          "sha256": "824a3ab758c4b704b6ed828a58076d251976a3a11e1bd734110c38b959c5e640"
+        }
+      ]
+    }
+  },
+  "nativeReviewedFiles": {},
+  "nativeBaselinePatchSHA256": "cd3ca3a8737b5428f6db224fb8ff2b229353bb84d07a856310106a40b3d086b7",
+  "scope": "Read cached message pages by the complete account and conversation index key, including equal and missing server sequences. Rust validates page boundaries on the installed SQLite rows.",
+  "sourceSHA256": {
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingContracts.swift": "15e8313f316bea807b530fd544cace9fa5029d14774368e129006d2fd2d90938",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingRepository.swift": "e37eab98996d7e3ddac095c7676e9f60ddd96174796eddebadf04044294ad093",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingStore.swift": "3f2e00b4ebf7e8424abf0f3fff2c38a7bde3466b043b0d5d04f7d68d2dd0333d",
+    "nexus-chat-swift/Sources/NexusPersistence/CachedMessageHistoryPage.swift": "9d63c2acdb85ed835518be21c8c5dd003c33464bcbec10c706b469c2cdb711df",
+    "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift": "861b26dbac7de0307f347e71e173069fc7139478bd4cc0f1cf6302b75d308c16",
+    "nexus-chat-swift/Sources/NexusPersistence/RustMessageHistoryPage.swift": "899957ce2cd324fe22baad9bf03c4785e792965248d53a610dd1b24c12cf112a",
+    "nexus-chat-swift/Tests/NexusMessagingTests/MessagingPaginationTests.swift": "5f29e6a9fa4b5398da2fbe8088d5127f69b5e1b5d18022d1517da06664f8d451",
+    "nexus-chat-swift/Tests/NexusPersistenceTests/MessageHistoryOutboxPersistenceTests.swift": "aa2f5b6af9e168c38a11c3ab49997f14c00a07d52cba1ca75bd58ee37f38c83c",
+    "nexus-core-ffi/src/engine.rs": "2bf17eae6a3b508aebb116718920eacaf9f166e733dc0d0337db5696c055d17f",
+    "nexus-core-ffi/src/tests.rs": "51f349566782a3445396c6c08c4ccde1cfe9312dd2c1bab40c6c46869f96c942",
+    "nexus-core/src/messaging/app_history_page.rs": "c8fe8cf8754af9d2c5878b53d9bd38b2c18dd76ecc351ca366299b6a5edc1405",
+    "nexus-core/src/messaging/mod.rs": "c576c4adba8f28baf36ad09d2738985382ba462e71869d50b20c1e22a218b113",
+    "nexus-core/tests/app_history_page.rs": "0f9df299ec19ac217467642e4efd9cf269a5273152ff5362ff4ec805dce91381",
+    "nexus-migration/history-pages-ui/Host.swift": "4394c5d115c8a44521708afd4a4d06a740c2f22a1aa9d3eaa04631172ebdd28f",
+    "nexus-migration/history-pages-ui/UITests.swift": "239e5ad9c7e4df42a4b3f076d708b3f6be0a319da5a4082457c0b0c477df703a",
+    "nexus-migration/history-pages-ui/run.py": "7bb5c1307cf0ed5cafb5d1082d58f8852cca0f0948f0aba4597a7af0a49fd803"
+  }
+}

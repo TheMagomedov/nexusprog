@@ -1450,6 +1450,28 @@ def phase31_approval() -> dict:
                           phase30_approval(), PHASE30_SHA256, sources)
 
 
+PHASE32_PARENT = "cca50bb9e02ddbd4f48313de24b231ddfc46d000"
+PHASE32_PARENT_TREE = "ebca646c1685032271928f71cacf2ee13b8be64d"
+PHASE32_SHA256 = "8de394d005212af6566667fabd1f9169e6c48d21749238a82528d28108ed76ab"
+
+
+def phase32_approval() -> dict:
+    path = Path(__file__).with_name("phase32-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE32_SHA256, "P32 history approval changed")
+    result = json.loads(path.read_text())
+    require((result["parentCommit"], result["parentTree"], result["previousApprovalSHA256"]) ==
+            (PHASE32_PARENT, PHASE32_PARENT_TREE, PHASE31_SHA256), "P32 checkpoint differs")
+    previous = phase31_approval()
+    patch = "telegram-integration/patches/0001-nexus-telegram-source-integration.patch"
+    require(result["nativeBaselinePatchSHA256"] == previous["reviewedFiles"][patch]["approved"][-1]["sha256"]
+            and result["nativeReviewedFiles"] == {}, "P32 must preserve the native source and manifest")
+    workflow = ".github/workflows/native-source-ci.yml"
+    require(set(result["reviewedFiles"]) == {workflow}
+            and result["reviewedFiles"][workflow]["origin"] == previous["reviewedFiles"][workflow]["approved"][-1],
+            "P32 source workflow predecessor differs")
+    return result
+
+
 LOOPBACK_CI_PARENT = "96b4e3a0d16f60de621e5ebada1bc9fe6caa6f36"
 LOOPBACK_CI_PARENT_TREE = "a7dd0350f76a24fad2699361ec19c5345e720c80"
 SWIFT_CI_WORKFLOW = ".github/workflows/native-swift-ci.yml"
@@ -1548,6 +1570,7 @@ def project_feed_history(root, snapshots=()):
     editor = phase29_approval()
     post_publication = phase30_approval()
     forward = phase31_approval()
+    history = phase32_approval()
 
     def predecessors(current, earlier):
         states = {}
@@ -1564,6 +1587,7 @@ def project_feed_history(root, snapshots=()):
 
     working = {}
     for approval, group, earlier in (
+        (history, "P32 offline history", predecessors(history, (feed, accessibility, commands, pages, publication, editor, post_publication, forward))),
         (forward, "P31 Feed forwarding", predecessors(forward, (feed, accessibility, commands, pages, publication, editor, post_publication))),
         (post_publication, "P30 personal Feed posts", predecessors(post_publication, (feed, accessibility, commands, pages, publication, editor))),
         (editor, "P29 Feed editor", predecessors(editor, (feed, accessibility, commands, pages, publication))),
@@ -1587,7 +1611,7 @@ def latest_native_reviewed_files():
     records = phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | phase23_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"] | phase25_approval()["reviewedFiles"]
     # Some earlier guards inspect physical working bytes; others receive the
     # proven predecessor projection. Both must recognize the exact P25 lineage.
-    for successor in (phase25_accessibility_approval(), phase26_approval(), phase27_approval(), phase28_approval(), phase29_approval(), phase30_approval(), phase31_approval()):
+    for successor in (phase25_accessibility_approval(), phase26_approval(), phase27_approval(), phase28_approval(), phase29_approval(), phase30_approval(), phase31_approval(), phase32_approval()):
         for name, record in successor["reviewedFiles"].items():
             previous = records[name]
             records[name] = {"origin": previous["origin"], "approved": [*previous["approved"], record["approved"][-1]]}
@@ -2401,7 +2425,7 @@ def check_baseline(root: Path) -> dict:
     require(tree(root, CHECKPOINT)["telegram-ios"] == ("160000", NATIVE_PIN), "Checkpoint native gitlink differs")
     protected = native["patches"] | native["sourceManifest"]["files"]
     feed_working = {}
-    if protected.keys() & (phase25_approval()["sourceSHA256"].keys() | phase25_accessibility_approval()["sourceSHA256"].keys() | phase26_approval()["sourceSHA256"].keys() | phase27_approval()["sourceSHA256"].keys() | phase28_approval()["sourceSHA256"].keys() | phase29_approval()["sourceSHA256"].keys() | phase30_approval()["sourceSHA256"].keys() | phase31_approval()["sourceSHA256"].keys()):
+    if protected.keys() & (phase25_approval()["sourceSHA256"].keys() | phase25_accessibility_approval()["sourceSHA256"].keys() | phase26_approval()["sourceSHA256"].keys() | phase27_approval()["sourceSHA256"].keys() | phase28_approval()["sourceSHA256"].keys() | phase29_approval()["sourceSHA256"].keys() | phase30_approval()["sourceSHA256"].keys() | phase31_approval()["sourceSHA256"].keys() | phase32_approval()["sourceSHA256"].keys()):
         feed_working = project_feed_history(root)
     rest_working = {}
     if protected.keys() & REST_TEXT_SOURCES.keys():
@@ -2763,8 +2787,8 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P31 " + phase31_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase31_approval()["parentCommit"],
+                      "activePhase": "P32 " + phase32_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase32_approval()["parentCommit"],
                       "cryptoLibraryRebuild": {"advisory": "RUSTSEC-2026-0620",
                                                "dependency": "curve25519-dalek 5.0.0 -> 5.1.0",
                                                "reviewedPaths": len(E2EE_DECEMBER_ARTIFACTS)},

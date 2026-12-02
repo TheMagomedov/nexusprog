@@ -143,7 +143,14 @@ def check_source(s: dict[str, str]) -> None:
     require('|> map { isLocalOfflinePreview ? false : $0 }' in network, "Main transport is not forced off")
     require(re.search(r"shouldKeepConnectionDisposable.*?if value.*?mtProto.resume\(\).*?else.*?mtProto.pause\(\)", network, re.S) is not None, "Main transport no longer pauses on false")
     require(re.search(r"let shouldKeepWorkerConnection:.*?if isLocalOfflinePreview\s*\{\s*return false", network, re.S) is not None, "Worker transports can connect")
-    require(s["fixture"].count(GATE) == 3, "Not all fixture helper/update/creation gates are explicit-preview aware")
+    for debug in (False, True):
+        for simulator in (False, True):
+            normal_build = selected_source(s["fixture"], preview=False, debug=debug, simulator=simulator)
+            for marker in ("private var usesNexusLocalFixture:", "let fixtureMedia = nexusLocalPreviewMedia(",
+                           "AuthorizedAccountState(isTestingEnvironment: true"):
+                require(marker in preview["fixture"], f"Preview lost its fixture branch: {marker}")
+                require((marker in normal_build) == (debug and simulator),
+                        f"Unexpected fixture visibility for debug={debug}, simulator={simulator}: {marker}")
     require('if usesNexusLocalFixture, account.testingEnvironment, account.peerId == fixtureAccountId' in s["fixture"], "Fixture updates escaped account identity guard")
     require('AuthorizedAccountState(isTestingEnvironment: true' in s["fixture"], "Seed account is not a test identity")
     require('на этом симуляторе' not in s["fixture"], "Device fixture still describes a simulator")

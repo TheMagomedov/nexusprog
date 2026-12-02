@@ -1,82 +1,83 @@
-# Nexus Chat
+<p align="center">
+  <img src="nexus-chat-swift/NexusApp/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png" width="72" height="72" alt="Логотип Nexus">
+</p>
 
-Nexus — мессенджер с чатами, звонками, лентой и настройками. В исходниках
-локальная лента подключена к собственному Rust-домену и SQLite-хранилищу; её
-существующий интерфейс сохранён. Остальные разделы и подключение к серверу
-переносятся отдельными этапами. [Результаты и открытые проверки](nexus-migration/PHASE4_VERIFICATION.md).
+<h1 align="center">Nexus Chat</h1>
+<p align="center">iOS-мессенджер с чатами, звонками, лентой и обсуждениями. Интерфейс на Swift, ядро и локальное хранение на Rust.</p>
 
-P13 переносит в Rust команды создания, повторной отправки и отмены сообщений,
-версии живого черновика и владение подготовленными вложениями. Команда сохраняет
-именно отправленную версию редактора; новый текст должен оставаться в черновике.
-История, очередь и сохранённые черновики уже используют подключённые Rust-пути.
-Интеграция P13 находится на проверке: отдельные тесты Rust не подтверждают полное
-соответствие приложения. Нативные кодеки, отображение, загрузка медиа и сетевой
-исполнитель ещё нужны. Выбранный интерфейс сохраняется; сервер не подключён.
-Это ещё не полностью независимый клиент.
-[Граница P13 и условия проверки](nexus-migration/PHASE13_BOUNDARY.md) ·
-[Последняя завершённая проверка P12](nexus-migration/PHASE12_VERIFICATION.md).
+| Чаты | Лента | Сообщество |
+| :---: | :---: | :---: |
+| <img src="nexus-migration/visual-baseline/2026-12-02/chats.png" width="200" alt="Список демонстрационных чатов Nexus"> | <img src="nexus-migration/visual-baseline/2026-12-02/feed.png" width="200" alt="Публикации и реакции в тёмной теме"> | <img src="nexus-migration/visual-baseline/2026-12-02/community.png" width="200" alt="Профиль сообщества и его публикации"> |
 
-## С чего начать
+Экраны локального режима на iPhone 17 Pro. В ленте один и тот же автор или сообщество сохраняет свою аватарку в публикациях, обсуждениях и профиле.
 
-| Задача | Куда перейти |
+## Разработка на Windows
+
+`main` — общая точка между компьютерами. На ПК удобно редактировать Swift, разрабатывать Rust и запускать тесты ядра. Сборку iOS и проверку интерфейса выполняет Mac. Backend разворачивается отдельно. Для локального просмотра в симуляторе достаточно клиентского репозитория.
+
+В WSL2 с Ubuntu откройте домашний каталог Linux. Для команд ниже нужны Git, Python 3.11+, системный C-компилятор и rustup. Клонируйте репозиторий с полной историей и тегами — они используются при проверке совместимости.
+
+```sh
+cd ~
+git clone --branch main https://github.com/TheMagomedov/nexusprog.git
+cd nexusprog
+rustup toolchain install 1.97.0 --profile minimal --component rustfmt,clippy
+git switch -c codex/feed-reading
+```
+
+Из корня репозитория запустите проверки ядра и интерфейса для Swift.
+
+```sh
+python3 nexus-migration/check_boundary.py --pre-fetch
+cargo +1.97.0 fetch --manifest-path nexus-core/Cargo.toml --locked
+cargo +1.97.0 fetch --manifest-path nexus-core-ffi/Cargo.toml --locked
+python3 nexus-migration/check_boundary.py
+cargo +1.97.0 test --manifest-path nexus-core/Cargo.toml --locked --offline --all-targets
+cargo +1.97.0 test --manifest-path nexus-core-ffi/Cargo.toml --locked --offline --all-targets
+```
+
+Отправьте рабочую ветку командой `git push -u origin HEAD` после коммита и объедините готовое изменение с `main`. Если изменились общие Swift-модули нативной сборки, включите обновлённый зафиксированный снимок исходников в тот же запрос на слияние. [Как устроена нативная сборка](telegram-integration/README.md) · [Пример изменения аватарок с тестом и обновлением снимка](https://github.com/TheMagomedov/nexusprog/commit/10119831fe09cedeabc89fb9e49e03aa509ca243)
+
+## Просмотр на Mac
+
+Для обновления и запуска выполните команду из корня настроенной копии на ветке `main`.
+
+```sh
+python3 nexus-migration/preview_main.py
+```
+
+Она получает версию из GitHub, подготавливает исходники, собирает приложение и открывает его в Simulator. Выбирается iPhone 17 Pro, с приоритетом уже запущенного устройства. Для выбора конкретного устройства передайте `--device UDID`. Приложение устанавливается поверх существующей локальной версии с тем же идентификатором, сохраняя данные симулятора.
+
+<details>
+<summary><strong>Первая настройка нового Mac</strong></summary>
+
+Нужны Mac с Apple Silicon, Xcode 26.5 с iOS Simulator, доступный iPhone 17 Pro, Git, Python 3.11+ и rustup. На новом компьютере клонируйте репозиторий с полной историей, затем подготовьте инструменты и зависимости.
+
+```sh
+git clone --branch main https://github.com/TheMagomedov/nexusprog.git
+cd nexusprog
+rustup toolchain install 1.97.0 --profile minimal --target aarch64-apple-ios-sim
+python3 nexus-migration/check_boundary.py --pre-fetch
+cargo +1.97.0 fetch --manifest-path nexus-core/Cargo.toml --locked
+cargo +1.97.0 fetch --manifest-path nexus-core-ffi/Cargo.toml --locked
+python3 nexus-migration/preview_main.py
+```
+
+При первом запуске скачиваются нативные зависимости и создаётся кэш сборки. [Подробности сборки и режима просмотра](telegram-integration/README.md)
+
+</details>
+
+## Где что лежит
+
+| Задача | Исходники и документация |
 | --- | --- |
-| Посмотреть приложение в Simulator | [Запуск и сборка](telegram-integration/README.md) |
-| Продолжить перенос на Rust | [План и состояние миграции](nexus-migration/README.md) |
-| Реализовать и подключить сервер | [Полное техническое задание backend-разработчику](nexus-migration/NEXUS_BACKEND_HANDOFF_RU.md) |
-| Найти функцию и критерии её сохранения | [Карта функций](nexus-migration/FEATURE_MAP.md) |
-| Сверить текущий дизайн | [Экраны, анимация и результаты проверок](nexus-migration/visual-baseline/2026-10-20/README.md) |
-| Проверить ядро и локальную разработку | [Команды разработчика](nexus-migration/DEVELOPMENT.md) |
-| Разобраться в структуре репозитория | [Манифест проекта](PROJECT_MANIFEST.md) |
+| Работа над лентой, комментариями и экранами | [Swift-модули](nexus-chat-swift/Sources) · [Модуль ленты](nexus-chat-swift/Sources/NexusFeed) |
+| Хранение, история, черновики и очередь | [Ядро Rust](nexus-core) · [Интерфейс для Swift](nexus-core-ffi) |
+| Проверка переноса функций | [Карта функций](nexus-migration/FEATURE_MAP.md) · [Состояние независимой реализации](nexus-migration/INDEPENDENCE.md) |
+| Контракт с отдельным сервером | [Требования к backend](nexus-migration/NEXUS_BACKEND_HANDOFF_RU.md) |
+| Проверка публикации и пересылки | [Публикация постов](nexus-migration/PHASE30_VERIFICATION.md) · [Пересылка в чат](nexus-migration/PHASE31_VERIFICATION.md) |
+| Сборка для тестировщиков | [Инструкция для TestFlight](telegram-integration/TESTFLIGHT.md) |
 
-Из корня репозитория:
+Текущий iOS-клиент сочетает собственные модули Nexus с закреплённой нативной основой. Перенос на Rust продолжается. Локальный режим показывает интерфейс и работает с данными устройства. Доставку между аккаунтами, звонки и push проверяют отдельно на подключённом стенде.
 
-```sh
-python3 nexus-migration/dev.py status
-python3 nexus-migration/dev.py check
-python3 nexus-migration/dev.py simulator
-```
-
-`simulator` открывает отдельное устройство Nexus Rust Review и уже собранное
-локальное приложение. Если сборки нет, команда укажет, как её получить. Данные
-существующих устройств не очищаются. Проверка Swift → Rust запускается отдельно:
-
-```sh
-python3 nexus-migration/dev.py bridge
-python3 telegram-integration/scripts/prepare_rust_feed.py --platform all --swift-package
-```
-
-Подготовщик создаёт проверенные Apple-архивы и игнорируемый XCFramework.
-Затем [каноническая native-сборка](telegram-integration/README.md) создаёт новое приложение;
-помощник `simulator` сам существующую установку не обновляет.
-
-## Структура проекта
-
-- **Текущее приложение** — закреплённый native-клиент в `telegram-ios/`,
-  воспроизводимый патч и сборка в `telegram-integration/`. Он сохраняет текущие
-  экраны и маршруты. Лента получает данные через новый Rust-адаптер.
-- **Новое ядро** — `nexus-core/`: production-домен/хранение ленты, подключённые
-  сохранённые черновики, журнал истории и отдельное хранилище истории/очереди.
-  P11 расширяет committed-чтение t4/t7 таблицей очереди t11 и журналом NXO1.
-  P12 добавляет долговечный допуск первого запуска существующего исполнителя.
-  `nexus-core-ffi/` связывает Rust с текущими платформенными адаптерами.
-  Старый документ импортируется в отдельный контейнер с сохранением оригиналов,
-  контрольными суммами и экспортом новых изменений для восстановления.
-- **Перенос данных** — `nexus-migration/`: карта соответствия, эталоны,
-  проверки границ и экспорт старой ленты без изменения оригиналов.
-- **Платформенные модули** — `nexus-chat-swift/`: Auth/Feed UI, production
-  Rust-адаптер, системные интеграции, предыдущий native-клиент и проверки.
-  Исторические контракты и контрольные точки помогают проверять полноту переноса.
-- **Архив Dart** — [решение, тег и полный список файлов](nexus-migration/DART_RETIREMENT_2026-10-21.md);
-  эти исходники не входят в native-сборку и восстанавливаются из сохранённого тега.
-
-DEBUG-симулятор открывает локальный мессенджер без входа. Отдельная
-[TestFlight-сборка для локального просмотра](telegram-integration/TESTFLIGHT.md)
-использует изолированные демонстрационные данные. Это не подтверждение работы
-серверных сообщений, звонков или синхронизации. Обычная Release-сборка сохраняет
-границу авторизации.
-
-Перед изменением runtime сохранена точка **`nexus-pre-feed-rust-20261021`**;
-исходный визуальный checkpoint — **`nexus-pre-rust-20261020`**. Лицензии и происхождение
-исходников сохранены в [native provenance](telegram-integration/PROVENANCE.md)
-и [Rust provenance](nexus-core/PROVENANCE.md). Переход ещё не завершён; новый язык
-сам по себе не делает существующий клиент полностью независимым.
+[Лицензия](LICENSE) · [Происхождение компонентов iOS](telegram-integration/PROVENANCE.md) · [Происхождение компонентов Rust](nexus-core/PROVENANCE.md)

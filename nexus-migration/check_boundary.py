@@ -691,7 +691,7 @@ def phase10_approval() -> dict:
     return approval
 
 
-def check_phase10_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+def check_phase10_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str], working_projection=None) -> None:
     approval = phase10_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic tests only; real validation requires PHASE10_PARENT.
@@ -703,7 +703,7 @@ def check_phase10_protection(root: Path, committed: dict, index: dict, dirty: li
     next_records = phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P10 origin differs from P9: " + name)
-        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), historical_working_state(root, name, working_projection)):
             require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P10 path state: " + name)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
@@ -751,7 +751,7 @@ def phase11_approval() -> dict:
     return approval
 
 
-def check_phase11_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+def check_phase11_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str], working_projection=None) -> None:
     approval = phase11_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic tests only; real validation requires PHASE11_PARENT.
@@ -763,7 +763,7 @@ def check_phase11_protection(root: Path, committed: dict, index: dict, dirty: li
     next_records = phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P11 origin differs from P10: " + name)
-        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), historical_working_state(root, name, working_projection)):
             require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P11 path state: " + name)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
@@ -811,7 +811,7 @@ def phase12_approval() -> dict:
     return approval
 
 
-def check_phase12_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+def check_phase12_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str], working_projection=None) -> None:
     approval = phase12_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic tests only; real validation requires PHASE12_PARENT.
@@ -823,7 +823,7 @@ def check_phase12_protection(root: Path, committed: dict, index: dict, dirty: li
     next_records = phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P12 origin differs from P11: " + name)
-        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), historical_working_state(root, name, working_projection)):
             require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P12 path state: " + name)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
@@ -1468,6 +1468,18 @@ def phase32_approval() -> dict:
                               "nexus-chat-swift/Tests/NexusFeedTests/FeedAvatarStyleTests.swift"})
 
 
+# The root guide is independently reviewed; earlier phases still see the P13 guide.
+README_PARENT = "10119831fe09cedeabc89fb9e49e03aa509ca243"
+README_PARENT_TREE = "298afe9b28584d0963e20e506fc1289db7294bd6"
+README_SHA256 = "6b71e173a3811794795977f49218f148f43d7b74304db0b304a59e733df82f3c"
+
+
+def project_root_readme(root: Path, committed: dict, index: dict) -> dict:
+    parent = source_parent(root, README_PARENT, README_PARENT_TREE, "root README")
+    verify_source_generation(root, committed, index, parent, {"README.md": README_SHA256}, "root README")
+    return {"README.md": blob_state(root, parent["README.md"])}
+
+
 LOOPBACK_CI_PARENT = "96b4e3a0d16f60de621e5ebada1bc9fe6caa6f36"
 LOOPBACK_CI_PARENT_TREE = "a7dd0350f76a24fad2699361ec19c5345e720c80"
 SWIFT_CI_WORKFLOW = ".github/workflows/native-swift-ci.yml"
@@ -1857,7 +1869,7 @@ def check_phase14_protection(root: Path, committed: dict, index: dict, dirty: li
     require(not changed, "P14 protected working-tree paths changed: " + ", ".join(changed[:30]))
 
 
-def check_phase13_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+def check_phase13_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str], working_projection=None) -> None:
     approval = phase13_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic tests only; real validation requires PHASE13_PARENT.
@@ -1869,7 +1881,7 @@ def check_phase13_protection(root: Path, committed: dict, index: dict, dirty: li
     next_records = phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P13 origin differs from P12: " + name)
-        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), historical_working_state(root, name, working_projection)):
             require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P13 path state: " + name)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
@@ -2284,7 +2296,11 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     rest_generations = {}
     e2ee_working = {}
     ci_working = {}
+    readme_working = {}
     if checkpoint == CHECKPOINT:
+        if "README.md" in records:
+            readme_working = project_root_readme(root, committed, index)
+            verified_app_paths.update(readme_working)
         composer_parent = source_parent(root, COMPOSER_INPUT_PARENT, COMPOSER_INPUT_TREE, "chat composer")
         verify_source_generation(root, committed, index, composer_parent, COMPOSER_INPUT_SOURCES, "chat composer")
         verified_app_paths.update(COMPOSER_INPUT_SOURCES)
@@ -2321,7 +2337,7 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
         verified_app_paths.update(ATTACHMENT_DISPATCH_SOURCES)
     compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
-    check_reviewed_files(root, expected, committed, index, records, feed_working | rest_working | peer_working | ci_working)
+    check_reviewed_files(root, expected, committed, index, records, feed_working | rest_working | peer_working | ci_working | readme_working)
     documents = [path for path in REVIEWED_DOCUMENTS if path in expected and path not in reviewed]
     if documents:
         approval = phase3_approval()
@@ -2353,10 +2369,10 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_phase7_protection(root, committed, index, dirty, new)
     check_phase8_protection(root, committed, index, dirty, new)
     check_phase9_protection(root, committed, index, dirty, new)
-    check_phase10_protection(root, committed, index, dirty, new)
-    check_phase11_protection(root, committed, index, dirty, new)
-    check_phase12_protection(root, committed, index, dirty, new)
-    check_phase13_protection(root, committed, index, dirty, new)
+    check_phase10_protection(root, committed, index, dirty, new, readme_working)
+    check_phase11_protection(root, committed, index, dirty, new, readme_working)
+    check_phase12_protection(root, committed, index, dirty, new, readme_working)
+    check_phase13_protection(root, committed, index, dirty, new, readme_working)
     check_phase14_protection(root, committed, index, dirty, new)
     check_phase15_protection(root, committed, index, dirty, new, auth_test_origins)
     check_phase16_protection(root, committed, index, dirty, new)

@@ -1425,6 +1425,46 @@ pub const DOCUMENTED: &str = r##"unsafe extern include!(\"old.rs\")"##;
         approval["ffiLockSHA256"] = boundary.sha256(ffi / "Cargo.lock")
         return ffi, approval
 
+    def test_root_readme_projects_only_verified_bytes_across_git_views(self):
+        path = self.root / "README.md"
+        path.write_text("Historical guide")
+        self.git("add", "README.md")
+        self.git("commit", "-qm", "historical README")
+        parent = self.git("rev-parse", "HEAD").strip()
+        parent_tree = self.git("rev-parse", "HEAD^{tree}").strip()
+        historical = boundary.tree(self.root, parent)
+        original = boundary.working_state(path)
+        updated = b"Windows development and Mac simulator guide"
+
+        def project():
+            committed = boundary.tree(self.root, "HEAD")
+            index = boundary.tree(self.root, self.git("write-tree").strip())
+            projection = boundary.project_root_readme(self.root, committed, index)
+            self.assertEqual(projection, {"README.md": original})
+            self.assertEqual(committed, historical)
+            self.assertEqual(index, historical)
+
+        with patch.multiple(boundary, README_PARENT=parent, README_PARENT_TREE=parent_tree,
+                            README_SHA256=hashlib.sha256(updated).hexdigest()):
+            path.write_bytes(updated)
+            project()
+            self.git("add", "README.md")
+            self.git("commit", "-qm", "updated README")
+            project()
+            path.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "root README working-tree"):
+                project()
+            path.chmod(0o644)
+            path.write_text("Unreviewed")
+            self.git("add", "README.md")
+            path.write_bytes(updated)
+            with self.assertRaisesRegex(ValueError, "root README staged"):
+                project()
+            self.git("commit", "-qm", "unreviewed README")
+            self.git("add", "README.md")
+            with self.assertRaisesRegex(ValueError, "root README committed"):
+                project()
+
     def test_phase3_document_exact_hashes_accept_all_git_states(self):
         path = self.root / "README.md"
         before, after = b"Original navigation\n", b"Reviewed navigation\n"

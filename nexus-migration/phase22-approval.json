@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "b068941a4df7a25693d26b2d7a2b2664bb8175be",
+  "parentTree": "9179ba97e0c0bcec05f6ea874e6260c5db99b7eb",
+  "previousApprovalSHA256": "eda0c915b545a183f55d56851cdff76e9fbe1e03d102d32d0d625f90ffc7eb60",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "125166b6d0bac4838d5a44e9f7fc87e5e18b1861e8c75e590b7e53488c42d606"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "125166b6d0bac4838d5a44e9f7fc87e5e18b1861e8c75e590b7e53488c42d606"
+        },
+        {
+          "mode": "100644",
+          "sha256": "06fc7a5f5bca7f8fd1919f451d784153d0b334b75ec799ecb347c2a6ad1d9529"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "846abdec78c87c519bf997dba1f720b52d7815ba84a5d572c390d1cfe67dc049"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "846abdec78c87c519bf997dba1f720b52d7815ba84a5d572c390d1cfe67dc049"
+        },
+        {
+          "mode": "100644",
+          "sha256": "b4a6dfeb62b8c3f900d3c555b0da3b4b0e4c5846a0b8c53093a973cceaf5de3f"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "125166b6d0bac4838d5a44e9f7fc87e5e18b1861e8c75e590b7e53488c42d606",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/IntermediateMessage.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "1392e29144a4ead12a4a48cf2c80f5edd0b9c1fb042c717c1c85958edd1e5fb5"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "1392e29144a4ead12a4a48cf2c80f5edd0b9c1fb042c717c1c85958edd1e5fb5"
+        },
+        {
+          "mode": "100644",
+          "sha256": "48f97336618f1265531d873f1789611d3429b1359e8001da4be2d88908ea1255"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/MessageHistoryTable.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "b4889c95d5e619ccfe84b5203cebaa33a0d00344c5679812674f6236a8ccbeea"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "b4889c95d5e619ccfe84b5203cebaa33a0d00344c5679812674f6236a8ccbeea"
+        },
+        {
+          "mode": "100644",
+          "sha256": "9c31aaaa09be2e5978b22937cd4fb2c2197361273733765e74e77869bd0f1759"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "4606c7bb1632fc9a40e50cd0f0d8506d42934d7f7d1739dce04104208f7bcd8f"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "4606c7bb1632fc9a40e50cd0f0d8506d42934d7f7d1739dce04104208f7bcd8f"
+        },
+        {
+          "mode": "100644",
+          "sha256": "60f7ae488f2766e7fb42984e6a1bf916e89453336e23e0dc4639b63b8f22c575"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/SeedConfiguration.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "2aeda9bd61397994675acbd376bfef16ba5234078fe3f08ab3c770b5450c4b60"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "2aeda9bd61397994675acbd376bfef16ba5234078fe3f08ab3c770b5450c4b60"
+        },
+        {
+          "mode": "100644",
+          "sha256": "657d4c87bc55c54ead29aeaa7068fb5976db9e4b4969a5df8497990a8669debd"
+        }
+      ]
+    },
+    "submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "dd21927cf03724344badde6aa94bf74b895b6bbbd9a0d0c4a78d3e1085f04b43"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "dd21927cf03724344badde6aa94bf74b895b6bbbd9a0d0c4a78d3e1085f04b43"
+        },
+        {
+          "mode": "100644",
+          "sha256": "d314ef10407d101a1d71c6a09f7d5941122b4ca544d6167da415f945e11ab406"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "committed-outgoing-message-attribute-with-native-fallback",
+  "serverActivation": false,
+  "scope": "Decode supported outgoing delivery attributes in committed Rust history. Keep native rendering for unsupported values and preserve account, network and dispatch authority."
+}

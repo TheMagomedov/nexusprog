@@ -2,8 +2,9 @@
 use crate::engine::{ApiError, storage_error};
 use nexus_core::messaging::draft::DraftContext;
 use nexus_core::storage::native_history::{
-    CommittedCursor, DraftCursor, Error, NativeHistoryRepository, ReadBound, ReadDirection,
-    ReadQuery, ReadTable, RowKey,
+    CommittedCursor, DraftCursor, Error, MessagePageProjection, NativeHistoryRepository,
+    NativeMediaId, NativeMessageId, NativeMessageView, ReadBound, ReadDirection, ReadQuery,
+    ReadTable, RowKey,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -52,6 +53,20 @@ pub(super) enum Command {
         expected_draft_cursor: Option<DraftCursor>,
         tables: Vec<ReadTable>,
     },
+    #[serde(rename = "messaging_native_history_read_message")]
+    ReadMessage {
+        session: u64,
+        read_id: u64,
+        id: NativeMessageId,
+        #[serde(default)]
+        view: NativeMessageView,
+    },
+    #[serde(rename = "messaging_native_history_read_media")]
+    ReadMedia {
+        session: u64,
+        read_id: u64,
+        id: NativeMediaId,
+    },
     #[serde(rename = "messaging_native_history_read_get")]
     ReadGet {
         session: u64,
@@ -80,6 +95,10 @@ pub(super) enum Command {
         after_base64: Option<String>,
         limit: usize,
         include_values: bool,
+        #[serde(default)]
+        include_plain_messages: bool,
+        #[serde(default)]
+        include_message_layout: bool,
     },
     #[serde(rename = "messaging_native_history_read_count")]
     ReadCount {
@@ -137,6 +156,8 @@ pub(super) fn execute(
         | Command::Status { session }
         | Command::Page { session, .. }
         | Command::ReadBegin { session, .. }
+        | Command::ReadMessage { session, .. }
+        | Command::ReadMedia { session, .. }
         | Command::ReadGet { session, .. }
         | Command::ReadExists { session, .. }
         | Command::ReadQuery { session, .. }
@@ -174,6 +195,10 @@ pub(super) fn execute(
             tables,
             ..
         } => repository.read_begin(&expected_cursor, expected_draft_cursor.as_ref(), &tables),
+        Command::ReadMessage {
+            read_id, id, view, ..
+        } => repository.read_message_view(read_id, id, view),
+        Command::ReadMedia { read_id, id, .. } => repository.read_media(read_id, id),
         Command::ReadGet {
             read_id,
             table,
@@ -195,8 +220,10 @@ pub(super) fn execute(
             after_base64,
             limit,
             include_values,
+            include_plain_messages,
+            include_message_layout,
             ..
-        } => repository.read_query(
+        } => repository.read_query_projected(
             read_id,
             &table,
             &ReadQuery {
@@ -206,6 +233,12 @@ pub(super) fn execute(
                 after_base64,
                 limit,
                 include_values,
+            },
+            match (include_plain_messages, include_message_layout) {
+                (false, false) => MessagePageProjection::Raw,
+                (true, false) => MessagePageProjection::Plain,
+                (false, true) => MessagePageProjection::Layout,
+                (true, true) => return Err(error(Error::InvalidInput)),
             },
         ),
         Command::ReadCount {

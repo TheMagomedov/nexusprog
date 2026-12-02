@@ -461,6 +461,13 @@ impl OutboxRecord {
                     next["priorAttempts"] = Value::Array(prior);
                 }
                 next["attempt"] = json!({"generation":generation,"token":token});
+                if let Some(id) = command.get("serverOperationID") {
+                    let id = id
+                        .as_str()
+                        .filter(|v| super::operation_receipt::valid_operation_id(v))
+                        .ok_or(HistoryError::InvalidInput("invalid server operation ID"))?;
+                    next["attempt"]["serverOperationID"] = json!(id);
+                }
                 OutboxState::InFlight
             }
             "failure" => {

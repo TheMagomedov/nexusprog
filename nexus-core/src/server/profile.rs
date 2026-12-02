@@ -373,7 +373,7 @@ fn bool_field(
     }
 }
 
-fn valid_rfc3339(bytes: &[u8]) -> bool {
+pub(super) fn valid_rfc3339(bytes: &[u8]) -> bool {
     if bytes.len() < 20
         || !bytes.is_ascii()
         || bytes[4] != b'-'

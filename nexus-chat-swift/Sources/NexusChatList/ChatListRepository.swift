@@ -175,7 +175,8 @@ public actor HTTPChatListRemoteSource: ChatListRemoteSource {
             APIRequest(
                 method: .get,
                 path: "/chats/",
-                expectedAccountID: accountID
+                expectedAccountID: accountID,
+                requiresCurrentCredentialOnResponse: true
             )
         )
         try response.requireSuccess()
@@ -283,6 +284,15 @@ public struct ChatListWireDecoder: Sendable {
         _ data: Data,
         accountID: AccountID
     ) throws -> [ChatSummary] {
+        try decode(data, accountID: accountID, forForwarding: false)
+    }
+
+    /// The recipient picker requires the server's display name and explicit group membership.
+    public func decodeForwardCandidates(_ data: Data, accountID: AccountID) throws -> [ChatSummary] {
+        try decode(data, accountID: accountID, forForwarding: true)
+    }
+
+    private func decode(_ data: Data, accountID: AccountID, forForwarding: Bool) throws -> [ChatSummary] {
         let root: Any
         do {
             root = try JSONSerialization.jsonObject(with: data)
@@ -295,6 +305,7 @@ public struct ChatListWireDecoder: Sendable {
 
         var chats: [ChatSummary] = []
         chats.reserveCapacity(rawItems.count)
+        var serverIDs = Set<UUID>()
         for item in rawItems {
             guard let object = item as? [String: Any],
                   let decoded = chat(from: object, accountID: accountID)
@@ -303,6 +314,25 @@ public struct ChatListWireDecoder: Sendable {
                 // dropping one malformed row could therefore delete that chat
                 // from the durable cache during atomic replacement.
                 throw NexusError.decoding
+            }
+            // The independent client uses the server UUID itself as ChatID.
+            // Two spellings in an authoritative list cannot identify separate chats.
+            if let uuid = UUID(uuidString: decoded.chatID.rawValue) {
+                guard let raw = object["id"] as? String,
+                      raw == decoded.chatID.rawValue,
+                      serverIDs.insert(uuid).inserted else {
+                    throw NexusError.decoding
+                }
+            }
+            if forForwarding {
+                let name = firstValue(object, keys: ["title", "name"]) as? String
+                guard UUID(uuidString: decoded.chatID.rawValue) != nil,
+                      let name, string(name) == decoded.title, name.count <= 256,
+                      !boolean(firstValue(object, keys: ["is_hidden", "isHidden"])),
+                      !boolean(firstValue(object, keys: ["is_e2ee", "isE2EE"])),
+                      ![ChatKind.group, .channel].contains(decoded.kind) ||
+                        firstValue(object, keys: ["my_role", "myRole", "role"]) is String
+                else { continue }
             }
             chats.append(decoded)
         }

@@ -80,7 +80,7 @@ enum MessageCommitReceiptCodec {
               validClientID(wire.clientTempID),
               wire.chatID == context.chatID.rawValue,
               wire.senderID == context.currentUserID.rawValue,
-              wire.clientTempID == clientMessageID.rawValue
+              wire.clientTempID.utf8.elementsEqual(clientMessageID.rawValue.utf8)
         else { throw NexusError.decoding }
         guard let receipt = MessageCommitReceipt(
             messageID: MessageID(wire.id),
@@ -145,7 +145,8 @@ struct LiveMessageCommitReconciler: Sendable {
                 URLQueryItem(name: "chat_id", value: context.chatID.rawValue),
                 URLQueryItem(name: "client_temp_id", value: clientID),
             ],
-            expectedAccountID: context.accountID
+            expectedAccountID: context.accountID,
+            requiresCurrentCredentialOnResponse: true
         ))
         // The endpoint intentionally collapses missing, foreign and
         // inaccessible operations to the same account-scoped result.
@@ -160,7 +161,8 @@ struct LiveMessageCommitReconciler: Sendable {
 
     func projection(
         context: MessagingContext,
-        receipt: MessageCommitReceipt
+        receipt: MessageCommitReceipt,
+        requireCanonicalWindow: Bool = false, attachment: MediaAttachment? = nil, caption: String = ""
     ) async throws -> Message {
         guard receipt.chatID == context.chatID,
               receipt.senderID == context.currentUserID
@@ -184,7 +186,8 @@ struct LiveMessageCommitReconciler: Sendable {
                 URLQueryItem(name: "before_limit", value: "0"),
                 URLQueryItem(name: "after_limit", value: "0"),
             ],
-            expectedAccountID: context.accountID
+            expectedAccountID: context.accountID,
+            requiresCurrentCredentialOnResponse: true
         ))
         // A commit can race projection visibility. Never turn that ambiguity
         // into another POST; surface it as a retryable reconciliation failure.
@@ -193,14 +196,18 @@ struct LiveMessageCommitReconciler: Sendable {
         guard !response.body.isEmpty,
               response.body.count <= Self.maximumProjectionBytes
         else { throw NexusError.decoding }
-        let page = try LegacyMessageCodec.decodePage(
-            response.body,
-            context: context,
-            limit: 2,
-            mediaBaseURL: mediaBaseURL
-        )
-        guard page.items.count == 1,
-              let message = page.items.first,
+        let items: [Message]
+        if let attachment {
+            items = [try LegacyMessageCodec.decodeAttachmentReceipt(response.body, context: context,
+                client: receipt.clientMessageID, mediaBaseURL: mediaBaseURL, sent: attachment, caption: caption, window: true)]
+        } else if requireCanonicalWindow {
+            try LegacyMessageCodec.requireOwnTextReceipt(response.body, context: context, client: receipt.clientMessageID, window: true)
+            items = try MessageHistoryWindowCodec.decode(response.body, context: context, target: receipt.messageID,
+                before: 0, after: 0, mediaBaseURL: mediaBaseURL).messages
+        } else {
+            items = try LegacyMessageCodec.decodePage(response.body, context: context, limit: 2, mediaBaseURL: mediaBaseURL).items
+        }
+        guard items.count == 1, let message = items.first,
               message.accountID == context.accountID,
               message.chatID == context.chatID,
               message.messageID == receipt.messageID,
@@ -214,13 +221,14 @@ struct LiveMessageCommitReconciler: Sendable {
 
     func reconciledMessage(
         context: MessagingContext,
-        clientMessageID: ClientMessageID
+        clientMessageID: ClientMessageID,
+        requireCanonicalWindow: Bool = false
     ) async throws -> Message? {
         guard let receipt = try await receipt(
             context: context,
             clientMessageID: clientMessageID
         ) else { return nil }
-        return try await projection(context: context, receipt: receipt)
+        return try await projection(context: context, receipt: receipt, requireCanonicalWindow: requireCanonicalWindow)
     }
 
     private func validatedClientID(_ value: String) throws -> String {

@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "a0556db55bb72ee635a53a2e4aec93222db8eeb1",
+  "parentTree": "f62b0557c563123f827918f930e187852b9900a5",
+  "previousApprovalSHA256": "342472c68307624eb769a25a1f63df033eb38364c9e59d008ddde26c4da53a06",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c4babf58659ab5c36529fb0e267723039fc68806532d06085be7063eba16fa6a"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c4babf58659ab5c36529fb0e267723039fc68806532d06085be7063eba16fa6a"
+        },
+        {
+          "mode": "100644",
+          "sha256": "b7ab395f9d9a5fcce8da35d6c3b14da31291f4e9c07509648cfd08776a5c9c12"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "530d55b12a588b73b703da32102f881fbc26812e856fa162f6b4241a10651250"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "530d55b12a588b73b703da32102f881fbc26812e856fa162f6b4241a10651250"
+        },
+        {
+          "mode": "100644",
+          "sha256": "ad30f0df9a794bdf7ac972b2c689734cde2baefb8c1ed076d1078d25f795dbc4"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "c4babf58659ab5c36529fb0e267723039fc68806532d06085be7063eba16fa6a",
+  "nativeReviewedFiles": {
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "20e70eea339d4c0289ac893a0619f4a8759672561f4b8df8e565491b1af73c0b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "20e70eea339d4c0289ac893a0619f4a8759672561f4b8df8e565491b1af73c0b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "ffd98f63eca1f855d09114b8f5126ba3c8c946db9756f787f86698e4ccb95d31"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "independent-account-scoped-durable-feed-interactions",
+  "serverActivation": false,
+  "scope": "Preserve native Feed post text, composed input and selection during creation, editing and formatting.",
+  "sourceSHA256": {
+    "nexus-chat-swift/Sources/NexusFeed/FeedComposerView.swift": "e3454c2a90ef20dc071b1851d6016b9417e0e193b1046e0caea71772b07d6378",
+    "nexus-chat-swift/Sources/NexusFeed/FeedEditPostView.swift": "e722990ca04f4919c6a5b700d2fde6802570ffe9d62be86ed3dd5f4136492fcd",
+    "nexus-chat-swift/Sources/NexusFeed/FeedEditorSupport.swift": "8aa97ed4ae2007099cba1b8b6b9c45c39f29bec6be7214b8fd1ece38e239ce3b",
+    "nexus-chat-swift/Tests/NexusFeedTests/FeedFormattingTests.swift": "a5f57c301b7f90d6ed7f63a4f1aa354d4d4448b6c7319cafb0927f2db71f6701"
+  }
+}

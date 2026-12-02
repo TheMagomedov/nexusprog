@@ -103,6 +103,19 @@ impl fmt::Debug for Head {
         f.write_str("Head([REDACTED])")
     }
 }
+pub(super) struct SelectedCredential {
+    catalog_head: String,
+    account: crate::server::auth::AccountId,
+    write_id: String,
+    head: Head,
+    reference: ObjectRef,
+}
+impl SelectedCredential {
+    pub(super) fn reference(&self) -> &ObjectRef {
+        &self.reference
+    }
+}
+
 type Heads = [Head; 4];
 type HeadRow = (String, String, Vec<u8>, Option<Vec<u8>>, String);
 type OperationRow = (
@@ -233,6 +246,17 @@ impl Executor {
         Self::create_internal(
             path,
             instance,
+            executor_open_flags(),
+            #[cfg(test)]
+            None,
+        )
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    pub(super) fn create_guarded(path: &Path, instance: [u8; 32]) -> Result<Self, StoreError> {
+        Self::create_internal(
+            path,
+            instance,
+            super::auth_path::existing_sqlite_flags(),
             #[cfg(test)]
             None,
         )
@@ -243,11 +267,12 @@ impl Executor {
         instance: [u8; 32],
         probe: fn(CommitCheckpoint),
     ) -> Result<Self, StoreError> {
-        Self::create_internal(path, instance, Some(probe))
+        Self::create_internal(path, instance, executor_open_flags(), Some(probe))
     }
     fn create_internal(
         path: &Path,
         instance: [u8; 32],
+        flags: OpenFlags,
         #[cfg(test)] probe: Option<fn(CommitCheckpoint)>,
     ) -> Result<Self, StoreError> {
         if instance == [0; 32] {
@@ -264,7 +289,7 @@ impl Executor {
                 StoreError::StorageFailure
             }
         })?;
-        let mut connection = open_connection(path)?;
+        let mut connection = open_connection(path, flags)?;
         configure_connection(&connection)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute_batch("PRAGMA application_id=1314406741; PRAGMA user_version=2;")?;
@@ -296,7 +321,18 @@ impl Executor {
         Ok(this)
     }
     pub fn open_existing(path: &Path, instance: [u8; 32]) -> Result<Self, StoreError> {
-        let connection = open_connection(path)?;
+        Self::open_internal(path, instance, executor_open_flags())
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    pub(super) fn open_guarded(path: &Path, instance: [u8; 32]) -> Result<Self, StoreError> {
+        Self::open_internal(path, instance, super::auth_path::existing_sqlite_flags())
+    }
+    fn open_internal(
+        path: &Path,
+        instance: [u8; 32],
+        flags: OpenFlags,
+    ) -> Result<Self, StoreError> {
+        let connection = open_connection(path, flags)?;
         let this = Self {
             connection,
             instance,
@@ -510,27 +546,33 @@ impl Executor {
         actual_selector: &str,
         actual_object_bytes: &[u8],
     ) -> Result<Publication, StoreError> {
-        self.validate_meta()?;
-        let op = load_operation(&self.connection, operation)?.ok_or(StoreError::Unavailable)?;
-        validate_operation(self.instance, operation, &op)?;
-        if op.desired.object.as_ref().map(|r| r.selector.as_str()) != Some(actual_selector) {
-            return Err(StoreError::WrongStore);
-        }
-        verify_object(
-            op.desired.object.as_ref().ok_or(StoreError::Corrupt)?,
-            actual_object_bytes,
-        )?;
+        self.publish_checked(operation, actual_selector, actual_object_bytes, None)
+    }
+
+    fn publish_checked(
+        &mut self,
+        operation: [u8; 16],
+        actual_selector: &str,
+        actual_object_bytes: &[u8],
+        prepared: Option<&ObjectPut>,
+    ) -> Result<Publication, StoreError> {
+        // With a rollback journal, even a reader can block promotion at COMMIT.
+        // Take the final lock before observing any heads or changing the operation.
         #[cfg(test)]
         let probe = self.test_probe;
-        let lose_reply = self.take_commit_reply_fault();
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = publication_transaction(&mut self.connection)?;
         validate_database(&tx, self.instance)?;
-        let current = load_operation(&tx, operation)?.ok_or(StoreError::Unavailable)?;
-        if current != op {
-            return Err(StoreError::Stale);
+        let op = load_operation(&tx, operation)?.ok_or(StoreError::Unavailable)?;
+        validate_operation(self.instance, operation, &op)?;
+        let reference = op.desired.object.as_ref().ok_or(StoreError::Corrupt)?;
+        if reference.selector != actual_selector
+            || prepared.is_some_and(|put| {
+                put.descriptor_id != op.descriptor_id || &put.reference != reference
+            })
+        {
+            return Err(StoreError::WrongStore);
         }
+        verify_object(reference, actual_object_bytes)?;
         let heads = read_heads_from_stored(&tx, self.instance, &op.expected)?;
         if op.state == 1 {
             let committed = op.committed_heads.ok_or(StoreError::Corrupt)?;
@@ -583,6 +625,10 @@ impl Executor {
             CommitPhase::Before,
             Some(operation),
         );
+        #[cfg(test)]
+        let lose_reply = std::mem::take(&mut self.lose_next_commit_reply);
+        #[cfg(not(test))]
+        let lose_reply = false;
         commit_write(tx, lose_reply)?;
         #[cfg(test)]
         probe_checkpoint(
@@ -608,13 +654,7 @@ impl Executor {
         if put.instance != self.instance {
             return Err(StoreError::WrongStore);
         }
-        let op = load_operation(&self.connection, put.operation)?.ok_or(StoreError::Unavailable)?;
-        if op.descriptor_id != put.descriptor_id
-            || op.desired.object.as_ref() != Some(&put.reference)
-        {
-            return Err(StoreError::WrongStore);
-        }
-        self.publish(put.operation, actual_selector, actual)
+        self.publish_checked(put.operation, actual_selector, actual, Some(put))
     }
     pub fn validate_snapshot(&mut self, snapshot: &SnapshotToken) -> Result<(), StoreError> {
         if snapshot.instance != self.instance {
@@ -784,7 +824,12 @@ fn validate_stored_head(instance: [u8; 32], head: &Head) -> Result<(), StoreErro
     }
     Ok(())
 }
-fn open_connection(path: &Path) -> Result<Connection, StoreError> {
+// The existing executor accepts parent aliases supplied by the OS, including /var
+// on Apple platforms. The session opens a canonical path under an exclusive lease.
+fn executor_open_flags() -> OpenFlags {
+    OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
+}
+fn open_connection(path: &Path, flags: OpenFlags) -> Result<Connection, StoreError> {
     let metadata = fs::symlink_metadata(path).map_err(|_| StoreError::Unavailable)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err(StoreError::InvalidInput);
@@ -793,10 +838,7 @@ fn open_connection(path: &Path) -> Result<Connection, StoreError> {
     if metadata.nlink() != 1 || metadata.mode() & 0o077 != 0 {
         return Err(StoreError::InvalidInput);
     }
-    let connection = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let connection = Connection::open_with_flags(path, flags)?;
     connection.busy_timeout(std::time::Duration::ZERO)?;
     Ok(connection)
 }
@@ -1086,6 +1128,15 @@ fn logical_head_key(service: &str, selector: &str) -> String {
         selector.as_bytes(),
     ]))
 }
+fn publication_transaction(connection: &mut Connection) -> Result<Transaction<'_>, StoreError> {
+    // Two rollback-journal writers can both briefly hold a shared lock while
+    // acquiring EXCLUSIVE. Allow SQLite to wait only at BEGIN, before any work.
+    connection.busy_timeout(std::time::Duration::from_millis(100))?;
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Exclusive);
+    connection.busy_timeout(std::time::Duration::ZERO)?;
+    Ok(transaction?)
+}
+
 fn commit_write(tx: Transaction<'_>, lose_reply: bool) -> Result<(), StoreError> {
     tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
     if lose_reply {

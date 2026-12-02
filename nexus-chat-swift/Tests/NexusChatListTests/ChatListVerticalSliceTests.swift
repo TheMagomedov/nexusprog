@@ -312,6 +312,24 @@ final class ChatListStoreTests: XCTestCase {
 }
 
 final class ChatListWireDecoderTests: XCTestCase {
+    func testForwardCandidatesRequireServerNamesAndMembershipWithoutChangingRegularChatList() throws {
+        func row(_ n: Int, _ fields: [String: String]) -> [String: String] {
+            ["id": String(format: "ABCDEF00-0000-4000-8000-%012d", n)].merging(fields) { _, rhs in rhs }
+        }
+        let allowed = row(1, ["name": "Чат", "type": "personal"])
+        let rows = [allowed, row(2, ["type": "personal"]), row(3, ["type": "group", "title": "Missing role"]),
+                    row(4, ["type": "group", "title": "Hidden", "my_role": "owner", "is_hidden": "true"]),
+                    row(5, ["type": "group", "title": "Ordinary", "my_role": "member"])]
+        let account = AccountID("owner"), decoder = ChatListWireDecoder()
+        let data = try JSONSerialization.data(withJSONObject: rows)
+        XCTAssertEqual(try decoder.decode(data, accountID: account).count, 5)
+        XCTAssertEqual(try decoder.decodeForwardCandidates(data, accountID: account).map(\.title), ["Чат", "Ordinary"])
+        var duplicate = allowed
+        duplicate["id"] = allowed["id"]?.lowercased()
+        duplicate["is_hidden"] = "true"
+        XCTAssertThrowsError(try decoder.decodeForwardCandidates(JSONSerialization.data(withJSONObject: rows + [duplicate]), accountID: account))
+    }
+
     func testClosedBackendChatIsCanonicalSecretAndCannotFallThrough() throws {
         let chats = try ChatListWireDecoder().decode(
             Data(
@@ -400,12 +418,28 @@ final class ChatListWireDecoderTests: XCTestCase {
         XCTAssertEqual(requests[0].method, .post)
         XCTAssertEqual(requests[0].path, "/chats/")
         XCTAssertEqual(requests[0].expectedAccountID, AccountID("account-1"))
+        XCTAssertTrue(requests[0].requiresCurrentCredentialOnResponse)
         let body = try XCTUnwrap(requests[0].body)
         let json = try XCTUnwrap(
             JSONSerialization.jsonObject(with: body) as? [String: Any]
         )
         XCTAssertEqual(json["type"] as? String, "personal")
         XCTAssertEqual(json["participant_ids"] as? [String], ["peer-1"])
+    }
+
+    func testContactCreationAndConflictNeverOpenAGroup() async throws {
+        for status in [201, 409] {
+            let group = HTTPResponse(statusCode: status == 409 ? 200 : 201, headers: [:],
+                                     body: Data(#"{"id":"other","type":"group","title":"Same name"}"#.utf8))
+            let responses = status == 409 ? [HTTPResponse(statusCode: 409, headers: [:], body: Data()), group] : [group]
+            let client = RecordingChatClient(responses: responses)
+            do {
+                _ = try await LivePersonalChatService(client: client).findOrCreate(peerID: "person", accountID: AccountID("self"))
+                XCTFail("An unrelated group opened as a contact conversation")
+            } catch let error as PersonalChatContractError {
+                XCTAssertEqual(error, .unavailable)
+            }
+        }
     }
 
     func testPersonalChatConflictUsesAuthoritativeByUserRow() async throws {
@@ -429,6 +463,7 @@ final class ChatListWireDecoderTests: XCTestCase {
 
         XCTAssertEqual(chat.chatID, ChatID("existing-1"))
         let requests = await client.requests
+        XCTAssertTrue(requests.allSatisfy { $0.requiresCurrentCredentialOnResponse && $0.expectedAccountID == AccountID("account-1") })
         XCTAssertEqual(requests.map(\.path), [
             "/chats/", "/chats/by-user/peer%2Funsafe",
         ])

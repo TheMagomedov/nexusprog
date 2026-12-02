@@ -90,16 +90,7 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     data = source.read_bytes()
     after = source.stat()
     mode = "100755" if before.st_mode & 0o111 else "100644"
-    records = (check_boundary.phase9_approval()["nativeReviewedFiles"] |
-               check_boundary.phase10_approval()["nativeReviewedFiles"] |
-               check_boundary.phase11_approval()["nativeReviewedFiles"] |
-               check_boundary.phase12_approval()["nativeReviewedFiles"] |
-               check_boundary.phase13_approval()["nativeReviewedFiles"] |
-               check_boundary.phase14_approval()["nativeReviewedFiles"] |
-               check_boundary.phase15_approval()["nativeReviewedFiles"] |
-               check_boundary.phase16_approval()["nativeReviewedFiles"] |
-               check_boundary.phase17_approval()["nativeReviewedFiles"] |
-               check_boundary.phase18_approval()["nativeReviewedFiles"])
+    records = reviewed_native_sources(check_boundary.phase32_approval())
     expected = records[name]["approved"][-1]
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_mode) != (
             after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_mode):
@@ -109,11 +100,8 @@ def _captured_native_source(root: Path, name: str) -> tuple[bytes, str]:
     return data, mode
 
 
-def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple[Path, ...]:
-    if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
-        raise ValueError("Source extraction requires a fresh temporary directory")
-    approval = check_boundary.phase18_approval()
-    records = (check_boundary.phase7_approval()["nativeReviewedFiles"] |
+def reviewed_native_sources(current):
+    return (check_boundary.phase7_approval()["nativeReviewedFiles"] |
                check_boundary.phase8_approval()["nativeReviewedFiles"] |
                check_boundary.phase9_approval()["nativeReviewedFiles"] |
                check_boundary.phase10_approval()["nativeReviewedFiles"] |
@@ -123,7 +111,19 @@ def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple
                check_boundary.phase14_approval()["nativeReviewedFiles"] |
                check_boundary.phase15_approval()["nativeReviewedFiles"] |
                check_boundary.phase16_approval()["nativeReviewedFiles"] |
-               check_boundary.phase17_approval()["nativeReviewedFiles"] | approval["nativeReviewedFiles"])
+               check_boundary.phase17_approval()["nativeReviewedFiles"] |
+               check_boundary.phase18_approval()["nativeReviewedFiles"] | check_boundary.phase19_approval()["nativeReviewedFiles"] |
+               check_boundary.phase20_approval()["nativeReviewedFiles"] | check_boundary.phase21_approval()["nativeReviewedFiles"] |
+               check_boundary.phase22_approval()["nativeReviewedFiles"] | check_boundary.phase23_approval()["nativeReviewedFiles"] |
+               check_boundary.phase25_approval()["nativeReviewedFiles"] | check_boundary.phase25_accessibility_approval()["nativeReviewedFiles"] |
+               check_boundary.phase26_approval()["nativeReviewedFiles"] | check_boundary.phase27_approval()["nativeReviewedFiles"] | check_boundary.phase28_approval()["nativeReviewedFiles"] | check_boundary.phase29_approval()["nativeReviewedFiles"] | check_boundary.phase30_approval()["nativeReviewedFiles"] | check_boundary.phase31_approval()["nativeReviewedFiles"] | current["nativeReviewedFiles"])
+
+
+def _materialize(root: Path, destination: Path, names: tuple[str, ...]) -> tuple[Path, ...]:
+    if destination.is_symlink() or not destination.is_dir() or any(destination.iterdir()):
+        raise ValueError("Source extraction requires a fresh temporary directory")
+    approval = check_boundary.phase32_approval()
+    records = reviewed_native_sources(approval)
     patch_path = root / PATCH
     if (patch_path.is_symlink() or not patch_path.is_file() or
             check_boundary.working_state(patch_path) != approval["reviewedFiles"][PATCH]["approved"][-1]):

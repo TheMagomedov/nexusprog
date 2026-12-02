@@ -2,6 +2,8 @@ use super::*;
 use crate::server::adoption::lifecycle::{Lifecycle, Outcome};
 use crate::server::adoption::tests::{ACCOUNT, candidate};
 
+mod account_selection_ui;
+
 #[test]
 fn object_descriptor_golden_vector() {
     let (flow, ticket, _) = candidate();
@@ -34,6 +36,15 @@ struct Fixture {
 }
 impl Fixture {
     fn new(name: &str) -> (Self, Lifecycle, Outcome) {
+        let (flow, ticket, initial) = candidate();
+        Self::with_candidate(name, flow, ticket, initial)
+    }
+    fn with_candidate(
+        name: &str,
+        flow: crate::server::durable_flow::DurableAuthFlow,
+        ticket: crate::server::auth::RequestTicket,
+        initial: Observation,
+    ) -> (Self, Lifecycle, Outcome) {
         let directory = Path::new("target")
             .join("auth-heads-fixtures")
             .join(format!(
@@ -51,7 +62,6 @@ impl Fixture {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let (flow, ticket, initial) = candidate();
         let scope = Scope::for_candidate(&flow, ticket, [5; 16]).unwrap();
         let mut executor = Executor::create_new(&directory.join("auth.sqlite"), [3; 32]).unwrap();
         executor.register_scope(&scope).unwrap();
@@ -202,6 +212,56 @@ fn expect_error<T>(result: Result<T, StoreError>, expected: StoreError) {
         Err(error) => assert_eq!(error, expected),
         Ok(_) => panic!("unexpected success"),
     }
+}
+
+#[test]
+fn current_catalog_follows_adoption_and_rejects_a_superseded_head() {
+    let (mut f, mut lifecycle, mut outcome) = Fixture::new("current-catalog");
+    let (initial, prior_ref) = f.executor.current_catalog_reference().unwrap();
+    let old = f.objects[prior_ref.selector()].clone();
+    let mut saw_reservation = false;
+    while matches!(outcome, Outcome::Persist(_)) {
+        outcome = f.step(&mut lifecycle, outcome);
+        let (head, current) = f.executor.current_catalog_reference().unwrap();
+        let actual = &f.objects[current.selector()];
+        let catalog = f
+            .executor
+            .current_catalog_readback(&head, current.selector(), actual)
+            .unwrap();
+        saw_reservation |= catalog.has_reservation();
+    }
+    assert!(saw_reservation);
+    assert!(matches!(outcome, Outcome::CompletedNonactivating));
+    expect_error(
+        f.executor
+            .current_catalog_readback(&initial, prior_ref.selector(), &old),
+        StoreError::Stale,
+    );
+    let mut reopened = Executor::open_existing(&f.directory.join("auth.sqlite"), [3; 32]).unwrap();
+    let (head, reference) = reopened.current_catalog_reference().unwrap();
+    let bytes = &f.objects[reference.selector()];
+    expect_error(
+        reopened.current_catalog_readback(&head, prior_ref.selector(), bytes),
+        StoreError::WrongStore,
+    );
+    expect_error(
+        reopened.current_catalog_readback(&head, reference.selector(), &old),
+        StoreError::Corrupt,
+    );
+    let catalog = reopened
+        .current_catalog_readback(&head, reference.selector(), bytes)
+        .unwrap();
+    assert!(!catalog.has_reservation());
+    let ids: std::collections::BTreeSet<_> = catalog
+        .entries
+        .iter()
+        .map(|v| v.account_id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [ACCOUNT, crate::server::adoption::tests::OLD_ACCOUNT].into()
+    );
+    assert_eq!(catalog.active_account.as_deref(), Some(ACCOUNT));
 }
 
 #[test]
@@ -434,6 +494,31 @@ fn sqlite_busy_keeps_prepared_operations_and_all_heads_unchanged() {
 }
 
 #[test]
+fn open_reader_blocks_publication_before_any_commit_attempt() {
+    let (mut f, _, effect) = Fixture::new("reader-during-publish");
+    let put = f.prepare(effect);
+    f.append(&put).unwrap();
+    let before = f.snapshot();
+    let mut reader = Executor::open_existing(&f.directory.join("auth.sqlite"), [3; 32]).unwrap();
+    let read = reader.connection.transaction().unwrap();
+    validate_database(&read, reader.instance).unwrap();
+
+    let actual = &f.objects[put.reference.selector()];
+    expect_error(
+        f.executor
+            .publish_put(&put, put.reference.selector(), actual),
+        StoreError::Busy,
+    );
+    read.commit().unwrap();
+    assert_eq!(f.snapshot().heads, before.heads);
+    assert_eq!(f.operation_counts(), (1, 0));
+    let Publication::Committed(receipt) = f.publish(&put) else {
+        panic!("expected the prepared operation to commit")
+    };
+    assert_eq!(receipt.commit_sequence(), 1);
+}
+
+#[test]
 fn foreign_db_instance_scope_and_corrupt_operation_metadata_fail_without_head_change() {
     let (mut f, _, effect) = Fixture::new("corrupt");
     let put = f.prepare(effect);
@@ -459,6 +544,26 @@ fn foreign_db_instance_scope_and_corrupt_operation_metadata_fail_without_head_ch
         StoreError::Corrupt,
     );
     assert_eq!(f.snapshot().heads, before.heads);
+}
+
+#[test]
+fn open_reader_blocks_catalog_publication_before_any_commit_attempt() {
+    let mut f = PreauthFixture::fresh("reader-during-catalog-publish");
+    let put = f.executor.prepare_initial_catalog([50; 16]).unwrap();
+    f.add(&put);
+    let mut reader = Executor::open_existing(&f.directory.join("auth.sqlite"), [3; 32]).unwrap();
+    let read = reader.connection.transaction().unwrap();
+    validate_database(&read, reader.instance).unwrap();
+    expect_error(f.publish(&put), StoreError::Busy);
+    read.commit().unwrap();
+    assert_eq!(
+        f.executor.inspect_admission(put.operation).unwrap(),
+        OperationState::Prepared
+    );
+    let AdmissionPublication::Committed(receipt) = f.publish(&put).unwrap() else {
+        panic!("expected the prepared catalog to commit")
+    };
+    assert_eq!(receipt.commit_sequence(), 1);
 }
 
 #[test]
@@ -1565,4 +1670,185 @@ fn external_crash_worker() {
         assert_eq!(publish_crash_target(&mut executor, &state), sequence);
     }
     emit_crash_event(&request, "verified", operation);
+}
+
+#[test]
+fn selected_credential_reads_only_the_bound_current_account_and_displays_no_session() {
+    use crate::storage::auth_session::{AuthStorageSession, SessionError};
+    let (mut f, mut owner, mut step) = Fixture::new("credential-read");
+    while matches!(step, Outcome::Persist(_)) {
+        step = f.step(&mut owner, step);
+        let (head, r) = f.executor.current_catalog_reference().unwrap();
+        let data = &f.objects[r.selector()];
+        let cat = f
+            .executor
+            .current_catalog_readback(&head, r.selector(), data)
+            .unwrap();
+        if cat.has_reservation() {
+            expect_error(
+                f.executor.selected_credential_reference(
+                    &head,
+                    r.selector(),
+                    data,
+                    cat.revision,
+                    cat.switch_generation,
+                    ACCOUNT,
+                ),
+                StoreError::Stale,
+            );
+        }
+    }
+    let (head, catalog_ref) = f.executor.current_catalog_reference().unwrap();
+    let catalog_bytes = f.objects[catalog_ref.selector()].clone();
+    let catalog = crate::server::adoption::Catalog::decode(&catalog_bytes).unwrap();
+    let path = f.directory.join("auth.sqlite").canonicalize().unwrap();
+    let mut session = AuthStorageSession::open_existing(&path, [3; 32]).unwrap();
+    let get = |s: &mut AuthStorageSession, account: &str, generation: u64| {
+        s.selected_credential_reference(
+            &head,
+            catalog_ref.selector(),
+            &catalog_bytes,
+            catalog.revision,
+            generation,
+            account,
+        )
+    };
+    assert!(matches!(
+        get(&mut session, ACCOUNT, catalog.switch_generation + 1),
+        Err(SessionError::Store(StoreError::Stale))
+    ));
+    assert!(
+        get(
+            &mut session,
+            crate::server::adoption::tests::OLD_ACCOUNT,
+            catalog.switch_generation
+        )
+        .is_err()
+    );
+    let (old, _) = get(&mut session, ACCOUNT, catalog.switch_generation).unwrap();
+    let (id, r) = get(&mut session, ACCOUNT, catalog.switch_generation).unwrap();
+    let bytes = f.objects[r.selector()].clone();
+    assert_eq!(
+        session.selected_credential_readback(old, r.selector(), &bytes),
+        Err(SessionError::StaleEffect)
+    );
+    assert_eq!(
+        session.selected_credential_readback(id, r.selector(), &bytes),
+        Ok(())
+    );
+    assert_eq!(
+        session.selected_credential_readback(id, r.selector(), &bytes),
+        Err(SessionError::StaleEffect)
+    );
+    for (selector, bad, error) in [
+        (r.selector(), &bytes[..bytes.len() - 1], StoreError::Corrupt),
+        (
+            catalog_ref.selector(),
+            bytes.as_slice(),
+            StoreError::WrongStore,
+        ),
+    ] {
+        let (id, _) = get(&mut session, ACCOUNT, catalog.switch_generation).unwrap();
+        assert_eq!(
+            session.selected_credential_readback(id, selector, bad),
+            Err(SessionError::Store(error))
+        );
+    }
+    // A racing writer changes the catalog after the immutable reference was read.
+    let (id, _) = get(&mut session, ACCOUNT, catalog.switch_generation).unwrap();
+    let mut observation = f.snapshot().observation().clone();
+    observation.catalog = catalog
+        .selecting(crate::server::adoption::tests::OLD_ACCOUNT)
+        .unwrap()
+        .encode()
+        .unwrap();
+    f.seed_fixture(&observation);
+    assert_eq!(
+        session.selected_credential_readback(id, r.selector(), &bytes),
+        Err(SessionError::Store(StoreError::Stale))
+    );
+}
+
+#[test]
+fn selected_credential_rejects_replaced_revoked_and_rotation_pending_records() {
+    use crate::server::adoption::Catalog;
+    use crate::server::auth::{AccountId, DurableAuthSession, DurableSessionEffect};
+    let (mut f, mut owner, effect) = Fixture::new("credential-state");
+    f.finish(&mut owner, effect);
+    let initial = f.snapshot().observation().clone();
+    let original = Catalog::decode(&initial.catalog).unwrap();
+    for state in ["revoked", "rotation", "wrong-write", "inactive-ready"] {
+        let mut catalog = original.clone();
+        let record = if state == "revoked" || state == "rotation" {
+            let mut session = DurableAuthSession::restore(
+                AccountId::parse(ACCOUNT).unwrap(),
+                1,
+                1,
+                [71; 16],
+                initial.account.as_ref().unwrap(),
+                1,
+            )
+            .unwrap();
+            let effect = if state == "revoked" {
+                session.begin_local_revoke(2)
+            } else {
+                session.begin_refresh(2)
+            }
+            .unwrap();
+            let DurableSessionEffect::Persist(w) = effect else {
+                panic!("expected custody write")
+            };
+            let entry = catalog
+                .entries
+                .iter_mut()
+                .find(|e| e.account_id == ACCOUNT)
+                .unwrap();
+            entry.credential_revision = w.record.revision();
+            entry.credential_write_id = w.record.write_id().to_owned();
+            w.record.encode_for_vault().unwrap()
+        } else {
+            if state == "wrong-write" {
+                catalog
+                    .entries
+                    .iter_mut()
+                    .find(|e| e.account_id == ACCOUNT)
+                    .unwrap()
+                    .credential_write_id = "1".repeat(64);
+            } else {
+                catalog = catalog
+                    .selecting(crate::server::adoption::tests::OLD_ACCOUNT)
+                    .unwrap();
+            }
+            initial.account.clone().unwrap()
+        };
+        let mut observation = initial.clone();
+        observation.account = Some(record.clone());
+        observation.catalog = catalog.encode().unwrap();
+        f.seed_fixture(&observation);
+        let (head, r) = f.executor.current_catalog_reference().unwrap();
+        let selection = f
+            .executor
+            .selected_credential_reference(
+                &head,
+                r.selector(),
+                &observation.catalog,
+                catalog.revision,
+                catalog.switch_generation,
+                ACCOUNT,
+            )
+            .unwrap();
+        let result = f.executor.selected_credential_readback(
+            &selection,
+            selection.reference().selector(),
+            &record,
+        );
+        assert_eq!(
+            result,
+            if state == "inactive-ready" {
+                Ok(())
+            } else {
+                Err(StoreError::TerminalState)
+            }
+        );
+    }
 }

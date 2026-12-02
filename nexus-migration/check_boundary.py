@@ -32,7 +32,7 @@ REVIEWED_DOCUMENTS = ("README.md", "PROJECT_MANIFEST.md")
 # Additive Nexus server-auth effect codec. It uses the existing C entry point,
 # approved dependencies and the same no-network/no-filesystem FFI rules. This
 # does not activate the server in the native app or alter a historical approval.
-SERVER_FFI_MODULES = ["src/server_auth.rs", "src/server_durable_auth.rs"]
+SERVER_FFI_MODULES = ["src/server_auth.rs", "src/server_durable_auth.rs", "src/server_auth_storage.rs"]
 PHASE3_SHA256 = "df9a9262e4529e933b3b21c7681ad325443f987796de843f06301c00b4ecbbf9"
 PHASE4_SHA256 = "bf891a6d805f2454c30c6ad05a2fbfbc61232571d72800234852cf92aa59a1de"
 PHASE5_PARENT = "c6b247733b1810635bb1e800b8b0eae71b50bdbd"
@@ -305,6 +305,14 @@ PHASE18_NATIVE_FILES = {'submodules/TelegramUI/Components/NavigationBarImpl/Sour
 PHASE18_FFI_MODULES = []
 PHASE18_AUTHORITY = 'unchanged-runtime-with-accessible-automatic-close-container'
 
+PHASE19_PARENT = '6df5da6d6e404e9388a1a053eec9daadd95a8be0'
+PHASE19_PARENT_TREE = 'bfe2ea8b5b231b3e7c1c23dba5020722d2963888'
+PHASE19_SHA256 = "ee425b06c7b481bd67cce9b601d702a9df8afddb0554a303a836881f95631647"
+PHASE19_FILES = {'.github/workflows/native-source-ci.yml', 'telegram-integration/patches/0001-nexus-telegram-source-integration.patch'}
+PHASE19_NATIVE_FILES = {'submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift', 'submodules/MediaPickerUI/Sources/MediaPickerScreen.swift'}
+PHASE19_FFI_MODULES = []
+PHASE19_AUTHORITY = 'unchanged-runtime-with-selected-media-accessibility'
+
 
 def require(condition: bool, message: str) -> None:
     if not condition:
@@ -315,6 +323,52 @@ def command(arguments: list[str], cwd: Path) -> bytes:
     result = subprocess.run(arguments, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     require(result.returncode == 0, f"Command failed: {' '.join(arguments[:3])}\n{result.stderr.decode(errors='replace')}")
     return result.stdout
+
+
+PHASE20_PARENT = "ee297363660ddacbb8137ea1a03dfaa11443df6e"
+PHASE20_PARENT_TREE = "e795777260ec521200b92e9b8573463677be3b71"
+PHASE20_SHA256 = "a422bbb23e282fae3ff1b1443c8ecebbb2bd5e719e28707537be7b3bcbdf748c"
+PHASE20_NATIVE_FILES = {
+    "submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift",
+    "submodules/Postbox/Sources/MessageHistoryTable.swift",
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift",
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift",
+}
+PHASE20_AUTHORITY = "committed-plain-history-read-with-native-fallback"
+
+PHASE21_PARENT = "0432e7066047005e29e10b28a17237db7c970755"
+PHASE21_PARENT_TREE = "4d96d80e288bd021e41cb928f803639d298487cf"
+PHASE21_SHA256 = "eda0c915b545a183f55d56851cdff76e9fbe1e03d102d32d0d625f90ffc7eb60"
+PHASE21_NATIVE_FILES = {
+    "NexusBridge/source-manifest.json",
+    "submodules/Postbox/Sources/MessageHistoryTable.swift",
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift",
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift",
+}
+PHASE21_AUTHORITY = "committed-history-envelope-with-native-object-materialization"
+
+PHASE22_PARENT = "b068941a4df7a25693d26b2d7a2b2664bb8175be"
+PHASE22_PARENT_TREE = "9179ba97e0c0bcec05f6ea874e6260c5db99b7eb"
+PHASE22_SHA256 = "dd05c13695493cdec38f963b9a58d2065565255cc0a8d716367adfc86858d3da"
+PHASE22_NATIVE_FILES = {
+    "submodules/Postbox/Sources/IntermediateMessage.swift",
+    "submodules/Postbox/Sources/MessageHistoryTable.swift",
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift",
+    "submodules/Postbox/Sources/SeedConfiguration.swift",
+    "submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift",
+}
+PHASE22_AUTHORITY = "committed-outgoing-message-attribute-with-native-fallback"
+
+PHASE23_PARENT = "55892a766e28912c1e51a11b1fa45abe54a2c910"
+PHASE23_PARENT_TREE = "ac44f79caef8ab9238608e8d7582533a36810ee8"
+PHASE23_SHA256 = "5c39c3753c2a30b4d1e47951fecb582e664be4382a34e2769f5d11bf2db8593a"
+PHASE23_NATIVE_FILES = {
+    "NexusBridge/source-manifest.json",
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift",
+    "submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift",
+}
+PHASE23_AUTHORITY = "existing-native-dispatch-with-rust-projected-text-identity-check"
+
 
 
 def git(root: Path, *arguments: str) -> bytes:
@@ -526,7 +580,7 @@ def check_phase8_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P8 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P8 origin differs from P7: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -586,7 +640,7 @@ def check_phase9_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P9 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P9 origin differs from P8: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -646,7 +700,7 @@ def check_phase10_protection(root: Path, committed: dict, index: dict, dirty: li
             "P10 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P10 origin differs from P9: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -706,7 +760,7 @@ def check_phase11_protection(root: Path, committed: dict, index: dict, dirty: li
             "P11 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P11 origin differs from P10: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -766,7 +820,7 @@ def check_phase12_protection(root: Path, committed: dict, index: dict, dirty: li
             "P12 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P12 origin differs from P11: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -1021,7 +1075,590 @@ def phase18_approval() -> dict:
     return approval
 
 
-def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+def validate_native_transition(approval, *, phase, checkpoint, previous_sha, native_files, baseline_patch, authority):
+    require(isinstance(approval, dict) and set(approval) == {"schemaVersion", "parentCommit", "parentTree", "previousApprovalSHA256",
+                             "dependencyApprovalSHA256", "previousSecurityApprovalSHA256", "reviewedFiles", "nativeBaselinePatchSHA256",
+                             "nativeReviewedFiles", "ffiSourceModules", "runtimeAuthority", "serverActivation", "scope"},
+            f"Unexpected {phase} approval fields")
+    require(type(approval["schemaVersion"]) is int and approval["schemaVersion"] == 1 and approval["parentCommit"] == checkpoint[0] and
+            approval["parentTree"] == checkpoint[1], f"Unexpected {phase} checkpoint")
+    require(approval["previousApprovalSHA256"] == previous_sha and
+            approval["previousSecurityApprovalSHA256"] == SECURITY_20261109_SHA256 and
+            approval["dependencyApprovalSHA256"] == PHASE4_DEPENDENCIES_SHA256,
+            f"{phase} must preserve prior and security approvals and the dependency graph")
+    require(isinstance(approval["reviewedFiles"], dict) and isinstance(approval["nativeReviewedFiles"], dict) and
+            set(approval["reviewedFiles"]) == PHASE19_FILES and
+            set(approval["nativeReviewedFiles"]) == native_files,
+            f"{phase} requires the exact reviewed root and native paths")
+    require(approval["ffiSourceModules"] == [], f"Unreviewed {phase} FFI source module")
+    require(approval["runtimeAuthority"] == authority and approval["serverActivation"] is False,
+            f"{phase} cannot switch auth, queue or server authority")
+    require(isinstance(approval["scope"], str) and bool(approval["scope"].strip()), f"Missing {phase} scope")
+    require(approval["nativeBaselinePatchSHA256"] == baseline_patch,
+            f"{phase} native baseline patch differs from its parent")
+    for record in list(approval["reviewedFiles"].values()) + list(approval["nativeReviewedFiles"].values()):
+        require(isinstance(record, dict) and set(record) == {"origin", "approved"} and isinstance(record["approved"], list) and
+                len(record["approved"]) == 2 and record["approved"][0] == record["origin"] and
+                record["approved"][1] != record["origin"],
+                f"{phase} requires exact distinct origin and replacement states")
+        for state in record["approved"]:
+            require(isinstance(state, dict) and set(state) == {"mode", "sha256"} and
+                    state["mode"] == "100644" and isinstance(state["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", state["sha256"]),
+                    f"Invalid {phase} state or unapproved mode/deletion")
+
+
+def validate_phase19_approval(approval: dict) -> None:
+    validate_native_transition(approval, phase="P19", checkpoint=(PHASE19_PARENT, PHASE19_PARENT_TREE),
+                               previous_sha=PHASE18_SHA256, native_files=PHASE19_NATIVE_FILES,
+                               baseline_patch="50b1fdcfc91a5b79667dbd197354aa154aac59aef1b6871556e4cd7720b848d5",
+                               authority=PHASE19_AUTHORITY)
+
+
+def validate_phase20_approval(approval: dict) -> None:
+    validate_native_transition(approval, phase="P20", checkpoint=(PHASE20_PARENT, PHASE20_PARENT_TREE),
+                               previous_sha=PHASE19_SHA256, native_files=PHASE20_NATIVE_FILES,
+                               baseline_patch="890c753ded50c894214ba9cf72082410465b59cc65b6aec6ebc10faa9f867359",
+                               authority=PHASE20_AUTHORITY)
+
+
+def phase19_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase19-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE19_SHA256,
+            "P19 approval changed; review the exact selected-media accessibility delta and repin")
+    approval = json.loads(path.read_text())
+    validate_phase19_approval(approval)
+    return approval
+
+
+def phase20_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase20-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE20_SHA256, "P20 approval changed")
+    approval = json.loads(path.read_text())
+    validate_phase20_approval(approval)
+    return approval
+
+
+def networking_query_approval() -> dict:
+    # The HTTP client and its transport regression must move together. The two
+    # states are immutable reviewed bytes for each file at normal source mode.
+    paths = {
+        "nexus-chat-swift/Sources/NexusNetworking/LiveAPIClient.swift": (
+            "6768edecd8fcdb139c60bd495024a25d0e11e976541ed321011cc3372bd3b0c4",
+            "3958081731d1b6d1d11ed580f77871d36253ccbb60fe5c027e5cdcf418d2330e"),
+        "nexus-chat-swift/Tests/NexusNetworkingTests/NexusNetworkingTests.swift": (
+            "8663a46287f9c7e98b79d8b5da956cda82743123b1456497e9ae6821a277d8d4",
+            "4c6be3a31de55011fb25b1ea48b4349eb5e10a8ae493e6a065d44c67eff46b2f"),
+    }
+    records = {}
+    for name, hashes in paths.items():
+        states = [{"mode": "100644", "sha256": digest} for digest in hashes]
+        records[name] = {"origin": states[0], "approved": states}
+    return {"parentCommit": "0432e7066047005e29e10b28a17237db7c970755",
+            "parentTree": "4d96d80e288bd021e41cb928f803639d298487cf", "reviewedFiles": records}
+
+
+def app_package_approval() -> dict:
+    # Keep the packaging transition independent from the HTTP client generation.
+    before = {"mode": "100644", "sha256": "e6caf2ddcc8772da7551ecbdce645632952d8830b0dd2afee4115be0c399def8"}
+    after = {"mode": "100644", "sha256": "ed83f2f1ea3d2bcff86183b65b7f468ad80456c0b3a71ad3c300db7f04c92c03"}
+    gate_before = {"mode": "100755", "sha256": "f5bbba434916c568ade74c5cdca02dd61f0705a6842f62c351ea4ca79f2bccf1"}
+    gate_after = {"mode": "100755", "sha256": "b308b7ac408f0dfb6ad4643278aa613054603a46da625a013d2a30f62644a7ae"}
+    return {"parentCommit": "87414b39045e52e451bde3d44c8e4927adbbd01f",
+            "parentTree": "71c802a75e63206c6f4ab475da14359e1c51b2d3",
+            "reviewedFiles": {"nexus-chat-swift/Package.swift": {"origin": before, "approved": [before, after]},
+                              "nexus-chat-swift/scripts/verify_native_release.sh": {"origin": gate_before, "approved": [gate_before, gate_after]}}}
+
+
+def phase21_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase21-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE21_SHA256, "P21 approval changed")
+    approval = json.loads(path.read_text())
+    validate_native_transition(approval, phase="P21", checkpoint=(PHASE21_PARENT, PHASE21_PARENT_TREE),
+                               previous_sha=PHASE20_SHA256, native_files=PHASE21_NATIVE_FILES,
+                               baseline_patch="7230240ed467f0c6207a38f1b692ec2475c26a9f59e1b2ffc79cfaededb99cd2",
+                               authority=PHASE21_AUTHORITY)
+    return approval
+
+
+def validate_phase22_approval(approval: dict) -> None:
+    validate_native_transition(approval, phase="P22", checkpoint=(PHASE22_PARENT, PHASE22_PARENT_TREE),
+                               previous_sha=PHASE21_SHA256, native_files=PHASE22_NATIVE_FILES,
+                               baseline_patch="125166b6d0bac4838d5a44e9f7fc87e5e18b1861e8c75e590b7e53488c42d606",
+                               authority=PHASE22_AUTHORITY)
+
+
+def phase22_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase22-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE22_SHA256, "P22 approval changed")
+    approval = json.loads(path.read_text())
+    validate_phase22_approval(approval)
+    return approval
+
+
+def validate_phase23_approval(approval: dict) -> None:
+    validate_native_transition(approval, phase="P23", checkpoint=(PHASE23_PARENT, PHASE23_PARENT_TREE),
+                               previous_sha=PHASE22_SHA256, native_files=PHASE23_NATIVE_FILES,
+                               baseline_patch="06fc7a5f5bca7f8fd1919f451d784153d0b334b75ec799ecb347c2a6ad1d9529",
+                               authority=PHASE23_AUTHORITY)
+
+
+def phase23_approval() -> dict:
+    path = Path(__file__).resolve().with_name("phase23-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE23_SHA256, "P23 approval changed")
+    approval = json.loads(path.read_text())
+    validate_phase23_approval(approval)
+    return approval
+
+
+PHASE25_PARENT = "7eff593dacf9be8316be4816175be5def2444c29"
+PHASE25_PARENT_TREE = "d9ce6f827fac82cb85127e2d4d5b11610081129a"
+PHASE25_SHA256 = "22e8104a4de3aa7563d9cef674a88c0998575c934fbbe9aa65eb8ed6012f5163"
+
+
+def phase25_approval() -> dict:
+    path = Path(__file__).with_name("phase25-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE25_SHA256, "P25 approval changed")
+    result = json.loads(path.read_text())
+    sources = result.get("sourceSHA256")
+    require(isinstance(sources, dict) and bool(sources) and all(
+        re.fullmatch(r"(?:nexus-chat-swift/(?:Sources|Tests)/[\w/]+\.swift|nexus-core(?:-ffi)?/src/[\w/]+\.rs)", name)
+        and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+        for name, digest in sources.items()), "Invalid P25 source inventory")
+    validate_native_transition({k: v for k, v in result.items() if k != "sourceSHA256"}, phase="P25",
+                               checkpoint=(PHASE25_PARENT, PHASE25_PARENT_TREE), previous_sha=PHASE23_SHA256,
+                               native_files={"NexusBridge/source-manifest.json"},
+                               baseline_patch="a16527d4f9f473bec8d2c567b4167e05ffc8159559af1317f4e7aa0cd46529f9",
+                               authority="independent-account-scoped-server-feed-read-only")
+    return result
+
+
+PHASE25_ACCESSIBILITY_PARENT = "c8b2c539bbd116ccd6eb839d39b2193c03ed6623"
+PHASE25_ACCESSIBILITY_PARENT_TREE = "d2a3a99c54d96f2b82eaaa35e080e101d5e4005b"
+PHASE25_ACCESSIBILITY_SHA256 = "20c9dc9dc87af86764ff0523dd4523f4510ad91e7e8e7a4d69e994440194cef4"
+FEED_PICKER = "nexus-chat-swift/Sources/NexusFeed/FeedGlassModePicker.swift"
+FEED_DESIGN_TEST = "nexus-chat-swift/NexusUITests/FeedDesignUITests.swift"
+
+
+def phase25_accessibility_approval() -> dict:
+    path = Path(__file__).with_name("phase25-accessibility-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE25_ACCESSIBILITY_SHA256,
+            "P25 accessibility approval changed")
+    result = json.loads(path.read_text())
+    previous = phase25_approval()
+    require(isinstance(result.get("sourceSHA256"), dict) and set(result["sourceSHA256"]) == {FEED_PICKER, FEED_DESIGN_TEST}
+            and all(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                    for digest in result["sourceSHA256"].values()), "Invalid P25 accessibility source inventory")
+    validate_native_transition({k: v for k, v in result.items() if k != "sourceSHA256"}, phase="P25 accessibility",
+                               checkpoint=(PHASE25_ACCESSIBILITY_PARENT, PHASE25_ACCESSIBILITY_PARENT_TREE),
+                               previous_sha=PHASE25_SHA256, native_files={"NexusBridge/source-manifest.json"},
+                               baseline_patch="fdfffc7a79ad17ac410873863ad16d0a93733b412d40b8f9ae9758305ee31e4f",
+                               authority=previous["runtimeAuthority"])
+    for inventory in ["reviewedFiles", "nativeReviewedFiles"]:
+        for name, record in result[inventory].items():
+            require(record["origin"] == previous[inventory][name]["approved"][-1],
+                    "P25 accessibility predecessor differs: " + name)
+    return result
+
+
+PHASE26_PARENT = "56779aad3679b5ef1bfadd642f4b01b772d0201d"
+PHASE26_PARENT_TREE = "6076df2248b7deff60acd4a5b6b3e2669b191415"
+PHASE26_SHA256 = "e6beee64e6eaf8ccb66afc2f697461e3b265fbb8d69f78a3133e1f55811cd32e"
+PHASE26_MIRROR = {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedCommentRowView", "FeedModels", "FeedPostCardView", "FeedPostDetailView",
+                 "FeedRepository", "NexusFeedStore", "RustFeedTransport")
+}
+
+
+def phase26_approval() -> dict:
+    path = Path(__file__).with_name("phase26-approval.json")
+    require(not path.is_symlink() and sha256(path) == PHASE26_SHA256, "P26 approval changed")
+    result = json.loads(path.read_text())
+    previous = phase25_accessibility_approval()
+    sources = result.get("sourceSHA256")
+    require(isinstance(sources, dict) and len(sources) == 23 and PHASE26_MIRROR <= sources.keys()
+            and all(re.fullmatch(r"(?:nexus-chat-swift/(?:Sources|Tests)/[\w/]+\.swift|nexus-core(?:-ffi)?/src/[\w/]+\.rs)", name)
+                    and isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest)
+                    for name, digest in sources.items()), "Invalid P26 Feed command source inventory")
+    validate_native_transition({k: v for k, v in result.items() if k != "sourceSHA256"}, phase="P26",
+                               checkpoint=(PHASE26_PARENT, PHASE26_PARENT_TREE),
+                               previous_sha=PHASE25_ACCESSIBILITY_SHA256, native_files={"NexusBridge/source-manifest.json"},
+                               baseline_patch=previous["reviewedFiles"]["telegram-integration/patches/0001-nexus-telegram-source-integration.patch"]["approved"][-1]["sha256"],
+                               authority="independent-account-scoped-durable-feed-interactions")
+    for inventory in ["reviewedFiles", "nativeReviewedFiles"]:
+        for name, record in result[inventory].items():
+            require(record["origin"] == previous[inventory][name]["approved"][-1], "P26 predecessor differs: " + name)
+    return result
+
+
+PHASE27_PARENT = "d86e39e7a13657349e24cf872e270565b94c7879"
+PHASE27_PARENT_TREE = "7cc9c5de3c0a051f4ac5e8618df808702d32544c"
+PHASE27_SHA256 = "0fa087f82354f7dbb11e50cc86252f61cac67780daf2b0b60328edb704674247"
+PHASE27_MIRROR = {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedAuthorView", "FeedLibraryView", "FeedTimelineSupport", "NexusFeedStore")
+}
+
+
+def feed_successor(phase, digest, checkpoint, previous, previous_sha, sources):
+    path = Path(__file__).with_name(f"phase{phase}-approval.json")
+    label = f"P{phase}"
+    require(not path.is_symlink() and sha256(path) == digest, label + " approval changed")
+    result = json.loads(path.read_text())
+    inventory = result.get("sourceSHA256")
+    require(isinstance(inventory, dict) and inventory.keys() == sources and
+            all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in inventory.values()),
+            "Invalid " + label + " Feed source inventory")
+    patch = "telegram-integration/patches/0001-nexus-telegram-source-integration.patch"
+    validate_native_transition({k: v for k, v in result.items() if k != "sourceSHA256"}, phase=label,
+        checkpoint=checkpoint, previous_sha=previous_sha, native_files={"NexusBridge/source-manifest.json"},
+        baseline_patch=previous["reviewedFiles"][patch]["approved"][-1]["sha256"], authority=previous["runtimeAuthority"])
+    for inventory_name in ("reviewedFiles", "nativeReviewedFiles"):
+        for name, record in result[inventory_name].items():
+            require(record["origin"] == previous[inventory_name][name]["approved"][-1], label + " predecessor differs: " + name)
+    return result
+
+
+def phase27_approval() -> dict:
+    sources = PHASE27_MIRROR | {
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift",
+        "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedRepositoryTests.swift",
+        "nexus-chat-swift/Tests/NexusFeedTests/FeedPostWindowTests.swift",
+    }
+    return feed_successor(27, PHASE27_SHA256, (PHASE27_PARENT, PHASE27_PARENT_TREE),
+                          phase26_approval(), PHASE26_SHA256, sources)
+
+
+PHASE28_PARENT = "58202a3df1920a659651ba95d1f1b0d0b92cbfa1"
+PHASE28_PARENT_TREE = "032f5bd4130dd48a1cc4252b7325b14a90fef216"
+PHASE28_SHA256 = "342472c68307624eb769a25a1f63df033eb38364c9e59d008ddde26c4da53a06"
+PHASE28_MIRROR = {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedCommentComposerView", "FeedCommentRowView", "FeedCommentStickerUI",
+                 "FeedModels", "FeedPostDetailView", "NexusFeedStore")
+}
+
+
+def phase28_approval() -> dict:
+    sources = PHASE28_MIRROR | {
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedInteractions.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedPublication.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/FeedCommandOutbox.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/ServerCommentDraft.swift",
+        "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedInteractionsTests.swift",
+        "nexus-chat-swift/Tests/NexusPersistenceTests/FeedCommandOutboxTests.swift",
+        "nexus-chat-swift/Tests/NexusPersistenceTests/ServerCommentDraftTests.swift",
+        "nexus-core-ffi/src/tests.rs",
+        "nexus-core/src/server/feed/comments.rs",
+        "nexus-core/src/server/feed/interaction.rs",
+        "nexus-core/src/server/feed/interaction/publication.rs",
+        "nexus-core/src/server/feed/interaction/tests.rs",
+        "nexus-core/src/server/feed/interaction/tests/publish.rs",
+    }
+    return feed_successor(28, PHASE28_SHA256, (PHASE28_PARENT, PHASE28_PARENT_TREE),
+                          phase27_approval(), PHASE27_SHA256, sources)
+
+
+PHASE29_PARENT = "a0556db55bb72ee635a53a2e4aec93222db8eeb1"
+PHASE29_PARENT_TREE = "f62b0557c563123f827918f930e187852b9900a5"
+PHASE29_SHA256 = "d3d747492f04ce55cd04829c962dd21b2c917ee8f7c079a49cd9430f30d62745"
+PHASE29_MIRROR = {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedComposerView", "FeedEditPostView", "FeedEditorSupport")
+}
+
+
+def phase29_approval() -> dict:
+    sources = PHASE29_MIRROR | {"nexus-chat-swift/Tests/NexusFeedTests/FeedFormattingTests.swift"}
+    return feed_successor(29, PHASE29_SHA256, (PHASE29_PARENT, PHASE29_PARENT_TREE),
+                          phase28_approval(), PHASE28_SHA256, sources)
+
+
+PHASE30_PARENT = "a575e52ed269179d2a6c43f40621066af96017e0"
+PHASE30_PARENT_TREE = "ed5ed69244bc20158e4fe5196ab204607866192c"
+PHASE30_SHA256 = "1dcbe0228a08d87ca6106926c5667e059ebf95093c4c2fc728c4ea03d405175a"
+PHASE30_MIRROR = {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedComposerView", "FeedInterfaceCopy", "FeedModels", "FeedRepository", "NexusFeedStore", "NexusFeedView")
+}
+
+
+def phase30_approval() -> dict:
+    sources = PHASE30_MIRROR | {
+        "nexus-chat-swift/Sources/NexusAppFeature/NexusAppCoordinator.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedInteractions.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedPostPublication.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/ServerPostJournalStorage.swift",
+        "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedPostPublicationTests.swift",
+        "nexus-chat-swift/Tests/NexusPersistenceTests/ServerPostJournalStorageTests.swift",
+        "nexus-core-ffi/src/engine.rs",
+        "nexus-core-ffi/src/lib.rs",
+        "nexus-core-ffi/src/tests.rs",
+        "nexus-core/src/server/feed/interaction.rs",
+        "nexus-core/src/server/feed/interaction/post_publication.rs",
+        "nexus-core/src/server/feed/interaction/publication.rs",
+        "nexus-core/src/server/feed/interaction/tests.rs",
+        "nexus-core/src/server/feed/interaction/tests/publish_post.rs",
+        "nexus-core/src/storage.rs",
+        "nexus-core/src/storage/feed_post_journal.rs",
+        "nexus-core/src/storage/feed_post_journal/tests.rs",
+    }
+    return feed_successor(30, PHASE30_SHA256, (PHASE30_PARENT, PHASE30_PARENT_TREE),
+                          phase29_approval(), PHASE29_SHA256, sources)
+
+
+PHASE31_PARENT = "cfbf32f33aa3d08082e7dafa76d757f256c59be7"
+PHASE31_PARENT_TREE = "a49c8a87620515dea4304365816c66064b6887ab"
+PHASE31_SHA256 = "bc78dd476cf3f8641c64db2080950a38e52b8b2dd8f57120b96c4bce9a7a574f"
+PHASE31_NEW_MIRROR = {"nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+                      for name in ("FeedForwardSession", "FeedServerForwarding", "FeedServerForwardSheet")}
+PHASE31_MIRROR = PHASE31_NEW_MIRROR | {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedCommentRowView", "FeedForwardPayload", "FeedModels", "FeedPostCardView",
+                 "FeedPostDetailView", "NexusFeedStore", "NexusFeedView")
+}
+
+
+def phase31_approval() -> dict:
+    sources = PHASE31_MIRROR | {
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedComments.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedForwardJournal.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedForwarding.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedInteractions.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedPostPublication.swift",
+        "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift",
+        "nexus-chat-swift/Sources/NexusChatList/ChatListRepository.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift",
+        "nexus-chat-swift/Sources/NexusPersistence/ServerPostJournalStorage.swift",
+        "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedForwardJournalTests.swift",
+        "nexus-chat-swift/Tests/NexusChatListTests/ChatListVerticalSliceTests.swift",
+        "nexus-core-ffi/src/engine.rs",
+        "nexus-core-ffi/src/tests.rs",
+        "nexus-core/src/server/feed/interaction.rs",
+        "nexus-core/src/server/feed/interaction/forward.rs",
+        "nexus-core/src/server/feed/interaction/tests.rs",
+        "nexus-core/src/server/feed/interaction/tests/forward_to_chat.rs",
+        "nexus-core/src/storage.rs",
+        "nexus-core/src/storage/feed_forward_journal.rs",
+        "nexus-core/tests/storage_feed_forward.rs",
+    }
+    return feed_successor(31, PHASE31_SHA256, (PHASE31_PARENT, PHASE31_PARENT_TREE),
+                          phase30_approval(), PHASE30_SHA256, sources)
+
+
+PHASE32_PARENT = "37628bc3b92d40e3b3a1cae8db52f0cfbce31283"
+PHASE32_PARENT_TREE = "7141abd3ec6a030ccd2d420b9e0bb21e08c6b960"
+PHASE32_SHA256 = "d7e606629fd3d341225b768f219e65d4cdc18fa59bfe8bdea0298640c0a4c3ce"
+PHASE32_MIRROR = {"nexus-chat-swift/Sources/NexusDesignSystem/NexusRecipientPickerComponents.swift"} | {
+    "nexus-chat-swift/Sources/NexusFeed/" + name + ".swift"
+    for name in ("FeedAuthorView", "FeedCommentRowView", "FeedComposerView", "FeedEditPostView",
+                 "FeedEditorSupport", "FeedPostCardView", "FeedPostDetailView", "FeedServerForwardSheet",
+                 "FeedUIComponents", "NexusFeedView")
+}
+
+
+def phase32_approval() -> dict:
+    return feed_successor(32, PHASE32_SHA256, (PHASE32_PARENT, PHASE32_PARENT_TREE),
+                          phase31_approval(), PHASE31_SHA256, PHASE32_MIRROR | {
+                              "nexus-chat-swift/Sources/NexusAppFeature/FeedChatShareSheet.swift",
+                              "nexus-chat-swift/Tests/NexusFeedTests/FeedAvatarStyleTests.swift"})
+
+
+LOOPBACK_CI_PARENT = "96b4e3a0d16f60de621e5ebada1bc9fe6caa6f36"
+LOOPBACK_CI_PARENT_TREE = "a7dd0350f76a24fad2699361ec19c5345e720c80"
+SWIFT_CI_WORKFLOW = ".github/workflows/native-swift-ci.yml"
+
+
+def swift_ci_with_loopbacks(previous: bytes) -> bytes:
+    anchor = b"        run: bash nexus-chat-swift/scripts/verify_native_release.sh --scope swift\n"
+    require(previous.count(anchor) == 1, "Missing unique verified Swift package step")
+    commands = b"".join(f'          python3 nexus-migration/{probe}-loopback/run.py --build-dir "$build_dir"\n'.encode()
+                        for probe in ("attachment", "feed", "feed-interaction"))
+    addition = (b'\n      - name: Verify attachment and Feed recovery over loopback\n'
+                b'        run: |\n          build_dir="nexus-chat-swift/.build/ci-scratch/debug"\n' + commands)
+    return previous.replace(anchor, anchor + addition)
+
+
+def swift_ci_with_post_loopback(previous: bytes) -> bytes:
+    anchor = b'          python3 nexus-migration/feed-interaction-loopback/run.py --build-dir "$build_dir"\n'
+    require(previous.count(anchor) == 1, "Missing unique verified Feed interaction loopback")
+    addition = (b'\n      - name: Verify personal Feed post publication and recovery over loopback\n'
+                b'        run: python3 nexus-migration/feed-post-publication-loopback/run.py '
+                b'--build-dir "nexus-chat-swift/.build/ci-scratch/debug"\n')
+    return previous.replace(anchor, anchor + addition)
+
+
+def swift_ci_with_forward_loopback(previous: bytes) -> bytes:
+    anchor = (b'        run: python3 nexus-migration/feed-post-publication-loopback/run.py '
+              b'--build-dir "nexus-chat-swift/.build/ci-scratch/debug"\n')
+    require(previous.count(anchor) == 1, "Missing unique verified Feed post publication loopback")
+    addition = (b'\n      - name: Verify recipient-scoped Feed forwarding and recovery over loopback\n'
+                b'        run: python3 nexus-migration/feed-forward-loopback/run.py '
+                b'--build-dir "nexus-chat-swift/.build/ci-scratch/debug"\n')
+    return previous.replace(anchor, anchor + addition)
+
+
+def project_loopback_ci(root, committed, index, p4_records):
+    # Older checks receive the exact P4 workflow only after each actual view has passed.
+    if SWIFT_CI_WORKFLOW not in p4_records:
+        return {}
+    record = p4_records[SWIFT_CI_WORKFLOW]
+    parent = source_parent(root, LOOPBACK_CI_PARENT, LOOPBACK_CI_PARENT_TREE, "Loopback CI")
+    origin = blob_state(root, parent[SWIFT_CI_WORKFLOW])
+    require(origin == record["approved"][-1], "Loopback CI must start at the reviewed P4 workflow")
+    original = git(root, "cat-file", "blob", parent[SWIFT_CI_WORKFLOW][1])
+    predecessor = swift_ci_with_loopbacks(original)
+    prior_state = {"mode": "100644", "sha256": hashlib.sha256(predecessor).hexdigest()}
+    head = git(root, "rev-parse", "HEAD").decode().strip()
+    if head != LOOPBACK_CI_PARENT:
+        prior = source_parent(root, PHASE30_PARENT, PHASE30_PARENT_TREE, "P30 publication loopback CI")
+        require(blob_state(root, prior[SWIFT_CI_WORKFLOW]) == prior_state,
+                "P30 loopback CI must start at the reviewed three-probe workflow")
+    post_workflow = swift_ci_with_post_loopback(predecessor)
+    post_state = {"mode": "100644", "sha256": hashlib.sha256(post_workflow).hexdigest()}
+    if head not in (LOOPBACK_CI_PARENT, PHASE30_PARENT):
+        forward_parent = source_parent(root, PHASE31_PARENT, PHASE31_PARENT_TREE, "P31 forward loopback CI")
+        require(blob_state(root, forward_parent[SWIFT_CI_WORKFLOW]) == post_state,
+                "P31 loopback CI must start at the reviewed four-probe workflow")
+    approved = {"mode": "100644", "sha256": hashlib.sha256(swift_ci_with_forward_loopback(post_workflow)).hexdigest()}
+    working = {}
+    for view, snapshot in (("committed", committed), ("staged", index), ("working-tree", None)):
+        actual = (working_state(root / SWIFT_CI_WORKFLOW) if snapshot is None
+                  else blob_state(root, snapshot.get(SWIFT_CI_WORKFLOW)))
+        if ((head not in (LOOPBACK_CI_PARENT, PHASE30_PARENT) and actual == approved)
+                or (head in (PHASE30_PARENT, PHASE31_PARENT) and actual == post_state)
+                or (head in (LOOPBACK_CI_PARENT, PHASE30_PARENT) and actual == prior_state)):
+            if snapshot is None:
+                working[SWIFT_CI_WORKFLOW] = origin
+            else:
+                project_paths(snapshot, parent, [SWIFT_CI_WORKFLOW])
+        else:
+            require(head == LOOPBACK_CI_PARENT and actual == origin, "Unreviewed Swift loopback CI in " + view)
+    return working
+
+
+def feed_release_generation(root, parent, approval, label, snapshot=None, *, group="P25 Feed",
+                            previous=None, working_projection=None):
+    sources = dict(approval["sourceSHA256"])
+    for name, record in approval["reviewedFiles"].items():
+        require(blob_state(root, parent.get(name)) == record["origin"], group + " artifact origin differs: " + name)
+        sources[name] = record["approved"][-1]["sha256"]
+    return source_projection(root, parent, sources, group, label, snapshot, previous or {}, working_projection)
+
+
+def project_feed_history(root, snapshots=()):
+    """Check each actual Git view and pass its proven predecessor to the earlier review."""
+    feed = phase25_approval()
+    accessibility = phase25_accessibility_approval()
+    earlier_artifacts = {name: [record["origin"]] for name, record in feed["reviewedFiles"].items()}
+    commands = phase26_approval()
+    prior_commands = {name: record["approved"] for name, record in feed["reviewedFiles"].items()}
+    if commands["parentCommit"] is not None:
+        original = source_parent(root, feed["parentCommit"], feed["parentTree"], "P25 Feed")
+        for name in commands["sourceSHA256"].keys() & feed["sourceSHA256"].keys():
+            prior_commands[name] = [blob_state(root, original.get(name))]
+    pages = phase27_approval()
+    publication = phase28_approval()
+    editor = phase29_approval()
+    post_publication = phase30_approval()
+    forward = phase31_approval()
+    avatars = phase32_approval()
+
+    def predecessors(current, earlier):
+        states = {}
+        if current["parentCommit"] is None:
+            return states
+        for previous in earlier:
+            parent = source_parent(root, previous["parentCommit"], previous["parentTree"], "Earlier Feed")
+            for name in current["sourceSHA256"].keys() & previous["sourceSHA256"].keys():
+                states.setdefault(name, []).extend([
+                    blob_state(root, parent.get(name)), {"mode": "100644", "sha256": previous["sourceSHA256"][name]}])
+            for name, record in previous["reviewedFiles"].items():
+                states.setdefault(name, []).extend(record["approved"])
+        return states
+
+    working = {}
+    for approval, group, earlier in (
+        (avatars, "P32 Feed avatars", predecessors(avatars, (feed, accessibility, commands, pages, publication, editor, post_publication, forward))),
+        (forward, "P31 Feed forwarding", predecessors(forward, (feed, accessibility, commands, pages, publication, editor, post_publication))),
+        (post_publication, "P30 personal Feed posts", predecessors(post_publication, (feed, accessibility, commands, pages, publication, editor))),
+        (editor, "P29 Feed editor", predecessors(editor, (feed, accessibility, commands, pages, publication))),
+        (publication, "P28 Feed publication", predecessors(publication, (feed, accessibility, commands, pages))),
+        (pages, "P27 Feed pages", predecessors(pages, (feed, accessibility, commands))),
+        (commands, "P26 Feed commands", prior_commands),
+        (accessibility, "P25 accessibility", earlier_artifacts), (feed, "P25 Feed", {}),
+    ):
+        if approval["parentCommit"] is None:  # Synthetic history fixtures supply an empty phase.
+            continue
+        parent = source_parent(root, approval["parentCommit"], approval["parentTree"], group)
+        working.update(feed_release_generation(root, parent, approval, "working-tree", group=group,
+                                               previous=earlier, working_projection=working))
+        for view, snapshot in snapshots:
+            origins = feed_release_generation(root, parent, approval, view, snapshot, group=group, previous=earlier)
+            project_paths(snapshot, parent, origins)
+    return working
+
+
+def latest_native_reviewed_files():
+    records = phase19_approval()["reviewedFiles"] | phase20_approval()["reviewedFiles"] | phase21_approval()["reviewedFiles"] | phase22_approval()["reviewedFiles"] | phase23_approval()["reviewedFiles"] | networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"] | phase25_approval()["reviewedFiles"]
+    # Some earlier guards inspect physical working bytes; others receive the
+    # proven predecessor projection. Both must recognize the exact P25 lineage.
+    for successor in (phase25_accessibility_approval(), phase26_approval(), phase27_approval(), phase28_approval(), phase29_approval(), phase30_approval(), phase31_approval(), phase32_approval()):
+        for name, record in successor["reviewedFiles"].items():
+            previous = records[name]
+            records[name] = {"origin": previous["origin"], "approved": [*previous["approved"], record["approved"][-1]]}
+    return records
+
+
+# Only these rebuilt December artifacts may supersede their November counterparts.
+E2EE_DECEMBER_ARTIFACTS = {
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/Cargo.lock": "898f546bf9b4003d91b16c35c05da97e6c1c7647e7589fc6c4305fc5ffa3a982",
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/IOS_RELEASE_SHA256.txt": "41a49976d0a22335c86829e19d4c6441fb70e1c647b98a47351af053a9c944c6",
+    "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/scripts/build_ios_xcframework.sh": "40a9401b1f8935956b819ca69257265125c38d1f920d52b0cec2f922ea341435",
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64/libnexus_e2ee_core.a": "35b38275e94c78302c375c934f0a521c5fcdc27284840a26d4cda965f9fdbf76",
+    "nexus-chat-swift/Vendor/NexusE2EECore.xcframework/ios-arm64_x86_64-simulator/libnexus_e2ee_core_simulator.a": "10e189d260379045828ca7eb4768f53bbd97c91b47e7ee7def00e485fe492604",
+}
+E2EE_DECEMBER_PARENT = "94a9974e4374a845a69c26c0529093e1988c7209"
+
+
+def project_e2ee_update(root, committed, index):
+    """Verify each real view before projecting the complete patch onto older phase checks."""
+    files = E2EE_DECEMBER_ARTIFACTS
+    accepted = {name: {"mode": "100644", "sha256": digest} for name, digest in files.items()}
+    reviewed = security_20261109_approval()["reviewedFiles"]
+    past = {name: reviewed[name]["approved"] for name in files if name in reviewed}
+    build_script = "nexus-chat-swift/Native/E2EE/nexus_e2ee_core_v2/scripts/build_ios_xcframework.sh"
+    past[build_script] = [{"mode": "100644", "sha256": "17c52b0162fc41959844f7b39c1040787b9de9521cd3a3e5a10888f7c16cfbae"}]
+    working = {}
+    parent = None
+    for view, snapshot in (("committed", committed), ("staged", index), ("working-tree", None)):
+        matches = set()
+        for name, state in accepted.items():
+            value = working_state(root / name) if snapshot is None else blob_state(root, snapshot.get(name))
+            if value == state:
+                matches.add(name)
+            else:
+                require(value in past[name], f"Unreviewed December E2EE {view} source or artifact: {name}")
+        if not matches:
+            continue
+        require(matches == set(files), f"Mixed December E2EE source/artifact generation in {view}")
+        if parent is None:
+            parent = tree(root, E2EE_DECEMBER_PARENT)
+            for name in files:
+                require(blob_state(root, parent.get(name)) == past[name][-1],
+                        "December E2EE parent differs from the reviewed artifact: " + name)
+        if snapshot is None:
+            working = {name: past[name][-1] for name in files}
+        else:
+            project_paths(snapshot, parent, files)
+    return working
+
+
+def check_security_20261109_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str], working=None) -> None:
     approval = security_20261109_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic repositories only; real validator pins the parent.
@@ -1030,13 +1667,13 @@ def check_security_20261109_protection(root: Path, committed: dict, index: dict,
             "Security checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])
+    next_records = (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))
     generations: dict[str, set[int]] = {"committed": set(), "staged": set(), "working-tree": set()}
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "Security origin differs from checkpoint: " + name)
         for label, value in (("committed", blob_state(root, committed.get(name))),
                              ("staged", blob_state(root, index.get(name))),
-                             ("working-tree", working_state(root / name))):
+                             ("working-tree", working[name] if working and name in working else working_state(root / name))):
             require(value in record["approved"], "Unreviewed security " + label + " state: " + name)
             generations[label].add(record["approved"].index(value))
     for label, versions in generations.items():
@@ -1058,7 +1695,7 @@ def check_phase17_protection(root: Path, committed: dict, index: dict, dirty: li
             "P17 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase18_approval()["reviewedFiles"]
+    next_records = (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files())
     generations: dict[str, set[int]] = {"committed": set(), "staged": set(), "working-tree": set()}
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P17 origin differs from checkpoint: " + name)
@@ -1088,22 +1725,67 @@ def check_phase18_protection(root: Path, committed: dict, index: dict, dirty: li
             "P18 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
+    next_records = latest_native_reviewed_files()
     generations: dict[str, set[int]] = {"committed": set(), "staged": set(), "working-tree": set()}
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P18 origin differs from checkpoint: " + name)
+        permitted = record["approved"] + [state for state in next_records.get(name, {}).get("approved", [])
+                                           if state not in record["approved"]]
         for label, value in (("committed", blob_state(root, committed.get(name))),
                              ("staged", blob_state(root, index.get(name))),
                              ("working-tree", working_state(root / name))):
-            require(value in record["approved"], "Unreviewed P18 " + label + " state: " + name)
-            generations[label].add(record["approved"].index(value))
+            require(value in permitted, "Unreviewed P18 " + label + " state: " + name)
+            generations[label].add(permitted.index(value))
     for label, versions in generations.items():
         require(len(versions) <= 1, "Mixed P18 source/artifact generation in " + label)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
-                   if not allowed(name) and name not in records and expected.get(name) != actual.get(name)]
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
         require(not changed, f"P18 protected {label} paths changed: " + ", ".join(changed[:30]))
-    changed = [name for name in dirty + new if not allowed(name) and name not in records]
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
     require(not changed, "P18 protected working-tree paths changed: " + ", ".join(changed[:30]))
+
+
+def check_native_transition(root, committed, index, dirty, new, approval, phase, next_records, working_projection=None,
+                            rest_generations=None):
+    parent = approval.get("parentCommit")
+    if parent is None:  # Synthetic repositories only; real validator pins the parent.
+        return
+    require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
+            f"{phase} checkpoint history missing or tree differs")
+    expected = tree(root, parent)
+    if parent == PHASE23_PARENT:
+        git(root, "merge-base", "--is-ancestor", parent, "HEAD")
+        # This first post-shell checkpoint includes the verified independent app.
+        # Compare its shell in the same historical view as committed and staged.
+        for name, versions in APP_ENTRY_SOURCES.items():
+            # This checkpoint predates subsequent distribution build numbers.
+            digest = versions if isinstance(versions, str) else versions[0]
+            require(blob_state(root, expected.get(name)) == {"mode": "100644", "sha256": digest},
+                    "P23 checkpoint app entry differs: " + name)
+        project_paths(expected, tree(root, APP_ENTRY_PARENT), APP_ENTRY_SOURCES)
+    records = approval["reviewedFiles"]
+    generations: dict[str, set[int]] = {"committed": set(), "staged": set(), "working-tree": set()}
+    for name, record in records.items():
+        require(blob_state(root, expected.get(name)) == record["origin"], f"{phase} origin differs from checkpoint: " + name)
+        permitted = record["approved"] + [state for state in next_records.get(name, {}).get("approved", [])
+                                           if state not in record["approved"]]
+        for label, value in (("committed", blob_state(root, committed.get(name))),
+                             ("staged", blob_state(root, index.get(name))),
+                             ("working-tree", historical_working_state(root, name, working_projection))):
+            require(value in permitted, f"Unreviewed {phase} " + label + " state: " + name)
+            generations[label].add(permitted.index(value))
+    for label, versions in generations.items():
+        require(len(versions) <= 1, f"Mixed {phase} source/artifact generation in " + label)
+        if rest_generations is not None:
+            require(versions == {int(rest_generations[label])},
+                    f"Mixed {phase} native manifest and REST text sources in {label}")
+    for label, actual in (("committed", committed), ("staged", index)):
+        changed = [name for name in sorted(expected.keys() | actual.keys())
+                   if not allowed(name) and name not in records and name not in next_records and expected.get(name) != actual.get(name)]
+        require(not changed, f"{phase} protected {label} paths changed: " + ", ".join(changed[:30]))
+    changed = [name for name in dirty + new if not allowed(name) and name not in records and name not in next_records]
+    require(not changed, f"{phase} protected working-tree paths changed: " + ", ".join(changed[:30]))
 
 
 def check_phase16_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
@@ -1115,7 +1797,7 @@ def check_phase16_protection(root: Path, committed: dict, index: dict, dirty: li
             "P16 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"]))
+    next_records = (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files())))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P16 origin differs from P15: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -1128,7 +1810,8 @@ def check_phase16_protection(root: Path, committed: dict, index: dict, dirty: li
     require(not changed, "P16 protected working-tree paths changed: " + ", ".join(changed[:30]))
 
 
-def check_phase15_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str]) -> None:
+def check_phase15_protection(root: Path, committed: dict, index: dict, dirty: list[str], new: list[str],
+                             working_projection: dict | None = None) -> None:
     approval = phase15_approval()
     parent = approval.get("parentCommit")
     if parent is None:  # Synthetic tests only; real validation requires PHASE15_PARENT.
@@ -1137,10 +1820,11 @@ def check_phase15_protection(root: Path, committed: dict, index: dict, dirty: li
             "P15 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P15 origin differs from P14: " + name)
-        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
+        for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)),
+                      historical_working_state(root, name, working_projection)):
             require(value in record["approved"] + next_records.get(name, {}).get("approved", []), "Unreviewed P15 path state: " + name)
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
@@ -1160,7 +1844,7 @@ def check_phase14_protection(root: Path, committed: dict, index: dict, dirty: li
             "P14 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P14 origin differs from P13: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -1182,7 +1866,7 @@ def check_phase13_protection(root: Path, committed: dict, index: dict, dirty: li
             "P13 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P13 origin differs from P12: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -1204,7 +1888,7 @@ def check_phase7_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P7 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P7 origin differs from P6: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -1227,7 +1911,7 @@ def check_phase6_protection(root: Path, committed: dict, index: dict, dirty: lis
             "P6 checkpoint history missing or tree differs")
     expected = tree(root, parent)
     records = approval["reviewedFiles"]
-    next_records = phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    next_records = phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for name, record in records.items():
         require(blob_state(root, expected.get(name)) == record["origin"], "P6 origin differs from P5: " + name)
         for value in (blob_state(root, committed.get(name)), blob_state(root, index.get(name)), working_state(root / name)):
@@ -1251,7 +1935,7 @@ def check_phase5_protection(root: Path, committed: dict, index: dict, dirty: lis
     require(git(root, "rev-parse", parent + "^{tree}").decode().strip() == approval["parentTree"],
             "P5 checkpoint history missing or tree differs")
     expected = tree(root, parent)
-    phase6 = phase6_approval()["reviewedFiles"] | phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    phase6 = phase6_approval()["reviewedFiles"] | phase7_approval()["reviewedFiles"] | phase8_approval()["reviewedFiles"] | phase9_approval()["reviewedFiles"] | phase10_approval()["reviewedFiles"] | phase11_approval()["reviewedFiles"] | phase12_approval()["reviewedFiles"] | phase13_approval()["reviewedFiles"] | phase14_approval()["reviewedFiles"] | phase15_approval()["reviewedFiles"] | (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for label, actual in (("committed", committed), ("staged", index)):
         changed = [name for name in sorted(expected.keys() | actual.keys())
                    if not allowed(name) and name not in phase6 and expected.get(name) != actual.get(name)]
@@ -1276,7 +1960,8 @@ def working_state(path: Path) -> dict | None:
     return {"mode": "100755" if path.stat().st_mode & 0o111 else "100644", "sha256": sha256(path)}
 
 
-def check_reviewed_files(root: Path, expected: dict, committed: dict, index: dict, records: dict) -> None:
+def check_reviewed_files(root: Path, expected: dict, committed: dict, index: dict, records: dict,
+                         working_projection: dict | None = None) -> None:
     # The archive contains hundreds of identical HEAD/index/checkpoint blobs.
     # Hash each immutable object once without weakening any state comparison.
     states: dict[tuple[str, str], dict] = {}
@@ -1296,13 +1981,13 @@ def check_reviewed_files(root: Path, expected: dict, committed: dict, index: dic
     phase13 = phase13_approval()["reviewedFiles"]
     phase14 = phase14_approval()["reviewedFiles"]
     phase15 = phase15_approval()["reviewedFiles"]
-    phase16 = (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"])))
+    phase16 = (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files()))))
     for path, record in records.items():
         require(state(expected.get(path)) == record["origin"],
                 f"Reviewed P4 origin differs from immutable checkpoint: {path}")
         for label, value in (("committed", state(committed.get(path))),
                              ("staged", state(index.get(path))),
-                             ("working-tree", working_state(root / path))):
+                             ("working-tree", historical_working_state(root, path, working_projection))):
             permitted = record["approved"] + phase6.get(path, {}).get("approved", []) + phase7.get(path, {}).get("approved", []) + phase8.get(path, {}).get("approved", []) + phase9.get(path, {}).get("approved", []) + phase10.get(path, {}).get("approved", []) + phase11.get(path, {}).get("approved", []) + phase12.get(path, {}).get("approved", []) + phase13.get(path, {}).get("approved", []) + phase14.get(path, {}).get("approved", []) + phase15.get(path, {}).get("approved", []) + phase16.get(path, {}).get("approved", [])
             require(value in permitted, f"Unreviewed P4 {label} state: {path}")
 
@@ -1355,23 +2040,288 @@ def compare_snapshot(expected: dict, actual: dict, label: str, reviewed: set[str
     require(not changed, f"Protected {label} paths changed: " + ", ".join(changed[:30]))
 
 
+# The independent app entry follows a separate lineage from the retained native
+# patches. Verify its complete file generation before comparing older snapshots.
+APP_ENTRY_PARENT = "b068941a4df7a25693d26b2d7a2b2664bb8175be"
+APP_ENTRY_SOURCES = {
+    # Only the app target's two Release/Debug version fields changed for build 260.
+    "nexus-chat-swift/Nexus.xcodeproj/project.pbxproj": (
+        "338d5484bb575760f615708bc0db9ce702e2d51979ebd8f3df06dc3e9ef50749",
+        "6724b073a454f7694bfb6177133c6ea6562234f5749758ba0307ab3c063bd269",
+    ),
+    "nexus-chat-swift/NexusApp/Info.plist": "14268c534d34a81ad130917ed9dc2972528d4ee6acd1ff796a44282ae0e8028c",
+    "nexus-chat-swift/NexusApp/NexusApp.swift": "11dfea8a4aa6434d9aaedef23a6dad21913ca4126b7a520bd68f58b30b4cfa0d",
+    "nexus-chat-swift/NexusApp/LocalAccountsView.swift": "0653e4114c94dc66ee519a145faab76182dc89c226933ea6220e925a7dbabeb0",
+}
+
+
+# The previous package and query reviews overlap this generation. Project only
+# a fully verified REST generation back to its real parent for those checks.
+REST_TEXT_PARENT = "526f8b7522a6f84826636d8c2017dfe3abe6559e"
+REST_TEXT_PARENT_TREE = "65c0cc343052ce543ee7e1b960f6004500d3e235"
+REST_TEXT_SOURCES = {
+    "nexus-chat-swift/Package.swift": "d1c54b135b81f17be90ff749e263048716ed147a1f482559438d97355855fc28",
+    "nexus-chat-swift/Sources/NexusMessaging/LiveMessagingRemoteAPI.swift": "5481a5ed0cc95145f465f4aef2834e333d9b67bd7a6f36b7a8b55e3c8611575c",
+    "nexus-chat-swift/Sources/NexusMessaging/MessageCommitReconciliation.swift": "72c78c45b39176063242d290bff6c9401827b63be87912a4d1a20189a64be1fb",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingRepository.swift": "0d785046df7ed602735ed16a1f86c890cf2dc83fb96c2874097fb3fdec1068bf",
+    "nexus-chat-swift/Sources/NexusNetworking/AccountScopedHTTPClient.swift": "0ec917518d3c701b982f64ba4bf994250a7c3890036f02d6d96c996d291b541c",
+    "nexus-chat-swift/Sources/NexusNetworking/HTTPTypes.swift": "704446556f5b4598c2e924938b4c536654d2f9a1a197efc6594f86e19c074578",
+    "nexus-chat-swift/Sources/NexusNetworking/LiveAPIClient.swift": "e45a54323b532a663266deeac92c1be340dc9febdeb6b38f3a44fcfdb64de716",
+    "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift": "f228d156efc0ba5f73e95296f573b8837440fba19cdcad4723c1260393f0ae8c",
+    "nexus-chat-swift/Sources/NexusPersistence/RESTTextDispatch.swift": "d649be264a6e26db4f65d27e77394578ba63f33556d3a255ca08f86247cd8d65",
+    "nexus-chat-swift/Tests/NexusMessagingTests/BackendHandoff0061MessageReconciliationTests.swift": "17438dd063ab7f1e394b9739b4bf2af13f0e5d903c40afd66633c24c7baf6faf",
+    "nexus-chat-swift/Tests/NexusNetworkingTests/NexusNetworkingTests.swift": "88a4d80826d3e8e979081038500bcd5470620dddba039bd7787d47c583cdcfe8",
+}
+
+
+ATTACHMENT_PARENT = "4247e363c2251940b497b56e98fed79f6df7059d"
+ATTACHMENT_PARENT_TREE = "e14727831a514069a626242a76ce62061dec3e0b"
+ATTACHMENT_SOURCES = {
+    "nexus-chat-swift/Sources/NexusMessaging/LiveMessagingRemoteAPI.swift": "e0d617d7e71b5386ba1ef7ad4a95e8e698c481324e5d4baeab48c56693b9b649",
+    "nexus-chat-swift/Sources/NexusMessaging/MessageCommitReconciliation.swift": "56e23c3aa5dea5e74680d4f60c13801f68257fe820fd4962a33e2b4e973d2100",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingAttachments.swift": "33851180e62769292a5966c5304ec6250e8ef588214ac023e20120b27f7d6a95",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingRepository.swift": "07ea58b38365cd15d68f9e5d9267987ea90eacdabbee34480b30e65d95c7e1b3",
+    "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift": "c8db60826af4bdfce89eb9f0fc8a31922d5565b2285a4823155883bc5a44ce7a",
+    "nexus-chat-swift/Tests/NexusMessagingTests/NexusMessagingTests.swift": "c59de29347f39c8def38c7b7268d636f35fe47f374bac5e82d9c164c0c8eac85",
+    "nexus-chat-swift/Tests/NexusMessagingTests/OrdinaryAttachmentOutboxTests.swift": "f71737bb4da2648844dc924c98d535cdb77bd8fd72244fa50da0c9cd9331ad68",
+}
+
+
+def source_parent(root: Path, commit: str, expected_tree: str, label: str) -> dict:
+    require(git(root, "rev-parse", commit + "^{tree}").decode().strip() == expected_tree,
+            f"{label} checkpoint tree differs")
+    git(root, "merge-base", "--is-ancestor", commit, "HEAD")
+    return tree(root, commit)
+
+
+def rest_text_parent(root: Path) -> dict:
+    return source_parent(root, REST_TEXT_PARENT, REST_TEXT_PARENT_TREE, "REST text")
+
+
+def source_projection(root, parent, sources, group, label, snapshot, previous, working_projection=None):
+    """Project a verified complete successor back to its checkpoint for older reviews."""
+    origins = {}
+    successor = set()
+    for name, digest in sources.items():
+        origin = blob_state(root, parent.get(name))
+        after = {"mode": "100644", "sha256": digest}
+        require(origin != after, f"Unchanged {group} approval: {name}")
+        current = (historical_working_state(root, name, working_projection) if snapshot is None
+                   else blob_state(root, snapshot.get(name)))
+        if current == after:
+            successor.add(name)
+        else:
+            require(current == origin or current in previous.get(name, []),
+                    f"Unreviewed {group} {label} source: {name}")
+        origins[name] = origin
+    require(not successor or successor == set(origins), f"Mixed {group} generation in {label}")
+    return origins if successor else {}
+
+
+def rest_text_projection(root: Path, parent: dict, label: str, snapshot: dict | None = None,
+                         working_projection=None) -> dict:
+    historical = networking_query_approval()["reviewedFiles"] | app_package_approval()["reviewedFiles"]
+    previous = {name: record["approved"] for name, record in historical.items()}
+    return source_projection(root, parent, REST_TEXT_SOURCES, "REST text", label, snapshot, previous,
+                             working_projection)
+
+
+def attachment_checkpoint(root: Path, rest_parent: dict) -> tuple[dict, dict]:
+    parent = source_parent(root, ATTACHMENT_PARENT, ATTACHMENT_PARENT_TREE, "Attachment receipts")
+    # Overlapping files also have an earlier generation validated by the REST text guard.
+    previous = {name: [blob_state(root, rest_parent.get(name))]
+                for name in ATTACHMENT_SOURCES.keys() & REST_TEXT_SOURCES.keys()}
+    return parent, previous
+
+
+ATTACHMENT_DISPATCH_PARENT = "dd858051e46b1a2e6dea4e2a65a92fa749f7b0ee"
+ATTACHMENT_DISPATCH_TREE = "e05b4f51e1bf3a9967e16c7968189723b41195f5"
+ATTACHMENT_DISPATCH_SOURCES = {
+    "nexus-chat-swift/Sources/NexusMessaging/LiveMessagingRemoteAPI.swift": "286cd0b7bc69b74fb03a8bf171ab4dfc76de73bcacf7869cffeff37e5253dce0",
+    "nexus-chat-swift/Sources/NexusMessaging/MessagingRepository.swift": "546f0ad577e767309569781cb824a23b8c329d2eba6ccb2697aa61b8b75acf84",
+    "nexus-chat-swift/Sources/NexusPersistence/NexusDatabase.swift": "a37e341fdeace536635c832381ab5d3fa2da84629eb03c1e6b6bf0db4b604143",
+    "nexus-chat-swift/Sources/NexusPersistence/RESTAttachmentDispatch.swift": "c6a8a94c6b04e0198ebc86d977e9914ef663d6ce0c4d5c727fd91028d545cf10",
+    "nexus-chat-swift/Tests/NexusMessagingTests/BackendHandoff0061MessageReconciliationTests.swift": "983955b25df2e23ea6450d56edf91f8341e70e443bb3b9eb017316c54bb82679",
+    "nexus-chat-swift/Tests/NexusMessagingTests/OrdinaryAttachmentOutboxTests.swift": "df384e386cd9a5e904796db2696ae24f2bc48dbafa31f5987a5675613d6d3983",
+    "nexus-chat-swift/Tests/NexusPersistenceTests/RESTAttachmentDispatchTests.swift": "2bf1ea491667b3698b532bedbfac5fd1af5d7a7be2720404b14ea48c6486fdb0",
+}
+
+
+def messaging_source_history(root, rest_parent, view, snapshot=None, working_projection=None):
+    """Validate newest-to-oldest for both actual source files and committed Git views."""
+    receipt_parent, earlier_receipts = attachment_checkpoint(root, rest_parent)
+    working = dict(working_projection or {})
+    if ATTACHMENT_DISPATCH_SOURCES:
+        dispatch_parent = source_parent(root, ATTACHMENT_DISPATCH_PARENT, ATTACHMENT_DISPATCH_TREE,
+                                        "attachment dispatch")
+        previous = {}
+        for name in ATTACHMENT_DISPATCH_SOURCES:
+            if name in REST_TEXT_SOURCES or name in ATTACHMENT_SOURCES:
+                previous[name] = [blob_state(root, rest_parent.get(name)), blob_state(root, receipt_parent.get(name))]
+        dispatch = source_projection(root, dispatch_parent, ATTACHMENT_DISPATCH_SOURCES, "attachment dispatch",
+                                     view, snapshot, previous, working)
+        if snapshot is None:
+            working.update(dispatch)
+        else:
+            project_paths(snapshot, dispatch_parent, dispatch)
+    receipts = source_projection(root, receipt_parent, ATTACHMENT_SOURCES, "attachment receipts",
+                                 view, snapshot, earlier_receipts, working)
+    if snapshot is None:
+        working.update(receipts)
+    else:
+        project_paths(snapshot, receipt_parent, receipts)
+    rest = rest_text_projection(root, rest_parent, view, snapshot, working)
+    if snapshot is not None:
+        project_paths(snapshot, rest_parent, rest)
+    return rest
+
+
+def historical_working_state(root: Path, name: str, projection: dict | None):
+    if projection is not None and name in projection:
+        return projection[name]
+    return working_state(root / name)
+
+
+def project_paths(snapshot: dict, parent: dict, names) -> None:
+    for name in names:
+        if name in parent:
+            snapshot[name] = parent[name]
+        else:
+            snapshot.pop(name, None)
+
+
+AUTH_PRESENTATION_TEST_SOURCES = {
+    "nexus-chat-swift/Tests/NexusAuthTests/AuthRepositoryInjectionTests.swift": "9617eb4723db5dbac6e3deb0b7877ae371c2f90a7c17bd6ca164712013261170",
+}
+
+
+PREVIEW_SHELL_SOURCES = {
+    "nexus-chat-swift/Sources/NexusAppFeature/NexusAppRootView.swift": "3a0d9a79126f4d41f2a2649b711cbbea6ce75a6bdb9cd0acb703dfa9d1bab888",
+}
+
+
+PERSONAL_PEER_PARENT = "84f983c2f89a7a95b249cef0b9dfa576dcc7f294"
+PERSONAL_PEER_PARENT_TREE = "2806c72674fa31a105cdf773606722d1e20e3ce0"
+PERSONAL_PEER_SOURCES = {
+    "nexus-chat-swift/Sources/NexusAppFeature/NexusAppCoordinator.swift": "1e7297921cf23a9acdbf3eec05387d0a6b28b6262457b29223c42b32f43857b1",
+    "nexus-chat-swift/Sources/NexusCalls/OutgoingCallTargetResolver.swift": "ae067971a3c432278adf3da3a84cffcf985d523577c7b2305b1493454b46dff5",
+    "nexus-chat-swift/Sources/NexusChatList/PersonalChatService.swift": "178dceb2e0833958379aadc9c9dd229914dcd41ed16d6324b72c8f9532f7027f",
+    "nexus-chat-swift/Tests/NexusAppFeatureTests/ChatListLocalProjectionTests.swift": "f96786065a4b5d9f17ea60a71e09b30112068db9344e464c3ae34d0bd8001028",
+    "nexus-chat-swift/Tests/NexusCallsTests/NexusCallsTests.swift": "074fec50cc23ef554b6dd45528f6b0ef89eec7fbd44aa5087d81e6ad2bdbaea8",
+    "nexus-chat-swift/Tests/NexusChatListTests/ChatListVerticalSliceTests.swift": "6947d67c53be700a0359afd325a7ba17200ada48dad86c67e0226dcffd6d578b",
+}
+
+
+def project_personal_peers(root, committed, index, reviewed, working_projection=None):
+    parent = source_parent(root, PERSONAL_PEER_PARENT, PERSONAL_PEER_PARENT_TREE, "Personal chat participants")
+    previous = {name: reviewed[name]["approved"] for name in PERSONAL_PEER_SOURCES.keys() & reviewed.keys()}
+    working = source_projection(root, parent, PERSONAL_PEER_SOURCES, "personal chat participants",
+                                "working-tree", None, previous, working_projection)
+    for label, snapshot in (("committed", committed), ("staged", index)):
+        origins = source_projection(root, parent, PERSONAL_PEER_SOURCES, "personal chat participants",
+                                    label, snapshot, previous)
+        project_paths(snapshot, parent, origins)
+    return working
+
+
+CHAT_LIST_SOURCES = {
+    "nexus-chat-swift/Sources/NexusChatList/ChatListRepository.swift": "29ce7b1343221cfc9790a26d00a1faae4005d781dcb2238c2d92151e2ce025a3",
+    "nexus-chat-swift/Tests/NexusChatListTests/ChatCachePrivacyTests.swift": "56d9f18bc2c0d4d461bb64a9f81be8f70e698ba2e36a73585a50b6c2c8a95313",
+}
+
+COMPOSER_INPUT_PARENT = "d86e39e7a13657349e24cf872e270565b94c7879"
+COMPOSER_INPUT_TREE = "7cc9c5de3c0a051f4ac5e8618df808702d32544c"
+COMPOSER_INPUT_SOURCES = {
+    "nexus-chat-swift/Sources/NexusMessaging/ComposerTextInput.swift": "5161d49f33d3ddae0b1b078ade5d95a1ab3039ac401bf8973b65b4c13981f92e",
+    "nexus-chat-swift/Sources/NexusMessaging/NexusConversationView.swift": "ac54d86a297c0cc9c2069535ed98bba3acdfd4f9b3f794d80f2abd656facdd89",
+    "nexus-chat-swift/Tests/NexusMessagingTests/ComposerTextEditingTests.swift": "b044420588c4c763f3648d546256ee3acbb449d69b89a3dbd79fa341c76368c6",
+    "nexus-chat-swift/NexusUITests/NexusChatListSmokeUITests.swift": "1d51b7210428cb87bf6eb1e5f0c29869817c74d2bb74db80267d3d1fd24bd7c5",
+}
+
+
+def verify_source_generation(root: Path, committed: dict, index: dict, parent: dict, sources: dict, label: str,
+                             working_projection=None) -> None:
+    generations = {"committed": set(), "staged": set(), "working-tree": set()}
+    for name, digest in sources.items():
+        origin = blob_state(root, parent.get(name))
+        hashes = (digest,) if isinstance(digest, str) else digest
+        approved = [{"mode": "100644", "sha256": value} for value in hashes]
+        for view, current in (("committed", blob_state(root, committed.get(name))),
+                              ("staged", blob_state(root, index.get(name))),
+                              ("working-tree", historical_working_state(root, name, working_projection))):
+            require(current == origin or current in approved, f"Unreviewed {label} {view} source: {name}")
+            generations[view].add(current in approved)
+    for view, values in generations.items():
+        require(len(values) == 1, f"Mixed {label} generation in {view}")
+    for snapshot in (committed, index):
+        project_paths(snapshot, parent, sources)
+
+
+def verify_app_entry(root: Path, committed: dict, index: dict) -> None:
+    verify_source_generation(root, committed, index, tree(root, APP_ENTRY_PARENT), APP_ENTRY_SOURCES, "independent app entry")
+
+
 def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     expected = tree(root, checkpoint)
     require(not any(allowed(path) for path in expected), "Migration paths already exist at checkpoint; baseline must precede this phase.")
     approval4 = phase4_approval()
     records = approval4["reviewedFiles"]
     retired_count = check_retirement(root, approval4)
-    reviewed = set(records) | set(phase6_approval()["reviewedFiles"]) | set(phase7_approval()["reviewedFiles"]) | set(phase8_approval()["reviewedFiles"]) | set(phase9_approval()["reviewedFiles"]) | set(phase10_approval()["reviewedFiles"]) | set(phase11_approval()["reviewedFiles"]) | set(phase12_approval()["reviewedFiles"]) | set(phase13_approval()["reviewedFiles"]) | set(phase14_approval()["reviewedFiles"]) | set(phase15_approval()["reviewedFiles"]) | set((phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"]))))
+    reviewed = set(records) | set(phase6_approval()["reviewedFiles"]) | set(phase7_approval()["reviewedFiles"]) | set(phase8_approval()["reviewedFiles"]) | set(phase9_approval()["reviewedFiles"]) | set(phase10_approval()["reviewedFiles"]) | set(phase11_approval()["reviewedFiles"]) | set(phase12_approval()["reviewedFiles"]) | set(phase13_approval()["reviewedFiles"]) | set(phase14_approval()["reviewedFiles"]) | set(phase15_approval()["reviewedFiles"]) | set((phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files())))))
     committed = tree(root, "HEAD")
-    compare_snapshot(expected, committed, "committed", reviewed)
     index = {}
     for entry in nul_paths(git(root, "ls-files", "--stage", "-z")):
         header, path = entry.split("\t", 1)
         mode, object_id, stage = header.split()
         require(stage == "0", f"Unmerged index entry: {path}")
         index[path] = (mode, object_id)
+    independent_app = APP_ENTRY_SOURCES if checkpoint == CHECKPOINT else {}
+    verified_app_paths = set(independent_app)
+    rest_working = {}
+    peer_working = {}
+    feed_working = {}
+    auth_test_origins = {}
+    rest_generations = {}
+    e2ee_working = {}
+    ci_working = {}
+    if checkpoint == CHECKPOINT:
+        composer_parent = source_parent(root, COMPOSER_INPUT_PARENT, COMPOSER_INPUT_TREE, "chat composer")
+        verify_source_generation(root, committed, index, composer_parent, COMPOSER_INPUT_SOURCES, "chat composer")
+        verified_app_paths.update(COMPOSER_INPUT_SOURCES)
+        ci_working = project_loopback_ci(root, committed, index, records)
+        verified_app_paths.update(ci_working)
+        feed_working = project_feed_history(root, (("committed", committed), ("staged", index)))
+        verified_app_paths.update(feed_working)
+        peer_working = project_personal_peers(root, committed, index, records, feed_working)
+        verified_app_paths.update(PERSONAL_PEER_SOURCES)
+        e2ee_working = project_e2ee_update(root, committed, index)
+        verified_app_paths.update(E2EE_DECEMBER_ARTIFACTS)
+        if independent_app:
+            verify_app_entry(root, committed, index)
+        verify_source_generation(root, committed, index, expected, CHAT_LIST_SOURCES, "authenticated chat list", feed_working)
+        verified_app_paths.update(CHAT_LIST_SOURCES)
+        verify_source_generation(root, committed, index, expected, PREVIEW_SHELL_SOURCES, "preview shell")
+        verified_app_paths.update(PREVIEW_SHELL_SOURCES)
+        # This test was added in P15. Check its actual committed, indexed and
+        # on-disk states before presenting that original generation to P15.
+        auth_parent = tree(root, PHASE16_PARENT)
+        verify_source_generation(root, committed, index, auth_parent, AUTH_PRESENTATION_TEST_SOURCES,
+                                 "auth presentation test")
+        auth_test_origins = {name: blob_state(root, auth_parent[name]) for name in AUTH_PRESENTATION_TEST_SOURCES}
+        verified_app_paths.update(AUTH_PRESENTATION_TEST_SOURCES)
+        parent = rest_text_parent(root)
+        rest_working = messaging_source_history(root, parent, "working-tree", working_projection=feed_working)
+        rest_generations["working-tree"] = bool(rest_working)
+        for label, snapshot in (("committed", committed), ("staged", index)):
+            rest_generations[label] = bool(messaging_source_history(root, parent, label, snapshot))
+        # Actual files in each of the three views were checked above; their
+        # historical group constraints are checked below on the projected views.
+        verified_app_paths.update(REST_TEXT_SOURCES)
+        verified_app_paths.update(ATTACHMENT_SOURCES)
+        verified_app_paths.update(ATTACHMENT_DISPATCH_SOURCES)
+    compare_snapshot(expected, committed, "committed", reviewed)
     compare_snapshot(expected, index, "staged", reviewed)
-    check_reviewed_files(root, expected, committed, index, records)
+    check_reviewed_files(root, expected, committed, index, records, feed_working | rest_working | peer_working | ci_working)
     documents = [path for path in REVIEWED_DOCUMENTS if path in expected and path not in reviewed]
     if documents:
         approval = phase3_approval()
@@ -1391,9 +2341,11 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
                 f"Protected path is hidden by assume-unchanged/skip-worktree: {path}")
     dirty = nul_paths(git(root, "-c", "core.filemode=true", "diff-files", "--name-only", "-z",
                           "--no-ext-diff", "--ignore-submodules=dirty", "--"))
+    dirty = [path for path in dirty if path not in verified_app_paths]
     require(not any(not allowed(path) and path not in reviewed and not reviewed_document(path, expected) for path in dirty),
             "Protected working-tree paths changed: " + ", ".join(path for path in dirty if not allowed(path) and path not in reviewed and not reviewed_document(path, expected)))
     new = nul_paths(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+    new = [path for path in new if path not in verified_app_paths]
     require(not any(not allowed(path) and path not in reviewed for path in new),
             "New paths outside migration boundary: " + ", ".join(path for path in new if not allowed(path) and path not in reviewed))
     check_phase5_protection(root, committed, index, dirty, new)
@@ -1406,11 +2358,29 @@ def check_tree_boundary(root: Path, checkpoint: str) -> dict:
     check_phase12_protection(root, committed, index, dirty, new)
     check_phase13_protection(root, committed, index, dirty, new)
     check_phase14_protection(root, committed, index, dirty, new)
-    check_phase15_protection(root, committed, index, dirty, new)
+    check_phase15_protection(root, committed, index, dirty, new, auth_test_origins)
     check_phase16_protection(root, committed, index, dirty, new)
-    check_security_20261109_protection(root, committed, index, dirty, new)
+    check_security_20261109_protection(root, committed, index, dirty, new, e2ee_working)
     check_phase17_protection(root, committed, index, dirty, new)
     check_phase18_protection(root, committed, index, dirty, new)
+    client_review = networking_query_approval()
+    package_review = app_package_approval()
+    app_changes = client_review["reviewedFiles"] | package_review["reviewedFiles"]
+    p23 = phase23_approval()
+    p23_files = p23["reviewedFiles"] | app_changes
+    latest = phase22_approval()["reviewedFiles"] | p23_files
+    later = phase21_approval()["reviewedFiles"] | latest
+    check_native_transition(root, committed, index, dirty, new, phase19_approval(), "P19",
+                            phase20_approval()["reviewedFiles"] | later, feed_working)
+    check_native_transition(root, committed, index, dirty, new, phase20_approval(), "P20", later, feed_working)
+    check_native_transition(root, committed, index, dirty, new, phase21_approval(), "P21", latest, feed_working)
+    check_native_transition(root, committed, index, dirty, new, phase22_approval(), "P22", p23_files, feed_working)
+    check_native_transition(root, committed, index, dirty, new, p23, "P23", app_changes, feed_working,
+                            rest_generations=rest_generations or None)
+    check_native_transition(root, committed, index, dirty, new, client_review, "Networking query",
+                            latest_native_reviewed_files(), feed_working | rest_working)
+    check_native_transition(root, committed, index, dirty, new, package_review, "App package",
+                            latest_native_reviewed_files(), feed_working | rest_working)
     # A removed, initialized submodule must not be treated like an intentionally
     # uninitialized CI checkout; an existing checkout must remain at its gitlink.
     for path, (mode, object_id) in expected.items():
@@ -1449,25 +2419,35 @@ def check_baseline(root: Path) -> dict:
     native = baseline["native"]
     require(native["gitlinkPath"] == "telegram-ios" and native["upstreamCommit"] == NATIVE_PIN, "Native pin changed")
     require(tree(root, CHECKPOINT)["telegram-ios"] == ("160000", NATIVE_PIN), "Checkpoint native gitlink differs")
-    for path, expected_hash in (native["patches"] | native["sourceManifest"]["files"]).items():
+    protected = native["patches"] | native["sourceManifest"]["files"]
+    feed_working = {}
+    if protected.keys() & (phase25_approval()["sourceSHA256"].keys() | phase25_accessibility_approval()["sourceSHA256"].keys() | phase26_approval()["sourceSHA256"].keys() | phase27_approval()["sourceSHA256"].keys() | phase28_approval()["sourceSHA256"].keys() | phase29_approval()["sourceSHA256"].keys() | phase30_approval()["sourceSHA256"].keys() | phase31_approval()["sourceSHA256"].keys() | phase32_approval()["sourceSHA256"].keys()):
+        feed_working = project_feed_history(root)
+    rest_working = {}
+    if protected.keys() & REST_TEXT_SOURCES.keys():
+        parent = rest_text_parent(root)
+        rest_working = messaging_source_history(root, parent, "working-tree", working_projection=feed_working)
+    for path, expected_hash in protected.items():
         require(not Path(path).is_absolute() and ".." not in Path(path).parts, "Unsafe baseline path")
         checkpoint_hash = hashlib.sha256(git(root, "show", CHECKPOINT + ":" + path)).hexdigest()
         require(checkpoint_hash == expected_hash, f"Immutable source/patch checkpoint differs: {path}")
         if path in phase4["reviewedFiles"]:
-            permitted = phase4["reviewedFiles"][path]["approved"] + phase6_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase7_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase8_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase9_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase10_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase11_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase12_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase13_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase14_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase15_approval()["reviewedFiles"].get(path, {}).get("approved", []) + (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | phase18_approval()["reviewedFiles"]))).get(path, {}).get("approved", [])
+            permitted = phase4["reviewedFiles"][path]["approved"] + phase6_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase7_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase8_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase9_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase10_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase11_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase12_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase13_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase14_approval()["reviewedFiles"].get(path, {}).get("approved", []) + phase15_approval()["reviewedFiles"].get(path, {}).get("approved", []) + (phase16_approval()["reviewedFiles"] | (security_20261109_approval()["reviewedFiles"] | (phase17_approval()["reviewedFiles"] | (phase18_approval()["reviewedFiles"] | latest_native_reviewed_files())))).get(path, {}).get("approved", [])
             require(working_state(root / path) in permitted,
                     f"Unreviewed current source/patch SHA256: {path}")
-        elif path in PHASE15_BASELINE_FILES:
-            # Only these two original Auth sources are newly reviewed. Preserve
-            # both the immutable initial bytes and the exact P14 parent origin.
-            latest = phase15_approval()
+        elif path in PHASE15_BASELINE_FILES or path in networking_query_approval()["reviewedFiles"]:
+            label, latest = (("P15 baseline Auth", phase15_approval()) if path in PHASE15_BASELINE_FILES
+                             else ("Networking query", networking_query_approval()))
             record = latest["reviewedFiles"][path]
             require(record["origin"] == {"mode": "100644", "sha256": expected_hash},
-                    f"P15 baseline Auth origin differs from immutable source: {path}")
+                    f"{label} origin differs from immutable source: {path}")
             require(blob_state(root, tree(root, latest["parentCommit"]).get(path)) == record["origin"],
-                    f"P15 baseline Auth parent origin differs: {path}")
-            require(working_state(root / path) in record["approved"],
-                    f"Unreviewed P15 baseline Auth source: {path}")
+                    f"{label} parent origin differs: {path}")
+            require(historical_working_state(root, path, rest_working) in record["approved"], f"Unreviewed {label} source: {path}")
+        elif path in rest_working or path in feed_working:
+            # REST predates the Feed generations on shared files such as NexusDatabase.
+            origin = (feed_working | rest_working)[path]
+            require(origin == {"mode": "100644", "sha256": expected_hash}, f"Projected origin differs from immutable source: {path}")
         else:
             require(sha256(root / path) == expected_hash, f"Protected source/patch SHA256 differs: {path}")
     # Receipts are private ignored historical evidence; require only safe paths
@@ -1803,8 +2783,11 @@ def main() -> None:
                       "reviewedDocumentationPaths": list(REVIEWED_DOCUMENTS),
                       "approvedExternalPackagesInFullLockGraph": len(approved_dependencies()["packages"]),
                       "downloadedMetadataVerified": not args.pre_fetch,
-                      "activePhase": "P18 " + phase18_approval()["scope"],
-                      "protectedIntegrationCheckpoint": phase18_approval()["parentCommit"],
+                      "activePhase": "P32 " + phase32_approval()["scope"],
+                      "protectedIntegrationCheckpoint": phase32_approval()["parentCommit"],
+                      "cryptoLibraryRebuild": {"advisory": "RUSTSEC-2026-0620",
+                                               "dependency": "curve25519-dalek 5.0.0 -> 5.1.0",
+                                               "reviewedPaths": len(E2EE_DECEMBER_ARTIFACTS)},
                       "securityUpdate": {"advisory": security_20261109_approval()["advisory"],
                                          "dependency": "vodozemac 0.10.0 -> 0.11.2",
                                          "protectedCheckpoint": SECURITY_20261109_PARENT,

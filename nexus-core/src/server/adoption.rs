@@ -177,6 +177,10 @@ impl Catalog {
             reservation: None,
         }
     }
+    /// An incomplete adoption owns the catalog until its durable journal is settled.
+    pub fn has_reservation(&self) -> bool {
+        self.reservation.is_some()
+    }
     pub(crate) fn reserves_flow(&self, flow: [u8; 16]) -> bool {
         self.reservation.as_ref().is_some_and(|r| r.flow_id == flow)
     }

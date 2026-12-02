@@ -100,6 +100,9 @@ public struct APIRequest: Sendable {
     /// refuses to send with a different active credential, even if an account
     /// switch races request construction.
     public let expectedAccountID: AccountID?
+    /// A durable account-owned completion may only use the response while
+    /// the credential that authorized the request still belongs to this session.
+    public let requiresCurrentCredentialOnResponse: Bool
     public let timeout: Duration
     /// Stable across the original transport attempt and its auth replay.
     public let traceID: NexusTraceID
@@ -114,6 +117,7 @@ public struct APIRequest: Sendable {
         requiresAuthentication: Bool = true,
         allowsAuthenticationRetry: Bool? = nil,
         expectedAccountID: AccountID? = nil,
+        requiresCurrentCredentialOnResponse: Bool = false,
         timeout: Duration = .seconds(60),
         traceID: NexusTraceID? = nil
     ) {
@@ -132,6 +136,7 @@ public struct APIRequest: Sendable {
         self.allowsAuthenticationRetry = allowsAuthenticationRetry
             ?? requiresAuthentication
         self.expectedAccountID = expectedAccountID
+        self.requiresCurrentCredentialOnResponse = requiresCurrentCredentialOnResponse
         self.timeout = timeout
         let headerTraceValues = headers.compactMap { key, value in
             key.caseInsensitiveCompare(

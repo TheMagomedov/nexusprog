@@ -28,6 +28,10 @@ struct Request {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum RequestCommand {
+    RestDispatch(RestDispatchCommand),
+    FeedRead(nexus_core::server::feed::Command),
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    AuthStorage(crate::server_auth_storage::Command),
     ServerDurableAuth(crate::server_durable_auth::Command),
     ServerAuth(crate::server_auth::Command),
     LiveCommands(crate::live_commands::Command),
@@ -38,6 +42,42 @@ enum RequestCommand {
     MessagingDraft(crate::messaging_draft::Command),
     Document(crate::document::Command),
     Probe(Command),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+enum RestDispatchCommand {
+    #[serde(rename = "feed_forward_journal")]
+    ForwardJournal {
+        path: String,
+        account: String,
+        action: nexus_core::storage::feed_forward_journal::Command,
+    },
+    #[serde(rename = "feed_post_journal")]
+    PostJournal {
+        path: String,
+        account: String,
+        action: nexus_core::storage::feed_post_journal::Command,
+    },
+    #[serde(rename = "feed_server_interaction")]
+    FeedInteraction {
+        intent: nexus_core::server::feed::interaction::Intent,
+        previous: Option<String>,
+        activity: nexus_core::server::feed::interaction::Activity,
+    },
+    #[serde(rename = "rest_attachment_dispatch")]
+    Attachment {
+        intent: nexus_core::messaging::rest_attachment::Intent,
+        previous: Option<String>,
+        token: String,
+        action: nexus_core::messaging::rest_attachment::Action,
+    },
+    #[serde(rename = "rest_text_dispatch")]
+    Dispatch {
+        intent: nexus_core::messaging::rest_text::Intent,
+        previous: Option<String>,
+        action: nexus_core::messaging::rest_text::Action,
+    },
 }
 
 #[derive(Deserialize)]
@@ -104,11 +144,23 @@ struct Registry {
     auth_flows: BTreeMap<u64, nexus_core::server::auth::AuthFlow>,
     auth_sessions: BTreeMap<u64, nexus_core::server::auth::DurableAuthSession>,
     durable_auth_flows: BTreeMap<u64, nexus_core::server::durable_flow::DurableAuthFlow>,
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+    auth_storages: crate::server_auth_storage::StorageRegistry,
     responses: BTreeMap<u64, Vec<u8>>,
     response_bytes: usize,
 }
 
 impl Registry {
+    fn auth_storage_count(&self) -> usize {
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+        {
+            self.auth_storages.live_count()
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux")))]
+        {
+            0
+        }
+    }
     fn session_count(&self) -> usize {
         self.sessions.len()
             + self.documents.len()
@@ -121,6 +173,7 @@ impl Registry {
             + self.auth_flows.len()
             + self.auth_sessions.len()
             + self.durable_auth_flows.len()
+            + self.auth_storage_count()
     }
 
     fn id(&mut self) -> Option<u64> {
@@ -133,6 +186,80 @@ impl Registry {
             return failure("unsupported_version", false);
         }
         let result = match request.command {
+            RequestCommand::FeedRead(command) => command
+                .validate()
+                .map_err(|error| ApiError::new(error.code())),
+            RequestCommand::RestDispatch(RestDispatchCommand::ForwardJournal {
+                path,
+                account,
+                action,
+            }) => {
+                use nexus_core::storage::feed_forward_journal::{self, Error};
+                feed_forward_journal::execute(Path::new(&path), &account, action).map_err(|error| {
+                    match error {
+                        Error::Storage(error) => storage_error(error),
+                        Error::Invalid => ApiError::new("invalid_input"),
+                        Error::Conflict => ApiError::new("stale_feed_forward"),
+                        Error::WrongAccount => ApiError::new("permission_denied"),
+                        Error::Corrupt => ApiError::new("invalid_database"),
+                    }
+                })
+            }
+            RequestCommand::RestDispatch(RestDispatchCommand::PostJournal {
+                path,
+                account,
+                action,
+            }) => {
+                use nexus_core::storage::feed_post_journal::{self, Error};
+                feed_post_journal::execute(Path::new(&path), &account, action).map_err(|error| {
+                    match error {
+                        Error::Storage(error) => storage_error(error),
+                        Error::Invalid => ApiError::new("invalid_input"),
+                        Error::Conflict => ApiError::new("stale_post_draft"),
+                        Error::WrongAccount => ApiError::new("permission_denied"),
+                        Error::Corrupt => ApiError::new("invalid_database"),
+                    }
+                })
+            }
+            RequestCommand::RestDispatch(RestDispatchCommand::FeedInteraction {
+                intent,
+                previous,
+                activity,
+            }) => {
+                nexus_core::server::feed::interaction::apply(&intent, previous.as_deref(), activity)
+                    .map(|decision| json!(decision))
+                    .ok_or_else(|| ApiError::new("invalid_feed_interaction"))
+            }
+            RequestCommand::RestDispatch(RestDispatchCommand::Attachment {
+                intent,
+                previous,
+                token,
+                action,
+            }) => nexus_core::messaging::rest_attachment::apply(
+                &intent,
+                previous.as_deref(),
+                &token,
+                action,
+            )
+            .map(|decision| json!(decision))
+            .ok_or_else(|| ApiError::new("invalid_rest_attachment_transition")),
+            RequestCommand::RestDispatch(RestDispatchCommand::Dispatch {
+                intent,
+                previous,
+                action,
+            }) => nexus_core::messaging::rest_text::apply(&intent, previous.as_deref(), action)
+                .map(|decision| json!(decision))
+                .ok_or_else(|| ApiError::new("invalid_rest_text_transition")),
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+            RequestCommand::AuthStorage(command) => {
+                if command.needs_slot(&self.auth_storages) && self.session_count() >= MAX_SESSIONS {
+                    Err(ApiError::new("session_limit"))
+                } else if let Some(id) = self.id() {
+                    crate::server_auth_storage::execute(command, &mut self.auth_storages, id)
+                } else {
+                    Err(ApiError::new("handle_exhausted"))
+                }
+            }
             RequestCommand::ServerDurableAuth(command) => {
                 if command.is_open() && self.session_count() >= MAX_SESSIONS {
                     Err(ApiError::new("session_limit"))

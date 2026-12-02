@@ -53,7 +53,12 @@ pub(super) enum Command {
     #[serde(rename = "messaging_live_command_command")]
     Get { session: u64, operation_id: String },
     #[serde(rename = "messaging_live_command_dispatch_check")]
-    DispatchCheck { session: u64, native_id: String },
+    DispatchCheck {
+        session: u64,
+        native_id: String,
+        #[serde(default)]
+        history_record: Option<nexus_core::storage::native_history::DispatchHistoryRecord>,
+    },
 }
 impl Command {
     pub(super) fn is_open(&self) -> bool {
@@ -147,7 +152,11 @@ pub(super) fn execute(
             parse(receipt_json.as_bytes()).and_then(|r| repository.projected(&r))
         }
         Command::Get { operation_id, .. } => repository.command(&operation_id),
-        Command::DispatchCheck { native_id, .. } => repository.dispatch_check(&native_id),
+        Command::DispatchCheck {
+            native_id,
+            history_record,
+            ..
+        } => repository.dispatch_check_with_record(&native_id, history_record.as_ref()),
         Command::Open { .. } | Command::Close { .. } => unreachable!(),
     };
     result

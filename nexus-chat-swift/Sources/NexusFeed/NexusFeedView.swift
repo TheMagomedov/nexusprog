@@ -46,8 +46,7 @@ public struct NexusFeedView: View {
     private let onShare: @MainActor (String) -> Void
     private let onForward: (@MainActor (FeedForwardPayload) -> Void)?
     @State private var sheet: FeedSheetRoute?
-    @State private var pendingShare: String?
-    @State private var pendingForward: FeedForwardPayload?
+    @State private var pendingForward: FeedForwardPayload.Source?
     @State private var showsLocalSearch = false
 
     public init(store: NexusFeedStore, onCloseSearch: (() -> Void)? = nil,
@@ -66,7 +65,7 @@ public struct NexusFeedView: View {
     public var body: some View {
         ZStack {
             canvasColor.ignoresSafeArea()
-            if store.storageMode == .unavailable {
+            if store.storageMode == .unavailable || store.isRevoked {
                 ContentUnavailableView(FeedInterfaceCopy.text("Лента пока недоступна", locale: locale), systemImage: "text.bubble",
                                        description: Text(FeedInterfaceCopy.text("Попробуйте открыть её позже.", locale: locale)))
                     .accessibilityIdentifier("feed-unavailable")
@@ -79,50 +78,48 @@ public struct NexusFeedView: View {
             finishPendingForward()
         }) {
             NavigationStack {
-                NexusFeedView(store: store.searchProjection(), onCloseSearch: { showsLocalSearch = false }, onShare: { text in
-                    pendingShare = text
-                    showsLocalSearch = false
-                }, onForward: forwardFromSearch)
+                NexusFeedView(store: store.searchProjection(), onCloseSearch: { showsLocalSearch = false }, onShare: onShare, onForward: forwardFromSearch)
             }
         }
         .sheet(item: $sheet, onDismiss: {
             finishPendingForward()
         }) { route in
-            FeedSheetView(route: route, store: store) { text in
-                pendingShare = text
-                sheet = nil
-            }
+            FeedSheetView(route: route, store: store, onShare: onShare)
         }
         .environment(\.nexusFeedForward, forwardFromFeed)
     }
 
     private var forwardFromSearch: (@MainActor (FeedForwardPayload) -> Void)? {
-        guard onForward != nil else { return nil }
-        return { payload in
-            pendingForward = payload
+        { payload in
+            pendingForward = payload.source
             showsLocalSearch = false
         }
     }
 
     private var forwardFromFeed: (@MainActor (FeedForwardPayload) -> Void)? {
-        guard let onForward else { return nil }
-        return { payload in
+        { payload in
             if sheet != nil || showsLocalSearch {
-                pendingForward = payload
+                pendingForward = payload.source
                 sheet = nil
                 showsLocalSearch = false
-            } else { onForward(payload) }
+            } else { deliverForward(payload.source) }
         }
     }
 
     private func finishPendingForward() {
-        if let payload = pendingForward {
-            pendingForward = nil
-            onForward?(payload)
-        } else if let text = pendingShare {
-            pendingShare = nil
-            onShare(text)
+        guard let source = pendingForward else { return }
+        pendingForward = nil
+        deliverForward(source)
+    }
+
+    private func deliverForward(_ source: FeedForwardPayload.Source) {
+        guard let content = store.forwardContent(for: source, locale: locale) else { return }
+        if store.storageMode == .serverReadOnly {
+            sheet = .forward(source)
+            return
         }
+        if let onForward { onForward(content.payload) }
+        else { onShare(content.excerpt) }
     }
 
     private var feedContent: some View {
@@ -149,7 +146,7 @@ public struct NexusFeedView: View {
                         } else if store.posts.isEmpty {
                             FeedEmptyView(
                                 title: store.mode == .subscriptions ? FeedInterfaceCopy.text("Здесь будут ваши авторы", locale: locale) : FeedInterfaceCopy.text("Пока ничего не найдено", locale: locale),
-                                message: store.mode == .subscriptions
+                                message: store.mode == .subscriptions && store.storageMode == .local
                                     ? FeedInterfaceCopy.text("Подпишитесь на автора или сообщество в ленте «Для вас» — их публикации появятся здесь.", locale: locale)
                                     : FeedInterfaceCopy.text("Попробуйте другую тему или поисковый запрос.", locale: locale),
                                 symbol: "text.bubble", actionTitle: FeedInterfaceCopy.text("Показать всё", locale: locale)
@@ -163,7 +160,7 @@ public struct NexusFeedView: View {
                             ForEach(store.posts) { post in
                                 FeedPostCardView(store: store, post: post, isTimeline: true,
                                                  open: {
-                                                     if onCloseSearch != nil { Task { await store.rememberSearch(store.searchText) } }
+                                                     if onCloseSearch != nil && store.storageMode == .local { Task { await store.rememberSearch(store.searchText) } }
                                                      sheet = .post(post.id)
                                                  },
                                                  author: { sheet = .author(post) },
@@ -178,6 +175,9 @@ public struct NexusFeedView: View {
                                         }
                                     }
                             }
+                        }
+                        if store.windowLimitReached, !store.hasMore {
+                            Text(copy("Достигнут предел этой выборки.", "This browsing window has reached its limit.")).font(.footnote).foregroundStyle(.secondary)
                         }
                         if store.isLoadingMore { ProgressView().padding(16) }
                     }
@@ -307,9 +307,9 @@ public struct NexusFeedView: View {
             ForEach(discoveryAuthors) { post in
                 Button { sheet = .author(post) } label: {
                     HStack(spacing: 12) {
-                        FeedAvatarView(name: post.community?.name ?? post.author.name, accent: post.category.feedAccent)
+                        FeedAvatarView(post: post)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(post.community?.name ?? post.author.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                            Text(post.sourceName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             Text(post.author.subtitle ?? post.author.name).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
@@ -364,15 +364,30 @@ public struct NexusFeedView: View {
         locale.language.languageCode?.identifier == "en" ? en : ru
     }
 
+    private func openComposer() {
+        if store.storageMode == .local { sheet = .compose }
+        else { Task { if await store.preparePostComposer() { sheet = .compose } } }
+    }
+
     private var settingsMenu: some View {
         Menu {
+            if store.storageMode == .local {
             Button(copy("Мои интересы", "My interests"), systemImage: "slider.horizontal.3") { sheet = .interests }
                 .accessibilityIdentifier("feed-menu-interests")
-            Button(copy("Мой черновик", "My draft"), systemImage: "square.and.pencil") { sheet = .compose }
+            }
+            if store.canEditPostDraft {
+            Button(copy("Мой черновик", "My draft"), systemImage: "square.and.pencil", action: openComposer)
                 .accessibilityIdentifier("feed-menu-draft")
+            }
+            if store.snapshot.hasForwardHistory && store.serverForwarding != nil {
+                Button(copy("Пересылки", "Forwards"), systemImage: "arrowshape.turn.up.right") { sheet = .forwardHistory }
+                    .accessibilityIdentifier("feed-menu-forwards")
+            }
             Button(copy("Обновить ленту", "Refresh Feed"), systemImage: "arrow.clockwise") { Task { await store.checkForUpdates() } }
+            if store.storageMode == .local {
             Button(copy("Обращения и управление", "Workspace"), systemImage: "checkmark.shield") { sheet = .dashboard }
                 .accessibilityIdentifier("feed-menu-dashboard")
+            }
         } label: {
             NexusLiquidOrb(isInteractive: !reduceMotion) {
                 Image(systemName: "ellipsis")
@@ -409,7 +424,8 @@ public struct NexusFeedView: View {
                     .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .bottom)))
                 }
                 Spacer(minLength: 0)
-                Button { sheet = .compose } label: {
+                if store.canEditPostDraft {
+                Button(action: openComposer) {
                     NexusLiquidOrb(isInteractive: true) {
                         Image(systemName: "plus")
                             .font(.system(size: 23, weight: .medium))
@@ -421,7 +437,7 @@ public struct NexusFeedView: View {
                 .buttonStyle(NexusLiquidPressStyle())
                 .accessibilityLabel(copy("Новая публикация", "New post"))
                 .accessibilityIdentifier("feed-compose")
-                .disabled(store.storageMode != .local)
+                }
             }
         }
         .animation(NexusMotion.resolved(.quick, reduceMotion: reduceMotion), value: store.newPostsCount > 0)
@@ -472,11 +488,14 @@ public struct NexusFeedView: View {
 }
 
 enum FeedSheetRoute: Identifiable {
-    case compose, library, interests, dashboard
+    case compose, library, interests, dashboard, forwardHistory
+    case forward(FeedForwardPayload.Source)
     case post(String), author(FeedPost), report(FeedPost), collect(FeedPost), edit(FeedPost)
 
     var id: String {
         switch self {
+        case .forwardHistory: "forward-history"
+        case .forward(let source): "forward-" + source.postID + (source.commentID ?? "")
         case .compose: "compose"
         case .library: "library"
         case .interests: "interests"
@@ -498,6 +517,8 @@ struct FeedSheetView: View {
 
     var body: some View {
         switch route {
+        case .forward(let source): FeedServerForwardSheet(store: store, source: source)
+        case .forwardHistory: FeedForwardHistoryView(store: store)
         case .compose: FeedComposerView(store: store)
         case .library: FeedLibraryView(store: store, onShare: onShare)
         case .interests: FeedInterestsView(store: store)

@@ -1,6 +1,7 @@
 import NexusChatList
 import NexusDesignSystem
 import NexusDomain
+import NexusFeed
 import NexusMessaging
 import SwiftUI
 
@@ -97,7 +98,9 @@ struct FeedChatShareSheet: View {
     private func recipient(_ chat: ChatSummary) -> some View {
         Button { prepare(chat) } label: {
             NexusRecipientRow(title: chat.title, subtitle: kindTitle(chat.kind), symbol: icon(chat.kind),
-                              usesInitials: chat.kind == .personal, busy: openingID == chat.chatID)
+                              busy: openingID == chat.chatID,
+                              avatar: AnyView(FeedAvatarView(name: chat.title, identity: chat.chatID.rawValue,
+                                                            size: 40, isSavedMessages: chat.kind == .saved)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(chat.title + ", " + kindTitle(chat.kind))
         }

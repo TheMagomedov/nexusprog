@@ -4270,7 +4270,9 @@ public struct NexusConversationView: View {
     private var composerEditableField: some View {
 #if canImport(UIKit)
         ComposerTextInput(
-            text: $store.draft,
+            text: store.draft,
+            currentText: { store.draft },
+            didEdit: { store.draft = $0 },
             selection: $composerSelection,
             selectionRevision: composerSelectionRevision,
             isFocused: Binding(get: { isComposerFocused }, set: { isComposerFocused = $0 }),

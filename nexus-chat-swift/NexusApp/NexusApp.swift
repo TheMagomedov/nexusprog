@@ -17,6 +17,10 @@ struct NexusApp: App {
     @State private var bootstrapError: String?
     @State private var isBootstrapping = false
     @State private var bootstrapAttemptID = UUID()
+    @State private var accountStartup: NexusAppAccountStartup?
+    @State private var requestedAccount: String?
+    @State private var openOtherSources = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -24,6 +28,10 @@ struct NexusApp: App {
                 if let coordinator {
                     NexusAppRootView(coordinator: coordinator)
                         .transition(.opacity)
+                } else if let accountStartup, !openOtherSources {
+                    LocalAccountsView(route: accountStartup,
+                                      select: refreshAccounts, openOtherSources: openOtherAccounts)
+                        .disabled(isBootstrapping)
                 } else if let bootstrapError {
                     BootstrapFailureView(
                         message: bootstrapError,
@@ -114,6 +122,26 @@ struct NexusApp: App {
                     }
                     #endif
                     #if DEBUG && targetEnvironment(simulator)
+                    let inspectInstallation = signedOutTestRunID == nil
+                    #else
+                    let inspectInstallation = true
+                    #endif
+                    if inspectInstallation && !openOtherSources {
+                        let previous: NexusInstalledAccountCatalog?
+                        if case let .accounts(catalog, _) = accountStartup { previous = catalog }
+                        else { previous = nil }
+                        let route = try await NexusAppAccountStartup.inspect(
+                            previous: previous, selecting: requestedAccount,
+                            previouslyObserved: accountStartup != nil, read: NexusAppAccountStartup.inspectInstalled
+                        )
+                        try Task.checkCancellation()
+                        requestedAccount = nil
+                        if route != .otherAccountSources {
+                            accountStartup = route
+                            return
+                        }
+                    }
+                    #if DEBUG && targetEnvironment(simulator)
                     let value: NexusAppCoordinator
                     if let signedOutTestRunID {
                         value = try await NexusAppComposition
@@ -165,6 +193,11 @@ struct NexusApp: App {
                     }
                 }
             }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active, coordinator == nil, accountStartup != nil, !openOtherSources {
+                    refreshAccounts(nil)
+                }
+            }
             .onOpenURL { url in
                 applicationDelegate.handleDeepLink(url)
             }
@@ -173,6 +206,18 @@ struct NexusApp: App {
                 applicationDelegate.handleDeepLink(url)
             }
         }
+    }
+
+    private func refreshAccounts(_ selection: String?) {
+        guard !isBootstrapping else { return }
+        requestedAccount = selection
+        retryBootstrap()
+    }
+
+    private func openOtherAccounts() {
+        guard !isBootstrapping else { return }
+        openOtherSources = true
+        retryBootstrap()
     }
 
     private func retryBootstrap() {

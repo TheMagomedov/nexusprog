@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "0432e7066047005e29e10b28a17237db7c970755",
+  "parentTree": "4d96d80e288bd021e41cb928f803639d298487cf",
+  "previousApprovalSHA256": "a422bbb23e282fae3ff1b1443c8ecebbb2bd5e719e28707537be7b3bcbdf748c",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "7230240ed467f0c6207a38f1b692ec2475c26a9f59e1b2ffc79cfaededb99cd2"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "7230240ed467f0c6207a38f1b692ec2475c26a9f59e1b2ffc79cfaededb99cd2"
+        },
+        {
+          "mode": "100644",
+          "sha256": "125166b6d0bac4838d5a44e9f7fc87e5e18b1861e8c75e590b7e53488c42d606"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "b967e6f0c75491828388e2184b3e9f5b11d98a3d028b917f06a00f753e496e10"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "b967e6f0c75491828388e2184b3e9f5b11d98a3d028b917f06a00f753e496e10"
+        },
+        {
+          "mode": "100644",
+          "sha256": "846abdec78c87c519bf997dba1f720b52d7815ba84a5d572c390d1cfe67dc049"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "7230240ed467f0c6207a38f1b692ec2475c26a9f59e1b2ffc79cfaededb99cd2",
+  "nativeReviewedFiles": {
+    "submodules/Postbox/Sources/MessageHistoryTable.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "c53bc0b737744692972f0b4a1819046b1f9b55f547c2ac48cba9539960429927"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "c53bc0b737744692972f0b4a1819046b1f9b55f547c2ac48cba9539960429927"
+        },
+        {
+          "mode": "100644",
+          "sha256": "b4889c95d5e619ccfe84b5203cebaa33a0d00344c5679812674f6236a8ccbeea"
+        }
+      ]
+    },
+    "submodules/Postbox/Sources/NexusHistoryAuthority.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "aaa19938b698fba3ebc19216f75e4306079150026daabb2b26581e9da113ab79"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "aaa19938b698fba3ebc19216f75e4306079150026daabb2b26581e9da113ab79"
+        },
+        {
+          "mode": "100644",
+          "sha256": "4606c7bb1632fc9a40e50cd0f0d8506d42934d7f7d1739dce04104208f7bcd8f"
+        }
+      ]
+    },
+    "submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a1deed57f63fcee788a68323ed8c06e97d6efd96b9feba50b437e07c19d182fb"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a1deed57f63fcee788a68323ed8c06e97d6efd96b9feba50b437e07c19d182fb"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7840aa3e527760956c35c51780d149b34c5994d8104fd7aaa51a97761513a888"
+        }
+      ]
+    },
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "5c0b74d24abc8c4903ee1938c7db7ccc982f3b4509f4fe31b683346c0b85a060"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "5c0b74d24abc8c4903ee1938c7db7ccc982f3b4509f4fe31b683346c0b85a060"
+        },
+        {
+          "mode": "100644",
+          "sha256": "ad4b6cfe348814599c23462e4eee706ddd3887f3f6cb8ca4c318ee93d771800d"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "committed-history-envelope-with-native-object-materialization",
+  "serverActivation": false,
+  "scope": "Use the Rust parser for committed message fields and exact byte ranges for attributes, embedded media, forwards and tags. Swift materializes the existing app models. Oversized or unknown rows and pending transaction edits retain the complete source record. Account, queue, transport and UI ownership stay with the previously reviewed routes. Update the pinned Swift HTTP client mirror hash for literal plus signs in query values."
+}

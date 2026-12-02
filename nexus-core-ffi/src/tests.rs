@@ -12,6 +12,449 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // independent fixtures from exhausting its production limit in parallel tests.
 static TEST_REGISTRY: Mutex<()> = Mutex::new(());
 
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_owner() -> Vec<u8> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let mut owner = vec![91u8; 8];
+    owner.extend_from_slice(&NEXT.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    owner
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_fixture() -> (Fixture, PathBuf) {
+    let fixture = Fixture::new();
+    assert!(
+        std::process::Command::new("/bin/chmod")
+            .arg("700")
+            .arg(&fixture.0)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = fs::canonicalize(&fixture.0).unwrap().join("auth.sqlite");
+    (fixture, path)
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_call(session: u64, action: Value) -> Value {
+    invoke(json!({"op":"server_auth_storage_call","session":session,"action":action}))
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn new_installation_reservation_cannot_create_sql_or_impersonate_a_catalog_session() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let owner = auth_storage_owner();
+    let reserve = json!({"op":"server_auth_storage_reserve_installation", "owner":owner, "path":path, "instance":vec![77;32]});
+    let opened = invoke(reserve.clone());
+    assert_eq!(opened["result"]["capability"], "installation_reservation");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(invoke(reserve.clone()), opened);
+    let lookup = json!({"op":"server_auth_storage_lookup","owner":owner,"path":path,"instance":vec![77;32],"mode":"reserve_installation"});
+    assert_eq!(invoke(lookup.clone()), opened);
+    let mut wrong_kind = lookup.clone();
+    wrong_kind["mode"] = json!("create");
+    assert_eq!(
+        invoke(wrong_kind)["error"]["code"],
+        "auth_storage_owner_binding_mismatch"
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"prepare_catalog","operation_id":vec![88;16]})
+        )["error"]["code"],
+        "auth_storage_reservation_only"
+    );
+    let create = |owner| json!({"op":"server_auth_storage_create","owner":owner,"path":path,"instance":vec![77;32]});
+    assert_eq!(
+        invoke(create(auth_storage_owner()))["error"]["code"],
+        "auth_storage_busy"
+    );
+    assert!(!path.exists());
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    assert_eq!(invoke(lookup)["result"]["owner_state"], "closed");
+    let database = invoke(create(auth_storage_owner()))["result"]["session"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":database}))["ok"],
+        true
+    );
+    let before = fs::read(&path).unwrap();
+    let mut next = reserve;
+    next["owner"] = json!(auth_storage_owner());
+    assert_eq!(
+        invoke(next)["error"]["code"],
+        "auth_storage_unsafe_or_unavailable_path"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_catalog_exact_readback_is_catalog_only_and_restart_is_idempotent() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    assert_eq!(opened["ok"], true, "{opened}");
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(opened["result"]["capability"], "catalog_only");
+    let prepared = auth_storage_call(
+        session,
+        json!({"action":"prepare_catalog","operation_id":vec![72;16]}),
+    );
+    assert_eq!(prepared["ok"], true, "{prepared}");
+    let effect = &prepared["result"]["effect"];
+    assert_eq!(effect["kind"], "immutable_put");
+    let committed = auth_storage_call(
+        session,
+        json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]}),
+    );
+    assert_eq!(committed["ok"], true, "{committed}");
+    let publication = committed["result"]["publication"].clone();
+    assert_eq!(publication["account_ready"], false);
+    assert_eq!(publication["kind"], "catalog_committed");
+    assert_eq!(publication["commit_sequence"], 1);
+    let current = auth_storage_call(session, json!({"action":"current_catalog_reference"}));
+    let value = &current["result"]["value"];
+    let absent = auth_storage_call(
+        session,
+        json!({"action":"selected_credential_reference","head":value["head"],
+        "actual_selector":value["reference"]["selector"],"bytes":effect["bytes"],"revision":0,"switch_generation":0,
+        "account":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"}),
+    );
+    assert_eq!(absent["error"]["code"], "auth_storage_binding_mismatch");
+    assert!(absent.get("result").is_none());
+    let forged = auth_storage_call(
+        session,
+        json!({"action":"selected_credential_readback","read_id":1,
+        "actual_selector":"authobj-v1:unknown","bytes":[0]}),
+    );
+    assert_eq!(forged["error"]["code"], "auth_storage_stale_effect");
+    assert!(forged.get("result").is_none());
+    let receipt = auth_storage_call(
+        session,
+        json!({"action":"catalog_receipt","receipt_handle":publication["receipt_handle"]}),
+    );
+    assert_eq!(receipt["result"]["publication"], publication);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    assert_eq!(
+        auth_storage_call(session, json!({"action":"effect"}))["error"]["code"],
+        "session_closed"
+    );
+    let reopened = invoke(
+        json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let fresh = reopened["result"]["session"].as_u64().unwrap();
+    assert_ne!(fresh, session);
+    let read = auth_storage_call(fresh, json!({"action":"recover_catalog"}));
+    let read = &read["result"]["effect"];
+    assert_eq!(read["kind"], "immutable_read");
+    assert_eq!(read["bytes"], Value::Null);
+    let recovered = auth_storage_call(
+        fresh,
+        json!({"action":"object_readback","effect_id":read["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]}),
+    );
+    assert_eq!(recovered["result"]["publication"]["commit_sequence"], 1);
+    assert_eq!(recovered["result"]["publication"]["account_ready"], false);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":fresh}))["ok"],
+        true
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_rejects_wrong_stale_missing_and_caller_forged_receipt_fields() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let prepared = auth_storage_call(
+        session,
+        json!({"action":"prepare_catalog","operation_id":vec![72;16]}),
+    );
+    let effect = &prepared["result"]["effect"];
+    for bytes in [Value::Null, json!([1, 2, 3])] {
+        assert_eq!(
+            auth_storage_call(
+                session,
+                json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":bytes})
+            )["ok"],
+            false
+        );
+    }
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":"wrong","bytes":effect["bytes"]})
+        )["error"]["code"],
+        "auth_storage_binding_mismatch"
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"]})
+        )["ok"],
+        false
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"],"receipt":{"committed":true}})
+        )["ok"],
+        false
+    );
+    let read = auth_storage_call(
+        session,
+        json!({"action":"request_read","effect_id":effect["effect_id"]}),
+    );
+    let current = &read["result"]["effect"];
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":effect["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]})
+        )["error"]["code"],
+        "auth_storage_stale_effect"
+    );
+    assert_eq!(
+        auth_storage_call(
+            session,
+            json!({"action":"object_readback","effect_id":current["effect_id"],"actual_selector":effect["reference"]["selector"],"bytes":effect["bytes"]})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        auth_storage_call(session, json!({"action":"authenticate","receipt_handle":1}))["ok"],
+        false
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_busy_and_restart_keep_pending_immutable_operation() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(
+        invoke(
+            json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()})
+        )["error"]["code"],
+        "auth_storage_busy"
+    );
+    let prepared = auth_storage_call(
+        session,
+        json!({"action":"prepare_catalog","operation_id":vec![72;16]}),
+    );
+    let put = prepared["result"]["effect"].clone();
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    let fresh = invoke(json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}))
+        ["result"]["session"]
+        .as_u64()
+        .unwrap();
+    let read =
+        auth_storage_call(fresh, json!({"action":"recover_catalog"}))["result"]["effect"].clone();
+    assert_eq!(read["reference"], put["reference"]);
+    assert_eq!(
+        auth_storage_call(
+            fresh,
+            json!({"action":"object_readback","effect_id":read["effect_id"],"actual_selector":read["reference"]["selector"],"bytes":null})
+        )["error"]["code"],
+        "auth_storage_object_unavailable"
+    );
+    let retry = auth_storage_call(
+        fresh,
+        json!({"action":"retry_put","effect_id":read["effect_id"]}),
+    )["result"]["effect"]
+        .clone();
+    assert_eq!(retry["bytes"], put["bytes"]);
+    assert_eq!(
+        auth_storage_call(
+            fresh,
+            json!({"action":"object_readback","effect_id":retry["effect_id"],"actual_selector":retry["reference"]["selector"],"bytes":retry["bytes"]})
+        )["ok"],
+        true
+    );
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":fresh}))["ok"],
+        true
+    );
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_journal_failure_preserves_all_bytes_before_opening_sqlite() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let opened = invoke(
+        json!({"op":"server_auth_storage_create","path":path,"instance":vec![71;32],"owner":auth_storage_owner()}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    let before = fs::read(&path).unwrap();
+    let journal = path.with_file_name("auth.sqlite-journal");
+    fs::write(&journal, b"unresolved journal").unwrap();
+    assert!(
+        std::process::Command::new("/bin/chmod")
+            .arg("600")
+            .arg(&journal)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        invoke(
+            json!({"op":"server_auth_storage_open","path":path,"instance":vec![71;32],"owner":auth_storage_owner()})
+        )["error"]["code"],
+        "auth_storage_recovery_required"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::read(journal).unwrap(), b"unresolved journal");
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_open_reply_loss_lookup_and_exact_owner_binding() {
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let (_fixture, path) = auth_storage_fixture();
+    let owner = auth_storage_owner();
+    let create =
+        json!({"op":"server_auth_storage_create","owner":owner,"path":path,"instance":vec![71;32]});
+    let reply = call(&serde_json::to_vec(&json!({"version":1,"command":create})).unwrap());
+    assert_ne!(reply, 0);
+    // Simulate a client that lost the response after C completed the open.
+    assert_eq!(release(reply), 0);
+    let lookup = json!({"op":"server_auth_storage_lookup","owner":owner,"path":path,"instance":vec![71;32],"mode":"create"});
+    let found = invoke(lookup.clone());
+    assert_eq!(found["result"]["owner_state"], "live");
+    let session = found["result"]["session"].as_u64().unwrap();
+    assert_eq!(invoke(create.clone()), found);
+    for (field, value) in [
+        ("path", json!(path.with_file_name("other.sqlite"))),
+        ("instance", json!(vec![72; 32])),
+        ("op", json!("server_auth_storage_open")),
+    ] {
+        let mut changed = create.clone();
+        changed[field] = value;
+        assert_eq!(
+            invoke(changed)["error"]["code"],
+            "auth_storage_owner_binding_mismatch"
+        );
+    }
+    for (field, value) in [
+        ("path", json!(path.with_file_name("other.sqlite"))),
+        ("instance", json!(vec![72; 32])),
+        ("mode", json!("existing")),
+    ] {
+        let mut changed = lookup.clone();
+        changed[field] = value;
+        assert_eq!(
+            invoke(changed)["error"]["code"],
+            "auth_storage_owner_binding_mismatch"
+        );
+    }
+    assert_eq!(invoke(lookup.clone()), found);
+    assert_eq!(
+        invoke(json!({"op":"server_auth_storage_close","session":session}))["ok"],
+        true
+    );
+    let before = fs::read(&path).unwrap();
+    assert_eq!(invoke(create)["error"]["code"], "auth_storage_owner_closed");
+    let closed = invoke(lookup);
+    assert_eq!(closed["result"]["owner_state"], "closed");
+    assert_eq!(closed["result"]["session"], Value::Null);
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
+#[test]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+fn auth_storage_owner_registry_is_bounded_and_never_evicts_failure_tombstones() {
+    use crate::server_auth_storage::{Command, OpenKind, StorageRegistry, execute};
+    let (_fixture, path) = auth_storage_fixture();
+    let mut registry = StorageRegistry::default();
+    let owner = [1; 16];
+    for index in 1u8..=64 {
+        let command = Command::Open {
+            path: path.to_str().unwrap().into(),
+            instance: [71; 32],
+            owner: [index; 16],
+        };
+        assert!(execute(command, &mut registry, u64::from(index)).is_err());
+    }
+    assert_eq!(registry.live_count(), 0);
+    let command = Command::Open {
+        path: path.to_str().unwrap().into(),
+        instance: [71; 32],
+        owner: [65; 16],
+    };
+    assert_eq!(
+        execute(command, &mut registry, 65).err().unwrap().code,
+        "auth_storage_owner_capacity"
+    );
+    let found = execute(
+        Command::Lookup {
+            owner,
+            path: path.to_str().unwrap().into(),
+            instance: [71; 32],
+            mode: OpenKind::Existing,
+        },
+        &mut registry,
+        66,
+    )
+    .ok()
+    .unwrap();
+    assert_eq!(found["owner_state"], "failed");
+    assert!(
+        found["failure_code"]
+            .as_str()
+            .unwrap()
+            .starts_with("auth_storage_")
+    );
+    let retry = Command::Open {
+        path: path.to_str().unwrap().into(),
+        instance: [71; 32],
+        owner,
+    };
+    assert_eq!(
+        execute(retry, &mut registry, 67).err().unwrap().code,
+        "auth_storage_owner_failed"
+    );
+    let rebound = Command::Create {
+        path: path.to_str().unwrap().into(),
+        instance: [71; 32],
+        owner,
+    };
+    assert_eq!(
+        execute(rebound, &mut registry, 68).err().unwrap().code,
+        "auth_storage_owner_binding_mismatch"
+    );
+    assert!(!path.exists());
+}
+
 fn invoke_bytes(request: &[u8]) -> Value {
     let response = call(request);
     assert_ne!(response, 0);
@@ -32,6 +475,42 @@ fn invoke_bytes(request: &[u8]) -> Value {
 fn invoke(command: Value) -> Value {
     invoke_bytes(&serde_json::to_vec(&json!({"version": 1, "command": command})).unwrap())
 }
+#[test]
+fn forward_journal_cancellation_keeps_the_claimed_operation_through_the_exported_abi() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let account = "10000000-0000-4000-8000-000000000001";
+    let post = "20000000-0000-4000-8000-000000000001";
+    let batch = "30000000-0000-4000-8000-000000000001";
+    let attempt = "40000000-0000-4000-8000-000000000001";
+    let targets: Vec<_> = (1..=2).map(|n| json!({"operation":format!("feed:50000000-0000-4000-8000-{n:012x}"),
+        "account":account,"post":post,"change":{"kind":"forward","chat":format!("60000000-0000-4000-8000-{n:012x}"),
+        "client":format!("70000000-0000-4000-8000-{n:012x}"),"source":{"kind":"feed_post","expected_revision":"1"}}})).collect();
+    let run = |action| {
+        crate::abi_test_support::call(
+            json!({"op":"feed_forward_journal","path":fixture.database(),"account":account,"action":action}),
+        )
+    };
+    let staged = run(json!({"op":"stage","batch":batch,"intents":targets}));
+    assert_eq!(staged["ok"], true);
+    let rows = &staged["result"]["rows"];
+    let claim = |row: &Value| json!({"op":"advance","batch":batch,"operation":row["operation"],"expected_state":row["state"],"activity":{"kind":"claim","attempt":attempt}});
+    let held = run(claim(&rows[0]));
+    assert_eq!(held["result"]["effect"]["kind"], "post_forward");
+    let cancelled = run(json!({"op":"cancel_ready","batch":batch}));
+    let after = &cancelled["result"]["batch"]["rows"];
+    assert_eq!(after[0]["outcome"], Value::Null);
+    assert_eq!(after[1]["outcome"], json!({"kind":"cancelled"}));
+    assert_eq!(run(claim(&after[1]))["error"]["code"], "stale_feed_forward");
+    assert_eq!(run(claim(&after[0]))["result"]["effect"]["kind"], "lookup");
+    let pending = run(json!({"op":"pending","limit":100}));
+    assert_eq!(pending["result"]["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        run(json!({"op":"acknowledge","batch":batch}))["error"]["code"],
+        "stale_feed_forward"
+    );
+}
+
 fn invoke_draft(session: u64, scope: Value, command: Value) -> Value {
     invoke(
         json!({"op":"messaging_draft_execute","session":session,"scope":scope,"command_json":command.to_string()}),
@@ -996,6 +1475,39 @@ fn live_command_abi_consumes_exact_snapshot_and_recovers_projection_receipt() {
         json!({"op":"messaging_live_command_dispatch_check","session":session,"native_id":"-99:-3:1"}),
     );
     assert_eq!(check["eligible"], true);
+    // Complete native t7 plain text record, with neither form of delivery nonce.
+    let missing_nonces = "AAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAdGV4dAAAAAAAAAAAAAAAAA==";
+    let dispatch = |id: &str, key: &str| {
+        store_result(
+            json!({"op":"messaging_live_command_dispatch_check","session":session,"native_id":id,
+            "history_record":{"keyBase64":key,"payloadBase64":missing_nonces}}),
+        )
+    };
+    // The original command carries formatting, an extension and media. Its
+    // previously established dispatch policy continues to apply.
+    assert_eq!(
+        dispatch("-99:-3:1", "/////////53////9AAAAAAAAAAE=")["reason"],
+        "projected"
+    );
+    let mut plain = live_payload();
+    let member = &mut plain["messages"][0];
+    member["extensions"] = json!([]);
+    member["entities"] = json!([]);
+    member["options"]["silent"] = json!(false);
+    member["options"]["effectID"] = Value::Null;
+    let plain_request = json!({"operationID":"plain","kind":"send","scope":scope,"draft":null,
+        "consumptionProjectionBase64":null,"preparationFingerprint":null,
+        "payload":plain,"targets":[],"media":[]});
+    let command = store_result(
+        json!({"op":"messaging_live_command_admit","session":session,"request_json":plain_request.to_string()}),
+    );
+    let receipt = json!({"operationID":"plain","fingerprint":command["fingerprint"],"nativeIDs":["-99:-3:25"],"disposition":"applied"});
+    store_result(
+        json!({"op":"messaging_live_command_projected","session":session,"receipt_json":receipt.to_string()}),
+    );
+    let check = dispatch("-99:-3:25", "/////////53////9AAAAAAAAABk=");
+    assert_eq!(check["reason"], "projection_identity_mismatch");
+    assert_eq!(check["eligible"], false);
     invoke(json!({"op":"messaging_live_command_close","session":session}));
 }
 
@@ -1222,6 +1734,108 @@ fn native_history_abi_stages_complete_transactions_and_fences_missing_acknowledg
     assert_eq!(invoke(blocked)["error"]["code"], "conflict");
     assert!(!absent.database().exists());
     assert_eq!(fs::read_dir(&absent.0).unwrap().count(), 0);
+}
+
+#[test]
+fn native_media_read_abi_is_scoped_and_preserves_binary_objects_and_message_references() {
+    use nexus_core::storage::native_history::{Change, Chunk, DraftCursor, Manifest};
+    let _registry = TEST_REGISTRY.lock().unwrap();
+    let fixture = Fixture::new();
+    let source = "4602B386-39E0-44A4-9B2C-FF22AEE8AF6D";
+    let epoch = "AC6810CB-F8F5-49CD-9204-992C22A25278";
+    let tables = vec!["t6".to_owned(), "t7".to_owned()];
+    let opened = invoke(
+        json!({"op":"messaging_native_history_open","path":fixture.database(),"context":{"accountID":"native-media","actorID":"self"},"source_id":source,"source_epoch":epoch,"tables":tables,"acknowledged_cursor":null}),
+    );
+    let session = opened["result"]["session"].as_u64().unwrap();
+    let draft = DraftCursor {
+        source_id: source.into(),
+        last_sequence: 0,
+        last_event_id: None,
+        last_fingerprint: None,
+    };
+    let mut chunk = Chunk {
+        manifest: Manifest {
+            source_id: source.into(),
+            source_epoch: epoch.into(),
+            sequence: 1,
+            transaction_id: format!("{epoch}:1"),
+            kind: "baseline".into(),
+            previous_sequence: 0,
+            previous_transaction_id: None,
+            previous_fingerprint: None,
+            tables,
+            draft_before: draft.clone(),
+            draft_after: draft.clone(),
+            chunk_count: 1,
+            transaction_fingerprint: "0".repeat(64),
+        },
+        chunk_index: 0,
+        chunk_fingerprint: String::new(),
+        changes: [
+            ("AAAAAAAAAAAAAAAB", "AAwAAAABXwX7////AQAAAP/+////"),
+            ("///////////////+", "Afb/////////9f////T////z////"),
+            ("AAAAAP/////////+", "TQ=="),
+        ]
+        .into_iter()
+        .map(|(key, payload)| Change {
+            table: "t6".into(),
+            key_base64: key.into(),
+            before_base64: None,
+            after_base64: Some(payload.into()),
+        })
+        .collect(),
+    };
+    chunk.chunk_fingerprint = chunk.fingerprint();
+    chunk.manifest.transaction_fingerprint = chunk
+        .manifest
+        .fingerprint(std::slice::from_ref(&chunk.chunk_fingerprint));
+    let cursor = store_result(json!({"op":"messaging_native_history_apply_chunk","session":session,"chunk_json":chunk.to_value().to_string()}))["cursor"].clone();
+    let begin = |table| {
+        store_result(json!({"op":"messaging_native_history_read_begin","session":session,"expected_cursor":cursor,
+        "expected_draft_cursor":draft,"tables":[{"table":table,"keyPolicy":"blob-v1"}]}))["readID"].clone()
+    };
+    let request = |read: &Value, namespace: i32, id: i64| json!({"op":"messaging_native_history_read_media","session":session,"read_id":read,"id":{"namespace":namespace,"id":id}});
+    let end = |read: &Value| {
+        store_result(
+            json!({"op":"messaging_native_history_read_end","session":session,"read_id":read}),
+        )
+    };
+    let limited = begin("t7");
+    assert_eq!(
+        invoke(request(&limited, 0, 1))["error"]["code"],
+        "invalid_input"
+    );
+    end(&limited);
+    let read = begin("t6");
+    let direct = store_result(request(&read, 0, 1));
+    assert_eq!(
+        direct,
+        json!({"readID":read,"cursor":cursor,"id":{"namespace":0,"id":1},"media":{"kind":"direct","bytesBase64":"AV8F+////wEAAAD/","referenceCount":-2}})
+    );
+    assert_eq!(
+        store_result(request(&read, -1, -2))["media"],
+        json!({"kind":"messageReference","messageID":{"peerID":-10,"namespace":-11,"id":-12},"timestamp":-13})
+    );
+    assert!(store_result(request(&read, 1, -2))["media"].is_null());
+    assert_eq!(invoke(request(&read, 0, -2))["error"]["code"], "conflict");
+    assert_eq!(store_result(request(&read, 0, 1)), direct);
+    for id in [
+        json!({"namespace":0,"id":true}),
+        json!({"namespace":0,"id":u64::MAX}),
+        json!({"namespace":4294967296i64,"id":1}),
+        json!({"namespace":0,"id":1,"fileAvailable":true}),
+    ] {
+        let mut malformed = request(&read, 0, 1);
+        malformed["id"] = id;
+        assert_eq!(invoke(malformed)["error"]["code"], "invalid_request");
+    }
+    end(&read);
+    assert_eq!(invoke(request(&read, 0, 1))["error"]["code"], "read_closed");
+    assert_eq!(
+        invoke(json!({"op":"messaging_native_history_close","session":session}))["result"]["closed"],
+        true
+    );
 }
 
 #[test]
@@ -1797,6 +2411,55 @@ fn native_outbox_abi_fixture(dispatch: bool) {
         .manifest
         .fingerprint(&[chunk.chunk_fingerprint.clone()]);
     let cursor=store_result(json!({"op":"messaging_native_history_apply_chunk","session":history,"chunk_json":chunk.to_value().to_string()}))["cursor"].clone();
+    if !dispatch {
+        let read = store_result(json!({"op":"messaging_native_history_read_begin","session":history,"expected_cursor":cursor,"expected_draft_cursor":draft,
+            "tables":[{"table":"t4","keyPolicy":"blob-v1"},{"table":"t7","keyPolicy":"blob-v1"}]}))["readID"].clone();
+        let mut page_request = json!({"op":"messaging_native_history_read_query","session":history,
+            "read_id":read,"table":"t7","lower":null,"upper":null,"direction":"ascending",
+            "after_base64":null,"limit":16,"include_values":true});
+        let raw_page = store_result(page_request.clone());
+        page_request["include_plain_messages"] = json!(true);
+        assert_eq!(
+            store_result(page_request.clone()),
+            raw_page,
+            "opaque history bytes survive optional projection"
+        );
+        page_request["include_message_layout"] = json!(true);
+        assert_eq!(
+            invoke(page_request.clone())["ok"],
+            false,
+            "a page selects one projection"
+        );
+        page_request["include_plain_messages"] = json!(false);
+        assert_eq!(
+            store_result(page_request.clone()),
+            raw_page,
+            "future rows stay raw under the layout contract"
+        );
+        page_request["table"] = json!("t4");
+        assert_eq!(invoke(page_request)["ok"], false);
+        let mut request = json!({"op":"messaging_native_history_read_message","session":history,"read_id":read,"id":{"peerID":2,"namespace":0,"id":1}});
+        // The fixture deliberately stores an opaque body. A failed preview must
+        // leave the same snapshot readable through the lossless default view.
+        let mut preview = request.clone();
+        preview["view"] = json!("preview");
+        assert_eq!(invoke(preview)["ok"], false);
+        let found = store_result(request.clone());
+        assert_eq!(found["id"], request["id"]);
+        assert_eq!(found["cursor"], cursor);
+        assert_eq!(found["message"]["timestamp"], 3);
+        assert_eq!(
+            found["message"]["historyPayloadBase64"],
+            chunk.changes[2].after_base64.as_ref().unwrap().as_str()
+        );
+        request["id"]["peerID"] = json!(3);
+        assert!(store_result(request.clone())["message"].is_null());
+        request["id"]["namespace"] = json!(i64::MAX);
+        assert_eq!(invoke(request)["ok"], false);
+        store_result(
+            json!({"op":"messaging_native_history_read_end","session":history,"read_id":read}),
+        );
+    }
     let prepare = json!({"op":"messaging_native_outbox_prepare","session":outbox,"history_session":history,"expected_cursor":cursor,"expected_draft_cursor":draft});
     let receipt = store_result(prepare.clone())["receipt"].clone();
     assert_eq!(receipt["candidateCount"], 1);
@@ -1964,4 +2627,195 @@ fn native_outbox_abi_fixture(dispatch: bool) {
     assert_eq!(invoke(reopen)["error"]["code"], "conflict");
     assert!(!fixture.0.join("queue.sqlite").exists());
     invoke(json!({"op":"messaging_native_history_close","session":history}));
+}
+
+#[test]
+fn feed_server_read_keeps_preferences_scoped_and_rejects_malformed_cursors() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let account = "dd187a63-c2e8-47d7-af4b-431401da291a";
+    let preferences = json!({"revision":"2","bookmarks":[]});
+    let read = |account: &str, operation: Value, body: Value| {
+        invoke(json!({"op":"feed_server_read","account":account,"read":operation,"body":body}))
+    };
+    let reply = read(account, json!({"kind":"preferences"}), preferences.clone());
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["result"]["body"], preferences);
+    assert!(reply["result"]["binding"].is_null());
+    let invalid = read("simulator", json!({"kind":"preferences"}), preferences);
+    assert_eq!(invalid["error"]["code"], "feed_invalid");
+    let page = json!({"feed_session_id":account,"items":[],"next_cursor":null,
+        "query_fingerprint":"h","snapshot_watermark":"w","window_limit_reached":false});
+    let invalid = read(
+        account,
+        json!({"kind":"page","query":{},"limit":5,"requested_cursor":"unbound","previous":null}),
+        page,
+    );
+    assert_eq!(invalid["error"]["code"], "feed_invalid");
+    assert!(invalid.get("result").is_none());
+}
+
+#[test]
+fn server_feed_interaction_restart_has_only_a_receipt_lookup_after_claim() {
+    let intent = json!({"account":"10000000-0000-4000-8000-000000000001","post":"20000000-0000-4000-8000-000000000001",
+        "operation":"feed:30000000-0000-4000-8000-000000000001","change":{"kind":"bookmark","enabled":true}});
+    let call = |action: Value, state: Value| {
+        invoke(
+            json!({"op":"feed_server_interaction","intent":intent,"previous":state,"activity":action}),
+        )
+    };
+    let staged = call(json!({"kind":"stage"}), Value::Null);
+    let claimed = call(
+        json!({"kind":"claim","attempt":"40000000-0000-4000-8000-000000000001"}),
+        staged["result"]["state"].clone(),
+    );
+    assert_eq!(
+        claimed["result"]["effect"]["body"]["command"],
+        "bookmark.set"
+    );
+    assert_eq!(
+        claimed["result"]["effect"]["body"]["operation_id"],
+        intent["operation"]
+    );
+    let recovered = call(
+        json!({"kind":"inspect"}),
+        claimed["result"]["state"].clone(),
+    );
+    assert_eq!(recovered["result"]["effect"], json!({"kind":"lookup"}));
+}
+
+#[test]
+fn comment_publication_recovers_the_server_id_and_only_then_returns_a_draft_guard() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let account = "10000000-0000-4000-8000-000000000001";
+    let post = "20000000-0000-4000-8000-000000000002";
+    let operation = "feed:30000000-0000-4000-8000-000000000003";
+    let attempt = "40000000-0000-4000-8000-000000000004";
+    let draft = "50000000-0000-4000-8000-000000000005";
+    let revision = "60000000-0000-4000-8000-000000000006";
+    let comment = "70000000-0000-4000-8000-000000000007";
+    let intent = json!({"account":account,"post":post,"operation":operation,"change":{
+        "kind":"publish_comment","draft_id":draft,"draft_revision":revision,"body":{"text":"Привет! 👋"}}});
+    let run = |previous: &Value, activity: Value| {
+        let reply = invoke(
+            json!({"op":"feed_server_interaction","intent":intent,"previous":previous,"activity":activity}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"].clone()
+    };
+    let staged = run(&Value::Null, json!({"kind":"stage"}));
+    let claimed = run(&staged["state"], json!({"kind":"claim","attempt":attempt}));
+    let body = &claimed["effect"]["body"];
+    assert_eq!(body["command"], "comment.publish");
+    assert_eq!(body["body"]["text"], "Привет! 👋");
+    assert!(body.get("draft_id").is_none() && body.get("draft_revision").is_none());
+    assert_eq!(
+        run(&claimed["state"], json!({"kind":"claim","attempt":attempt}))["effect"]["kind"],
+        "lookup"
+    );
+    let historical = json!({"schema_version":2,"operation_id":operation,"status":"accepted",
+        "terminal_receipt_found":true,"refetch_required":true,"reason":"retained_receipt","references":{}});
+    let unlocated = run(
+        &claimed["state"],
+        json!({"kind":"lookup","status":200,"body":historical.to_string()}),
+    );
+    assert_eq!(unlocated["effect"], json!({"kind":"accepted_unlocated"}));
+    let receipt = json!({"operation_id":operation,"status":"accepted","result":{
+        "record_type":"comment","post_id":post,"id":comment,"revision":"1"}});
+    let located = run(
+        &unlocated["state"],
+        json!({"kind":"reply","attempt":attempt,"status":200,"body":receipt.to_string()}),
+    );
+    assert_eq!(
+        located["effect"],
+        json!({"kind":"refetch_comment","comment":comment})
+    );
+    let canonical = json!({"post_id":post,"comment_id":comment,"revision":"1","author":{"actor_id":account,"display_name":"Author"},
+        "body":{"text":"Привет! 👋"},"media":[],"voice":null,"sticker":null,"reply_to_comment_id":null,"quote":null,
+        "created_at":"2026-10-28T15:00:00Z","edited_at":null,"deleted_at":null,"moderation_state":"visible",
+        "reactions":{},"selected_reaction":null,"allowed_actions":[]});
+    let settled = run(
+        &located["state"],
+        json!({"kind":"confirm_comment","status":200,"post":post,"comment":comment,"body":canonical.to_string()}),
+    );
+    assert_eq!(
+        settled["effect"],
+        json!({"kind":"settled_comment","comment":comment,"outcome":"published",
+        "clear_draft_if":{"account":account,"post":post,"draft_id":draft,"draft_revision":revision}})
+    );
+}
+
+#[test]
+fn personal_post_publication_reconciles_via_the_c_abi_and_keeps_unlocated_drafts() {
+    let _guard = TEST_REGISTRY.lock().unwrap();
+    let account = "10000000-0000-4000-8000-000000000001";
+    let operation = "feed:30000000-0000-4000-8000-000000000003";
+    let attempt = "40000000-0000-4000-8000-000000000004";
+    let draft = "50000000-0000-4000-8000-000000000005";
+    let revision = "60000000-0000-4000-8000-000000000006";
+    let allocated = "70000000-0000-4000-8000-000000000007";
+    let title = "Заголовок 👋";
+    let intent = json!({"account":account,"operation":operation,"change":{
+        "kind":"publish_post","draft_id":draft,"draft_revision":revision,"post_kind":"text","category":"life",
+        "title":title,"body":{"text":""},"tags":["место"]}});
+    let run = |previous: &Value, activity: Value| {
+        let reply = crate::abi_test_support::call(
+            json!({"op":"feed_server_interaction","intent":intent,"previous":previous,"activity":activity}),
+        );
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"].clone()
+    };
+    let staged = run(&Value::Null, json!({"kind":"stage"}));
+    let claimed = run(&staged["state"], json!({"kind":"claim","attempt":attempt}));
+    let wire = json!({"operation_id":operation,"command":"post.publish","kind":"text","category":"life",
+                    "title":title,"body":{"text":"","encoding_version":1,"entities":[]},"tags":["место"]});
+    assert_eq!(claimed["effect"], json!({"kind":"post","body":wire}));
+    assert_eq!(
+        run(&claimed["state"], json!({"kind":"inspect"}))["effect"],
+        json!({"kind":"lookup"})
+    );
+    let ledger = json!({"schema_version":2,"operation_id":operation,"status":"accepted",
+        "terminal_receipt_found":true,"refetch_required":true,"reason":"retained_receipt","references":{}});
+    let unlocated = run(
+        &claimed["state"],
+        json!({"kind":"lookup","status":200,"body":ledger.to_string()}),
+    );
+    assert_eq!(
+        run(
+            &unlocated["state"],
+            json!({"kind":"claim","attempt":attempt})
+        )["effect"],
+        json!({"kind":"accepted_unlocated"})
+    );
+    let receipt = json!({"operation_id":operation,"status":"accepted","result":{"record_type":"post",
+        "id":allocated,"post_id":allocated,"revision":"1"}});
+    let found = run(
+        &unlocated["state"],
+        json!({"kind":"reply","attempt":attempt,"status":200,"body":receipt.to_string()}),
+    );
+    assert_eq!(
+        found["effect"],
+        json!({"kind":"refetch_post","post":allocated})
+    );
+    let denied = run(
+        &found["state"],
+        json!({"kind":"confirm_post","post":allocated,"status":403,"body":""}),
+    );
+    assert_eq!(denied["state"], found["state"]);
+    assert_eq!(
+        denied["effect"],
+        json!({"kind":"post_access_denied","post":allocated})
+    );
+    let row = json!({"post_id":allocated,"revision":"1","kind":"text","category":"life","author":{"actor_id":account,"display_name":"Author"},
+                    "community_id":null,"title":title,"body":{"text":""},"tags":["место"],"media":[],"poll":null,
+                    "created_at":"2026-10-28T15:00:00Z","edited_at":null,"deleted_at":null,"moderation_state":"visible",
+                    "accepted_answer_id":null,"is_curator_pick":false,"counters":{"revision":"1","comments":"0","reactions":{}},"viewer":{}});
+    let done = run(
+        &denied["state"],
+        json!({"kind":"confirm_post","post":allocated,"status":200,"body":row.to_string()}),
+    );
+    assert_eq!(
+        done["effect"],
+        json!({"kind":"settled_post","post":allocated,"outcome":"published",
+        "clear_draft_if":{"account":account,"draft_id":draft,"draft_revision":revision}})
+    );
 }

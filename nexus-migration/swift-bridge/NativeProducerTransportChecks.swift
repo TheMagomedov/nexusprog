@@ -207,6 +207,13 @@ func producerRelease(_ handle: UInt64) -> UInt32 { ProducerABI.shared.release(ha
         }
         _ = try call("dispatch_check", fields: ["native_id": "17:0:1"], response: ["owned": true, "eligible": false, "operationID": "cancel", "clientID": ProducerFixture.digest, "reason": "cancelled"])
         _ = try call("dispatch_check", fields: ["native_id": "17:0:1"], response: ["owned": true, "eligible": true, "operationID": "send-1", "clientID": ProducerFixture.digest, "reason": "projected"])
+        let record = ["keyBase64": Data(repeating: 1, count: 20).base64EncodedString(), "payloadBase64": "AA=="]
+        let checked: [String: Any] = ["native_id": "17:0:1", "history_record": record]
+        for (reason, eligible) in [("projected_text_identity", true), ("projection_identity_mismatch", false)] {
+            let result: [String: Any] = ["owned": true, "eligible": eligible, "operationID": "send-1", "clientID": ProducerFixture.digest, "reason": reason]
+            _ = try call("dispatch_check", fields: checked, response: result)
+            _ = try call("dispatch_check", fields: ["native_id": "17:0:1"], response: result, rejected: true)
+        }
         _ = try call("dispatch_check", fields: ["native_id": "17:0:1"], response: ["owned": false, "eligible": true, "operationID": NSNull(), "clientID": NSNull(), "reason": "unowned"], rejected: true)
         _ = try call("status", fields: ["anchor": ["revision": 2, "sequence": 2, "preparationCount": 0]], rejected: true)
         _ = try call("status", fields: ["anchor": ["revision": 1, "sequence": 1, "preparationCount": 2]], rejected: true)

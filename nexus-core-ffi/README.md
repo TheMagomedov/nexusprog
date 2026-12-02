@@ -40,3 +40,28 @@ Every C entry point catches unwinding; a poisoned registry stays unavailable.
 Allocation failure, process termination and invalid caller pointers cannot be
 recovered by catch-unwind. Callers reconcile uncertain writes and never replay
 mutations automatically.
+
+### Ordinary attachment dispatch
+
+The version 1 `rest_attachment_dispatch` command takes `intent`, `previous`,
+`token` and `action`. The intent binds `account`, `chat`, `sender`, `client`,
+`resource_sha256` (owned file contents) and `metadata_sha256` (the original
+immutable send metadata). Both digests use lowercase hexadecimal. Keep the
+same row token across restarts. Store the returned opaque `state` locally.
+It may contain the private HTTPS URL from a confirmed upload.
+
+Use `stage` only when inserting a new outbox row. Use `inspect` on recovery,
+including for historical rows that have no receipt. Senders must commit the
+returned state in the matching row, comparing the original state inside the
+transaction. Only the winning commit may execute an `upload` or `post_message`
+effect. Also recheck the account and credential immediately before each POST
+and before accepting its response.
+
+Pass the returned `attempt` to each claim or observation. A lost upload
+response leaves the upload uncertain. The authenticated uploader can supply
+its same-attempt validated absolute HTTPS `url` via `uploaded`. A lost message
+response permits `reconcile` to request a GET lookup. Before `confirmed`, check
+the server message against the expected account, chat, sender, client ID and
+media. HTTP 401 and 429 responses from the matching active POST permit
+`upload_refused` or `message_refused` to advance the attempt. A timeout,
+malformed success response or missing lookup result must preserve the state.

@@ -102,6 +102,9 @@ public actor LiveAPIClient: NexusHTTPClient {
               request.requiresAuthentication,
               request.allowsAuthenticationRetry
         else {
+            if request.requiresCurrentCredentialOnResponse {
+                try await requireCurrentCredential(credential)
+            }
             return first
         }
         guard let credential else { throw NexusError.unauthenticated }
@@ -139,6 +142,9 @@ public actor LiveAPIClient: NexusHTTPClient {
             request,
             authorizationToken: refreshed.accessToken
         )
+        if request.requiresCurrentCredentialOnResponse {
+            try await requireCurrentCredential(latest)
+        }
         // A replayed 403 is an authorization/business-policy result (for
         // example call privacy or a blocked peer), not proof that the freshly
         // rotated credential is invalid. Only a second 401 is session-fatal.
@@ -152,6 +158,15 @@ public actor LiveAPIClient: NexusHTTPClient {
             )
         }
         return retried
+    }
+
+    private func requireCurrentCredential(_ credential: ActiveCredential?) async throws {
+        try Task.checkCancellation()
+        guard let credential, let current = try await vault.activeCredential(),
+              current.accountID == credential.accountID,
+              current.tokenPair.accessToken.utf8.elementsEqual(credential.tokenPair.accessToken.utf8),
+              current.tokenPair.refreshToken.utf8.elementsEqual(credential.tokenPair.refreshToken.utf8)
+        else { throw NexusError.cancelled }
     }
 
     private func invalidateSessionIfCurrent(
@@ -500,6 +515,11 @@ public actor LiveAPIClient: NexusHTTPClient {
             basePath + requestPath
         )
         components.queryItems = query.isEmpty ? nil : query
+        // Form-style query parsers treat a literal plus as a space. Preserve
+        // URLQueryItem's actual value, including opaque operation identifiers.
+        if let encoded = components.percentEncodedQuery, encoded.contains("+") {
+            components.percentEncodedQuery = encoded.replacingOccurrences(of: "+", with: "%2B")
+        }
         guard let result = components.url else {
             throw NexusError.invalidInput(
                 field: "path",

@@ -195,3 +195,62 @@ streams were byte-identical to the original export, confirming no Send action.
 The [reproducible XCTest harness](native-messaging-ui/README.md) also verified the
 native draft after export on the exact approved QA device. This adds one persisted
 text-draft case; rich media/recording and unsaved live editor coverage remain open.
+
+## Read a message by its stable identity
+
+Open a native history read with the committed cursor and blob-key tables t4 and
+t7, then pass its session and read ID to `messaging_native_history_read_message`.
+The identity has a signed 64-bit `peerID` and signed 32-bit `namespace` and
+`id`. Both index and history resolve in this pinned read. A missing ID returns
+a null message. A present message index with a missing history record reports
+an error. The outbox uses the same identity resolution.
+
+Omitting `view` returns the original keys and payloads in base64. With
+`"view":"preview"`, the response includes the index timestamp and incoming
+direction, message text, author, forward information, flags, tags, stable and
+group identifiers, thread, and counts of attributes, embedded media, referenced
+media and custom tags. Object bodies are available through the raw view. Unknown
+layouts and invalid lengths return an error. The same read can still retrieve the
+raw record. Clients must retain 64-bit fields as integers and account for JSON
+escaping when sizing a preview response.
+
+On 28 November 2026 the original Swift reader and the Rust preview returned
+equal projected fields on all 16 retained messages from five conversations,
+including seven incoming messages and nine outgoing messages. The separate app
+export also matched the 15 records shared with that export. The retained sample
+contained three attributes and no forwards or media. Binary test cases cover
+forwarded metadata, media sections, truncation and rows preceding custom tags.
+
+To read one object, pass `"view":{"object":{"section":"attribute","index":0}}`.
+The four sections are `attribute`, `embedded_media`, `referenced_media` and
+`custom_tag`; the index is zero-based within that section. The response under
+`message.object` contains `bytesBase64` for a length-delimited object, or a
+signed 32-bit namespace and signed 64-bit ID for a media reference. An empty
+object has an empty base64 string. An index past the end yields a null object.
+The reader validates the complete row before exposing any object. Parity on the
+retained sample was byte-exact for all three stored attributes. Binary fixtures
+also cover opaque embedded bytes, signed references, custom tags and empty values.
+
+## Read a stored media descriptor
+
+Use `messaging_native_history_read_media` with the history session, the pinned
+`read_id` and `id` containing a signed 32-bit `namespace` and signed 64-bit
+`id`. Include t6 with `blob-v1` when opening the read. For a message and its
+media, request t4, t6 and t7 together and reuse that read ID.
+
+The response includes the same cursor and ID. A missing record returns
+`media: null`. A `direct` entry returns the original encoded root object in
+`bytesBase64` and the signed `referenceCount`. A `messageReference` entry
+returns the stored `messageID` and `timestamp`. The reader validates type,
+lengths, root framing and the end of the record, and preserves opaque class
+data. Malformed or unfamiliar framing reports a conflict. A descriptor
+describes what the database stores. File availability and delivery require
+separate checks.
+
+The 28 November 2026 comparison used copies of the retained account database
+with its WAL and its matching Rust history store at cursor 461. All three t6
+rows matched via the C ABI, including every object byte (338, 339 and 341 bytes)
+and all three reference counts (2). The same pinned read retrieved a message
+whose bytes matched t7. The original files retained their SHA-256 hashes.
+The retained t6 rows were direct objects. A binary fixture covers the historical
+message-reference layout, signed limits, malformed lengths and unknown tags.

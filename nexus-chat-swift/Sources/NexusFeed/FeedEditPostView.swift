@@ -1,6 +1,11 @@
 import NexusDesignSystem
 import SwiftUI
 
+@MainActor @Observable private final class FeedEditedPostBody {
+    var text: String
+    init(_ text: String) { self.text = text }
+}
+
 /// Edits the existing publication; its media, comments and answer stay attached
 /// to the same post identity in the repository.
 struct FeedEditPostView: View {
@@ -10,10 +15,11 @@ struct FeedEditPostView: View {
     @Bindable var store: NexusFeedStore
     let post: FeedPost
     @State private var title: String
-    @State private var text: String
+    @State private var editedBody: FeedEditedPostBody
+    private var text: String { editedBody.text }
     @State private var tags: String
     @State private var media: [FeedMedia]
-    @State private var selection = NSRange(location: 0, length: 0)
+    @State private var selection = FeedEditorSelection()
     @State private var showsPreview = false
     @State private var showsDetails = false
     @State private var isSaving = false
@@ -24,7 +30,7 @@ struct FeedEditPostView: View {
         self.store = store
         self.post = post
         _title = State(initialValue: post.title)
-        _text = State(initialValue: post.body)
+        _editedBody = State(initialValue: FeedEditedPostBody(post.body))
         _tags = State(initialValue: post.tags.joined(separator: ", "))
         _media = State(initialValue: post.media)
     }
@@ -57,9 +63,14 @@ struct FeedEditPostView: View {
                         .accessibilityIdentifier("feed-edit-title")
                 } header: { Text(copy("Заголовок")) }
                 Section {
-                    FeedDraftTextEditor(text: $text, selection: $selection, placeholder: copy("Текст публикации"), identifier: "feed-edit-body")
+                    FeedDraftTextEditor(
+                        text: text, currentText: { editedBody.text },
+                        didEdit: { editedBody.text = $0 }, selection: selection,
+                        placeholder: copy("Текст публикации"), identifier: "feed-edit-body"
+                    )
                     HStack {
-                        FeedFormattingMenu(text: $text, selection: $selection)
+                        FeedFormattingMenu(text: Binding(get: { editedBody.text }, set: { editedBody.text = $0 }),
+                                           selection: selection)
                         Spacer(minLength: 4)
                         Button { showsPreview = true } label: {
                             Label(locale.language.languageCode?.identifier == "ru" ? "Предпросмотр" : "Preview", systemImage: "eye")
@@ -108,7 +119,8 @@ struct FeedEditPostView: View {
             }
             .interactiveDismissDisabled(isSaving || hasChanges)
             .sheet(isPresented: $showsPreview) {
-                FeedPostPreviewView(store: store, author: post.community?.name ?? post.author.name, title: title,
+                FeedPostPreviewView(store: store, author: post.community?.name ?? post.author.name,
+                    authorID: post.community?.id ?? post.author.id, title: title,
                     text: text, media: media, tags: parsedTags, poll: post.poll)
             }
             .confirmationDialog(copy("Не сохранять изменения?"), isPresented: $confirmsDiscard, titleVisibility: .visible) {

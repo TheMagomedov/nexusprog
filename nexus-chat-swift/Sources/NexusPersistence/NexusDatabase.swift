@@ -100,6 +100,19 @@ private final class NexusAccountWriteTombstoneRegistry: @unchecked Sendable {
         return try operation()
     }
 
+    func withPermittedFeedAccount<Result>(_ accountID: AccountID, scope: String,
+                                          denied: () -> Result, _ operation: () throws -> Result) rethrows -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        // Feed routes use canonical UUIDs, whereas authenticated credentials preserve their wire casing.
+        let key = accountID.rawValue.lowercased()
+        guard !fullyPurgedScopes.contains(scope),
+              accountIDsByScope[scope]?.contains(where: { $0.rawValue.lowercased() == key }) != true,
+              quarantinedAccountIDsByScope[scope]?.contains(where: { $0.rawValue.lowercased() == key }) != true
+        else { return denied() }
+        return try operation()
+    }
+
     func withPermittedAccounts<Result>(
         _ accountIDs: Set<AccountID>,
         scope: String,
@@ -125,7 +138,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     DurableEventStore, RealtimeCheckpointStore, SpecialMediaSnapshotCache,
     OrdinaryAttachmentOutboxCache, AppNavigationRestorationCache, ComposerMediaDraftCache, MessageWindowCache
 {
-    static let currentSchemaVersion: Int32 = 13
+    static let currentSchemaVersion: Int32 = 17
 
     private struct StoredRealtimeCheckpoint {
         let appliedCursor: Int64?
@@ -210,6 +223,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
 
     deinit {
         guard removesOrdinaryAttachmentRootOnDeinit else { return }
+        try? ServerFeedJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: nil)
         Self.discardOwnedInMemoryAttachmentRoot(ordinaryAttachmentRoot)
     }
 
@@ -358,6 +372,9 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     }
 
     private func purgeAccountProjections(_ accountID: AccountID) throws {
+        if UUID(uuidString: accountID.rawValue) != nil {
+            try ServerFeedJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: accountID)
+        }
         let attachmentDirectory = (try?
             ordinaryAttachmentAccountDirectoryCandidate(accountID: accountID)
         ) ?? nil
@@ -388,6 +405,8 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 "DELETE FROM special_media_contexts WHERE account_id = ?",
                 bindings: binding
             )
+            try execute("DELETE FROM feed_command_outbox WHERE account_id = ?", bindings: [.text(accountID.rawValue.lowercased())])
+            try execute("DELETE FROM server_comment_drafts WHERE account_id = ?", bindings: [.text(accountID.rawValue.lowercased())])
             try execute("DELETE FROM drafts WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM messages WHERE account_id = ?", bindings: binding)
             try execute("DELETE FROM chats WHERE account_id = ?", bindings: binding)
@@ -433,6 +452,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
     /// `purgeAccount` and preserves other signed-in accounts.
     public func purgeAllAccounts() throws {
         Self.accountWriteTombstones.tombstoneAll(scope: tombstoneScope)
+        try ServerFeedJournalStorage.purge(in: ordinaryAttachmentRoot, accountID: nil)
         let attachmentDirectories = Set(
             ((try? ordinaryAttachmentAccountDirectoryCandidates()) ?? [])
                 + Self.ownedAttachmentAccountDirectories(
@@ -444,6 +464,8 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             try execute("DELETE FROM ordinary_attachment_accounts")
             try execute("DELETE FROM special_media_snapshots")
             try execute("DELETE FROM special_media_contexts")
+            try execute("DELETE FROM feed_command_outbox")
+            try execute("DELETE FROM server_comment_drafts")
             try execute("DELETE FROM drafts")
             try execute("DELETE FROM messages")
             try execute("DELETE FROM chats")
@@ -464,6 +486,33 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         -> SQLitePrivacyConfigurationSnapshot
     {
         try Self.privacyConfigurationSnapshot(try database())
+    }
+
+    /// Rust owns both the editor and its network-operation receipt. Hold the
+    /// existing account write permit until that SQLite transaction has committed.
+    public func performServerPostJournal(accountID: AccountID, command: Data) throws -> Data {
+        try performFeedJournal(.post, accountID: accountID, command: command)
+    }
+
+    /// The forward journal uses the same account permit and protected directory as post drafts.
+    public func performServerForwardJournal(accountID: AccountID, command: Data) throws -> Data {
+        try performFeedJournal(.forward, accountID: accountID, command: command)
+    }
+
+    private func performFeedJournal(_ kind: ServerFeedJournalStorage.Kind, accountID: AccountID,
+                                    command: Data) throws -> Data {
+        guard UUID(uuidString: accountID.rawValue)?.uuidString.lowercased() == accountID.rawValue
+        else { throw DatabaseError.decode }
+        let result: Data? = try withFeedAccountPermit(accountID, denied: nil) {
+            try ServerFeedJournalStorage.perform(kind, in: ordinaryAttachmentRoot, accountID: accountID, command: command)
+        }
+        guard let result else { throw NexusError.cancelled }
+        return result
+    }
+
+    func withFeedAccountPermit<Result>(_ accountID: AccountID, denied: @autoclosure () -> Result,
+                                       _ operation: () throws -> Result) rethrows -> Result {
+        try Self.accountWriteTombstones.withPermittedFeedAccount(accountID, scope: tombstoneScope, denied: denied, operation)
     }
 
     private func withAccountWritePermit<Result>(
@@ -916,7 +965,161 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         }
     }
 
-    private func upsertMessage(_ incoming: Message) throws {
+    public func sentDraftRevision(accountID: AccountID, chatID: ChatID, text: String) throws -> Int64? {
+        try optionalInteger(
+            "SELECT revision FROM drafts WHERE account_id=? AND chat_id=? AND body=?",
+            bindings: [.text(accountID.rawValue), .text(chatID.rawValue), .text(text)])
+    }
+
+    /// Commits the optimistic row and its never-dispatched Rust reservation
+    /// together. A concurrent edit cannot be cleared by this enqueue.
+    public func enqueueRESTText(_ message: Message, sentDraft: String, draftRevision: Int64?) throws {
+        _ = try restTextTransaction(message) { identity in
+            guard
+                try self.integer(
+                    "SELECT COUNT(*) FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity) == 0
+            else { throw NexusError.conflict(code: "client_id_in_use") }
+            try self.upsertMessage(message)
+            let claim = try self.restTextDecision(
+                message, identity: identity, action: ["kind": "stage", "token": UUID().uuidString])
+            if let draftRevision {
+                try self.execute(
+                    "DELETE FROM drafts WHERE account_id=? AND chat_id=? AND body=? AND revision=?",
+                    bindings: [
+                        .text(message.accountID.rawValue), .text(message.chatID.rawValue), .text(sentDraft),
+                        .integer(draftRevision),
+                    ])
+            }
+            return claim
+        }
+    }
+
+    public func inspectRESTText(_ message: Message) throws -> RESTTextDispatchTicket {
+        try restTextTransaction(message) { identity in
+            guard
+                let data = try self.blobs(
+                    "SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity
+                ).first
+            else { throw NexusError.cancelled }
+            let saved = try self.decode(Message.self, from: data)
+            guard saved.isOutgoing, saved.senderID == message.senderID,
+                saved.clientMessageID == message.clientMessageID, saved.chatID == message.chatID,
+                saved.accountID == message.accountID
+            else { throw NexusError.storage }
+            // An existing server projection also fences older pending work,
+            // even if it arrived via realtime before this particular callback.
+            if saved.messageID != nil { return RESTTextDispatchTicket(token: "", accepted: saved) }
+            guard
+                saved.deliveryState == .queued || saved.deliveryState == .submitting
+                    || saved.deliveryState == .failed,
+                case let .text(savedText) = saved.content, case let .text(text) = message.content,
+                savedText.utf8.elementsEqual(text.utf8), saved.replyToMessageID == message.replyToMessageID
+            else { throw NexusError.storage }
+            let decision = try self.restTextDecision(
+                message, identity: identity, action: ["kind": "inspect", "token": UUID().uuidString])
+            guard decision.server == nil else { throw NexusError.storage }
+            return RESTTextDispatchTicket(token: decision.token, accepted: nil)
+        }
+    }
+
+    public func claimRESTText(_ message: Message, token: String) throws -> Bool {
+        try restTextTransaction(message) { identity in
+            guard
+                try self.text(
+                    "SELECT server_id FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity) == nil
+            else { return false }
+            return try self.restTextDecision(
+                message, identity: identity, action: ["kind": "claim", "token": token]
+            ).post
+        }
+    }
+
+    public func confirmRESTText(_ message: Message, receipt: Message, token: String) throws -> Message {
+        try restTextTransaction(message) { identity in
+            guard let id = receipt.messageID, receipt.isOutgoing, receipt.accountID == message.accountID,
+                receipt.chatID == message.chatID, receipt.senderID == message.senderID,
+                receipt.clientMessageID == message.clientMessageID
+            else { throw NexusError.decoding }
+            let current = try self.blobs(
+                "SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                bindings: identity
+            ).first
+            guard let current else { throw NexusError.cancelled }
+            let saved = try self.decode(Message.self, from: current)
+            if let existing = saved.messageID, existing != id { throw NexusError.decoding }
+            let decision = try self.restTextDecision(
+                message, identity: identity,
+                action: ["kind": "confirm", "token": token, "server": id.rawValue])
+            guard decision.server == id.rawValue else { throw NexusError.storage }
+            if saved.messageID == id, saved.version >= receipt.version { return saved }
+            guard receipt.version >= saved.version else { throw NexusError.conflict(code: "superseded_message") }
+            try self.upsertMessage(receipt)
+            return receipt
+        }
+    }
+
+    public func releaseRefusedRESTPost(_ message: Message, token: String, status: Int) throws {
+        _ = try restTextTransaction(message) { identity in
+            try self.restTextDecision(
+                message, identity: identity,
+                action: [
+                    "kind": "http_refused", "token": token,
+                    "status": String(status), "next_token": UUID().uuidString,
+                ])
+        }
+    }
+
+    public func rejectRESTText(_ message: Message, token: String) throws -> Message {
+        try restTextTransaction(message) { identity in
+            guard
+                let data = try self.blobs(
+                    "SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                    bindings: identity
+                ).first
+            else { throw NexusError.cancelled }
+            var saved = try self.decode(Message.self, from: data)
+            if saved.messageID != nil { return saved }
+            let current = try self.restTextDecision(
+                message, identity: identity, action: ["kind": "check", "token": token])
+            guard current.token == token && current.server == nil else { throw NexusError.cancelled }
+            saved.deliveryState = .failed
+            try self.upsertMessage(saved)
+            return saved
+        }
+    }
+
+    private func restTextTransaction<T>(_ message: Message, _ body: ([DatabaseValue]) throws -> T) throws -> T {
+        try Task.checkCancellation()
+        let result: T? = try withAccountWritePermit(message.accountID, denied: nil) {
+            try transaction {
+                try body([
+                    .text(message.accountID.rawValue), .text(message.chatID.rawValue),
+                    .text(message.clientMessageID.rawValue),
+                ])
+            }
+        }
+        guard let result else { throw NexusError.cancelled }
+        return result
+    }
+
+    private func restTextDecision(_ message: Message, identity: [DatabaseValue], action: [String: String]) throws
+        -> RESTTextDispatch.Decision
+    {
+        let whereID = " WHERE account_id=? AND chat_id=? AND client_id=?"
+        let previous = try text("SELECT rest_text_dispatch FROM messages" + whereID, bindings: identity)
+        let result = try RESTTextDispatch.transition(message, previous: previous, action: action)
+        if previous != result.state {
+            try execute(
+                "UPDATE messages SET rest_text_dispatch=?" + whereID, bindings: [.text(result.state)] + identity)
+            guard sqlite3_changes(try database()) == 1 else { throw NexusError.cancelled }
+        }
+        return result
+    }
+
+    private func upsertMessage(_ incoming: Message, requireAppliedVersion: Bool = false) throws {
         var message = incoming
         let stableID = message.clientMessageID.rawValue
         let currentPayload = try blobs(
@@ -931,11 +1134,16 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 .text(stableID),
             ]
         ).first
-        if let currentPayload,
-           let current = try? decode(Message.self, from: currentPayload),
-           message.version >= current.version
-        {
-            message = message.preservingNewerMediaDocuments(from: current)
+        if let currentPayload, let current = try? decode(Message.self, from: currentPayload) {
+            if message.isOutgoing, current.isOutgoing, current.messageID != nil, message.messageID == nil,
+               case .text = message.content,
+               [.queued, .submitting, .failed, .preparing].contains(message.deliveryState) {
+                // A delayed queue/bootstrap write cannot regress a server-confirmed row.
+                return
+            }
+            if message.version >= current.version {
+                message = message.preservingNewerMediaDocuments(from: current)
+            }
         }
         let payload = try encode(message)
         try execute(
@@ -969,6 +1177,11 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 .integer(Self.isPendingOutboxMessage(message) ? 1 : 0),
             ]
         )
+        // A newer sync row can win between receipt validation and finalization.
+        // Leave the staged source in place until that winning row is verified.
+        if requireAppliedVersion, sqlite3_changes(try database()) != 1 {
+            throw NexusError.decoding
+        }
         if !Self.isPendingOutboxMessage(message) {
             try clearCompletedOutboxRetry(
                 accountID: message.accountID,
@@ -1463,14 +1676,22 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             let ownsComposerSource = source.deletingLastPathComponent() == directory.standardizedFileURL
             var consumedComposerSource = false
             do {
+                let resource = try RESTAttachmentDispatch.resourceDigest(destination, count: expectedByteCount)
+                let intent = RESTAttachmentDispatch.Intent(message, resource: resource, payload: payload)
+                let initial = try RESTAttachmentDispatch.transition(intent, token: stagedName, previous: nil, action: .init("stage"))
                 try transaction {
+                    guard try integer("SELECT COUNT(*) FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                                      bindings: [.text(message.accountID.rawValue), .text(message.chatID.rawValue),
+                                                 .text(message.clientMessageID.rawValue)]) == 0 else {
+                        throw NexusError.conflict(code: "client_id_in_use")
+                    }
                     try upsertMessage(message)
                     try execute(
                         """
                         INSERT INTO ordinary_attachment_outbox(
                             account_id, chat_id, client_id, staged_name,
-                            byte_count, payload, created_at
-                        ) VALUES(?, ?, ?, ?, ?, ?, ?)
+                            byte_count, payload, created_at, rest_attachment_dispatch
+                        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         bindings: [
                             .text(message.accountID.rawValue),
@@ -1480,6 +1701,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                             .integer(expectedByteCount),
                             .blob(payload),
                             .double(Date().timeIntervalSince1970),
+                            .text(initial.state),
                         ]
                     )
                     if ownsComposerSource {
@@ -1540,6 +1762,132 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         )
     }
 
+    /// Pins the original envelope, actual staged bytes and immutable row owner once per submission.
+    public func restAttachmentDispatch(
+        _ original: Message, record: OrdinaryAttachmentOutboxRecord? = nil
+    ) throws -> RESTAttachmentDispatchSession {
+        guard let owned = try ordinaryAttachmentRows(accountID: original.accountID, chatID: original.chatID,
+            clientMessageID: original.clientMessageID, requireExistingDirectory: true).first else { throw NexusError.cancelled }
+        if let record {
+            guard owned.fileURL == record.fileURL, owned.payload == record.payload, owned.byteCount == record.byteCount,
+                  owned.accountID == record.accountID, owned.chatID == record.chatID,
+                  owned.clientMessageID == record.clientMessageID else { throw NexusError.cancelled }
+        }
+        struct Envelope: Decodable { let message: Message }
+        let decoded = try decode(Envelope.self, from: owned.payload).message
+        guard original.messageID == nil, case .media = original.content, attachmentOriginMatches(original, decoded), decoded.messageID == nil else { throw NexusError.decoding }
+        let resource = try RESTAttachmentDispatch.resourceDigest(owned.fileURL, count: owned.byteCount)
+        return .init(database: self, record: owned, original: decoded,
+                     intent: .init(decoded, resource: resource, payload: owned.payload))
+    }
+
+    private func attachmentOriginMatches(_ lhs: Message, _ rhs: Message) -> Bool {
+        lhs.accountID == rhs.accountID && lhs.chatID == rhs.chatID && lhs.senderID == rhs.senderID
+            && lhs.clientMessageID == rhs.clientMessageID && lhs.isOutgoing && rhs.isOutgoing
+            && lhs.content == rhs.content && lhs.replyToMessageID == rhs.replyToMessageID
+            && lhs.threadRootID == rhs.threadRootID && lhs.pendingSpecialMedia == nil && rhs.pendingSpecialMedia == nil
+    }
+
+    /// BEGIN IMMEDIATE serializes row inspection and the Rust decision across connections.
+    /// The immutable envelope predicate also fences callbacks when a client ID is reused.
+    private func withRESTAttachment<T>(_ session: RESTAttachmentDispatchSession,
+        _ body: ([DatabaseValue], String?, Message) throws -> T) throws -> T {
+        guard session.database === self else { throw NexusError.cancelled }
+        let r = session.record
+        let identity: [DatabaseValue] = [.text(r.accountID.rawValue), .text(r.chatID.rawValue), .text(r.clientMessageID.rawValue)]
+        let owner = identity + [.text(r.fileURL.lastPathComponent), .integer(r.byteCount), .blob(r.payload)]
+        let result = try withAccountWritePermit(r.accountID, denied: Optional<T>.none) {
+            try transaction {
+                guard try integer("SELECT COUNT(*) FROM ordinary_attachment_outbox" + Self.exactAttachmentOwner,
+                                  bindings: owner) == 1,
+                      let payload = try blobs("SELECT payload FROM messages WHERE account_id=? AND chat_id=? AND client_id=?",
+                                              bindings: identity).first else { throw NexusError.cancelled }
+                let saved = try decode(Message.self, from: payload)
+                let storedID = try text("SELECT server_id FROM messages WHERE account_id=? AND chat_id=? AND client_id=?", bindings: identity)
+                guard storedID == saved.messageID?.rawValue, session.matches(accountID: saved.accountID, chatID: saved.chatID, senderID: saved.senderID,
+                                      clientMessageID: saved.clientMessageID), saved.isOutgoing, saved.pendingSpecialMedia == nil,
+                      saved.messageID != nil || attachmentOriginMatches(session.original, saved) else { throw NexusError.decoding }
+                let previous = try text("SELECT rest_attachment_dispatch FROM ordinary_attachment_outbox" + Self.exactAttachmentOwner, bindings: owner)
+                return try body(owner, previous, saved)
+            }
+        }
+        guard let result else { throw NexusError.cancelled }
+        return result
+    }
+
+    private static let exactAttachmentOwner = """
+         WHERE account_id=? AND chat_id=? AND client_id=? AND staged_name=? AND byte_count=? AND payload=?
+           AND (rest_attachment_dispatch IS NULL OR (typeof(rest_attachment_dispatch)='text' AND instr(rest_attachment_dispatch, char(0))=0
+                AND length(CAST(rest_attachment_dispatch AS BLOB)) BETWEEN 1 AND 16384))
+        """
+
+    func advanceRESTAttachment(_ session: RESTAttachmentDispatchSession, action: RESTAttachmentDispatch.Action) throws -> RESTAttachmentDispatch.Result {
+        try withRESTAttachment(session) { owner, previous, saved in
+            if let server = saved.messageID {
+                guard action.kind == "inspect" || action.kind == "reconcile"
+                        || (action.kind == "confirmed" && action.server == server.rawValue) else { throw NexusError.decoding }
+            }
+            let result = try RESTAttachmentDispatch.transition(session.intent, token: session.record.fileURL.lastPathComponent,
+                                                               previous: previous, action: action)
+            if result.state != previous {
+                try execute("UPDATE ordinary_attachment_outbox SET rest_attachment_dispatch=?" + Self.exactAttachmentOwner,
+                            bindings: [.text(result.state)] + owner)
+                guard sqlite3_changes(try database()) == 1 else { throw NexusError.cancelled }
+            }
+            return result
+        }
+    }
+
+    public func finalizeDeletedRESTAttachment(
+        _ session: RESTAttachmentDispatchSession, attempt: UInt64, server: String
+    ) throws -> Message {
+        let failed = try withRESTAttachment(session) { owner, previous, saved in
+            guard saved.messageID == nil, [.queued, .submitting].contains(saved.deliveryState) else { throw NexusError.decoding }
+            let decision = try RESTAttachmentDispatch.transition(session.intent, token: session.record.fileURL.lastPathComponent,
+                previous: previous, action: .init("confirmed", attempt: attempt, server: server))
+            guard decision.phase == "accepted", decision.server == server else { throw NexusError.decoding }
+            var failed = saved
+            failed.deliveryState = .failed
+            try upsertMessage(failed, requireAppliedVersion: true)
+            try deleteRESTAttachmentRow(owner)
+            return failed
+        }
+        let file = session.record.fileURL
+        Self.discardOwnedAttachmentFile(file, accountDirectory: file.deletingLastPathComponent(), root: ordinaryAttachmentRoot)
+        return failed
+    }
+
+    private func deleteRESTAttachmentRow(_ owner: [DatabaseValue]) throws {
+        try execute("DELETE FROM ordinary_attachment_outbox" + Self.exactAttachmentOwner, bindings: owner)
+        guard sqlite3_changes(try database()) == 1 else { throw NexusError.cancelled }
+    }
+
+    public func finalizeRESTAttachment(
+        _ session: RESTAttachmentDispatchSession, receipt: Message,
+        matchesReceipt: @Sendable (Message) -> Bool
+    ) throws -> Message {
+        guard let id = receipt.messageID, [.accepted, .delivered, .read].contains(receipt.deliveryState),
+              receipt.isOutgoing, receipt.pendingSpecialMedia == nil, case .media = receipt.content, matchesReceipt(receipt),
+              session.matches(accountID: receipt.accountID, chatID: receipt.chatID, senderID: receipt.senderID,
+                              clientMessageID: receipt.clientMessageID) else { throw NexusError.decoding }
+        let terminal = try withRESTAttachment(session) { owner, previous, saved in
+            let decision = try RESTAttachmentDispatch.transition(session.intent, token: session.record.fileURL.lastPathComponent,
+                                                                 previous: previous, action: .init("inspect"))
+            guard decision.phase == "accepted", decision.server == id.rawValue else { throw NexusError.decoding }
+            var terminal = receipt
+            if let savedID = saved.messageID {
+                guard savedID == id, matchesReceipt(saved) else { throw NexusError.decoding }
+                if saved.version >= receipt.version { terminal = saved }
+            }
+            if terminal != saved { try upsertMessage(terminal, requireAppliedVersion: true) }
+            try deleteRESTAttachmentRow(owner)
+            return terminal
+        }
+        let file = session.record.fileURL
+        Self.discardOwnedAttachmentFile(file, accountDirectory: file.deletingLastPathComponent(), root: ordinaryAttachmentRoot)
+        return terminal
+    }
+
     public func finalizeOrdinaryAttachment(_ message: Message) throws {
         let isAccepted: Bool
         switch message.deliveryState {
@@ -1573,7 +1921,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
             denied: false
         ) {
             try transaction {
-                try upsertMessage(message)
+                try upsertMessage(message, requireAppliedVersion: true)
                 try execute(
                     """
                     DELETE FROM ordinary_attachment_outbox
@@ -4648,6 +4996,64 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
                 throw error
             }
         }
+        if version < 14 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                if !tableHasColumn(db, table: "messages", column: "rest_text_dispatch") {
+                    try execute(db, "ALTER TABLE messages ADD COLUMN rest_text_dispatch TEXT")
+                }
+                try execute(db, "PRAGMA user_version = 14")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 15 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                if !tableHasColumn(db, table: "ordinary_attachment_outbox", column: "rest_attachment_dispatch") {
+                    try execute(db, "ALTER TABLE ordinary_attachment_outbox ADD COLUMN rest_attachment_dispatch TEXT")
+                }
+                try execute(db, "PRAGMA user_version = 15")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 16 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(db, FeedCommandRecord.createTable)
+                try execute(db, "PRAGMA user_version = 16")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
+        if version < 17 {
+            try execute(db, "BEGIN IMMEDIATE")
+            do {
+                try execute(db, ServerCommentDraft.createTable)
+                if tableHasColumn(db, table: "feed_command_outbox", column: "comment_id") {
+                    try execute(db, "ALTER TABLE feed_command_outbox RENAME TO feed_command_outbox_v16")
+                    try execute(db, FeedCommandRecord.createTable)
+                    try execute(db, """
+                        INSERT INTO feed_command_outbox(account_id, post_id, kind, target_id, operation_id, owner, generation, intent, state)
+                        SELECT account_id, post_id, kind, comment_id, operation_id, owner, generation, intent, state
+                        FROM feed_command_outbox_v16
+                        """)
+                    try execute(db, "DROP TABLE feed_command_outbox_v16")
+                }
+                try execute(db, "PRAGMA user_version = 17")
+                try execute(db, "COMMIT")
+            } catch {
+                try? execute(db, "ROLLBACK")
+                throw error
+            }
+        }
     }
 
     private static func backfillPendingOutbox(_ db: OpaquePointer) throws {
@@ -4742,7 +5148,9 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         // Callers pass only compile-time schema identifiers. Keeping the
         // allowlist here prevents this helper from becoming dynamic SQL.
         guard (table == "realtime_state" && column == "reconciliation_revision")
-                || (table == "messages" && column == "outbox_pending")
+                || (table == "messages" && ["outbox_pending", "rest_text_dispatch"].contains(column))
+                || (table == "ordinary_attachment_outbox" && column == "rest_attachment_dispatch")
+                || (table == "feed_command_outbox" && column == "comment_id")
         else { return false }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(
@@ -4896,7 +5304,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         return connection
     }
 
-    private func transaction<T>(_ body: () throws -> T) throws -> T {
+    func transaction<T>(_ body: () throws -> T) throws -> T {
         try execute("BEGIN IMMEDIATE")
         do {
             let result = try body()
@@ -4912,6 +5320,23 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         _ sql: String,
         bindings: [DatabaseValue] = []
     ) throws {
+        try withBoundStatement(sql, bindings: bindings) { statement in
+            let step = sqlite3_step(statement)
+            guard step == SQLITE_DONE || step == SQLITE_ROW else {
+                throw DatabaseError.execute(
+                    code: step,
+                    message: String(cString: sqlite3_errmsg(sqlite3_db_handle(statement))),
+                    sql: sql
+                )
+            }
+        }
+    }
+
+    func withBoundStatement<T>(
+        _ sql: String,
+        bindings: [DatabaseValue],
+        _ operation: (OpaquePointer) throws -> T
+    ) throws -> T {
         let db = try database()
         var statement: OpaquePointer?
         let status = sqlite3_prepare_v2(db, sql, -1, &statement, nil)
@@ -4923,14 +5348,7 @@ public actor NexusDatabase: ChatCache, MessageOutboxCache, ComposerDraftStore,
         }
         defer { sqlite3_finalize(statement) }
         try bind(bindings, to: statement)
-        let step = sqlite3_step(statement)
-        guard step == SQLITE_DONE || step == SQLITE_ROW else {
-            throw DatabaseError.execute(
-                code: step,
-                message: String(cString: sqlite3_errmsg(db)),
-                sql: sql
-            )
-        }
+        return try operation(statement)
     }
 
     private static func execute(_ db: OpaquePointer, _ sql: String) throws {
@@ -5130,7 +5548,7 @@ private final class SQLiteHandle: @unchecked Sendable {
     deinit { close() }
 }
 
-private enum DatabaseValue {
+enum DatabaseValue {
     case null
     case integer(Int64)
     case double(Double)

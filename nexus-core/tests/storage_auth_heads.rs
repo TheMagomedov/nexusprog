@@ -495,7 +495,8 @@ fn two_independent_sqlite_connections_have_exactly_one_head_winner() {
             .iter()
             .filter(|r| matches!(r, Ok(Publication::Committed(_))))
             .count(),
-        1
+        1,
+        "competing publications returned {results:?}"
     );
     assert_eq!(
         results

@@ -1279,10 +1279,10 @@ index 00000000..064f3afc
 +}
 diff --git a/NexusBridge/source-manifest.json b/NexusBridge/source-manifest.json
 new file mode 100644
-index 00000000..9bb04775
+index 00000000..45051053
 --- /dev/null
 +++ b/NexusBridge/source-manifest.json
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,116 @@
 +{
 +  "files": {
 +    "NexusAuth/AuthOnboardingPresentation.swift": "c9c95a761767c17169d871402fcef1937676e6f7672ae1ee370637fb9483a136",
@@ -1314,7 +1314,7 @@ index 00000000..9bb04775
 +    "NexusDesignSystem/NexusMessageStyle.swift": "f770fd2af6649b34685f9a0e1b25dec605890990fedd4a93c1a1d7e4d8df9e8a",
 +    "NexusDesignSystem/NexusMessagingMetrics.swift": "cc68937bfb0d90a962b8661e94b1d72a6d5b6a5c5914b8ee42a0e83384b6dc8a",
 +    "NexusDesignSystem/NexusMotionEffects.swift": "c0dd8c4ad2ee5dc9dded3ecacea1809f6b5da9c7c73c099da52686c0988aec69",
-+    "NexusDesignSystem/NexusRecipientPickerComponents.swift": "720a0a2bc831c104ec97a455b3d4ec421454ba7142c850d93b283f2f022c5f11",
++    "NexusDesignSystem/NexusRecipientPickerComponents.swift": "8b4ae4e1c28a634f7a2b6331c343df187df3c749f49120ab6763ccdb5e0aa2bf",
 +    "NexusDesignSystem/NexusRelativeTimestamp.swift": "071bf4f49404e60fe5373cc3779bd5c8d7cca35b3318a4f1484e9bb6d9b8ad9a",
 +    "NexusDesignSystem/NexusRemoteImage.swift": "efc38c9a38579a0eca875913f800ac645bc46a66c8cb44de803a50607ca4cb07",
 +    "NexusDesignSystem/NexusScopedSearchHeader.swift": "67b3b2bba332287190e2269cd37f98a266b4a5b4fdc946959ef613f11ee06117",
@@ -1330,46 +1330,49 @@ index 00000000..9bb04775
 +    "NexusDomain/MessageModels.swift": "b71ca7ce35835d9b6b31df5fc90f7976d2a0810b40936281ede5844d0109b36a",
 +    "NexusDomain/Pagination.swift": "d987e675fe9cc35bc626dddbce28ad34498bb2b099339a185685239e761d3b66",
 +    "NexusDomain/UserProfile.swift": "4cedbefa248794804d06b144527cb1d6d97f79df8dd27588208697068250f507",
-+    "NexusFeed/FeedAuthorView.swift": "1b72095cf7be6d0238788e0c216e7a4acd9ca9f4c34f1ce27f0c9608eb8fdb27",
++    "NexusFeed/FeedAuthorView.swift": "4cfea46200c74dde74f541864084e1ff3f0aa7a8a2ba7eb697fb6679bff2e07a",
 +    "NexusFeed/FeedCommentAudio.swift": "9bb72613668acc52e811e9da8d96ab0d7fff7f8149443d8fbb5a49591436e02a",
-+    "NexusFeed/FeedCommentComposerView.swift": "ed819cf9d57bf15b221cfbf443dea82a57cd9a4712495b1f138f9e59265b88ae",
++    "NexusFeed/FeedCommentComposerView.swift": "2521f95d2bd9661060b30fd56cd4d1aa9cb4a14bedd91d22314a6773aa104188",
 +    "NexusFeed/FeedCommentGrouping.swift": "8db9837400f4f491ef534dfba219fe67ea786938ba9bbaa1a773be0b9ca0508c",
 +    "NexusFeed/FeedCommentLocalization.swift": "56ce89a58450da9c9fa4b8f8ea873ba70fc674a64a724898e1418fda73ccfba3",
-+    "NexusFeed/FeedCommentRowView.swift": "3abc2dbd1a849470e5cf5e14a624403fe82637204e5ce61338861a6c58593944",
-+    "NexusFeed/FeedCommentStickerUI.swift": "ce892b4e050cae85c950153efccc7fe3569b09d154cf5aea049dc62814814c7e",
++    "NexusFeed/FeedCommentRowView.swift": "edc1ae7102929ac88ee0cf12575acc0c8e7aec817bdcf07660d685f46fcf72db",
++    "NexusFeed/FeedCommentStickerUI.swift": "0c23c456634bfa6eb8886a07089d6123399ccc657f442dac829b33283f35e87a",
 +    "NexusFeed/FeedCommentVoiceView.swift": "0f29830af1e5c0b21a6445f052a8d2e7d6dd28fbf72c7939616a5bd397fc6481",
-+    "NexusFeed/FeedComposerView.swift": "83bf42347ff83a6b6559fa579bcda4642327cd0de16e38b12ce29a84371f9583",
++    "NexusFeed/FeedComposerView.swift": "fe9f363dd763a25830a51413a999af772c3d3876262bb6032358010eb84ca0e1",
 +    "NexusFeed/FeedConversationStyle.swift": "c87e686508104260678ca0b7d44b82dc45f6630f606471e05adadb346294d841",
-+    "NexusFeed/FeedCoreModels.swift": "e986407f90add0546af658a58bc0c21fc41f720814991b7ef63d272e0e7edaf5",
-+    "NexusFeed/FeedEditPostView.swift": "97bbad98780c8b1b9abb9b9333f72077028c7dc9fed079c05fea99e4b7eedba8",
-+    "NexusFeed/FeedEditorSupport.swift": "a3ad5f62cd7da00f9abf9f5481d270d7ca248bbfd6ff5c3654aabf3eb05f592f",
++    "NexusFeed/FeedCoreModels.swift": "1ba01a43a6570ce5883ae5c74cde0093bf46629975ae93db0f3a981a05a42fff",
++    "NexusFeed/FeedEditPostView.swift": "f13c45e813ee2d089527894f0d790bbef72f5ed7612af87bbd4f082099fc85f1",
++    "NexusFeed/FeedEditorSupport.swift": "aa6b20857ef4001bedca2898e948ae2d7e77eb01d0d478bf0e72ebba8a33af1c",
 +    "NexusFeed/FeedFixtures.swift": "a883a7d31f293bac82f97cd83b69bd2046edc880d0fe77688060635f2891bdf9",
-+    "NexusFeed/FeedForwardPayload.swift": "1a25a2c77baf7bea70f35cc1cb6bf6e2a6c8496074adac6c28924272b0055caa",
-+    "NexusFeed/FeedGlassModePicker.swift": "ab632fae0b6e3b85f3dca5ba52f8efd3406c37aafe6b8a5bf07c0bc7ec772c9f",
-+    "NexusFeed/FeedInterfaceCopy.swift": "f7f114b9d0b579d43d2544abc38995cb0190e89264bd8dad574532fa38ef7a83",
-+    "NexusFeed/FeedLibraryView.swift": "005a650bc101944e7c65801c0c19a185ad05f38f420e4e24eb61407b5d61ed73",
-+    "NexusFeed/FeedMediaPresentation.swift": "a58e8b63a7715c6c9ba04ef7e41c4b16da326c17d8d25b380e22bef626714675",
++    "NexusFeed/FeedForwardPayload.swift": "ec94bce10edf5581ab95336f9f413e0e47223919ee23af66647679e8ce887ef5",
++    "NexusFeed/FeedForwardSession.swift": "36079117956d3935286c44dae071882e1f065648cdfb0d3175cc2e50aae78c54",
++    "NexusFeed/FeedGlassModePicker.swift": "3dbc6f05a4606fb45731e05e3fbcf8da22787237aaa1c2c26b3e077a49ac8fb6",
++    "NexusFeed/FeedInterfaceCopy.swift": "084acc99e3e803d829d4fbe6e536748d6f33bc9ca7733f817feb926781f740c7",
++    "NexusFeed/FeedLibraryView.swift": "0f388560e94bd704d22efb99987741a0e3f4358147748c304258a90899e14d8c",
++    "NexusFeed/FeedMediaPresentation.swift": "a362b8bcdefec321ef3d4cf41731d9b45468bb38e54dc25296ce20e2f8c28c68",
 +    "NexusFeed/FeedMediaViewerView.swift": "37c410042a23485f0fcc81b8cb1a1ca1d0bbc7e17708bbcb267dfbb88881ff6c",
-+    "NexusFeed/FeedModels.swift": "83488e8e77365f260a139362dbb6429e07f6ec4d4711765b570e9aee6077b08e",
++    "NexusFeed/FeedModels.swift": "83843ebeb2fd725f5aaf9eb2301c67237961c54d289c0e90c9c208602f84bb01",
 +    "NexusFeed/FeedPhotoImportUI.swift": "19dba10780b0a6df2bf86edb6a9a221b6d6484fa043e2fa4483b56dbc9d98072",
-+    "NexusFeed/FeedPostCardView.swift": "171968971d44f0f93aa40f944307d2add4bb9ee101460ef739c44b0da398c8dd",
-+    "NexusFeed/FeedPostDetailView.swift": "e19bfec7a00d2769d373d06779789b6db1949ff069d0feb1980f112a344b5f39",
-+    "NexusFeed/FeedRepository.swift": "879385d27091b4f9d846b4156f0bd15ad39c82bc58163501fc2af7d84ae35ee5",
++    "NexusFeed/FeedPostCardView.swift": "5c9562aa848ed5518e86b213e2024e68e9922e66d1b2c23b83ef16cda76f236d",
++    "NexusFeed/FeedPostDetailView.swift": "507148ced5a59cff029e004bacab1053e2f57fe2e9934576b626845d39edb4ac",
++    "NexusFeed/FeedRepository.swift": "64f03c83fd8deefd622b203babb4ba7727ce7972c73ffcfb28c46c4d94b4a2b5",
++    "NexusFeed/FeedServerForwardSheet.swift": "6f253d1412ebbd097219c661420685deb375e26b731e9e4e4b0b781e9dac42b9",
++    "NexusFeed/FeedServerForwarding.swift": "48d9d4efdf29343ac91b7e655af7aee916d13b9d518df51ec8c98f95d5037c05",
 +    "NexusFeed/FeedSettingsView.swift": "46d4606a4c93037778b9ec8abeb67443cdea7e55535278b74b9ca65d60babcf7",
-+    "NexusFeed/FeedTimelineSupport.swift": "42d3517890cb8b8e03c7181b769836cba70aa47baed74823657d55df75a97cb7",
-+    "NexusFeed/FeedUIComponents.swift": "3ee7f4352e9cb0572b4192db3cfab18525088d29e8b65b6f621edce5076bdfb7",
++    "NexusFeed/FeedTimelineSupport.swift": "ae0055cacabb8b6701c486e57e6583f45c75120097cb978638d57f900ba7b168",
++    "NexusFeed/FeedUIComponents.swift": "5a0b0262158d8926f3196e9281007d52d2e6e7c60c5e9eb6010c907a5cbabbd4",
 +    "NexusFeed/LocalFeedRepository.swift": "bff078680126abc78d8478f8971f2b4d14a37401455abae05c4006ddd5fe20cf",
-+    "NexusFeed/NexusFeedStore.swift": "cc22a2296bb52847d49cd06cd085aa1d294cab9b7898bcff8ffb0a44de63975d",
-+    "NexusFeed/NexusFeedView.swift": "f55f11746437c6141b6494f854af417c0dff3a7271507ed811999ba0f9d47286",
++    "NexusFeed/NexusFeedStore.swift": "7d36ef6f1574256f7be57f20b40175cc27f2d8638c14c21392420038685cb0b1",
++    "NexusFeed/NexusFeedView.swift": "1bdbdcfe7c48d108df66a53121c837ed3200c01b1de664dc61947ead7cab574e",
 +    "NexusFeed/RustFeedMediaInspection.swift": "5225dff2bc86cddb68126728c5bb8ee56ec7d839d66fee591da5707af4945294",
 +    "NexusFeed/RustFeedRepository.swift": "9b9d4872356f098e68c20ffd2cb8230621acf472b5fde5e7a82c588dac53d4d7",
-+    "NexusFeed/RustFeedTransport.swift": "a27ac5e3fa99fc0974e38647e00a338e3ffe701586a3cee6228b67ba0dc7bbd6",
++    "NexusFeed/RustFeedTransport.swift": "e3b6a0d74c3a2459de200c3523e1271c247e55125521eabc3a7b422e4392966b",
 +    "NexusLocalization/NexusLocalization.swift": "b61dee725e2a08a98605d1eefc10d0441ab8bc273e18aafa9ce0f2352844dc04",
 +    "NexusLocalization/Resources/Localizable.xcstrings": "96346db1613ce268a120d82181690edd2249d035be05fe38779a049776d35138",
-+    "NexusNetworking/AccountScopedHTTPClient.swift": "8b87b1544add6586485f898d3135a766b4c7e2a403b2dc843965a3bac3e6accd",
++    "NexusNetworking/AccountScopedHTTPClient.swift": "0ec917518d3c701b982f64ba4bf994250a7c3890036f02d6d96c996d291b541c",
 +    "NexusNetworking/AuthSessionInvalidation.swift": "d3dc29a1098cfc82808c626c0fa9603d1c5490d73421db5a44a110d800dc8508",
-+    "NexusNetworking/HTTPTypes.swift": "eb7f6695903d997074c6cc8eb677de88165caaf9caa6e3a206e3a28e0d225ff9",
-+    "NexusNetworking/LiveAPIClient.swift": "6768edecd8fcdb139c60bd495024a25d0e11e976541ed321011cc3372bd3b0c4",
++    "NexusNetworking/HTTPTypes.swift": "704446556f5b4598c2e924938b4c536654d2f9a1a197efc6594f86e19c074578",
++    "NexusNetworking/LiveAPIClient.swift": "e45a54323b532a663266deeac92c1be340dc9febdeb6b38f3a44fcfdb64de716",
 +    "NexusNetworking/MandatoryUpdateRelay.swift": "bb1dee6663e67f5c40147e6239800c709433156daea7030bf98e411c5f426ec6",
 +    "NexusNetworking/NexusBackendContract.swift": "b54450ab8ddbf90a4a31687f5b611f5ffbefe6b29bdd81f1d25ad24f33a1c8eb",
 +    "NexusNetworking/NexusBackendReleasePolicy.swift": "2bce9408e26e758da7514f302bb8e8e5e602f94f5ad5c3ca2236d4680bf1d779",
@@ -581794,10 +581797,83 @@ index 3ff0fbe0..0d1de2ea 100644
  
 -
 diff --git a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-index 5f4142c0..73626bab 100644
+index 5f4142c0..8527c746 100644
 --- a/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
 +++ b/submodules/MediaPickerUI/Sources/MediaPickerScreen.swift
-@@ -2785,6 +2785,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -35,6 +35,29 @@ import GlassControls
+ import AlertComponent
+ import MultilineTextComponent
+ 
++// Accessibility activation follows the existing control action only while its
++// real UIKit hierarchy is available. This does not change touch hit testing.
++func mediaPickerCanActivateAccessibilityElement(_ view: UIView) -> Bool {
++    guard view.isAccessibilityElement, let window = view.window,
++          !view.bounds.isEmpty, window.bounds.intersects(view.convert(view.bounds, to: window)) else {
++        return false
++    }
++    var ancestor: UIView? = view
++    while let current = ancestor {
++        if current.isHidden || current.alpha <= 0.01 || current.accessibilityElementsHidden || !current.isUserInteractionEnabled {
++            return false
++        }
++        if let control = current as? UIControl, !control.isEnabled {
++            return false
++        }
++        if current.clipsToBounds && !current.bounds.intersects(view.convert(view.bounds, to: current)) {
++            return false
++        }
++        ancestor = current.superview
++    }
++    return true
++}
++
+ final class MediaPickerInteraction {
+     let downloadManager: AssetDownloadManager
+     let openMedia: (PHFetchResult<PHAsset>, Int, UIImage?) -> Void
+@@ -1184,6 +1207,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         
+         func updatePresentationData(_ presentationData: PresentationData) {
+             self.presentationData = presentationData
++            self.selectionNode?.updateAccessibility(strings: presentationData.strings)
+             
+             self.backgroundNode.backgroundColor = self.presentationData.theme.list.plainBackgroundColor
+             self.backgroundNode.updateColor(color: self.presentationData.theme.rootController.tabBar.backgroundColor, transition: .immediate)
+@@ -1215,6 +1239,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+                 selectionNode.alpha = animated ? 0.0 : 1.0
+                 selectionNode.layer.allowsGroupOpacity = true
+                 selectionNode.isUserInteractionEnabled = false
++                selectionNode.view.accessibilityIdentifier = "media-picker-selected-list"
++                selectionNode.view.accessibilityElementsHidden = true
+                 selectionNode.interaction = self.controller?.interaction
+                 selectionNode.getTransitionView = { [weak self] identifier in
+                     if let strongSelf = self {
+@@ -1244,6 +1270,8 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+             
+             self.gridNode.isUserInteractionEnabled = displayMode == .all
+             self.selectionNode?.isUserInteractionEnabled = displayMode == .selected
++            self.gridNode.view.accessibilityElementsHidden = displayMode != .all
++            self.selectionNode?.view.accessibilityElementsHidden = displayMode != .selected
+                         
+             var completion: () -> Void = {}
+             if updated && displayMode == .all {
+@@ -2127,7 +2155,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         self.moreButtonNode = MoreButtonNode(theme: self.presentationData.theme)
+         self.moreButtonNode.iconNode.enqueueState(.more, animated: false)
+         
+-        self.selectedButtonNode = SelectedButtonNode(theme: self.presentationData.theme, glass: self.style == .glass)
++        self.selectedButtonNode = SelectedButtonNode(theme: self.presentationData.theme, strings: self.presentationData.strings, glass: self.style == .glass)
+         self.selectedButtonNode.alpha = 0.0
+         self.selectedButtonNode.transform = CATransform3DMakeScale(0.01, 0.01, 1.0)
+         
+@@ -2593,6 +2621,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+     fileprivate var selectionCount: Int32 = 0
+     fileprivate func updateSelectionState(count: Int32, transition: ContainedViewLayoutTransition = .animated(duration: 0.25, curve: .easeInOut)) {
+         self.selectionCount = count
++        self.selectedButtonNode.updateAccessibilityVisibility(count > 0 && self.controllerNode.currentDisplayMode == .all)
+         guard let layout = self.validLayout else {
+             return
+         }
+@@ -2785,6 +2814,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                  containerSize: CGSize(width: layout.size.width - barButtonSideInset * 2.0 - layout.safeInsets.left - layout.safeInsets.right, height: 44.0)
              )
              let buttonsFrame = CGRect(origin: CGPoint(x: barButtonSideInset + layout.safeInsets.left, y: barButtonSideInset), size: buttonsSize)
@@ -581805,7 +581881,7 @@ index 5f4142c0..73626bab 100644
              if let view = buttons.view {
                  if view.superview == nil {
                      self.view.addSubview(view)
-@@ -2811,7 +2812,24 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+@@ -2811,7 +2841,24 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
          }
      }
      
@@ -581830,6 +581906,274 @@ index 5f4142c0..73626bab 100644
          var navigationBarPresentationData: NavigationBarPresentationData
          if case .glass = style {
              navigationBarPresentationData = NavigationBarPresentationData(presentationData: self.presentationData, hideBackground: true, hideBadge: true, hideSeparator: true)
+@@ -2822,6 +2869,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
+         self.titleView.theme = self.presentationData.theme
+         self.cancelButtonNode.theme = self.presentationData.theme
+         self.moreButtonNode.theme = self.presentationData.theme
++        self.selectedButtonNode.strings = self.presentationData.strings
+         self.selectedButtonNode.theme = self.presentationData.theme
+         self.controllerNode.updatePresentationData(self.presentationData)
+     }
+@@ -4162,15 +4210,41 @@ public func coverMediaPickerController(
+     return controller
+ }
+ 
++private final class SelectedMediaAccessibilityButton: HighlightTrackingButton {
++    override var isEnabled: Bool {
++        didSet {
++            if self.isEnabled {
++                self.accessibilityTraits.remove(.notEnabled)
++            } else {
++                self.accessibilityTraits.insert(.notEnabled)
++            }
++        }
++    }
++
++    override func accessibilityActivate() -> Bool {
++        guard mediaPickerCanActivateAccessibilityElement(self) else {
++            return false
++        }
++        self.sendActions(for: .touchUpInside)
++        return true
++    }
++}
++
+ private class SelectedButtonNode: ASDisplayNode {
+     private let containerView: UIView
+     private let backgroundView: GlassBackgroundView?
+     private let background: ASImageNode?
+     private let icon = ASImageNode()
+     private let label = ImmediateAnimatedCountLabelNode()
+-    private let button = HighlightTrackingButton()
++    private let button = SelectedMediaAccessibilityButton()
+     
+     private let glass: Bool
++    private var isAccessibilityAvailable = false
++    var strings: PresentationStrings {
++        didSet {
++            self.updateAccessibility()
++        }
++    }
+     
+     var theme: PresentationTheme {
+         didSet {
+@@ -4186,8 +4260,9 @@ private class SelectedButtonNode: ASDisplayNode {
+     
+     var action: () -> Void = {}
+     
+-    init(theme: PresentationTheme, glass: Bool) {
++    init(theme: PresentationTheme, strings: PresentationStrings, glass: Bool) {
+         self.theme = theme
++        self.strings = strings
+         self.glass = glass
+         
+         self.containerView = UIView()
+@@ -4206,6 +4281,11 @@ private class SelectedButtonNode: ASDisplayNode {
+ 
+         self.icon.displaysAsynchronously = false
+         self.label.displaysAsynchronously = false
++        self.icon.accessibilityElementsHidden = true
++        self.label.accessibilityElementsHidden = true
++        self.button.accessibilityIdentifier = "media-picker-show-selected"
++        self.button.accessibilityTraits = [.button]
++        self.updateAccessibility()
+         
+         self.icon.image = generateTintedImage(image: UIImage(bundleImageName: self.glass ? "Media Gallery/Check" : "Media Gallery/SelectedIcon"), color: self.theme.list.itemCheckColors.foregroundColor)
+         
+@@ -4230,8 +4310,22 @@ private class SelectedButtonNode: ASDisplayNode {
+         self.action()
+     }
+     
++    func updateAccessibilityVisibility(_ isVisible: Bool) {
++        self.isAccessibilityAvailable = isVisible
++        self.updateAccessibility()
++    }
++
++    private func updateAccessibility() {
++        let isAvailable = self.isAccessibilityAvailable && self.count > 0
++        self.button.isAccessibilityElement = isAvailable
++        self.containerView.accessibilityElementsHidden = !isAvailable
++        self.button.accessibilityLabel = self.strings.Attachment_SelectedMedia(self.count)
++        self.button.accessibilityHint = self.strings.VoiceOver_Chat_OpenHint
++    }
++
+     func update(count: Int32) -> CGSize {
+         self.count = count
++        self.updateAccessibility()
+         
+         let diameter: CGFloat = self.glass ? 44.0 : 21.0
+         let font = self.glass ? Font.with(size: 17.0, weight: .medium, traits: [.monospacedNumbers]) : Font.with(size: 15.0, design: .round, weight: .semibold, traits: [.monospacedNumbers])
+diff --git a/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift b/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
+index 2f582751..cec29947 100644
+--- a/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
++++ b/submodules/MediaPickerUI/Sources/MediaPickerSelectedListNode.swift
+@@ -18,6 +18,16 @@ import ComponentFlow
+ import ComponentDisplayAdapters
+ import MediaAssetsContext
+ 
++/// The item handles taps and the list handles reordering. The preview accepts
++/// hits inside the image while the separate check button stays on top.
++private final class MediaPickerSelectedPreviewAccessibilityNode: ASDisplayNode {
++    var activate: (() -> Bool)?
++
++    override func accessibilityActivate() -> Bool {
++        return self.activate?() ?? false
++    }
++}
++
+ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     let asset: TGMediaEditableItem
+     private let interaction: MediaPickerInteraction?
+@@ -25,6 +35,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     private let isExternalPreview: Bool
+     
+     private let imageNode: ImageNode
++    private let accessibilityAreaNode: MediaPickerSelectedPreviewAccessibilityNode?
++    private var accessibilityStrings: PresentationStrings?
++    private var accessibilityHasSpoiler = false
+     private var checkNode: InteractiveCheckNode?
+     private var durationBackgroundNode: ASDisplayNode?
+     private var durationTextNode: ImmediateTextNode?
+@@ -62,12 +75,13 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     
+     private var videoDuration: Double?
+     
+-    init(asset: TGMediaEditableItem, interaction: MediaPickerInteraction?, enableAnimations: Bool, isExternalPreview: Bool) {
++    init(asset: TGMediaEditableItem, interaction: MediaPickerInteraction?, enableAnimations: Bool, isExternalPreview: Bool, enableAccessibility: Bool) {
+         self.asset = asset
+         self.interaction = interaction
+         self.enableAnimations = enableAnimations
+         self.isExternalPreview = isExternalPreview
+         
++        self.accessibilityAreaNode = enableAccessibility ? MediaPickerSelectedPreviewAccessibilityNode() : nil
+         self.imageNode = ImageNode()
+         self.imageNode.contentMode = .scaleAspectFill
+         self.imageNode.clipsToBounds = true
+@@ -78,6 +92,25 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+         self.clipsToBounds = true
+         
+         self.addSubnode(self.imageNode)
++        if let accessibilityAreaNode = self.accessibilityAreaNode {
++            accessibilityAreaNode.isAccessibilityElement = false
++            if let identifier = self.asset.uniqueIdentifier {
++                accessibilityAreaNode.accessibilityIdentifier = "media-picker-selected-preview:\(identifier)"
++            }
++            accessibilityAreaNode.activate = { [weak self] in
++                guard let self, let area = self.accessibilityAreaNode,
++                      mediaPickerCanActivateAccessibilityElement(area.view),
++                      let asset = self.asset as? TGMediaSelectableItem,
++                      let interaction = self.interaction,
++                      interaction.selectionState?.isIdentifierSelected(asset.uniqueIdentifier) == true else {
++                    return false
++                }
++                interaction.openSelectedMedia(asset, self.imageNode.image)
++                return true
++            }
++            self.imageNode.accessibilityElementsHidden = true
++            self.addSubnode(accessibilityAreaNode)
++        }
+         
+         if let editingState = interaction?.editingState {
+             if asset.isVideo {
+@@ -180,6 +213,8 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     
+     private var didSetupSpoiler = false
+     private func updateHasSpoiler(_ hasSpoiler: Bool, price: Int64?) {
++        self.accessibilityHasSpoiler = hasSpoiler
++        self.updateAccessibility()
+         var animated = true
+         if !self.didSetupSpoiler {
+             animated = false
+@@ -273,6 +308,7 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+     }
+     
+     func updateSelectionState() {
++        defer { self.updateAccessibility() }
+         if self.checkNode == nil, let _ = self.interaction?.selectionState, let theme = self.theme {
+             let checkNode = InteractiveCheckNode(theme: CheckNodeTheme(theme: theme, style: .overlay))
+             checkNode.valueChanged = { [weak self] value in
+@@ -326,6 +362,42 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+         }
+     }
+     
++    func updateAccessibility(strings: PresentationStrings) {
++        self.accessibilityStrings = strings
++        self.updateAccessibility()
++    }
++
++    private func updateAccessibility() {
++        guard let area = self.accessibilityAreaNode, let strings = self.accessibilityStrings else {
++            return
++        }
++        var label = self.asset.isVideo ? strings.Message_Video : strings.Message_Photo
++        if let asset = self.asset as? TGMediaAsset, let date = asset.backingAsset.creationDate {
++            let formatter = DateFormatter()
++            formatter.locale = localeWithStrings(strings)
++            formatter.dateStyle = .medium
++            formatter.timeStyle = .medium
++            label += ", " + formatter.string(from: date)
++        }
++        if self.accessibilityHasSpoiler {
++            label += ", " + strings.TextFormat_Spoiler
++        }
++        area.accessibilityLabel = label
++        area.accessibilityHint = strings.VoiceOver_Chat_OpenHint
++        area.accessibilityTraits = [.image, .button]
++        area.accessibilityValue = nil
++        area.isAccessibilityElement = false
++        if let item = self.asset as? TGMediaSelectableItem, let selection = self.interaction?.selectionState,
++           selection.isIdentifierSelected(item.uniqueIdentifier) {
++            let index = selection.index(of: item)
++            if index != NSNotFound && index > 0 {
++                area.accessibilityValue = strings.Items_NOfM(String(index), String(selection.count())).string
++                area.accessibilityTraits.insert(.selected)
++                area.isAccessibilityElement = true
++            }
++        }
++    }
++
+     func update(theme: PresentationTheme) {
+         var updatedTheme = false
+         if self.theme != theme {
+@@ -342,6 +414,9 @@ private class MediaPickerSelectedItemNode: ASDisplayNode {
+         self.validLayout = size
+         
+         transition.updateFrame(node: self.imageNode, frame: CGRect(origin: CGPoint(), size: size))
++        if let accessibilityAreaNode = self.accessibilityAreaNode {
++            transition.updateFrame(node: accessibilityAreaNode, frame: CGRect(origin: .zero, size: size))
++        }
+         
+         if let spoilerNode = self.spoilerNode {
+             transition.updateFrame(node: spoilerNode, frame: CGRect(origin: CGPoint(), size: size))
+@@ -971,13 +1046,14 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
+             if let current = self.itemNodes[identifier] {
+                 itemNode = current
+             } else {
+-                itemNode = MediaPickerSelectedItemNode(asset: asset, interaction: self.interaction, enableAnimations: self.context.sharedContext.energyUsageSettings.fullTranslucency, isExternalPreview: self.isExternalPreview)
++                itemNode = MediaPickerSelectedItemNode(asset: asset, interaction: self.interaction, enableAnimations: self.context.sharedContext.energyUsageSettings.fullTranslucency, isExternalPreview: self.isExternalPreview, enableAccessibility: !self.isExternalPreview && !self.isObscuredExternalPreview)
+                 self.itemNodes[identifier] = itemNode
+                 self.scrollNode.addSubnode(itemNode)
+                 
+                 itemNode.setup(size: CGSize(width: boundingWidth, height: boundingWidth))
+             }
+             itemNode.update(theme: theme)
++            itemNode.updateAccessibility(strings: presentationData.strings)
+             itemNode.updateSelectionState()
+             if !self.isReordering {
+                 itemNode.updateHiddenMedia()
+@@ -1281,6 +1357,12 @@ final class MediaPickerSelectedListNode: ASDisplayNode, ASScrollViewDelegate, AS
+         self.contentSize = CGSize(width: contentWidth, height: contentHeight)
+     }
+     
++    func updateAccessibility(strings: PresentationStrings) {
++        for (_, itemNode) in self.itemNodes {
++            itemNode.updateAccessibility(strings: strings)
++        }
++    }
++
+     func updateSelectionState() {
+         for (_, itemNode) in self.itemNodes {
+             itemNode.updateSelectionState()
 diff --git a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift b/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
 index 67004334..5b1a5d2d 100644
 --- a/submodules/PasswordSetupUI/Sources/TwoFactorAuthSplashScreen.swift
@@ -581880,6 +582224,73 @@ index 072d6e03..473986b6 100644
      
      entries.append(.methodsHeader("PAYMENT METHOD"))
      entries.append(.addMethod("Add Payment Method"))
+diff --git a/submodules/Postbox/Sources/IntermediateMessage.swift b/submodules/Postbox/Sources/IntermediateMessage.swift
+index f68f9012..08cc6fd4 100644
+--- a/submodules/Postbox/Sources/IntermediateMessage.swift
++++ b/submodules/Postbox/Sources/IntermediateMessage.swift
+@@ -30,6 +30,16 @@ struct IntermediateMessageForwardInfo {
+     }
+ }
+ 
++struct NexusProjectedOutgoingAttribute {
++    let info: NexusOutgoingMessageInfo
++    let make: (NexusOutgoingMessageInfo) -> MessageAttribute
++
++    func render(at index: Int32, object: UnsafeRawBufferPointer) -> MessageAttribute? {
++        guard info.matches(at: index, object: object) else { return nil }
++        return make(info)
++    }
++}
++
+ class IntermediateMessage {
+     let stableId: UInt32
+     let stableVersion: UInt32
+@@ -47,6 +57,7 @@ class IntermediateMessage {
+     let forwardInfo: IntermediateMessageForwardInfo?
+     let authorId: PeerId?
+     let text: String
++    let projectedOutgoing: NexusProjectedOutgoingAttribute?
+     let attributesData: ReadBuffer
+     let embeddedMediaData: ReadBuffer
+     let referencedMedia: [MediaId]
+@@ -55,7 +66,7 @@ class IntermediateMessage {
+         return MessageIndex(id: self.id, timestamp: self.timestamp)
+     }
+     
+-    init(stableId: UInt32, stableVersion: UInt32, id: MessageId, globallyUniqueId: Int64?, groupingKey: Int64?, groupInfo: MessageGroupInfo?, threadId: Int64?, timestamp: Int32, flags: MessageFlags, tags: MessageTags, globalTags: GlobalMessageTags, localTags: LocalMessageTags, customTags: [MemoryBuffer], forwardInfo: IntermediateMessageForwardInfo?, authorId: PeerId?, text: String, attributesData: ReadBuffer, embeddedMediaData: ReadBuffer, referencedMedia: [MediaId]) {
++    init(stableId: UInt32, stableVersion: UInt32, id: MessageId, globallyUniqueId: Int64?, groupingKey: Int64?, groupInfo: MessageGroupInfo?, threadId: Int64?, timestamp: Int32, flags: MessageFlags, tags: MessageTags, globalTags: GlobalMessageTags, localTags: LocalMessageTags, customTags: [MemoryBuffer], forwardInfo: IntermediateMessageForwardInfo?, authorId: PeerId?, text: String, attributesData: ReadBuffer, projectedOutgoing: NexusProjectedOutgoingAttribute? = nil, embeddedMediaData: ReadBuffer, referencedMedia: [MediaId]) {
+         self.stableId = stableId
+         self.stableVersion = stableVersion
+         self.id = id
+@@ -73,23 +84,24 @@ class IntermediateMessage {
+         self.authorId = authorId
+         self.text = text
+         self.attributesData = attributesData
++        self.projectedOutgoing = projectedOutgoing
+         self.embeddedMediaData = embeddedMediaData
+         self.referencedMedia = referencedMedia
+     }
+     
+     func withUpdatedTimestamp(_ timestamp: Int32) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
+     }
+     
+     func withUpdatedGroupingKey(_ groupingKey: Int64?) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
+     }
+     
+     func withUpdatedGroupInfo(_ groupInfo: MessageGroupInfo?) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: self.embeddedMediaData, referencedMedia: self.referencedMedia)
+     }
+     
+     func withUpdatedEmbeddedMedia(_ embeddedMedia: ReadBuffer) -> IntermediateMessage {
+-        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, embeddedMediaData: embeddedMedia, referencedMedia: self.referencedMedia)
++        return IntermediateMessage(stableId: self.stableId, stableVersion: self.stableVersion, id: self.id, globallyUniqueId: self.globallyUniqueId, groupingKey: self.groupingKey, groupInfo: self.groupInfo, threadId: self.threadId, timestamp: self.timestamp, flags: self.flags, tags: self.tags, globalTags: self.globalTags, localTags: self.localTags, customTags: self.customTags, forwardInfo: self.forwardInfo, authorId: self.authorId, text: self.text, attributesData: self.attributesData, projectedOutgoing: self.projectedOutgoing, embeddedMediaData: embeddedMedia, referencedMedia: self.referencedMedia)
+     }
+ }
 diff --git a/submodules/Postbox/Sources/MediaBox.swift b/submodules/Postbox/Sources/MediaBox.swift
 index d8c7d510..8a5773a5 100644
 --- a/submodules/Postbox/Sources/MediaBox.swift
@@ -581972,6 +582383,151 @@ index aafeb87f..7e185e1f 100644
 +    var nexusCanResolveLocalSource: Bool { false }
 +    func nexusWithLocalSourcePaths(_ paths: [String]) -> MediaResource? { nil }
 +}
+diff --git a/submodules/Postbox/Sources/MessageHistoryTable.swift b/submodules/Postbox/Sources/MessageHistoryTable.swift
+index 35722793..d7580721 100644
+--- a/submodules/Postbox/Sources/MessageHistoryTable.swift
++++ b/submodules/Postbox/Sources/MessageHistoryTable.swift
+@@ -1592,21 +1592,7 @@ final class MessageHistoryTable: Table {
+                 }
+             }
+             
+-            var previousAttributes: [MessageAttribute] = []
+-            let attributesData = previousMessage.attributesData.sharedBufferNoCopy()
+-            if attributesData.length > 4 {
+-                var attributeCount: Int32 = 0
+-                attributesData.read(&attributeCount, offset: 0, length: 4)
+-                for _ in 0 ..< attributeCount {
+-                    var attributeLength: Int32 = 0
+-                    attributesData.read(&attributeLength, offset: 0, length: 4)
+-                    if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+-                        previousAttributes.append(attribute)
+-                    }
+-                    attributesData.skip(Int(attributeLength))
+-                }
+-            }
+-            
++            let previousAttributes = MessageHistoryTable.renderMessageAttributes(previousMessage)
+             var updatedAttributes = message.attributes
+             self.seedConfiguration.mergeMessageAttributes(previousAttributes, &updatedAttributes)
+             
+@@ -2077,23 +2063,9 @@ final class MessageHistoryTable: Table {
+                 storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.authorId, sourceId: forwardInfo.sourceId, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+             }
+             
+-            var parsedAttributes: [MessageAttribute] = []
++            let parsedAttributes = MessageHistoryTable.renderMessageAttributes(previousMessage)
+             var parsedMedia: [Media] = []
+-            
+-            let attributesData = previousMessage.attributesData.sharedBufferNoCopy()
+-            if attributesData.length > 4 {
+-                var attributeCount: Int32 = 0
+-                attributesData.read(&attributeCount, offset: 0, length: 4)
+-                for _ in 0 ..< attributeCount {
+-                    var attributeLength: Int32 = 0
+-                    attributesData.read(&attributeLength, offset: 0, length: 4)
+-                    if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+-                        parsedAttributes.append(attribute)
+-                    }
+-                    attributesData.skip(Int(attributeLength))
+-                }
+-            }
+-            
++
+             let embeddedMediaData = previousMessage.embeddedMediaData.sharedBufferNoCopy()
+             if embeddedMediaData.length > 4 {
+                 var embeddedMediaCount: Int32 = 0
+@@ -2411,9 +2383,47 @@ final class MessageHistoryTable: Table {
+         return nil
+     }
+     
++    private func projectedMessage(_ layout: NexusHistoryMessageLayout, index: MessageIndex, value: ReadBuffer) -> IntermediateMessage? {
++        // Every window has been validated against this exact immutable record.
++        func text(_ window: NexusHistoryMessageLayout.Window) -> String? {
++            let pointer = value.memory.advanced(by: window.offset).assumingMemoryBound(to: UInt8.self)
++            return String(bytes: UnsafeBufferPointer(start: pointer, count: window.length), encoding: .utf8)
++        }
++        func data(_ window: NexusHistoryMessageLayout.Window) -> Data {
++            return Data(bytes: value.memory.advanced(by: window.offset), count: window.length)
++        }
++        guard let messageText = text(.init(offset: layout.textOffset, length: layout.textLength)) else { return nil }
++        var forwardInfo: IntermediateMessageForwardInfo?
++        if let f = layout.forward {
++            let signature = f.signature.flatMap(text), psaType = f.psaType.flatMap(text)
++            guard f.signature == nil || signature != nil, f.psaType == nil || psaType != nil else { return nil }
++            let sourceMessage = f.sourceMessage.map { MessageId(peerId: PeerId($0.peerID), namespace: $0.namespace, id: $0.id) }
++            forwardInfo = IntermediateMessageForwardInfo(authorId: f.authorId.map { PeerId($0) }, sourceId: f.sourceId.map { PeerId($0) },
++                sourceMessageId: sourceMessage, date: f.date, authorSignature: signature, psaType: psaType,
++                flags: MessageForwardInfo.Flags(rawValue: f.flags))
++        }
++        let outgoing = layout.outgoingAttribute.flatMap { info in
++            self.seedConfiguration.makeOutgoingMessageAttribute.map { NexusProjectedOutgoingAttribute(info: info, make: $0) }
++        }
++        return IntermediateMessage(stableId: layout.stableId, stableVersion: layout.stableVersion, id: index.id,
++            globallyUniqueId: layout.globalId, groupingKey: layout.groupingKey, groupInfo: layout.groupStableId.map { MessageGroupInfo(stableId: $0) },
++            threadId: layout.threadId, timestamp: index.timestamp, flags: MessageFlags(rawValue: layout.flags), tags: MessageTags(rawValue: layout.tags),
++            globalTags: GlobalMessageTags(rawValue: layout.globalTags), localTags: LocalMessageTags(rawValue: layout.localTags),
++            customTags: layout.customTags.map { MemoryBuffer(data: data($0)) }, forwardInfo: forwardInfo, authorId: layout.authorId.map { PeerId($0) },
++            text: messageText, attributesData: ReadBuffer(data: data(layout.attributes)), projectedOutgoing: outgoing, embeddedMediaData: ReadBuffer(data: data(layout.embeddedMedia)),
++            referencedMedia: layout.referencedMedia.map { MediaId(namespace: $0.namespace, id: $0.id) })
++    }
++
+     private func readIntermediateEntry(_ key: ValueBoxKey, value: ReadBuffer) -> IntermediateMessageHistoryEntry {
+         let index = extractKey(key)
+-        
++
++        if value.offset == 0, let history = valueBox as? NexusHistoryAuthorityValueBox,
++           let layout = history.messageLayout(key, matching: UnsafeRawBufferPointer(start: value.memory, count: value.length)),
++           let message = projectedMessage(layout, index: index, value: value) {
++            value.skip(value.length)
++            return IntermediateMessageHistoryEntry(message: message)
++        }
++
+         var type: Int8 = 0
+         value.read(&type, offset: 0, length: 1)
+         if type == 0 {
+@@ -2606,10 +2616,14 @@ final class MessageHistoryTable: Table {
+         if attributesData.length > 4 {
+             var attributeCount: Int32 = 0
+             attributesData.read(&attributeCount, offset: 0, length: 4)
+-            for _ in 0 ..< attributeCount {
++            for index in 0 ..< attributeCount {
+                 var attributeLength: Int32 = 0
+                 attributesData.read(&attributeLength, offset: 0, length: 4)
+-                if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
++                let memory = attributesData.memory + attributesData.offset
++                if let attribute = message.projectedOutgoing?.render(at: index,
++                    object: UnsafeRawBufferPointer(start: memory, count: Int(attributeLength))) {
++                    parsedAttributes.append(attribute)
++                } else if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: memory, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+                     parsedAttributes.append(attribute)
+                 }
+                 attributesData.skip(Int(attributeLength))
+@@ -2648,23 +2662,9 @@ final class MessageHistoryTable: Table {
+     }
+     
+     func renderMessage(_ message: IntermediateMessage, peerTable: PeerTable, threadIndexTable: MessageHistoryThreadIndexTable, storyTable: StoryTable, addAssociatedMessages: Bool = true) -> Message {
+-        var parsedAttributes: [MessageAttribute] = []
++        let parsedAttributes = MessageHistoryTable.renderMessageAttributes(message)
+         var parsedMedia: [Media] = []
+-        
+-        let attributesData = message.attributesData.sharedBufferNoCopy()
+-        if attributesData.length > 4 {
+-            var attributeCount: Int32 = 0
+-            attributesData.read(&attributeCount, offset: 0, length: 4)
+-            for _ in 0 ..< attributeCount {
+-                var attributeLength: Int32 = 0
+-                attributesData.read(&attributeLength, offset: 0, length: 4)
+-                if let attribute = PostboxDecoder(buffer: MemoryBuffer(memory: attributesData.memory + attributesData.offset, capacity: Int(attributeLength), length: Int(attributeLength), freeWhenDone: false)).decodeRootObject() as? MessageAttribute {
+-                    parsedAttributes.append(attribute)
+-                }
+-                attributesData.skip(Int(attributeLength))
+-            }
+-        }
+-        
++
+         let embeddedMediaData = message.embeddedMediaData.sharedBufferNoCopy()
+         if embeddedMediaData.length > 4 {
+             var embeddedMediaCount: Int32 = 0
 diff --git a/submodules/Postbox/Sources/NexusDraftAuthority.swift b/submodules/Postbox/Sources/NexusDraftAuthority.swift
 new file mode 100644
 index 00000000..041d79dc
@@ -582650,10 +583206,10 @@ index 00000000..f9ec035d
 +}
 diff --git a/submodules/Postbox/Sources/NexusHistoryAuthority.swift b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
 new file mode 100644
-index 00000000..9ba0712f
+index 00000000..118ae859
 --- /dev/null
 +++ b/submodules/Postbox/Sources/NexusHistoryAuthority.swift
-@@ -0,0 +1,903 @@
+@@ -0,0 +1,1022 @@
 +import Foundation
 +
 +/// The native journal remains write ingress. These methods run only before a
@@ -582778,6 +583334,86 @@ index 00000000..9ba0712f
 +    }
 +}
 +
++/// Decoded delivery metadata for a known outgoing attribute. Unsupported objects
++/// keep their native representation and are decoded at their original position.
++public struct NexusOutgoingMessageInfo: Decodable {
++    public struct Collection: Decodable {
++        public let namespace: Int32
++        public let id: Int64
++    }
++    let index: Int32
++    public let uniqueId: Int64
++    public let flags: Int32
++    public let acknowledged: Bool
++    public let correlationId: Int64?
++    public let collections: [Collection]
++
++    func matches(at index: Int32, object: UnsafeRawBufferPointer) -> Bool {
++        guard index == self.index, collections.count <= 32, object.count >= 11,
++              object[0] == 1, object[1] == 95, object[2] == 5 else { return false }
++        let type = UInt32(littleEndian: object.loadUnaligned(fromByteOffset: 3, as: UInt32.self))
++        let length = Int(Int32(littleEndian: object.loadUnaligned(fromByteOffset: 7, as: Int32.self)))
++        return type == 0xc0eb89dc && length == object.count - 11
++    }
++}
++
++/// The layout and its byte windows belong to a single immutable t7 record.
++struct NexusHistoryMessageLayout: Decodable {
++    struct Window: Decodable {
++        let offset, length: Int
++        func fits(_ count: Int) -> Bool {
++            offset >= 0 && offset <= count && length >= 0 && length <= count - offset
++        }
++
++        // The native attribute/media renderers consume these lists as one buffer.
++        // Validate count and every length before passing them opaque object bytes.
++        func containsObjectList(in bytes: UnsafeRawBufferPointer) -> Bool {
++            guard fits(bytes.count), length >= 4 else { return false }
++            let end = offset + length
++            var pos = offset
++            func nextWord() -> Int? {
++                guard end - pos >= 4 else { return nil }
++                let number = Int(Int32(littleEndian: bytes.loadUnaligned(fromByteOffset: pos, as: Int32.self)))
++                pos += 4
++                return number >= 0 ? number : nil
++            }
++            guard let count = nextWord(), count <= (end - pos) / 4 else { return false }
++            for _ in 0..<count {
++                guard let size = nextWord(), size <= end - pos else { return false }
++                pos += size
++            }
++            return pos == end
++        }
++    }
++    struct MediaReference: Decodable { let namespace: Int32; let id: Int64 }
++    struct SourceMessage: Decodable { let peerID: Int64; let namespace, id: Int32 }
++    struct Forward: Decodable {
++        let authorId, sourceId: Int64?
++        let date, flags: Int32
++        let sourceMessage: SourceMessage?
++        let signature, psaType: Window?
++    }
++
++    let stableId, stableVersion, flags, tags, globalTags, localTags: UInt32
++    let authorId, globalId, groupingKey, threadId: Int64?
++    let groupStableId: UInt32?
++    let textOffset, textLength: Int
++    let forward: Forward?
++    let outgoingAttribute: NexusOutgoingMessageInfo?
++    let attributes, embeddedMedia: Window
++    let referencedMedia: [MediaReference]
++    let customTags: [Window]
++
++    func fits(_ bytes: UnsafeRawBufferPointer) -> Bool {
++        let count = bytes.count
++        return count <= 64 * 1024 && Window(offset: textOffset, length: textLength).fits(count)
++            && referencedMedia.count <= 64 && customTags.count <= 64 - referencedMedia.count
++            && attributes.containsObjectList(in: bytes) && embeddedMedia.containsObjectList(in: bytes)
++            && (forward?.signature?.fits(count) ?? true) && (forward?.psaType?.fits(count) ?? true)
++            && customTags.allSatisfy { $0.fits(count) }
++    }
++}
++
 +/// Complete immutable rows, never a partial window. The explicit cap is a
 +/// qualification boundary: oversized accounts wait with an error, not a
 +/// truncated history. Native nonthrowing reads cannot perform fallible IO.
@@ -582789,7 +583425,14 @@ index 00000000..9ba0712f
 +    let decodedBytes: Int
 +    let rowCount: Int
 +
-+    init(rows: [Int32: [Data: Data]]) throws {
++    let messageLayouts: [Data: NexusHistoryMessageLayout]
++    static let maximumMessageLayouts = 4096
++
++    init(rows: [Int32: [Data: Data]], messageLayouts: [Data: NexusHistoryMessageLayout] = [:]) throws {
++        self.messageLayouts = messageLayouts.filter { key, layout in
++            guard key.count == 20, let row = rows[7]?[key] else { return false }
++            return row.withUnsafeBytes { layout.fits($0) }
++        }
 +        guard Set(rows.keys) == Set([Int32(4), Int32(7), Int32(11)]) else {
 +            throw NexusHistoryAuthorityError(code: "history_snapshot_scope")
 +        }
@@ -582830,6 +583473,16 @@ index 00000000..9ba0712f
 +        self.cache = cache
 +        overlay.removeAll()
 +        orderedKeys.removeAll()
++    }
++    func messageLayout(_ key: ValueBoxKey, matching bytes: UnsafeRawBufferPointer) -> NexusHistoryMessageLayout? {
++        guard key.length == 20, bytes.count <= 64 * 1024, let cache, !cache.messageLayouts.isEmpty else { return nil }
++        let rawKey = raw(key)
++        guard let message = cache.messageLayouts[rawKey], overlay[7]?[rawKey] == nil,
++              let original = cache.rows[7]?[rawKey], original.count == bytes.count,
++              let pointer = bytes.baseAddress,
++              original.withUnsafeBytes({ $0.baseAddress.map { memcmp($0, pointer, bytes.count) == 0 } ?? false })
++        else { return nil }
++        return message
 +    }
 +    func beginOverlay() { overlay.removeAll(); orderedKeys.removeAll() }
 +    private func active(_ table: ValueBoxTable) -> Bool { cache != nil && (table.id == 4 || table.id == 7 || table.id == 11) }
@@ -583099,7 +583752,19 @@ index 00000000..9ba0712f
 +}
 +
 +private struct NexusHistoryAuthorityPage: Decodable {
-+    struct Row: Decodable { let keyBase64: String; let payloadBase64: String? }
++    struct Row: Decodable {
++        let keyBase64: String
++        let payloadBase64: String?
++        let messageLayout: NexusHistoryMessageLayout?
++        private enum CodingKeys: String, CodingKey { case keyBase64, payloadBase64, messageLayout }
++        init(from decoder: Decoder) throws {
++            let values = try decoder.container(keyedBy: CodingKeys.self)
++            keyBase64 = try values.decode(String.self, forKey: .keyBase64)
++            payloadBase64 = try values.decodeIfPresent(String.self, forKey: .payloadBase64)
++            // A future or malformed optional projection must not discard the raw row.
++            messageLayout = try? values.decode(NexusHistoryMessageLayout.self, forKey: .messageLayout)
++        }
++    }
 +    let readID: UInt64
 +    let cursor: NexusHistoryAuthorityCursor
 +    let table: String
@@ -583212,8 +583877,19 @@ index 00000000..9ba0712f
 +              let cache = postbox.nexusHistoryValueBox.cache else {
 +            throw NexusHistoryAuthorityError(code: "outbox_dispatch_not_ready")
 +        }
-+        let commandFields: [String: Any] = ["native_id": "\(message.id.peerId.toInt64()):\(message.id.namespace):\(message.id.id)",
++        let historyKey = ValueBoxKey(length: 20)
++        historyKey.setInt64(0, value: message.id.peerId.toInt64())
++        historyKey.setInt32(8, value: message.id.namespace)
++        historyKey.setInt32(12, value: message.timestamp)
++        historyKey.setInt32(16, value: message.id.id)
++        let h = Data(bytes: historyKey.memory, count: historyKey.length)
++        var commandFields: [String: Any] = ["native_id": "\(message.id.peerId.toInt64()):\(message.id.namespace):\(message.id.id)",
 +            "require_existing": postbox.nexusProducerReceipts.isInitialized, "anchor": try postbox.nexusProducerReceipts.anchor()]
++        // The same immutable row is supplied to NXO below. NXC compares its
++        // delivery identity with the projected member before a grant is created.
++        if let record = cache.rows[7]?[h], record.count <= 64 * 1024 {
++            commandFields["history_record"] = ["keyBase64": h.base64EncodedString(), "payloadBase64": record.base64EncodedString()]
++        }
 +        let commandData = try backend.producerRequest(operation: "dispatch_check", fieldsJSON: JSONSerialization.data(withJSONObject: commandFields, options: [.sortedKeys]))
 +        guard let command = try JSONSerialization.jsonObject(with: commandData) as? [String: Any],
 +              let owned = command["owned"] as? Bool, let eligible = command["eligible"] as? Bool else { throw NexusHistoryAuthorityError(code: "producer_dispatch_response") }
@@ -583234,14 +583910,8 @@ index 00000000..9ba0712f
 +        indexKey.setInt64(0, value: message.id.peerId.toInt64())
 +        indexKey.setInt32(8, value: message.id.namespace)
 +        indexKey.setInt32(12, value: message.id.id)
-+        let historyKey = ValueBoxKey(length: 20)
-+        historyKey.setInt64(0, value: message.id.peerId.toInt64())
-+        historyKey.setInt32(8, value: message.id.namespace)
-+        historyKey.setInt32(12, value: message.timestamp)
-+        historyKey.setInt32(16, value: message.id.id)
 +        let q = Data(bytes: queueKey.memory, count: queueKey.length)
 +        let i = Data(bytes: indexKey.memory, count: indexKey.length)
-+        let h = Data(bytes: historyKey.memory, count: historyKey.length)
 +        guard let queue = cache.rows[11]?[q], queue.isEmpty,
 +              let index = cache.rows[4]?[i], let history = cache.rows[7]?[h] else {
 +            // Native cancellation/removal wins over an earlier membership view.
@@ -583416,7 +584086,7 @@ index 00000000..9ba0712f
 +        // Committed queue keys come from NXO1, after equality with the exact
 +        // NXH1 snapshot and native projection. No fallible read reaches callers.
 +        rows[11] = queue
-+        return try NexusHistoryAuthorityCache(rows: rows)
++        return try NexusHistoryAuthorityCache(rows: rows, messageLayouts: cache.messageLayouts)
 +    }
 +
 +    private func hydrate(_ backend: NexusHistoryAuthorityBackend, expected: NexusHistoryAuthorityCursor,
@@ -583435,6 +584105,7 @@ index 00000000..9ba0712f
 +        var ended = false
 +        defer { if !ended { try? backend.endRead(readID: String(lease.readID)) } }
 +        var rows: [Int32: [Data: Data]] = [4: [:], 7: [:], 11: [:]]
++        var messageLayouts: [Data: NexusHistoryMessageLayout] = [:]
 +        var bytes = 0, count = 0
 +        for id: Int32 in [4, 7, 11] {
 +            var after: String?, previous: Data?
@@ -583457,6 +584128,10 @@ index 00000000..9ba0712f
 +                        throw NexusHistoryAuthorityError(code: "history_snapshot_limit")
 +                    }
 +                    rows[id, default: [:]][key] = value
++                    if id == 7, key.count == 20, messageLayouts.count < NexusHistoryAuthorityCache.maximumMessageLayouts,
++                       let layout = row.messageLayout {
++                        messageLayouts[key] = layout
++                    }
 +                    previous = key
 +                }
 +                guard let next = page.nextBase64 else { break }
@@ -583468,7 +584143,7 @@ index 00000000..9ba0712f
 +        }
 +        try backend.endRead(readID: String(lease.readID))
 +        ended = true
-+        return try NexusHistoryAuthorityCache(rows: rows)
++        return try NexusHistoryAuthorityCache(rows: rows, messageLayouts: messageLayouts)
 +    }
 +
 +    private func compareProjection(_ cache: NexusHistoryAuthorityCache) throws {
@@ -585384,6 +586059,34 @@ index 8cb9d078..a152453d 100644
      func refreshDueToExternalTransaction(postbox: PostboxImpl) -> Bool {
          return false
      }
+diff --git a/submodules/Postbox/Sources/SeedConfiguration.swift b/submodules/Postbox/Sources/SeedConfiguration.swift
+index 076d23db..c332888e 100644
+--- a/submodules/Postbox/Sources/SeedConfiguration.swift
++++ b/submodules/Postbox/Sources/SeedConfiguration.swift
+@@ -73,6 +73,7 @@ public final class SeedConfiguration {
+     public let chatMessagesNamespaces: Set<MessageId.Namespace>
+     public let getGlobalNotificationSettings: (Transaction) -> PostboxGlobalNotificationSettings?
+     public let defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings
++    let makeOutgoingMessageAttribute: ((NexusOutgoingMessageInfo) -> MessageAttribute)?
+     public let mergeMessageAttributes: ([MessageAttribute], inout [MessageAttribute]) -> Void
+     public let decodeMessageThreadInfo: (CodableEntry) -> Message.AssociatedThreadInfo?
+     public let decodeAutoremoveTimeout: (CachedPeerData) -> Int32?
+@@ -104,6 +105,7 @@ public final class SeedConfiguration {
+         chatMessagesNamespaces: Set<MessageId.Namespace>,
+         getGlobalNotificationSettings: @escaping (Transaction) -> PostboxGlobalNotificationSettings?,
+         defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings,
++        makeOutgoingMessageAttribute: ((NexusOutgoingMessageInfo) -> MessageAttribute)? = nil,
+         mergeMessageAttributes: @escaping ([MessageAttribute], inout [MessageAttribute]) -> Void,
+         decodeMessageThreadInfo: @escaping (CodableEntry) -> Message.AssociatedThreadInfo?,
+         decodeAutoremoveTimeout: @escaping (CachedPeerData) -> Int32?,
+@@ -130,6 +132,7 @@ public final class SeedConfiguration {
+         self.chatMessagesNamespaces = chatMessagesNamespaces
+         self.getGlobalNotificationSettings = getGlobalNotificationSettings
+         self.defaultGlobalNotificationSettings = defaultGlobalNotificationSettings
++        self.makeOutgoingMessageAttribute = makeOutgoingMessageAttribute
+         self.mergeMessageAttributes = mergeMessageAttributes
+         self.decodeMessageThreadInfo = decodeMessageThreadInfo
+         self.decodeAutoremoveTimeout = decodeAutoremoveTimeout
 diff --git a/submodules/Postbox/Sources/SqliteValueBox.swift b/submodules/Postbox/Sources/SqliteValueBox.swift
 index a89f8f21..aee5ebdc 100644
 --- a/submodules/Postbox/Sources/SqliteValueBox.swift
@@ -588822,6 +589525,23 @@ index f0b84c42..36362469 100644
      public let localFilePath: String
      public let randomId: Int64
      public let isUniquelyReferencedTemporaryFile: Bool
+diff --git a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+index 5610fbbd..17cfe770 100644
+--- a/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
++++ b/submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift
+@@ -113,6 +113,12 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
+         defaultGlobalNotificationSettings: PostboxGlobalNotificationSettings(defaultIncludePeer: { peer in
+             return GlobalNotificationSettings.defaultSettings.defaultIncludePeer(peer: peer)
+         }),
++        makeOutgoingMessageAttribute: { info in
++            return OutgoingMessageInfoAttribute(uniqueId: info.uniqueId, flags: OutgoingMessageInfoFlags(rawValue: info.flags),
++                acknowledged: info.acknowledged, correlationId: info.correlationId,
++                bubbleUpEmojiOrStickersets: info.collections.map { ItemCollectionId(namespace: $0.namespace, id: $0.id) },
++                partialReference: nil)
++        },
+         mergeMessageAttributes: { previous, updated in
+             if previous.isEmpty {
+                 return
 diff --git a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift b/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
 index cb645478..673b6059 100644
 --- a/submodules/TelegramCore/Sources/TelegramEngine/AccountData/TelegramEngineAccountData.swift
@@ -601305,10 +602025,10 @@ index 00000000..b0d9ecc1
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
 new file mode 100644
-index 00000000..0c341efb
+index 00000000..4a14dedd
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusLiveHistoryTransport.swift
-@@ -0,0 +1,530 @@
+@@ -0,0 +1,535 @@
 +import Foundation
 +import NexusRustC
 +
@@ -601689,16 +602409,21 @@ index 00000000..0c341efb
 +        if let afterBase64 {
 +            after = try Self.readBytes(afterBase64, maximumBytes: 1024 * 1024)
 +        } else { after = nil }
-+        let reply = try perform("messaging_native_history_read_query", fields: [
++        var fields: [String: Any] = [
 +            "read_id": lease.readID, "table": table, "lower": NSNull(), "upper": NSNull(),
 +            "direction": "ascending", "after_base64": afterBase64 as Any? ?? NSNull(),
 +            "limit": 512, "include_values": true
-+        ], maximumResponse: 64 * 1024 * 1024)
++        ]
++        if table == "t7" { fields["include_message_layout"] = true }
++        let reply = try perform("messaging_native_history_read_query", fields: fields, maximumResponse: 64 * 1024 * 1024)
 +        let (data, object) = try Self.readReply(reply, maximumBytes: 32 * 1024 * 1024)
 +        guard nexusHistoryFields(object, ["readID", "cursor", "table", "records", "nextBase64", "includesValues"]),
 +              nexusHistoryFields(object["cursor"], ["sourceID", "sourceEpoch", "lastSequence", "lastTransactionID", "lastFingerprint"]),
 +              let rows = object["records"] as? [Any],
-+              rows.allSatisfy({ nexusHistoryFields($0, ["keyBase64", "payloadBase64"]) }) else {
++              rows.allSatisfy({ row in
++                  nexusHistoryFields(row, ["keyBase64", "payloadBase64"])
++                      || (table == "t7" && nexusHistoryFields(row, ["keyBase64", "payloadBase64", "messageLayout"]))
++              }) else {
 +            throw NexusLiveHistoryTransportError(code: "invalid_response")
 +        }
 +        let page = try JSONDecoder().decode(NexusLiveHistoryReadPage.self, from: data)
@@ -602126,10 +602851,10 @@ index 00000000..ef7f8735
 +}
 diff --git a/submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift b/submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift
 new file mode 100644
-index 00000000..a187337e
+index 00000000..a562c187
 --- /dev/null
 +++ b/submodules/TelegramUI/Sources/NexusLiveProducerTransport.swift
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,320 @@
 +import Foundation
 +import CoreFoundation
 +import CryptoKit
@@ -602374,7 +603099,14 @@ index 00000000..a187337e
 +        case "admit": expected = fields["outbox_session"] == nil ? ["request_json"] : ["request_json", "outbox_session"]
 +        case "command", "preparation": expected = ["operation_id"]
 +        case "projected": expected = ["receipt_json"]
-+        case "dispatch_check": expected = ["native_id"]
++        case "dispatch_check":
++            expected = fields["history_record"] == nil ? ["native_id"] : ["native_id", "history_record"]
++            if let value = fields["history_record"] {
++                guard let record = object(value, ["keyBase64", "payloadBase64"]),
++                      let key = record["keyBase64"] as? String, key.utf8.count == 28, Data(base64Encoded: key)?.count == 20,
++                      let payload = record["payloadBase64"] as? String, payload.utf8.count <= 87384,
++                      let bytes = Data(base64Encoded: payload), bytes.count <= 64 * 1024 else { throw invalid() }
++            }
 +        case "preparations": expected = fields["after_operation_id"] == nil ? [] : ["after_operation_id"]
 +        case "pending", "status": expected = []
 +        default: throw invalid()
@@ -602429,9 +603161,13 @@ index 00000000..a187337e
 +                && (value["nextSequence"] is NSNull || (!sequences.isEmpty && integer(value["nextSequence"]) == sequences.last))
 +        case "dispatch_check":
 +            let owned = bool(value["owned"]), eligible = bool(value["eligible"]), reason = value["reason"] as? String
++            let recordProvided = fields["history_record"] != nil
++            let accepted = reason == "projected" || (recordProvided && reason == "projected_text_identity")
++            let withheld = ["cancelled", "superseded", "requires_reconciliation", "projection_pending"].contains(reason ?? "")
++                || (recordProvided && reason == "projection_identity_mismatch" && hash(value["clientID"]))
 +            valid = object(value, ["owned", "eligible", "operationID", "clientID", "reason"]) != nil && owned != nil && eligible != nil
 +                && (owned == false ? eligible == false && reason == "unowned" && value["operationID"] is NSNull && value["clientID"] is NSNull
-+                    : identifier(value["operationID"]) && optional(value["clientID"], hash) && (eligible == true ? reason == "projected" && hash(value["clientID"]) : ["cancelled", "superseded", "requires_reconciliation", "projection_pending"].contains(reason ?? "")))
++                    : identifier(value["operationID"]) && optional(value["clientID"], hash) && (eligible == true ? accepted && hash(value["clientID"]) : withheld))
 +        case "status": valid = status(value, revision: expectedRevision, sequence: expectedSequence, preparationCount: expectedPreparationCount)
 +        default: throw invalid()
 +        }

@@ -89,6 +89,8 @@ public struct FeedCommunity: Codable, Equatable, Sendable, Identifiable {
 public struct FeedMedia: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let relativePath: String
+    /// Present only on an authenticated registry reference.
+    public var serverRevision: String?
     public let width: Int
     public let height: Int
     public let byteCount: Int
@@ -102,10 +104,11 @@ public struct FeedMedia: Codable, Equatable, Sendable, Identifiable {
         self.width = width; self.height = height; self.byteCount = byteCount
         self.kind = kind; self.durationSeconds = durationSeconds; self.mimeType = mimeType; self.waveform = waveform
     }
-    private enum CodingKeys: String, CodingKey { case id, relativePath, width, height, byteCount, kind, durationSeconds, mimeType, waveform }
+    private enum CodingKeys: String, CodingKey { case id, relativePath, serverRevision, width, height, byteCount, kind, durationSeconds, mimeType, waveform }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id); relativePath = try c.decode(String.self, forKey: .relativePath)
+        serverRevision = try c.decodeIfPresent(String.self, forKey: .serverRevision)
         width = try c.decode(Int.self, forKey: .width); height = try c.decode(Int.self, forKey: .height)
         byteCount = try c.decode(Int.self, forKey: .byteCount)
         kind = try c.decodeIfPresent(FeedMediaKind.self, forKey: .kind) ?? .photo
@@ -169,14 +172,28 @@ public struct FeedCommentVoice: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+public typealias FeedCommentPublicationStatus = FeedPublicationStatus
+
+public enum FeedPublicationStatus: Equatable, Sendable {
+    case awaitingReceipt, acceptedUnlocated, edited, unavailable
+}
+
 public struct FeedCommentDraft: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public let postID: String
-    public var body: String
+    public var body: String {
+        didSet { if !oldValue.utf8.elementsEqual(body.utf8) { publicationStatus = nil } }
+    }
     public var media: [FeedMedia]
     public var sticker: FeedCommentSticker?
     public var voice: FeedCommentVoice?
-    public var replyToCommentID: String?
+    public var replyToCommentID: String? {
+        didSet { if oldValue != replyToCommentID { publicationStatus = nil } }
+    }
+    /// Issued by the active server editor. Local drafts encode only composer content.
+    public var serverEditor: UUID?
+    public var publicationStatus: FeedCommentPublicationStatus?
+    private enum CodingKeys: String, CodingKey { case id, postID, body, media, sticker, voice, replyToCommentID }
     public init(id: String = UUID().uuidString, postID: String, body: String = "",
                 media: [FeedMedia] = [], sticker: FeedCommentSticker? = nil, voice: FeedCommentVoice? = nil, replyToCommentID: String? = nil) {
         self.id = id; self.postID = postID; self.body = body; self.media = media; self.sticker = sticker; self.voice = voice; self.replyToCommentID = replyToCommentID
@@ -198,6 +215,8 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
     public var reply: FeedCommentQuote?
     public var reactions: [FeedReaction]
     public var isDeleted: Bool { deletedAt != nil }
+    public var serverAllowedActions: Set<String>?
+    public var serverRevision: String?
     public var selectedReaction: FeedReactionKind? { reactions.first(where: \.isSelected)?.kind }
     public var media: [FeedMedia]
     public var sticker: FeedCommentSticker?
@@ -262,6 +281,39 @@ public struct FeedComment: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// Server offsets count Unicode scalars, including scalars inside one displayed grapheme.
+public struct FeedServerTextEntity: Codable, Equatable, Sendable {
+    public let type: String
+    public let offset, length: Int
+    public let url: String?
+    public let userId: String?
+}
+
+/// An in-memory handle to the signed browsing window held by this account's repository.
+public struct FeedCommentContinuation: Equatable, Sendable {
+    public let token: UUID
+    public let postRevision: String
+
+    public init(token: UUID, postRevision: String) {
+        self.token = token
+        self.postRevision = postRevision
+    }
+}
+
+public struct FeedCommentPage: Sendable {
+    public let items: [FeedComment]
+    public let next: FeedCommentContinuation?
+    public let total: Int
+    public let windowLimitReached: Bool
+
+    public init(items: [FeedComment], next: FeedCommentContinuation?, total: Int, windowLimitReached: Bool) {
+        self.items = items
+        self.next = next
+        self.total = total
+        self.windowLimitReached = windowLimitReached
+    }
+}
+
 public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
     public let id: String
     public let author: FeedAuthor
@@ -278,7 +330,9 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
     public var likeCount: Int
     public var isLiked: Bool
     public var reactions: [FeedReaction]
+    public var serverAllowedActions: Set<String>?
     public var selectedReaction: FeedReactionKind? { reactions.first(where: \.isSelected)?.kind }
+    public var sourceName: String { community.flatMap { $0.name.isEmpty ? nil : $0.name } ?? author.name }
     public var poll: FeedPoll?
     public var isSaved: Bool
     public var isFollowingAuthor: Bool
@@ -288,7 +342,15 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
     public var isCuratorPick: Bool
     public var isRemoved: Bool
     public let isIllustrative: Bool
-    public var commentCount: Int { comments.filter { !$0.isDeleted }.count }
+    public var serverTextEntities: [FeedServerTextEntity]?
+    public var serverDiscussionUnavailable: Bool?
+    // A server cursor cannot be restored into a different repository/session.
+    public var serverPostRevision: String?
+    public var commentContinuation: FeedCommentContinuation?
+    var additionalDiscussionPages = 0
+    public var commentWindowLimitReached = false
+    public var serverCommentCount: Int?
+    public var commentCount: Int { serverCommentCount ?? comments.filter { !$0.isDeleted }.count }
 
     public init(id: String = UUID().uuidString, author: FeedAuthor,
                 community: FeedCommunity? = nil, kind: FeedPostKind = .text,
@@ -313,7 +375,7 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, author, community, kind, category, title, body, tags, media, createdAt, editedAt, deletedAt
-        case likeCount, isLiked, isSaved, isFollowingAuthor, isFollowingCommunity, comments
+        case likeCount, isLiked, isSaved, isFollowingAuthor, isFollowingCommunity, comments, serverTextEntities, serverDiscussionUnavailable, serverCommentCount
         case acceptedAnswerID, isCuratorPick, isRemoved, isIllustrative, reactions, poll
     }
     public init(from decoder: any Decoder) throws {
@@ -338,6 +400,9 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
         isFollowingAuthor = try c.decode(Bool.self, forKey: .isFollowingAuthor)
         isFollowingCommunity = try c.decodeIfPresent(Bool.self, forKey: .isFollowingCommunity) ?? false
         comments = try c.decode([FeedComment].self, forKey: .comments)
+        serverTextEntities = try c.decodeIfPresent([FeedServerTextEntity].self, forKey: .serverTextEntities)
+        serverDiscussionUnavailable = try c.decodeIfPresent(Bool.self, forKey: .serverDiscussionUnavailable)
+        serverCommentCount = try c.decodeIfPresent(Int.self, forKey: .serverCommentCount)
         acceptedAnswerID = try c.decodeIfPresent(String.self, forKey: .acceptedAnswerID)
         isCuratorPick = try c.decode(Bool.self, forKey: .isCuratorPick)
         isRemoved = try c.decode(Bool.self, forKey: .isRemoved)
@@ -347,11 +412,14 @@ public struct FeedPost: Codable, Equatable, Sendable, Identifiable {
 
 public struct FeedDraft: Codable, Equatable, Sendable {
     public var id: String
-    public var kind: FeedPostKind
-    public var category: FeedCategory
-    public var title: String
-    public var body: String
-    public var tags: [String]
+    public var kind: FeedPostKind { didSet { if kind != oldValue { publicationStatus = nil } } }
+    public var category: FeedCategory { didSet { if category != oldValue { publicationStatus = nil } } }
+    public var title: String { didSet { if !title.utf8.elementsEqual(oldValue.utf8) { publicationStatus = nil } } }
+    public var body: String { didSet { if !body.utf8.elementsEqual(oldValue.utf8) { publicationStatus = nil } } }
+    public var tags: [String] { didSet { if !tags.elementsEqual(oldValue, by: { $0.utf8.elementsEqual($1.utf8) }) { publicationStatus = nil } } }
+    public var serverEditor: UUID?
+    public var publicationStatus: FeedPublicationStatus?
+    private enum CodingKeys: String, CodingKey { case id, kind, category, title, body, tags, media, community, poll }
     public var media: [FeedMedia]
     public var community: FeedCommunity?
     public var poll: FeedPoll?
@@ -424,12 +492,13 @@ public struct FeedPreferences: Codable, Equatable, Sendable {
     public var hiddenPostIDs: Set<String> = []
     public var notInterestedPostIDs: Set<String> = []
     public var blockedAuthorIDs: Set<String> = []
+    public var serverBookmarks: Set<String>?
     public var recentSearches: [String] = []
     public var modeScrollAnchors: [String: String] = [:]
     public var commentScrollAnchors: [String: String] = [:]
     public init() {}
     private enum CodingKeys: String, CodingKey {
-        case interests, followedAuthorIDs, followedCommunityIDs, hiddenPostIDs, notInterestedPostIDs, blockedAuthorIDs, recentSearches, modeScrollAnchors, commentScrollAnchors
+        case interests, followedAuthorIDs, followedCommunityIDs, hiddenPostIDs, notInterestedPostIDs, blockedAuthorIDs, serverBookmarks, recentSearches, modeScrollAnchors, commentScrollAnchors
     }
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -439,6 +508,7 @@ public struct FeedPreferences: Codable, Equatable, Sendable {
         hiddenPostIDs = try c.decodeIfPresent(Set<String>.self, forKey: .hiddenPostIDs) ?? []
         notInterestedPostIDs = try c.decodeIfPresent(Set<String>.self, forKey: .notInterestedPostIDs) ?? []
         blockedAuthorIDs = try c.decodeIfPresent(Set<String>.self, forKey: .blockedAuthorIDs) ?? []
+        serverBookmarks = try c.decodeIfPresent(Set<String>.self, forKey: .serverBookmarks)
         recentSearches = try c.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
         modeScrollAnchors = try c.decodeIfPresent([String: String].self, forKey: .modeScrollAnchors) ?? [:]
         commentScrollAnchors = try c.decodeIfPresent([String: String].self, forKey: .commentScrollAnchors) ?? [:]
@@ -451,6 +521,9 @@ public struct FeedAccountSnapshot: Codable, Equatable, Sendable {
     public var audit: [FeedAuditEntry]
     public var draft: FeedDraft
     public var roleGrants: [FeedAccessGrant]
+    public var serverPostPublicationEnabled = false
+    public var hasForwardHistory = false
+    private enum CodingKeys: String, CodingKey { case preferences, collections, reports, audit, draft, roleGrants }
     public init(preferences: FeedPreferences = FeedPreferences(), collections: [FeedCollection] = [],
                 reports: [FeedReport] = [], audit: [FeedAuditEntry] = [], draft: FeedDraft = FeedDraft(),
                 roleGrants: [FeedAccessGrant] = []) {
@@ -482,14 +555,19 @@ public struct FeedCursor: Codable, Equatable, Sendable {
 public struct FeedPage: Equatable, Sendable {
     public let items: [FeedPost]
     public let nextCursor: FeedCursor?
-    public init(items: [FeedPost], nextCursor: FeedCursor?) { self.items = items; self.nextCursor = nextCursor }
+    public let windowLimitReached: Bool
+    public init(items: [FeedPost], nextCursor: FeedCursor?, windowLimitReached: Bool = false) {
+        self.items = items; self.nextCursor = nextCursor; self.windowLimitReached = windowLimitReached
+    }
 }
 
 public enum FeedError: Error, Equatable, LocalizedError, Sendable {
-    case unavailable, invalidInput(String), permissionDenied, notFound, staleCursor, storage, corruptStorage
+    case unavailable, featureDisabled, sessionChanged, invalidInput(String), permissionDenied, notFound, staleCursor, storage, corruptStorage
     public var errorDescription: String? {
         switch self {
-        case .unavailable: "Лента пока недоступна. Серверный сервис не подключён."
+        case .sessionChanged: "Сеанс изменился. Откройте ленту из текущей учётной записи."
+        case .featureDisabled: "Сервер пока не включил ленту."
+        case .unavailable: "Лента пока недоступна."
         case .invalidInput(let message): message
         case .permissionDenied: "Для этого действия недостаточно прав."
         case .notFound: "Публикация или подборка недоступна."

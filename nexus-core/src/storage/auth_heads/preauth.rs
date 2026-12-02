@@ -357,7 +357,150 @@ fn object_put(
     })
 }
 
+fn verified_catalog(
+    tx: &Transaction<'_>,
+    instance: [u8; 32],
+    expected_head: &str,
+    selector: &str,
+    bytes: &[u8],
+) -> Result<Catalog, StoreError> {
+    let head = read_logical(tx, instance, CATALOG_NS, &catalog_selector())?;
+    if head.identity != expected_head {
+        return Err(StoreError::Stale);
+    }
+    let reference = head.object.ok_or(StoreError::Unavailable)?;
+    if reference.selector() != selector {
+        return Err(StoreError::WrongStore);
+    }
+    verify_object(&reference, bytes)?;
+    let catalog = Catalog::decode(bytes).map_err(|_| StoreError::Corrupt)?;
+    if catalog.revision != head.revision {
+        return Err(StoreError::Corrupt);
+    }
+    Ok(catalog)
+}
+
 impl Executor {
+    /// Read the current catalog, including revisions installed by account adoption.
+    /// The immutable reference can be read after this transaction has returned.
+    pub(in crate::storage) fn current_catalog_reference(
+        &mut self,
+    ) -> Result<(String, ObjectRef), StoreError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)?;
+        validate_database(&tx, self.instance)?;
+        let head = read_logical(&tx, self.instance, CATALOG_NS, &catalog_selector())?;
+        let reference = head.object.ok_or(StoreError::Unavailable)?;
+        tx.commit()?;
+        Ok((head.identity, reference))
+    }
+
+    pub(in crate::storage) fn current_catalog_readback(
+        &mut self,
+        expected_head: &str,
+        selector: &str,
+        bytes: &[u8],
+    ) -> Result<Catalog, StoreError> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)?;
+        validate_database(&tx, self.instance)?;
+        let catalog = verified_catalog(&tx, self.instance, expected_head, selector, bytes)?;
+        tx.commit()?;
+        Ok(catalog)
+    }
+
+    pub(in crate::storage) fn selected_credential_reference(
+        &mut self,
+        expected_catalog: &str,
+        catalog_selector: &str,
+        catalog_bytes: &[u8],
+        revision: u64,
+        switch_generation: u64,
+        selected: &str,
+    ) -> Result<SelectedCredential, StoreError> {
+        use crate::server::adoption::lifecycle::{ACCOUNT_VAULT_SERVICE, account_vault_selector};
+        use crate::server::auth::AccountId;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)?;
+        validate_database(&tx, self.instance)?;
+        let catalog = verified_catalog(
+            &tx,
+            self.instance,
+            expected_catalog,
+            catalog_selector,
+            catalog_bytes,
+        )?;
+        if catalog.has_reservation()
+            || catalog.revision != revision
+            || catalog.switch_generation != switch_generation
+        {
+            return Err(StoreError::Stale);
+        }
+        let entry = catalog
+            .entries
+            .iter()
+            .find(|entry| entry.account_id == selected)
+            .ok_or(StoreError::WrongStore)?;
+        let account = AccountId::parse(selected).map_err(|_| StoreError::InvalidInput)?;
+        let head = read_logical(
+            &tx,
+            self.instance,
+            ACCOUNT_VAULT_SERVICE,
+            &account_vault_selector(&account),
+        )?;
+        if head.revision != entry.credential_revision {
+            return Err(StoreError::Stale);
+        }
+        let reference = head.object.clone().ok_or(StoreError::MissingObject)?;
+        tx.commit()?;
+        Ok(SelectedCredential {
+            catalog_head: expected_catalog.to_owned(),
+            account,
+            write_id: entry.credential_write_id.clone(),
+            head,
+            reference,
+        })
+    }
+
+    /// Recheck both logical heads together after secure-object I/O. The vault
+    /// remains local; the caller obtains neither a session nor a bearer token.
+    pub(in crate::storage) fn selected_credential_readback(
+        &mut self,
+        selection: &SelectedCredential,
+        actual_selector: &str,
+        bytes: &[u8],
+    ) -> Result<(), StoreError> {
+        use crate::server::auth::{VaultRecord, VaultState};
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Deferred)?;
+        validate_database(&tx, self.instance)?;
+        let catalog = read_logical(&tx, self.instance, CATALOG_NS, &catalog_selector())?;
+        let credential = read_logical(
+            &tx,
+            self.instance,
+            &selection.head.service,
+            &selection.head.selector,
+        )?;
+        if catalog.identity != selection.catalog_head || credential != selection.head {
+            return Err(StoreError::Stale);
+        }
+        if actual_selector != selection.reference.selector() {
+            return Err(StoreError::WrongStore);
+        }
+        verify_object(&selection.reference, bytes)?;
+        let vault = VaultRecord::decode_bound(bytes, &selection.account, credential.revision)
+            .map_err(|_| StoreError::Corrupt)?;
+        if vault.write_id() != selection.write_id || vault.state() != VaultState::Ready {
+            return Err(StoreError::TerminalState);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Initializes only this explicitly created v2 store. This is not proof that
     /// old v1 credentials elsewhere do not exist and never changes old routing.
     pub fn prepare_initial_catalog(&mut self, id: [u8; 16]) -> Result<ObjectPut, StoreError> {
@@ -640,8 +783,11 @@ impl Executor {
         actual_selector: &str,
         bytes: &[u8],
     ) -> Result<AdmissionPublication, StoreError> {
-        self.validate_meta()?;
-        let op = load(&self.connection, id)?.ok_or(StoreError::Unavailable)?;
+        #[cfg(test)]
+        let probe = self.test_probe;
+        let tx = publication_transaction(&mut self.connection)?;
+        validate_database(&tx, self.instance)?;
+        let op = load(&tx, id)?.ok_or(StoreError::Unavailable)?;
         validate(self.instance, id, &op)?;
         let r = op.desired.object.as_ref().ok_or(StoreError::Corrupt)?;
         if r.selector != actual_selector {
@@ -674,16 +820,6 @@ impl Executor {
             }
             _ => return Err(StoreError::Corrupt),
         };
-        #[cfg(test)]
-        let probe = self.test_probe;
-        let lose_reply = self.take_commit_reply_fault();
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        validate_database(&tx, self.instance)?;
-        if load(&tx, id)?.as_ref() != Some(&op) {
-            return Err(StoreError::Stale);
-        }
         let heads = current_heads(&tx, self.instance, &op.expected)?;
         if op.state == 1 {
             let committed = op.committed.ok_or(StoreError::Corrupt)?;
@@ -738,6 +874,10 @@ impl Executor {
             CommitPhase::Before,
             Some(id),
         );
+        #[cfg(test)]
+        let lose_reply = std::mem::take(&mut self.lose_next_commit_reply);
+        #[cfg(not(test))]
+        let lose_reply = false;
         commit_write(tx, lose_reply)?;
         #[cfg(test)]
         probe_checkpoint(

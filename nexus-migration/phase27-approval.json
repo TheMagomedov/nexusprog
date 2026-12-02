@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "d86e39e7a13657349e24cf872e270565b94c7879",
+  "parentTree": "7cc9c5de3c0a051f4ac5e8618df808702d32544c",
+  "previousApprovalSHA256": "e6beee64e6eaf8ccb66afc2f697461e3b265fbb8d69f78a3133e1f55811cd32e",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "f2e974204fdf537d9d99cf0e6997a8a0e20f395c1614fe16bfc59a761be10c39"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "f2e974204fdf537d9d99cf0e6997a8a0e20f395c1614fe16bfc59a761be10c39"
+        },
+        {
+          "mode": "100644",
+          "sha256": "7c97aeb652ce3715744075cd2f56ebab7b4bf44be85af2ce31d21c746ff14047"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "8c2d8f5d84a5db26122f8aa82cba6bc4c6ce4c3f8eb9267ff811313d876086bb"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "8c2d8f5d84a5db26122f8aa82cba6bc4c6ce4c3f8eb9267ff811313d876086bb"
+        },
+        {
+          "mode": "100644",
+          "sha256": "2ce69b494f9b608dbf1d7b892d7863c8a0174b337af1338acb9ad1e8d2d90f90"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "f2e974204fdf537d9d99cf0e6997a8a0e20f395c1614fe16bfc59a761be10c39",
+  "nativeReviewedFiles": {
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "81859b63b98001340b15cb786031cb6c5e65bbf88fc28061d6a7f9d7674c8b6b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "81859b63b98001340b15cb786031cb6c5e65bbf88fc28061d6a7f9d7674c8b6b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "e4ad76516440d6ff04375c405d2afa9a461cfce55e79596103e3a9862bc73314"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "independent-account-scoped-durable-feed-interactions",
+  "serverActivation": false,
+  "scope": "Page authenticated author, filtered and saved Feed views with scoped cursors. The retained build keeps its local repository and existing presentation.",
+  "sourceSHA256": {
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift": "540a957baaecd2391a6a50428179d71fd46156bda359eacad5645924ace4fc0c",
+    "nexus-chat-swift/Sources/NexusFeed/FeedAuthorView.swift": "81d28623084fb0779c66f0b4a32c4eeabcf45cd3fe2f854155aa2a601e62b8d8",
+    "nexus-chat-swift/Sources/NexusFeed/FeedLibraryView.swift": "0f388560e94bd704d22efb99987741a0e3f4358147748c304258a90899e14d8c",
+    "nexus-chat-swift/Sources/NexusFeed/FeedTimelineSupport.swift": "ae0055cacabb8b6701c486e57e6583f45c75120097cb978638d57f900ba7b168",
+    "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift": "c2ecbec41d0d3b470af6e37fb1fc0e566db00deb46203977472586f7298c83fa",
+    "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedRepositoryTests.swift": "7a46172b67099bccb82cc97e156b07efe8839bcc17313a04ed2c1d7cc2d037d4",
+    "nexus-chat-swift/Tests/NexusFeedTests/FeedPostWindowTests.swift": "f63dc254dbdb7d307097d97fb79e527b8192fa222e180fa666f0c02b1e62e4b2"
+  }
+}

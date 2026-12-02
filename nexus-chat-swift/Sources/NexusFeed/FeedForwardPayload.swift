@@ -9,11 +9,14 @@ public struct FeedForwardPayload: Codable, Equatable, Sendable {
         public let accountScope: String
         public let postID: String
         public let commentID: String?
+        /// Only a live Feed projection can provide the revision being reviewed.
+        public let expectedRevision: String?
 
-        public init(accountID: String, postID: String, commentID: String? = nil) {
+        public init(accountID: String, postID: String, commentID: String? = nil, expectedRevision: String? = nil) {
             accountScope = Self.scope(accountID)
             self.postID = postID
             self.commentID = commentID
+            self.expectedRevision = expectedRevision
         }
 
         public func belongs(to accountID: String) -> Bool { accountScope == Self.scope(accountID) }
@@ -41,6 +44,7 @@ public struct FeedForwardPayload: Codable, Equatable, Sendable {
             let comment = items.first(where: { $0.name == "comment" })
             if let comment, comment.value?.isEmpty != false || (comment.value?.count ?? 0) > 200 { return nil }
             self.accountScope = scope; self.postID = postID; self.commentID = comment?.value
+            expectedRevision = nil
         }
 
         private static func scope(_ accountID: String) -> String {
@@ -84,13 +88,13 @@ public struct FeedForwardPayload: Codable, Equatable, Sendable {
             text += (text.isEmpty ? "" : "\n\n") + poll.question + "\n"
                 + poll.options.map { "• " + $0.text }.joined(separator: "\n")
         }
-        return Self(source: Source(accountID: context.accountID, postID: post.id), author: post.author,
+        return Self(source: Source(accountID: context.accountID, postID: post.id, expectedRevision: post.serverPostRevision), author: post.author,
                     title: post.title, text: text, createdAt: post.createdAt, editedAt: post.editedAt,
                     attachments: post.media.map { Attachment(media: $0) }, sticker: nil, reply: nil, isRussian: russian)
     }
 
     public static func comment(_ comment: FeedComment, in post: FeedPost, context: FeedContext, locale: Locale) -> Self {
-        Self(source: Source(accountID: context.accountID, postID: post.id, commentID: comment.id),
+        Self(source: Source(accountID: context.accountID, postID: post.id, commentID: comment.id, expectedRevision: comment.serverRevision),
              author: comment.author, title: post.title.isEmpty ? String(post.body.prefix(180)) : post.title,
              text: comment.body, createdAt: comment.createdAt, editedAt: comment.editedAt,
              attachments: comment.media.map { Attachment(media: $0) }

@@ -33,6 +33,20 @@ It is not yet wired to this Swift bridge or the running app. See
 [ACCOUNT_ADOPTION_STORAGE_RU.md](ACCOUNT_ADOPTION_STORAGE_RU.md) for its exact
 authority boundary, checks and remaining platform integration requirements.
 
+The separate immutable-object adapter provides add/read storage for the Rust
+transactional auth-head executor. It is not connected to the app, auth FFI or HTTP
+routing. Run its injected synthetic backing checks (no actual Keychain calls):
+
+```sh
+python3 nexus-migration/server-auth/run.py --immutable-object-checks --ios-typecheck
+```
+
+[IMMUTABLE_OBJECTS_RU.md](IMMUTABLE_OBJECTS_RU.md) records the exact contract,
+15 synthetic groups, the separate v1 OS evidence (including its retained
+external-validator failure), v3 metadata verification and its bounded Simulator qualification and remaining runtime gates.
+The mandatory Swift bridge validation runner also executes these injected checks
+after pending-vault checks; they perform no actual Keychain I/O.
+
 An additional **synthetic** ABI exercises failures that the real Rust library
 must not be deliberately corrupted to produce:
 
@@ -353,3 +367,6 @@ unchanged by this isolated directory.
 Системный backing отдельно проверен 9 ноября в изолированном iOS Simulator:
 [PENDING_KEYCHAIN_OS_VERIFICATION_RU.md](PENDING_KEYCHAIN_OS_VERIFICATION_RU.md).
 Это не физический device и не активация нового auth runtime.
+
+Каталог Rust storage, typed FFI/Swift API и обязательные synthetic checks:
+[CATALOG_STORAGE_RU.md](CATALOG_STORAGE_RU.md). Это catalog-only срез без активации входа.

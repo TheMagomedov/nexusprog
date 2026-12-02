@@ -10,6 +10,19 @@ on:
       - "telegram-ios"
       - "telegram-integration/**"
       - "nexus-chat-swift/Sources/**"
+      - "nexus-chat-swift/NexusUITests/FeedDesignUITests.swift"
+      - "nexus-chat-swift/Tests/NexusFeedTests/**"
+      - "nexus-chat-swift/Tests/NexusPersistenceTests/**"
+      - "nexus-core/src/messaging/operation_receipt.rs"
+      - "nexus-chat-swift/Tests/NexusAppFeatureTests/**"
+      - "nexus-core/src/server/**"
+      - "nexus-core-ffi/src/**"
+      - "nexus-core/src/storage.rs"
+      - "nexus-core/src/storage/feed_post_journal.rs"
+      - "nexus-core/src/storage/feed_post_journal/**"
+      - "nexus-core/src/storage/feed_forward_journal.rs"
+      - "nexus-core/tests/storage_feed_forward.rs"
+      - "nexus-chat-swift/Tests/NexusChatListTests/ChatListVerticalSliceTests.swift"
       - "nexus-migration/check_native_phase6.py"
       - "nexus-migration/check_native_phase7.py"
       - "nexus-migration/check_native_phase8.py"
@@ -23,6 +36,9 @@ on:
       - "nexus-migration/check_native_phase16.py"
       - "nexus-migration/check_native_phase17.py"
       - "nexus-migration/check_native_phase18.py"
+      - "nexus-migration/check_native_phase19.py"
+      - "nexus-migration/check_native_phase20.py"
+      - "nexus-migration/check_current_native.py"
       - "nexus-migration/check_boundary.py"
       - "nexus-migration/phase6-approval.json"
       - "nexus-migration/phase7-approval.json"
@@ -37,6 +53,31 @@ on:
       - "nexus-migration/phase16-approval.json"
       - "nexus-migration/phase17-approval.json"
       - "nexus-migration/phase18-approval.json"
+      - "nexus-migration/phase19-approval.json"
+      - "nexus-migration/phase20-approval.json"
+      - "nexus-migration/phase21-approval.json"
+      - "nexus-migration/phase22-approval.json"
+      - "nexus-migration/test_phase22_boundary.py"
+      - "nexus-migration/phase26-approval.json"
+      - "nexus-migration/test_phase26_boundary.py"
+      - "nexus-migration/phase27-approval.json"
+      - "nexus-migration/test_phase27_boundary.py"
+      - "nexus-migration/phase28-approval.json"
+      - "nexus-migration/test_phase28_boundary.py"
+      - "nexus-migration/phase29-approval.json"
+      - "nexus-migration/test_phase29_boundary.py"
+      - "nexus-migration/phase30-approval.json"
+      - "nexus-migration/test_phase30_boundary.py"
+      - "nexus-migration/phase31-approval.json"
+      - "nexus-migration/test_phase31_boundary.py"
+      - "nexus-migration/phase32-approval.json"
+      - "nexus-migration/test_phase32_boundary.py"
+      - "nexus-migration/phase25-accessibility-approval.json"
+      - "nexus-migration/test_phase25_accessibility_boundary.py"
+      - "nexus-migration/phase25-approval.json"
+      - "nexus-migration/test_phase25_boundary.py"
+      - "nexus-migration/phase23-approval.json"
+      - "nexus-migration/test_phase23_boundary.py"
       - "nexus-migration/native_journal_sources.py"
       - "nexus-migration/test_native_journal_sources.py"
       - "nexus-migration/verify_live_history_snapshot.py"
@@ -64,7 +105,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # Exact historical P6-P17 and current P18 comparisons need preserved parents.
+          # Exact historical native P6–P31 and current P32 comparisons need preserved parents.
           fetch-depth: 0
           # Nested dependencies are not needed: the validator rejects patches
           # inside them and verifies their gitlinks remain exactly upstream.
@@ -73,11 +114,22 @@ jobs:
       - name: Verify clean patch replay and shared-source snapshot
         run: python3 telegram-integration/scripts/verify_source_snapshot.py
 
-      - name: Verify historical phases and exact automatic-close container delta
-        run: python3 nexus-migration/check_native_phase18.py
+      - name: Verify historical native phases and the shared Feed source manifest
+        run: python3 nexus-migration/check_current_native.py
 
       - name: Verify exact source extraction and read-only history parity rejection cases
         run: |
+          python3 -m unittest discover -s nexus-migration -p test_phase22_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase23_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase25_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase25_accessibility_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase26_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase27_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase28_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase29_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase30_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase31_boundary.py
+          python3 -m unittest discover -s nexus-migration -p test_phase32_boundary.py
           python3 -m unittest discover -s nexus-migration -p test_native_journal_sources.py
           python3 -m unittest discover -s nexus-migration -p test_live_history_snapshot.py
 

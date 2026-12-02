@@ -5,6 +5,101 @@ import Testing
 @Suite("Feed presentation concurrency", .serialized)
 @MainActor
 struct NexusFeedStoreTests {
+    @Test("An exact visibility loss removes the cached post and comments in both projections, including a late page",
+          arguments: [FeedError.notFound, .permissionDenied])
+    func lostVisibilityInvalidatesCachedProjections(_ error: FeedError) async throws {
+        let fixture = try FeedTestFixture()
+        defer { fixture.remove() }
+        let rust = RustFeedRepository(context: FeedTestFixture.context, directoryURL: fixture.root, seedPosts: fixture.posts)
+        let repository = HoldingFeedRepository(base: rust)
+        let store = NexusFeedStore(repository: repository)
+        defer { store.revoke() }
+        let search = store.searchProjection()
+        let id = "post-0"
+        _ = try await rust.perform(.addComment(postID: id, body: "old private comment"))
+        await store.refresh()
+        await search.refresh()
+        _ = try #require(await store.loadPost(id: id))
+        _ = try #require(await search.loadPost(id: id))
+        let comment = try #require(store.comments(postID: id).first)
+        let source = FeedForwardPayload.Source(accountID: store.context.accountID, postID: id, commentID: comment.id)
+        let locale = Locale(identifier: "ru")
+        let unrelated = NexusFeedStore(repository: RustFeedRepository(
+            context: FeedContext(accountID: "other", userID: "other", displayName: "Other"),
+            directoryURL: fixture.root, seedPosts: fixture.posts))
+        defer { unrelated.revoke() }
+        await unrelated.refresh()
+        #expect(store.forwardContent(for: source, locale: locale)?.payload.text == comment.body)
+        #expect(unrelated.forwardContent(for: source, locale: locale) == nil)
+        await repository.holdNextPage()
+        let lateRefresh = Task { await store.refresh() }
+        #expect(await eventually { await repository.waitingForPage })
+
+        // Only the transport's authorization result is injected. The original
+        // page, updated membership, comments and subsequent pages use Rust.
+        _ = try await rust.perform(.setHidden(postID: id, value: true))
+        await repository.failNextPost(error)
+        #expect(await search.loadPost(id: id) == nil)
+        for projection in [search, store] {
+            #expect(projection.post(id: id) == nil)
+            #expect(projection.selectedPost == nil)
+            #expect(projection.comments(postID: id).isEmpty)
+            #expect(projection.forwardContent(for: source, locale: locale) == nil)
+            #expect(!projection.posts.contains { $0.id == id })
+            #expect(projection.post(id: "post-1") != nil)
+        }
+        await repository.releasePage()
+        await lateRefresh.value
+        #expect(store.post(id: id) == nil)
+        #expect(store.posts.map(\.id).contains("post-1"))
+        #expect(unrelated.post(id: id) != nil)
+
+        // A temporary read error carries no new visibility decision. Only a
+        // fresh successful read can display the source again after restoration.
+        _ = try await rust.perform(.setHidden(postID: id, value: false))
+        await store.refresh()
+        _ = try #require(await store.loadPost(id: id))
+        await repository.failNextPost(.storage)
+        #expect(await store.loadPost(id: id) == nil)
+        #expect(store.post(id: id)?.comments.count == 1)
+    }
+
+    @Test("A delayed share resolves the current Rust comment or post and stops after a tombstone")
+    func delayedShareRevalidatesSource() async throws {
+        let fixture = try FeedTestFixture()
+        defer { fixture.remove() }
+        let rust = RustFeedRepository(context: FeedTestFixture.context, directoryURL: fixture.root, seedPosts: [])
+        let original = try await rust.publish(FeedDraft(body: "original"))
+        _ = try await rust.perform(.addComment(postID: original.id, body: "old comment"))
+        let store = NexusFeedStore(repository: rust)
+        defer { store.revoke() }
+        let search = store.searchProjection()
+        await store.refresh()
+        await search.refresh()
+        let comment = try #require(store.comments(postID: original.id).first)
+        let post = FeedForwardPayload.Source(accountID: store.context.accountID, postID: original.id)
+        let source = FeedForwardPayload.Source(accountID: store.context.accountID, postID: original.id, commentID: comment.id)
+        let locale = Locale(identifier: "ru")
+        _ = try await rust.perform(.editComment(postID: original.id, commentID: comment.id, body: "new comment"))
+        _ = await search.loadPost(id: original.id)
+        #expect(store.forwardContent(for: source, locale: locale)?.payload.text == "new comment")
+        #expect(store.posts.first?.comments.first?.body == "new comment")
+
+        _ = try await rust.perform(.deleteOwnComment(postID: original.id, commentID: comment.id))
+        _ = await store.loadPost(id: original.id)
+        #expect(search.forwardContent(for: source, locale: locale) == nil)
+        #expect(search.forwardContent(for: post, locale: locale)?.payload.text == "original")
+
+        _ = try await rust.perform(.deleteOwnPost(postID: original.id))
+        _ = await search.loadPost(id: original.id)
+        for projection in [store, search] {
+            #expect(projection.visiblePost(id: original.id) == nil)
+            #expect(projection.posts.isEmpty)
+            #expect(projection.forwardContent(for: post, locale: locale) == nil)
+            #expect(projection.post(id: original.id)?.deletedAt != nil)
+        }
+    }
+
     @Test("Reaction feedback acknowledges only committed likes and saves, including retries and removal")
     func reactionFeedbackRequiresSuccessfulMutation() async throws {
         let fixture = try FeedTestFixture(); defer { fixture.remove() }
@@ -540,7 +635,7 @@ struct NexusFeedStoreTests {
 private actor HoldingFeedRepository: FeedRepository {
     nonisolated let context = FeedTestFixture.context
     nonisolated let storageMode: FeedStorageMode = .local
-    let base: LocalFeedRepository
+    let base: any FeedRepository
     private var holdPage: Bool
     private var holdSave: Bool
     private var holdImport: Bool
@@ -555,6 +650,8 @@ private actor HoldingFeedRepository: FeedRepository {
     func releaseDiscard() { discardGate?.resume(); discardGate = nil }
     private(set) var postReadCount = 0
     private var holdPost = false
+    private var nextPostFailure: FeedError?
+    func failNextPost(_ error: FeedError) { nextPostFailure = error }
     private var heldPageError: FeedError?
     private var nextActionFails = false
     func failNextAction() { nextActionFails = true }
@@ -567,7 +664,7 @@ private actor HoldingFeedRepository: FeedRepository {
     private var saveGate: CheckedContinuation<Void, Never>?
     var waitingForPage: Bool { pageGate != nil }
     var waitingForSave: Bool { saveGate != nil }
-    init(base: LocalFeedRepository, holdPage: Bool = false, holdSave: Bool = false,
+    init(base: any FeedRepository, holdPage: Bool = false, holdSave: Bool = false,
          holdImport: Bool = false, holdDiscard: Bool = false) {
         self.base = base; self.holdPage = holdPage; self.holdSave = holdSave
         self.holdImport = holdImport; self.holdDiscard = holdDiscard
@@ -587,6 +684,10 @@ private actor HoldingFeedRepository: FeedRepository {
     }
     func post(id: String) async throws -> FeedPost {
         postReadCount += 1
+        if let nextPostFailure {
+            self.nextPostFailure = nil
+            throw nextPostFailure
+        }
         let captured = try await base.post(id: id)
         if holdPost { holdPost = false; await withCheckedContinuation { postGate = $0 } }
         return captured

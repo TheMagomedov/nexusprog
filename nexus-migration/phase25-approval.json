@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "7eff593dacf9be8316be4816175be5def2444c29",
+  "parentTree": "d9ce6f827fac82cb85127e2d4d5b11610081129a",
+  "previousApprovalSHA256": "5c39c3753c2a30b4d1e47951fecb582e664be4382a34e2769f5d11bf2db8593a",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "a16527d4f9f473bec8d2c567b4167e05ffc8159559af1317f4e7aa0cd46529f9"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "a16527d4f9f473bec8d2c567b4167e05ffc8159559af1317f4e7aa0cd46529f9"
+        },
+        {
+          "mode": "100644",
+          "sha256": "fdfffc7a79ad17ac410873863ad16d0a93733b412d40b8f9ae9758305ee31e4f"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "732d781d4185ed5f67fdfdc109baad440703a6da5cb48cf045516a0e83c351e7"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "732d781d4185ed5f67fdfdc109baad440703a6da5cb48cf045516a0e83c351e7"
+        },
+        {
+          "mode": "100644",
+          "sha256": "313e71e066f9f71efa4e6bd9507a64d7fc8e0269f718fa77f4efd8d3246313fd"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "a16527d4f9f473bec8d2c567b4167e05ffc8159559af1317f4e7aa0cd46529f9",
+  "nativeReviewedFiles": {
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "57a894cd1e402d4fd03d5c12a7021f50bb8ffff152782158bb94934b2c60be8c"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "57a894cd1e402d4fd03d5c12a7021f50bb8ffff152782158bb94934b2c60be8c"
+        },
+        {
+          "mode": "100644",
+          "sha256": "d3d48dcb5979d40fef8f1d2bbf82969006fd935f0676c8d3c1874f7f6e852602"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "independent-account-scoped-server-feed-read-only",
+  "serverActivation": false,
+  "scope": "Bind the independently authenticated read-only Feed client and shared Feed presentation to the reviewed Rust projection and mirror manifest. The retained target keeps its local repository.",
+  "sourceSHA256": {
+    "nexus-chat-swift/Sources/NexusAppFeature/NexusAppCoordinator.swift": "6358f5487c08cb8e35d192cdea481fa6a8f55573098a61398af3025054213788",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedComments.swift": "dd4948c24521dba79b01ecf179cb7dd8ad9c4b36a2f0f0d064cf5022de3e35ef",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedMediaResources.swift": "1b09170de196b813713864fba57e18d86ca261def87006c651812dd5c6058cb1",
+    "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedRepository.swift": "4095ce4fab93d5d88fb6dc48d3ac0796266fc8d03611100917c3d40654b9b63a",
+    "nexus-chat-swift/Sources/NexusFeed/FeedAuthorView.swift": "cab40389023d26e84cef532f23a2aa501964647682e82cedfec2c260dafb0d12",
+    "nexus-chat-swift/Sources/NexusFeed/FeedCoreModels.swift": "1ba01a43a6570ce5883ae5c74cde0093bf46629975ae93db0f3a981a05a42fff",
+    "nexus-chat-swift/Sources/NexusFeed/FeedInterfaceCopy.swift": "3054af5a95c6491d378adbad92723587d61591d66d101e304b3d688cb7e2dffb",
+    "nexus-chat-swift/Sources/NexusFeed/FeedLibraryView.swift": "31fd3a87a89b6ac595beaa2d9ad05f7e4c8928814bf154c8c87811762c5a3cbe",
+    "nexus-chat-swift/Sources/NexusFeed/FeedMediaPresentation.swift": "a362b8bcdefec321ef3d4cf41731d9b45468bb38e54dc25296ce20e2f8c28c68",
+    "nexus-chat-swift/Sources/NexusFeed/FeedModels.swift": "265053cde0652e8b0e64878177a289363a97d3a6a36e535ff1c13714c124b342",
+    "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift": "f60a5e5753474d3a2f8b2c801b34832f8cecfc63dcf0e5acef5e69dd2a34b661",
+    "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift": "0a894574bfae1731ae0c07b112d816a29f83bd475e9f261cb99bf5ed47dba510",
+    "nexus-chat-swift/Sources/NexusFeed/FeedRepository.swift": "99fd7d7fd60f248b73fa2798fbc88c9f5d85acefedb66d3a0d1791b08feaff99",
+    "nexus-chat-swift/Sources/NexusFeed/FeedTimelineSupport.swift": "d6094c6998838eefe7a947a6bb665db783dcf959568f0b8dc589bd0bebca989c",
+    "nexus-chat-swift/Sources/NexusFeed/NexusFeedStore.swift": "6353be69858ec3a039bd3683a32b81e420f07dfb168d00b1c36df843d7ec645f",
+    "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift": "b5bde58fe5e426d1720fcd75f409db48f20586130af7b56d8c4e29cf8bad267c",
+    "nexus-chat-swift/Sources/NexusFeed/RustFeedTransport.swift": "99a5cf3d7a7488b41304f6db7588de41a99ab3ce297ad82aa0f1820e1bf3a0d2",
+    "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedCommentsTests.swift": "5a42fd565dfe0b3792bd1bc5641ae7ad68efe12afe362f836029d993597735ba",
+    "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedMediaResourcesTests.swift": "c43c6d614f1de992dcd34e5cdda2c39696edfc38ddc67df4c03dd6c6ca5077cd",
+    "nexus-chat-swift/Tests/NexusAppFeatureTests/ServerFeedRepositoryTests.swift": "6941d58adca9c1ed47fe6887fb10b1c978830d65008942d08f540a355d5d1a55",
+    "nexus-chat-swift/Tests/NexusFeedTests/FeedDiscussionPagingTests.swift": "c14a10ffa0b02332f7f5455535c4657353a22347cc50c1508d94144d91d9b888",
+    "nexus-chat-swift/Tests/NexusFeedTests/NexusFeedStoreTests.swift": "4a33a73958a1129d266d1d451b1374a505d3eb1cfba261719539654701224735",
+    "nexus-core-ffi/src/engine.rs": "4f5d2cffec77cff31d7cc57260ede573969ffe76650c9f12dfad6bc4ddfcd908",
+    "nexus-core-ffi/src/tests.rs": "e1607ad7c178a3418e448d7227920be779f73892e9159d0f44618b5f7002f9b5",
+    "nexus-core/src/server/feed.rs": "f7769959133916166618d7ae5f0f9fdf9222c0a3dd5001ae0d10038e60ac3f06",
+    "nexus-core/src/server/feed/comments.rs": "68990d7c130bd00caadcdf79a72994e7051935f9abec7c0431ce7425e2a4ce6b",
+    "nexus-core/src/server/feed/projection.rs": "c36700cda90dc438116e92784bdf749fed4020d237f6169b8b183bc5bb477869",
+    "nexus-core/src/server/feed/projection/tests.rs": "99d3ad4241cdf88362f7a511130610795f8543eab033bc2ae7c65e6affb5960a",
+    "nexus-core/src/server/mod.rs": "ad410088eb1bb84d14aa6362b1d75c5976ad34ce49aea8c93131f91f4505577e",
+    "nexus-core/src/server/profile.rs": "4dfb3b27b5d4f38dc278771acff2b4731dde0e2b1ca3bc9689b3a18ef687f236"
+  }
+}

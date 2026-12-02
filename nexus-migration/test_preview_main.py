@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 import tempfile
+import subprocess
+from unittest.mock import patch
 import unittest
 
 import preview_main as preview
@@ -97,6 +99,31 @@ class PreviewUpdateTests(unittest.TestCase):
         self.assertEqual(self.mirror.read_text(), "manual edit")
         self.assertEqual(self.manifest.read_bytes(), self.native_state[0][1])
         self.assertEqual((self.native / "base").read_bytes(), self.native_state[0][0])
+
+
+
+class PreviewDependencyTests(unittest.TestCase):
+    def test_only_fetches_missing_locked_dependencies_and_only_after_review(self):
+        cache_miss = subprocess.CompletedProcess([], 101, "", "attempting to make an HTTP request, but --offline was specified")
+        success = subprocess.CompletedProcess([], 0, "", "")
+        root = Path("/fixture")
+        with patch("preview_main.subprocess.run", side_effect=[success, success, cache_miss, success, success]) as run:
+            preview.prepare_cargo_cache(root)
+        calls = [call.args[0] for call in run.call_args_list]
+        self.assertIn("--offline", calls[1])
+        self.assertIn("--offline", calls[2])
+        self.assertEqual(calls[3][-1], "--pre-fetch")
+        self.assertEqual(calls[4], ["cargo", "+1.97.0", "fetch", "--manifest-path", "nexus-core-ffi/Cargo.toml", "--locked"])
+        with patch("preview_main.subprocess.run", return_value=success) as run:
+            preview.prepare_cargo_cache(root)
+        self.assertEqual(run.call_count, 3)
+
+    def test_invalid_lock_is_reported_without_network(self):
+        invalid = subprocess.CompletedProcess([], 101, "", "the lock file needs to be updated but --locked was passed")
+        with patch("preview_main.subprocess.run", side_effect=[subprocess.CompletedProcess([], 0), invalid]) as run:
+            with self.assertRaisesRegex(ValueError, "lock file"):
+                preview.prepare_cargo_cache(Path("/fixture"))
+        self.assertEqual(run.call_count, 2)
 
 
 if __name__ == "__main__":

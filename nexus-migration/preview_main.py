@@ -139,6 +139,31 @@ def update(root, local):
     journal.unlink()
 
 
+def prepare_cargo_cache(root):
+    toolchain = "1.97.0"
+    try:
+        # "which" inspects the installed toolchain without requesting installation.
+        subprocess.run(["rustup", "which", "--toolchain", toolchain, "cargo"], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (FileNotFoundError, subprocess.CalledProcessError) as error:
+        raise ValueError(f"Install rustup and Rust with: rustup toolchain install {toolchain} "
+                         "--profile minimal --target aarch64-apple-ios-sim") from error
+    missing = []
+    for crate in ("nexus-core", "nexus-core-ffi"):
+        fetch = ["cargo", f"+{toolchain}", "fetch", "--manifest-path", f"{crate}/Cargo.toml", "--locked"]
+        probe = subprocess.run([*fetch, "--offline"], cwd=root, capture_output=True, text=True)
+        if probe.returncode:
+            if ("attempting to make an HTTP request, but --offline was specified" not in probe.stderr
+                    and "using offline mode (--offline)" not in probe.stderr):
+                raise ValueError(f"Cargo could not check {crate}: {probe.stderr.strip()}")
+            missing.append(fetch)
+    if missing:
+        subprocess.run([sys.executable, root / "nexus-migration/check_boundary.py", "--pre-fetch"],
+                       cwd=root, check=True, env=dict(os.environ, RUSTUP_TOOLCHAIN=toolchain))
+        for fetch in missing:
+            subprocess.run(fetch, cwd=root, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", help="Existing simulator UDID (default: an available iPhone 17 Pro)")
@@ -156,6 +181,7 @@ def main():
             with (local / "build.lock").open("a") as build_lock:
                 fcntl.flock(build_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 update(ROOT, local)
+                prepare_cargo_cache(ROOT)
                 if not (native / "build-input/nexus-preview.json").is_file():
                     subprocess.run([*driver, "bootstrap"], cwd=ROOT, check=True)
                 subprocess.run([sys.executable, native / "NexusBridge/sync_modules.py", "--check"], cwd=ROOT, check=True)

@@ -6,7 +6,7 @@ import NexusNetworking
 import NexusPersistence
 import NexusSecurity
 import Testing
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 
 @Suite("The personal post composer and Rust publication journal")
 struct ServerFeedPostPublicationTests {
@@ -21,10 +21,10 @@ struct ServerFeedPostPublicationTests {
             client = Client(mode)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         }
-        func repository(_ owner: String = ServerFeedPostPublicationTests.owner, binding: ServerPostDraftOwner? = nil) throws -> ServerFeedRepository {
+        func repository(_ owner: String = ServerFeedPostPublicationTests.owner) throws -> ServerFeedRepository {
             let context = FeedContext(accountID: owner.uppercased(), userID: owner.uppercased(), displayName: "Автор")
             return try ServerFeedRepository(context: context, client: client, database:
-                NexusDatabase(path: directory.appendingPathComponent("account.db").path), localDraftOwner: binding)
+                NexusDatabase(path: directory.appendingPathComponent("account.db").path))
         }
         func clean() { try? FileManager.default.removeItem(at: directory) }
     }
@@ -221,12 +221,18 @@ struct ServerFeedPostPublicationTests {
         let vault = InMemoryCredentialVault(tokens: [owner: .init(accessToken: "a", refreshToken: "r"),
             other: .init(accessToken: "b", refreshToken: "s")], activeAccountID: owner)
         let session = Session()
-        func binding() -> ServerPostDraftOwner {
+        func installedRepository(_ account: AccountID) throws -> any FeedRepository {
             let epoch = session.epoch
-            return .init(activeAccountID: { await vault.activeAccountID() }, isCurrent: { session.epoch == epoch })
+            return try AuthenticatedFeed.makeRepository(
+                context: FeedContext(accountID: account.rawValue, userID: account.rawValue, displayName: "Автор"),
+                client: f.client,
+                database: NexusDatabase(path: f.directory.appendingPathComponent("account.db").path),
+                activeAccountID: { await vault.activeAccountID() },
+                isCurrent: { session.epoch == epoch }
+            )
         }
 
-        let first = try NexusFeedStore(repository: f.repository(binding: binding()))
+        let first = try NexusFeedStore(repository: installedRepository(owner))
         #expect(first.canEditPostDraft && !first.canPublish(to: nil))
         #expect(await first.preparePostComposer())
         first.draft.body = String(repeating: "x", count: 8_001)
@@ -234,7 +240,7 @@ struct ServerFeedPostPublicationTests {
         first.draft.tags = Array(repeating: "tag", count: 6)
         #expect(await first.saveDraft(first.draft))
         let original = first.draft
-        let reopenedRepo = try f.repository(binding: binding())
+        let reopenedRepo = try installedRepository(owner)
         let reopened = NexusFeedStore(repository: reopenedRepo)
         #expect(await reopened.preparePostComposer())
         #expect(reopened.draft.body == original.body && reopened.draft.title == original.title && reopened.draft.tags == original.tags)
@@ -244,13 +250,13 @@ struct ServerFeedPostPublicationTests {
 
         await vault.setActiveAccountID(other)
         #expect(await reopened.preparePostComposer() == false && reopened.isRevoked)
-        let otherStore = try NexusFeedStore(repository: f.repository(Self.other, binding: binding()))
+        let otherStore = try NexusFeedStore(repository: installedRepository(other))
         #expect(await otherStore.preparePostComposer())
         #expect(otherStore.draft.isEmpty && otherStore.draft.id != original.id)
         await vault.setActiveAccountID(owner)
         session.epoch = UUID()
         #expect(await first.saveDraft(original) == false && first.isRevoked)
-        let newSession = try NexusFeedStore(repository: f.repository(binding: binding()))
+        let newSession = try NexusFeedStore(repository: installedRepository(owner))
         #expect(await newSession.preparePostComposer())
         #expect(newSession.draft.id == original.id && newSession.draft.body == original.body)
         #expect(await f.client.requests.isEmpty)

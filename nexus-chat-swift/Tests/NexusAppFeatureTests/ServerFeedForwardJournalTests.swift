@@ -5,7 +5,7 @@ import NexusFeed
 import NexusNetworking
 import NexusPersistence
 import Testing
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 
 @Suite("The account-owned Rust Feed forward journal")
 struct ServerFeedForwardJournalTests {

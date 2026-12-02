@@ -4,7 +4,7 @@ import NexusDomain
 import NexusFeed
 import NexusNetworking
 import NexusSecurity
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 
 private struct Failure: Error { let label: String }
 private func check(_ fact: Bool, _ label: String) throws {

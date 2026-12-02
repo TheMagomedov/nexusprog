@@ -6,7 +6,7 @@ import NexusNetworking
 import NexusSecurity
 import NexusFeed
 import NexusPersistence
-@testable import NexusAppFeature
+import NexusServerFeed
 
 private struct Fixture: Decodable { let port: UInt16; let token: String; let run: UUID }
 private enum SetupFailure: Error { case invalidFixture }
@@ -39,7 +39,11 @@ private enum SetupFailure: Error { case invalidFixture }
             let directory = documents.appendingPathComponent(config.run.uuidString.lowercased(), isDirectory: true)
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
             let db = try NexusDatabase(path: directory.appendingPathComponent("account.sqlite").path)
-            let repo = ServerFeedRepository(context: FeedContext(accountID: owner, userID: owner, displayName: "Post Composer QA"), client: scoped, database: db, localDraftOwner: .init(activeAccountID: { await vault.activeAccountID() }, isCurrent: { true }))
+            let repo = AuthenticatedFeed.makeRepository(
+                context: FeedContext(accountID: owner, userID: owner, displayName: "Post Composer QA"),
+                client: scoped, database: db,
+                activeAccountID: { await vault.activeAccountID() }, isCurrent: { true }
+            )
             _reader = State(initialValue: NexusFeedStore(repository: repo, pageSize: 20))
             setupError = false
         } catch {

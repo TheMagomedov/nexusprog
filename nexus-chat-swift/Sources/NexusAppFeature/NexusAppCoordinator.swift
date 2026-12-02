@@ -8,6 +8,7 @@ import NexusDesignSystem
 import NexusDomain
 import NexusE2EE
 import NexusFeed
+import NexusServerFeed
 import NexusLocalization
 import NexusMessaging
 import NexusNetworking
@@ -2213,13 +2214,18 @@ public final class NexusAppCoordinator {
         return store
     }
 
-    private func authenticatedFeedRepository(context: FeedContext, owner: UserID) -> ServerFeedRepository {
+    private func authenticatedFeedRepository(context: FeedContext, owner: UserID) -> any FeedRepository {
         let generation = accountStoreGeneration
-        let draftOwner = ServerPostDraftOwner(activeAccountID: { [vault] in try await vault.activeAccountID() }) { [weak self] in
-            guard let self else { return false }
-            return self.accountStoreGeneration == generation && self.mandatoryUpdateRequirement == nil && self.authorizesLocalAccount(owner)
-        }
-        return ServerFeedRepository(context: context, client: client, database: database, localDraftOwner: draftOwner)
+        return AuthenticatedFeed.makeRepository(
+            context: context,
+            client: client,
+            database: database,
+            activeAccountID: { [vault] in try await vault.activeAccountID() },
+            isCurrent: { [weak self] in
+                guard let self else { return false }
+                return self.accountStoreGeneration == generation && self.mandatoryUpdateRequirement == nil && self.authorizesLocalAccount(owner)
+            }
+        )
     }
 
     #if DEBUG

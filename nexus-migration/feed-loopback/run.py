@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run real URLSession/NexusFeedStore reads against a disposable loopback HTTP fixture.
 
-Use a matching macOS SwiftPM debug directory containing NexusAppFeature and the
+Use a matching macOS SwiftPM debug directory containing NexusServerFeed and the
 host libnexus_core_ffi.a with the feed and discussion codecs. No build or external
 server is started. Only the small client probe is compiled and linked.
 """

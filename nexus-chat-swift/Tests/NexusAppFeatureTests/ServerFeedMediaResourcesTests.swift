@@ -3,7 +3,7 @@ import NexusDomain
 import NexusFeed
 import NexusNetworking
 import Testing
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 
 @Suite struct ServerFeedMediaResourcesTests {
     private static let account = AccountID("b7feae4d-5974-4254-813c-1d28639d8dfe")

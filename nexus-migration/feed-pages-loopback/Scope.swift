@@ -3,7 +3,7 @@ import NexusCore
 import NexusDomain
 import NexusNetworking
 import NexusSecurity
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 @testable import NexusFeed
 
 private struct Failure: Error { let message: String }

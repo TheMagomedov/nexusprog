@@ -41,7 +41,7 @@ def build_host(out, rust):
 
     def build(module):
         source = ROOT / "nexus-chat-swift/Sources" / module
-        files = sorted(source.rglob("*.swift")) if module != "NexusAppFeature" else sorted(source.glob("ServerFeed*.swift"))
+        files = sorted(source.rglob("*.swift"))
         if not files:
             raise ValueError(f"Missing sources for {module}")
         extra = ["-D", "NEXUS_RUST_FEED"] if module == "NexusFeed" else []
@@ -50,7 +50,7 @@ def build_host(out, rust):
         print(module, len(files), flush=True)
 
     for level in [["NexusCore"], ["NexusDomain"], ["NexusSecurity"], ["NexusNetworking"], ["NexusDesignSystem", "NexusPersistence"],
-                  ["NexusFeed", "NexusMessaging", "NexusChatList"], ["NexusAppFeature"]]:
+                  ["NexusFeed", "NexusMessaging", "NexusChatList"], ["NexusServerFeed"]]:
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(build, level))
     app = out / (HOST + ".app")

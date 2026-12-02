@@ -5,7 +5,7 @@ import NexusFeed
 import NexusNetworking
 import NexusPersistence
 import NexusSecurity
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 
 private struct Failure: Error, CustomStringConvertible {
     let description: String

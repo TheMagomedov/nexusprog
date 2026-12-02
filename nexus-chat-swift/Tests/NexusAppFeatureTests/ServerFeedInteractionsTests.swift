@@ -5,7 +5,7 @@ import NexusFeed
 import NexusNetworking
 import NexusPersistence
 import Testing
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 
 @Suite("Server Feed mutations through the account repository")
 struct ServerFeedInteractionsTests {

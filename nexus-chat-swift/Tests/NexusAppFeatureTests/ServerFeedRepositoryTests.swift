@@ -5,6 +5,7 @@ import NexusDomain
 import NexusNetworking
 import Testing
 @testable import NexusAppFeature
+@testable import NexusServerFeed
 
 @Suite struct ServerFeedRepositoryTests {
     private static let account = "BAD52957-440A-4078-A574-CBC2E3A68615"

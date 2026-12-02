@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the ordinary Feed interaction client over loopback HTTP and a persistent SQLite file.
 
-Run with a matching macOS SwiftPM debug build of NexusAppFeature and the Feed command Rust library.
+Run with a matching macOS SwiftPM debug build of NexusServerFeed and the Feed command Rust library.
 The fixture kills only its own client subprocess, after applying a command and before replying.
 """
 import argparse

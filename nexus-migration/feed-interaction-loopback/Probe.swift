@@ -5,7 +5,7 @@ import NexusFeed
 import NexusNetworking
 import NexusPersistence
 import NexusSecurity
-@testable import NexusAppFeature
+@testable import NexusServerFeed
 
 private struct ProbeFailure: Error { let message: String }
 private func check(_ fact: Bool, _ message: String) throws {

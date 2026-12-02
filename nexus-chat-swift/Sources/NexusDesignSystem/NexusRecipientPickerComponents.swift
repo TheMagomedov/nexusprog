@@ -144,27 +144,33 @@ public struct NexusRecipientRow: View {
     private let title: String
     private let subtitle: String
     private let symbol: String
+    private let avatar: AnyView?
     private let usesInitials: Bool
     private let actionSymbol: String
     private let busy: Bool
 
     public init(title: String, subtitle: String, symbol: String, usesInitials: Bool = false,
-                actionSymbol: String = "chevron.right", busy: Bool = false) {
+                actionSymbol: String = "chevron.right", busy: Bool = false, avatar: AnyView? = nil) {
+        self.avatar = avatar
         self.title = title; self.subtitle = subtitle; self.symbol = symbol
         self.usesInitials = usesInitials; self.actionSymbol = actionSymbol; self.busy = busy
     }
 
     public var body: some View {
         HStack(spacing: 12) {
-            ZStack {
-                Circle().fill(Color.primary.opacity(0.07))
-                if usesInitials {
-                    Text(initials).font(.system(size: 15, weight: .semibold))
-                } else {
-                    Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+            if let avatar {
+                avatar
+            } else {
+                ZStack {
+                    Circle().fill(Color.primary.opacity(0.07))
+                    if usesInitials {
+                        Text(initials).font(.system(size: 15, weight: .semibold))
+                    } else {
+                        Image(systemName: symbol).font(.system(size: 17, weight: .medium))
+                    }
                 }
+                .foregroundStyle(.primary).frame(width: 40, height: 40).accessibilityHidden(true)
             }
-            .foregroundStyle(.primary).frame(width: 40, height: 40).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)

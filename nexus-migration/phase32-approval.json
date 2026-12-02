@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "parentCommit": "37628bc3b92d40e3b3a1cae8db52f0cfbce31283",
+  "parentTree": "7141abd3ec6a030ccd2d420b9e0bb21e08c6b960",
+  "previousApprovalSHA256": "bc78dd476cf3f8641c64db2080950a38e52b8b2dd8f57120b96c4bce9a7a574f",
+  "previousSecurityApprovalSHA256": "dd1b64d019b6c25519c9019758c318787e03555291aa25fb7253da042044bbf2",
+  "dependencyApprovalSHA256": "61024a2029a017aa83c201d5ce6372cb47297e3fee9a941bcc81a15aff4e20e5",
+  "reviewedFiles": {
+    "telegram-integration/patches/0001-nexus-telegram-source-integration.patch": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "cd3ca3a8737b5428f6db224fb8ff2b229353bb84d07a856310106a40b3d086b7"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "cd3ca3a8737b5428f6db224fb8ff2b229353bb84d07a856310106a40b3d086b7"
+        },
+        {
+          "mode": "100644",
+          "sha256": "47a161ccc8fba75676d0401bd09fe4f281c090cbea6479a09533fbf72dccb69c"
+        }
+      ]
+    },
+    ".github/workflows/native-source-ci.yml": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "60e9571d16453161365a5c35c2ef5fba91920eb51f3590166b97545360c4bef9"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "60e9571d16453161365a5c35c2ef5fba91920eb51f3590166b97545360c4bef9"
+        },
+        {
+          "mode": "100644",
+          "sha256": "05b030f50653864c9f948dd3fa98a2b1d84fd5e81ee9c262bc9a0236e8189b62"
+        }
+      ]
+    }
+  },
+  "nativeBaselinePatchSHA256": "cd3ca3a8737b5428f6db224fb8ff2b229353bb84d07a856310106a40b3d086b7",
+  "nativeReviewedFiles": {
+    "NexusBridge/source-manifest.json": {
+      "origin": {
+        "mode": "100644",
+        "sha256": "091e7dad479a918e44552197bb2b127792ab1d14ffbb2db68bbc47d8f5561e5b"
+      },
+      "approved": [
+        {
+          "mode": "100644",
+          "sha256": "091e7dad479a918e44552197bb2b127792ab1d14ffbb2db68bbc47d8f5561e5b"
+        },
+        {
+          "mode": "100644",
+          "sha256": "8deb3443c3cb1b47fb6f0fae382b3617dd2fbc1ef075512700cd1d54d5c1ecae"
+        }
+      ]
+    }
+  },
+  "ffiSourceModules": [],
+  "runtimeAuthority": "independent-account-scoped-durable-feed-interactions",
+  "serverActivation": false,
+  "scope": "Use consistent chat-style avatars in Feed posts, discussions, editors and recipient selection.",
+  "sourceSHA256": {
+    "nexus-chat-swift/Sources/NexusAppFeature/FeedChatShareSheet.swift": "39a1f5118b8af844f23f0a6124b9a63b5c9b23ac1a57ac2364eed481a1f17df8",
+    "nexus-chat-swift/Sources/NexusDesignSystem/NexusRecipientPickerComponents.swift": "8b4ae4e1c28a634f7a2b6331c343df187df3c749f49120ab6763ccdb5e0aa2bf",
+    "nexus-chat-swift/Sources/NexusFeed/FeedAuthorView.swift": "4cfea46200c74dde74f541864084e1ff3f0aa7a8a2ba7eb697fb6679bff2e07a",
+    "nexus-chat-swift/Sources/NexusFeed/FeedCommentRowView.swift": "edc1ae7102929ac88ee0cf12575acc0c8e7aec817bdcf07660d685f46fcf72db",
+    "nexus-chat-swift/Sources/NexusFeed/FeedComposerView.swift": "fe9f363dd763a25830a51413a999af772c3d3876262bb6032358010eb84ca0e1",
+    "nexus-chat-swift/Sources/NexusFeed/FeedEditPostView.swift": "f13c45e813ee2d089527894f0d790bbef72f5ed7612af87bbd4f082099fc85f1",
+    "nexus-chat-swift/Sources/NexusFeed/FeedEditorSupport.swift": "aa6b20857ef4001bedca2898e948ae2d7e77eb01d0d478bf0e72ebba8a33af1c",
+    "nexus-chat-swift/Sources/NexusFeed/FeedPostCardView.swift": "5c9562aa848ed5518e86b213e2024e68e9922e66d1b2c23b83ef16cda76f236d",
+    "nexus-chat-swift/Sources/NexusFeed/FeedPostDetailView.swift": "507148ced5a59cff029e004bacab1053e2f57fe2e9934576b626845d39edb4ac",
+    "nexus-chat-swift/Sources/NexusFeed/FeedServerForwardSheet.swift": "6f253d1412ebbd097219c661420685deb375e26b731e9e4e4b0b781e9dac42b9",
+    "nexus-chat-swift/Sources/NexusFeed/FeedUIComponents.swift": "5a0b0262158d8926f3196e9281007d52d2e6e7c60c5e9eb6010c907a5cbabbd4",
+    "nexus-chat-swift/Sources/NexusFeed/NexusFeedView.swift": "1bdbdcfe7c48d108df66a53121c837ed3200c01b1de664dc61947ead7cab574e",
+    "nexus-chat-swift/Tests/NexusFeedTests/FeedAvatarStyleTests.swift": "28cdb6f116e20dcb8c380950637280024acdaf6b57fc73b281892de8bfab4a31"
+  }
+}

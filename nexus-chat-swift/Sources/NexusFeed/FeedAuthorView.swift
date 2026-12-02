@@ -32,7 +32,7 @@ struct FeedAuthorView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
                         VStack(spacing: 14) {
-                            FeedAvatarView(name: (store.storageMode == .serverReadOnly ? post.author.name : post.sourceName), size: 72, accent: post.category.feedAccent)
+                            FeedAvatarView(post: post, authorOnly: store.storageMode == .serverReadOnly, size: 72)
                             Text((store.storageMode == .serverReadOnly ? post.author.name : post.sourceName)).font(.title2.bold())
                             Text(store.storageMode == .serverReadOnly || post.community == nil ? (post.author.subtitle ?? copy("Автор в Nexus")) : copy("Сообщество") + " · " + copy("Автор") + " " + post.author.name)
                                 .font(.subheadline).foregroundStyle(.secondary)

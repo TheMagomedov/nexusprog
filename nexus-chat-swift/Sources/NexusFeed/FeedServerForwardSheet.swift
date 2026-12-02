@@ -88,8 +88,10 @@ struct FeedServerForwardSheet: View {
                         ForEach(matches) { recipient in
                             Button { session.select(recipient.id) } label: {
                                 NexusRecipientRow(title: recipient.title, subtitle: kind(recipient.kind),
-                                    symbol: "bubble.left", usesInitials: recipient.kind == .personal,
-                                    actionSymbol: session.selected.contains(recipient.id) ? "checkmark.circle.fill" : "circle", busy: false)
+                                    symbol: "bubble.left",
+                                    actionSymbol: session.selected.contains(recipient.id) ? "checkmark.circle.fill" : "circle",
+                                    avatar: AnyView(FeedAvatarView(name: recipient.title, identity: recipient.id, size: 40,
+                                                                  isSavedMessages: recipient.kind == .saved)))
                             }
                             .accessibilityLabel(recipient.title)
                             .accessibilityAddTraits(session.selected.contains(recipient.id) ? .isSelected : [])

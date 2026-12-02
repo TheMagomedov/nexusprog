@@ -297,7 +297,7 @@ struct FeedPostDetailView: View {
         } else {
             Button { expandsPost = true } label: {
                 HStack(spacing: 10) {
-                    FeedAvatarView(name: post.author.name, size: 34)
+                    FeedAvatarView(name: post.author.name, identity: post.author.id, size: 34)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(post.author.name).font(.caption.weight(.semibold)).foregroundStyle(nativeStyle?.accent ?? NexusColor.electricBlue)
                         Text(post.title.isEmpty ? (post.body.isEmpty ? copy.text("Публикация", "Post") : post.body) : post.title)

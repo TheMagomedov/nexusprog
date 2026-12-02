@@ -186,26 +186,70 @@ struct FeedPillButton: View {
     }
 }
 
-struct FeedAvatarView: View {
-    let name: String
-    var size: CGFloat = 42
-    var accent: Color = NexusColor.electricBlue
+public struct FeedAvatarView: View {
+    private let name: String
+    private let identity: String
+    private let size: CGFloat
+    private let isSavedMessages: Bool
 
-    var body: some View {
-        Text(initials)
-            .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
+    // Top and bottom sRGB stops used by the circular placeholders in the chat list.
+    private static let savedMessagesColors: (UInt32, UInt32) = (0x72d5fd, 0x2a9ef1)
+    private static let palette: [(UInt32, UInt32)] = [
+        (0xff885e, 0xff516a), (0xffcd6a, 0xffa85c), (0x82b1ff, 0x665fff),
+        (0xa0de7e, 0x54cb68), (0x00fcfd, 0x4acccd), savedMessagesColors,
+        (0xe0a2f3, 0xd669ed)
+    ]
+
+    public init(name: String, identity: String, size: CGFloat = 42, isSavedMessages: Bool = false) {
+        self.isSavedMessages = isSavedMessages
+        self.name = name
+        self.identity = identity
+        self.size = size
+    }
+
+    init(post: FeedPost, authorOnly: Bool = false, size: CGFloat = 42) {
+        if !authorOnly, let community = post.community, !community.name.isEmpty {
+            self.init(name: community.name, identity: community.id, size: size)
+        } else {
+            self.init(name: post.author.name, identity: post.author.id, size: size)
+        }
+    }
+
+    public var body: some View {
+        let stops = isSavedMessages ? Self.savedMessagesColors : Self.palette[paletteIndex]
+        Circle()
+            .fill(LinearGradient(colors: [Self.color(stops.0), Self.color(stops.1)],
+                                 startPoint: .top, endPoint: .bottom))
             .frame(width: size, height: size)
-            .background(
-                LinearGradient(colors: [accent, NexusColor.violet], startPoint: .topLeading, endPoint: .bottomTrailing),
-                in: Circle()
-            )
+            .overlay {
+                if isSavedMessages {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: size * 0.45, weight: .bold))
+                } else {
+                    Text(initial)
+                        .font(.system(size: floor(size * 26 / 60), weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(.white)
             .accessibilityHidden(true)
     }
 
-    private var initials: String {
-        let words = name.split(separator: " ").prefix(2)
-        return words.compactMap(\.first).map(String.init).joined().uppercased()
+    private var initial: String {
+        guard let first = name.first(where: { !$0.isWhitespace }) else { return "N" }
+        return String(first.uppercased().prefix(1))
+    }
+
+    private var paletteIndex: Int {
+        // Swift's Hasher is randomized on each launch. Keep an account or channel's
+        // color stable across relaunches, title changes and posts in different topics.
+        let hash = identity.utf8.reduce(UInt32(2166136261)) { ($0 ^ UInt32($1)) &* 16777619 }
+        return Int(hash % UInt32(Self.palette.count))
+    }
+
+    private static func color(_ rgb: UInt32) -> Color {
+        Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+              blue: Double(rgb & 255) / 255, opacity: 1)
     }
 }
 

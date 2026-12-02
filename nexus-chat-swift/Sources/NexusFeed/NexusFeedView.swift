@@ -307,7 +307,7 @@ public struct NexusFeedView: View {
             ForEach(discoveryAuthors) { post in
                 Button { sheet = .author(post) } label: {
                     HStack(spacing: 12) {
-                        FeedAvatarView(name: post.sourceName, accent: post.category.feedAccent)
+                        FeedAvatarView(post: post)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(post.sourceName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                             Text(post.author.subtitle ?? post.author.name).font(.caption).foregroundStyle(.secondary)

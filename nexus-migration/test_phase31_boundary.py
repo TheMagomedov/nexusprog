@@ -17,7 +17,7 @@ class FeedForwardingReleaseTests(FeedSourceGenerationChecks, unittest.TestCase):
     verify_manifest = staticmethod(native.verify_forward_manifest)
     group = "P31 Feed forwarding"
     previous_sha = boundary.PHASE30_SHA256
-    release = "HEAD"
+    release = boundary.PHASE32_PARENT
     mirror = boundary.PHASE31_MIRROR
     path_count, mirror_count = 32, 10
     mode_probe = "nexus-chat-swift/Sources/NexusAppFeature/ServerFeedForwardJournal.swift"

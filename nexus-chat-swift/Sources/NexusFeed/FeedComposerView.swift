@@ -69,7 +69,8 @@ struct FeedComposerView: View {
             Form {
                 Section {
                     HStack(spacing: 12) {
-                        FeedAvatarView(name: store.draft.community?.name ?? store.context.displayName, size: 34)
+                        FeedAvatarView(name: store.draft.community?.name ?? store.context.displayName,
+                                       identity: store.draft.community?.id ?? store.context.userID, size: 34)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(store.draft.community?.name ?? store.context.displayName).font(.body.weight(.medium))
                         }
@@ -173,6 +174,7 @@ struct FeedComposerView: View {
             .onChange(of: store.draft.kind) { _, _ in FeedDraftEditing.prepare(&store.draft) }
             .sheet(isPresented: $showsPreview) {
                 FeedPostPreviewView(store: store, author: store.draft.community?.name ?? store.context.displayName,
+                    authorID: store.draft.community?.id ?? store.context.userID,
                     title: store.draft.title, text: store.draft.body, media: store.draft.media, tags: store.draft.tags,
                     poll: store.draft.kind == .poll ? store.draft.poll : nil)
             }

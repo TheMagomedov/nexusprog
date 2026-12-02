@@ -154,7 +154,7 @@ struct FeedPostCardView: View {
         HStack(alignment: .top, spacing: 8) {
             Button(action: author) {
                 HStack(spacing: 10) {
-                    FeedAvatarView(name: post.sourceName, accent: post.category.feedAccent)
+                    FeedAvatarView(post: post)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(post.sourceName)
                             .font(.subheadline.weight(.semibold))

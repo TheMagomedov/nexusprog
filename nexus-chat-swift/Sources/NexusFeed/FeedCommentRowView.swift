@@ -47,7 +47,7 @@ struct FeedCommentRowView: View {
             if own { Spacer(minLength: 44) }
             else {
                 Group {
-                    if position.endsGroup { FeedAvatarView(name: comment.author.name, size: 34) }
+                    if position.endsGroup { FeedAvatarView(name: comment.author.name, identity: comment.author.id, size: 34) }
                     else { Color.clear.frame(width: 34, height: 1) }
                 }.accessibilityHidden(true)
             }

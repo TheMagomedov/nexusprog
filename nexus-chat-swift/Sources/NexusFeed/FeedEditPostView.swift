@@ -119,7 +119,8 @@ struct FeedEditPostView: View {
             }
             .interactiveDismissDisabled(isSaving || hasChanges)
             .sheet(isPresented: $showsPreview) {
-                FeedPostPreviewView(store: store, author: post.community?.name ?? post.author.name, title: title,
+                FeedPostPreviewView(store: store, author: post.community?.name ?? post.author.name,
+                    authorID: post.community?.id ?? post.author.id, title: title,
                     text: text, media: media, tags: parsedTags, poll: post.poll)
             }
             .confirmationDialog(copy("Не сохранять изменения?"), isPresented: $confirmsDiscard, titleVisibility: .visible) {

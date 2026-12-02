@@ -336,6 +336,7 @@ struct FeedPostPreviewView: View {
     @Environment(\.dismiss) private var dismiss
     let store: NexusFeedStore
     let author: String
+    let authorID: String
     let title: String
     let text: String
     let media: [FeedMedia]
@@ -347,7 +348,7 @@ struct FeedPostPreviewView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 10) {
-                        FeedAvatarView(name: author, size: 36)
+                        FeedAvatarView(name: author, identity: authorID, size: 36)
                         Text(author).font(.subheadline.weight(.semibold))
                     }
                     if !title.isEmpty { Text(title).font(.title3.weight(.semibold)) }
